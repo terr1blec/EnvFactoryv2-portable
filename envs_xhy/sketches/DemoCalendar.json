@@ -1,0 +1,2228 @@
+{
+  "name": "DemoCalendar",
+  "description": "The appointment coordinator's demo-scheduling desk for Marlow Equipment's inside-sales office in Spokane, Washington. It publishes demo appointment types and America/Los_Angeles availability windows, books showroom, virtual and site-survey demos against an opportunity and contact reference, and records reschedules, cancellations, attendance and no-shows that later evidence a closed deal.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "AppointmentType",
+      "role": "The published demo product; its duration, location kind and location detail are inherited by every availability window and booking, so a rep can see what a showroom, virtual or site-survey demo means before booking.",
+      "visibility": "direct",
+      "lifecycle": "Published active by publish_appointment_type, retired by retire_appointment_type (which also withdraws that type's still-open windows). Read through get_reference_data and list_appointment_types and echoed on windows, bookings and standings; a retired type is never bookable again but its windows and past appointments stay readable.",
+      "fields": [
+        {
+          "name": "appointment_type_reference",
+          "type": "string",
+          "description": "Local stable id such as aptype_showroom_demo; the value window publishing and booking name."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g. Showroom demo; unique among active types."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Fixed length in minutes, a positive multiple of 15 (60 showroom, 30 virtual, 90 site survey); inherited by every window and booking, never edited in place."
+        },
+        {
+          "name": "location_kind",
+          "type": "string",
+          "description": "Closed set: physical or custom (a locally issued join detail)."
+        },
+        {
+          "name": "location_detail",
+          "type": "string",
+          "description": "Default location text copied onto new windows, e.g. the Spokane showroom address."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Plain-text description shown when choosing a product; may be null."
+        },
+        {
+          "name": "default_host_reference",
+          "type": "string",
+          "description": "Host from the desk host catalog used when publish_availability_window omits host_reference."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Always America/Los_Angeles; every window and booking of this type displays local times in this zone."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "True while bookable; set false by retire_appointment_type, after which book_demo refuses with type_retired."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC instant the type was published."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "UTC instant of retirement, null while active."
+        },
+        {
+          "name": "retirement_reason",
+          "type": "string",
+          "description": "Free text recorded at retirement, null while active."
+        }
+      ]
+    },
+    {
+      "name": "AvailabilityWindow",
+      "role": "The bookable capacity: one start instant of one appointment type with its derived end, host and room. search_open_slots offers open future windows and book_demo consumes exactly one.",
+      "visibility": "direct",
+      "lifecycle": "Created open by publish_availability_window; open→booked by book_demo; booked→open when the occupying appointment is cancelled or rescheduled; open→withdrawn by withdraw_availability_window (never while booked), and a withdrawn window never reopens. Past windows stay readable in list_availability_windows but are never bookable.",
+      "fields": [
+        {
+          "name": "window_reference",
+          "type": "string",
+          "description": "Local id such as win_20260721_1000_aptype_showroom_demo."
+        },
+        {
+          "name": "appointment_type_reference",
+          "type": "string",
+          "description": "The appointment type whose duration and location this window inherits."
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "UTC start instant, e.g. 2026-07-21T17:00:00Z (Calendly start_time convention)."
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "UTC end instant, start_time plus duration_minutes."
+        },
+        {
+          "name": "starts_at_local",
+          "type": "string",
+          "description": "Same instant in America/Los_Angeles with offset, e.g. 2026-07-21T10:00:00-07:00."
+        },
+        {
+          "name": "ends_at_local",
+          "type": "string",
+          "description": "Local end instant, always at or before 17:30 on the same local date."
+        },
+        {
+          "name": "local_date",
+          "type": "string",
+          "description": "Local calendar date (YYYY-MM-DD) of the start."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Always America/Los_Angeles."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Frozen copy of the type's duration at publish time."
+        },
+        {
+          "name": "location_kind",
+          "type": "string",
+          "description": "physical or custom, copied from the type."
+        },
+        {
+          "name": "location_detail",
+          "type": "string",
+          "description": "Room or site text for this window; physical windows with the same detail cannot overlap."
+        },
+        {
+          "name": "host_reference",
+          "type": "string",
+          "description": "Host who runs the demo; one host cannot hold overlapping windows."
+        },
+        {
+          "name": "host_email",
+          "type": "string",
+          "description": "Copied from the host catalog at publish time."
+        },
+        {
+          "name": "host_name",
+          "type": "string",
+          "description": "Copied from the host catalog at publish time."
+        },
+        {
+          "name": "window_status",
+          "type": "string",
+          "description": "Closed set: open, booked, withdrawn; open plus a future start is the only bookable state."
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Appointment occupying this window while booked; null when open or withdrawn."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC instant the window was published."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant of withdrawal, null otherwise."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Free text from withdraw_availability_window or retire_appointment_type; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "DemoAppointment",
+      "role": "The booking of record: one demo bound to one opportunity and one contact reference, carrying its frozen confirmation basis, reschedule chain, cancellation and attendance, and serving as the evidence DealDesk cites.",
+      "visibility": "direct",
+      "lifecycle": "Created scheduled by book_demo or reschedule_demo; scheduled→cancelled by cancel_demo and scheduled→rescheduled when reschedule_demo creates a replacement. Attendance is recorded only on a scheduled appointment at or after its start_time. Terminal appointments stay readable forever and are never reactivated; get_appointment_standing turns a live scheduled attended appointment into citable demo evidence.",
+      "fields": [
+        {
+          "name": "appointment_reference",
+          "type": "string",
+          "description": "Local id such as appt_9c4f1e77a2; the reference the rep hands to DealDesk."
+        },
+        {
+          "name": "appointment_type_reference",
+          "type": "string",
+          "description": "The demo product booked; a reschedule target window must carry the same type."
+        },
+        {
+          "name": "appointment_type_name",
+          "type": "string",
+          "description": "Frozen copy of the type name at booking."
+        },
+        {
+          "name": "window_reference",
+          "type": "string",
+          "description": "The availability window this appointment occupies."
+        },
+        {
+          "name": "opportunity_reference",
+          "type": "string",
+          "description": "Opportunity from AccountBook; frozen at booking and never re-pointed."
+        },
+        {
+          "name": "opportunity_version",
+          "type": "integer",
+          "description": "Version seen on the current opportunity mirror at booking."
+        },
+        {
+          "name": "contact_reference",
+          "type": "string",
+          "description": "Contact the demo is for; must equal the contact on the opportunity mirror at booking."
+        },
+        {
+          "name": "organization_reference",
+          "type": "string",
+          "description": "Organization carried from the opportunity mirror at booking."
+        },
+        {
+          "name": "host_reference",
+          "type": "string",
+          "description": "Host copied from the booked window."
+        },
+        {
+          "name": "host_email",
+          "type": "string",
+          "description": "Host email copied from the window at booking."
+        },
+        {
+          "name": "host_name",
+          "type": "string",
+          "description": "Host name copied from the window at booking."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed set: scheduled, rescheduled, cancelled (Calendly active maps to scheduled, canceled to cancelled)."
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "UTC start instant, copied from the window."
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "UTC end instant, copied from the window."
+        },
+        {
+          "name": "starts_at_local",
+          "type": "string",
+          "description": "America/Los_Angeles display of the start, e.g. 2026-07-21T10:00:00-07:00."
+        },
+        {
+          "name": "ends_at_local",
+          "type": "string",
+          "description": "America/Los_Angeles display of the end."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Always America/Los_Angeles."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Length in minutes, copied from the window."
+        },
+        {
+          "name": "location",
+          "type": "object",
+          "description": "Object {type, location}: type is physical or custom; a custom booking holds the locally issued join detail."
+        },
+        {
+          "name": "confirmation_channel",
+          "type": "string",
+          "description": "email or phone, frozen at booking (email when usable, otherwise phone) and re-derived only by reschedule_demo."
+        },
+        {
+          "name": "contactability_read_reference",
+          "type": "string",
+          "description": "The contactability read the channel was derived from, frozen at booking."
+        },
+        {
+          "name": "contactability_read_at",
+          "type": "string",
+          "description": "The read_at instant of that frozen read."
+        },
+        {
+          "name": "contactable_channels_at_booking",
+          "type": "array",
+          "description": "Channels usable in that frozen read; a corrected confirmation_channel must be one of them."
+        },
+        {
+          "name": "rescheduled",
+          "type": "boolean",
+          "description": "True once this appointment has been superseded by a replacement."
+        },
+        {
+          "name": "supersedes_appointment_reference",
+          "type": "string",
+          "description": "The earlier appointment this one replaced, null for a first booking."
+        },
+        {
+          "name": "replaced_by_appointment_reference",
+          "type": "string",
+          "description": "The live appointment that replaced this one, null unless status is rescheduled."
+        },
+        {
+          "name": "cancellation",
+          "type": "object",
+          "description": "Null until cancelled, then {canceled_at, canceled_by, canceller_type (host or contact), reason_code, reason}."
+        },
+        {
+          "name": "attendance_code",
+          "type": "string",
+          "description": "Null until recorded, then attended, no_show or not_held; no_show and not_held are outcomes, not cancellations."
+        },
+        {
+          "name": "attendance_recorded_at",
+          "type": "string",
+          "description": "UTC instant of the latest attendance record."
+        },
+        {
+          "name": "attendance_note",
+          "type": "string",
+          "description": "Optional note stored with the current attendance code."
+        },
+        {
+          "name": "attendance_history",
+          "type": "array",
+          "description": "Prior attendance records pushed here on correction: {attendance_code, attendance_recorded_at, note, correction_reason, replaced_at}."
+        },
+        {
+          "name": "meeting_note",
+          "type": "string",
+          "description": "Free-text note supplied at booking or fixed by correct_appointment; may be null."
+        },
+        {
+          "name": "correction_history",
+          "type": "array",
+          "description": "Append-only correct_appointment fixes: {corrected_at, reason, changed_fields, prior_values, new_values}."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the appointment was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the last change."
+        }
+      ]
+    },
+    {
+      "name": "OpportunityMirror",
+      "role": "Local mirror of the AccountBook opportunity/contact/version facts the rep supplies, so a demo cannot be attached to the wrong account and every booking records the version it saw.",
+      "visibility": "indirect",
+      "lifecycle": "Recorded by record_opportunity_reference. One current row per opportunity, ordered by opportunity_version then recorded_at; a higher version (or a same-version correction with changed facts) supersedes the prior row, which stays readable with superseded_by set. Read by get_opportunity_reference and echoed on bookings. The desk asserts nothing about currency in AccountBook.",
+      "fields": [
+        {
+          "name": "opportunity_reference",
+          "type": "string",
+          "description": "AccountBook opportunity id the demo is booked against."
+        },
+        {
+          "name": "opportunity_version",
+          "type": "integer",
+          "description": "Version number seen in AccountBook; a higher number supersedes the earlier row, a lower one is refused as stale."
+        },
+        {
+          "name": "organization_reference",
+          "type": "string",
+          "description": "Organization id carried from AccountBook and copied onto bookings."
+        },
+        {
+          "name": "contact_reference",
+          "type": "string",
+          "description": "The contact AccountBook reports; a booking naming another contact is refused with contact_not_on_opportunity."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Contact email as reported, informational; may be null."
+        },
+        {
+          "name": "stage",
+          "type": "string",
+          "description": "Opportunity stage as reported, e.g. qualified; informational only."
+        },
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "Opportunity owner (rep) as reported; may be null."
+        },
+        {
+          "name": "estimate_usd",
+          "type": "number",
+          "description": "USD estimate as reported; informational, this desk prices nothing."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "Upstream reference the rep cites, e.g. the qualified lead reference; may be null."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant this row was recorded; the row's identity."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "recorded_at of the row that replaced this one, null while current."
+        }
+      ]
+    },
+    {
+      "name": "ContactabilityRead",
+      "role": "Local mirror of CampaignRoster's contactability read, used only to derive which channel a demo confirmation would use; marketing owns consent and this desk never writes a consent value.",
+      "visibility": "indirect",
+      "lifecycle": "Recorded by record_contactability_read. The row with the latest read_at is current per contact; a later or out-of-order read supersedes by read_at and earlier rows stay readable. Booking and rescheduling freeze the read they used onto the appointment; a later read never changes an existing appointment.",
+      "fields": [
+        {
+          "name": "contactability_read_reference",
+          "type": "string",
+          "description": "Local id of this read row, frozen onto any appointment booked from it."
+        },
+        {
+          "name": "contact_reference",
+          "type": "string",
+          "description": "CampaignRoster contact id the read describes."
+        },
+        {
+          "name": "usable_channels",
+          "type": "array",
+          "description": "Subset of [\"email\",\"phone\"]; booking picks email when present, otherwise phone, and refuses with no_usable_confirmation_channel when empty."
+        },
+        {
+          "name": "email_consent",
+          "type": "boolean",
+          "description": "Email consent flag as received; stored, never authored here."
+        },
+        {
+          "name": "phone_consent",
+          "type": "boolean",
+          "description": "Phone consent flag as received; stored, never authored here."
+        },
+        {
+          "name": "suppression_reasons",
+          "type": "array",
+          "description": "Reasons such as opted_out, do_not_contact, missing_destination, as reported."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Destination email reported, may be null."
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Destination phone reported, may be null."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "Campaign source code or reference, e.g. expo-2026."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "UTC instant the marketing read was taken; ordering key for currency."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "contactability_read_reference of the row that replaced this one, null while current."
+        }
+      ]
+    },
+    {
+      "name": "AppointmentEvent",
+      "role": "Append-only audit trail proving what happened to a window, an appointment or an appointment type, and in what order.",
+      "visibility": "indirect",
+      "lifecycle": "Written by every mutating tool and read by list_appointment_events; rows are never updated or deleted.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Sequential local id such as evt_000123."
+        },
+        {
+          "name": "entity_kind",
+          "type": "string",
+          "description": "appointment, window or appointment_type."
+        },
+        {
+          "name": "entity_reference",
+          "type": "string",
+          "description": "The appointment, window or type reference the event belongs to."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of type_published, type_retired, window_published, window_withdrawn, demo_booked, demo_rescheduled, demo_cancelled, attendance_recorded, appointment_corrected, opportunity_reference_recorded, contactability_read_recorded."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant of the event."
+        },
+        {
+          "name": "occurred_at_local",
+          "type": "string",
+          "description": "Same instant in America/Los_Angeles with offset."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Reason code supplied where the operation required one; null otherwise."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free text supplied with the operation, may be null."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Field names this event changed; empty for creations whose payload is the record itself."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "book_demo",
+      "goal": "Book one open window as the appointment of record for one opportunity reference and one contact reference, freezing the confirmation channel and the contactability read that justified it so DealDesk can later cite the demo.",
+      "behavior": "Preconditions checked in order: the window exists (window_not_found), is open (window_not_open), its start_time is strictly after the desk clock (window_in_past), the appointment type is still active (type_retired), an opportunity mirror exists (opportunity_not_recorded), the supplied contact_reference equals that mirror's contact_reference (contact_not_on_opportunity), a current contactability read exists for the contact (contactability_unknown), and that read has at least one usable channel (no_usable_confirmation_channel). On success creates one appointment with a new appointment_reference, status scheduled, the window's timing, duration, host and location {type, location} where a custom type stores a locally issued join detail, opportunity_reference and the mirror's opportunity_version, contact_reference and organization_reference; sets confirmation_channel to email when usable otherwise phone and freezes contactability_read_reference, contactability_read_at and contactable_channels_at_booking; sets the window to booked with booking_reference; appends a demo_booked event. A refused call changes nothing. Returns the full appointment record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open window from search_open_slots that the demo occupies.",
+          "name": "window_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opportunity previously recorded by record_opportunity_reference.",
+          "name": "opportunity_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact to invite; must match the contact on the opportunity mirror.",
+          "name": "contact_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text note for the demo; omit for null.",
+          "nullable": true,
+          "name": "meeting_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "appt_9c4f1e77a2",
+            "appointment_type_reference": "aptype_showroom_demo",
+            "appointment_type_name": "Showroom demo",
+            "window_reference": "win_20260721_1000_aptype_showroom_demo",
+            "opportunity_reference": "opp_4a91c2",
+            "opportunity_version": 3,
+            "contact_reference": "cont_maria_ortega",
+            "organization_reference": "org_ridgeline_hospitality",
+            "host_reference": "host_dana_whitfield",
+            "host_name": "Dana Whitfield",
+            "host_email": "dana.whitfield@marloweq.example",
+            "status": "scheduled",
+            "start_time": "2026-07-21T17:00:00Z",
+            "end_time": "2026-07-21T18:00:00Z",
+            "starts_at_local": "2026-07-21T10:00:00-07:00",
+            "ends_at_local": "2026-07-21T11:00:00-07:00",
+            "time_zone": "America/Los_Angeles",
+            "duration_minutes": 60,
+            "location": {
+              "type": "physical",
+              "location": "Marlow Equipment showroom, 4208 E Sprague Ave, Spokane, WA 99202"
+            },
+            "confirmation_channel": "email",
+            "contactability_read_reference": "cread_0007",
+            "contactability_read_at": "2026-07-20T16:22:10Z",
+            "contactable_channels_at_booking": [
+              "email",
+              "phone"
+            ],
+            "rescheduled": false,
+            "supersedes_appointment_reference": null,
+            "replaced_by_appointment_reference": null,
+            "cancellation": null,
+            "attendance_code": null,
+            "attendance_recorded_at": null,
+            "attendance_note": null,
+            "attendance_history": [],
+            "meeting_note": "Two-site replacement review",
+            "correction_history": [],
+            "created_at": "2026-07-20T16:41:09Z",
+            "updated_at": "2026-07-20T16:41:09Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "contact_not_on_opportunity",
+              "message": "Opportunity opp_4a91c2 is recorded for contact cont_maria_ortega, not cont_other_person.",
+              "field": "contact_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_demo",
+      "goal": "Cancel a scheduled demo with a reason and who cancelled, releasing its window back to open capacity and preserving the cancellation object for later inspection.",
+      "behavior": "Preconditions: the appointment exists (appointment_not_found), status is scheduled (appointment_not_scheduled), and no attendance is recorded (attendance_already_recorded). On success sets status cancelled and stores cancellation {canceled_at = desk clock, canceled_by, canceller_type, reason_code, reason}; returns the occupied window to open with booking_reference cleared; appends a demo_cancelled event. reason_code must be one of contact_requested, host_unavailable, duplicate_booking, wrong_reference, opportunity_lost, other; canceller_type must be host or contact. The cancelled appointment keeps its reference readable forever and is never reactivated. Returns the cancelled appointment record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Scheduled appointment to cancel.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "host or contact - who cancelled.",
+          "enum": [
+            "host",
+            "contact"
+          ],
+          "name": "canceller_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display name of the person who cancelled.",
+          "name": "cancelled_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "contact_requested, host_unavailable, duplicate_booking, wrong_reference, opportunity_lost or other.",
+          "enum": [
+            "contact_requested",
+            "host_unavailable",
+            "duplicate_booking",
+            "wrong_reference",
+            "opportunity_lost",
+            "other"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text explanation.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "appt_9c4f1e77a2",
+            "status": "cancelled",
+            "window_reference": "win_20260721_1000_aptype_showroom_demo",
+            "opportunity_reference": "opp_4a91c2",
+            "contact_reference": "cont_maria_ortega",
+            "starts_at_local": "2026-07-21T10:00:00-07:00",
+            "cancellation": {
+              "canceled_at": "2026-07-20T18:02:31Z",
+              "canceled_by": "Dana Whitfield",
+              "canceller_type": "host",
+              "reason_code": "duplicate_booking",
+              "reason": "Contact asked to rebook after Q4 capital review"
+            },
+            "rescheduled": false,
+            "replaced_by_appointment_reference": null,
+            "attendance_code": null,
+            "updated_at": "2026-07-20T18:02:31Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "appointment_not_scheduled",
+              "message": "appt_9c4f1e77a2 is cancelled and cannot be cancelled again.",
+              "field": "appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_appointment",
+      "goal": "Fix a mis-keyed meeting note, confirmation channel, host or location detail on a live appointment with a reason, retaining the prior values; timing and the opportunity/contact binding are deliberately out of reach here.",
+      "behavior": "Preconditions: the appointment exists and its status is scheduled (appointment_not_found, appointment_not_scheduled). Accepts any subset of meeting_note, confirmation_channel, host_reference and location_detail; at least one must be supplied (nothing_to_correct). confirmation_channel must be email or phone and must appear in the frozen contactable_channels_at_booking (channel_not_contactable). host_reference must exist in the host catalog and the replacement host must not already hold an overlapping window or booking at that time (host_unavailable). Changing times, duration, appointment type, opportunity_reference or contact_reference is refused with not_correctable_here, directing the caller to reschedule_demo or cancel_demo plus a new booking. On success the changed fields are updated, a correction_history entry records corrected_at, reason, changed_fields, prior_values and new_values, and an appointment_corrected event is appended. Returns the updated appointment record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Live scheduled appointment to fix.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the correction is being made; stored on the correction history entry.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement meeting note.",
+          "nullable": true,
+          "name": "meeting_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "email or phone, one the frozen read listed as usable.",
+          "nullable": true,
+          "name": "confirmation_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement host from the host catalog; copied onto the appointment and window.",
+          "nullable": true,
+          "name": "host_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement room or site text for the appointment and its window.",
+          "nullable": true,
+          "name": "location_detail",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "appt_9c4f1e77a2",
+            "status": "scheduled",
+            "meeting_note": "Two-site replacement review; combi ovens and laundry",
+            "confirmation_channel": "phone",
+            "host_reference": "host_dana_whitfield",
+            "host_name": "Dana Whitfield",
+            "location": {
+              "type": "physical",
+              "location": "Marlow Equipment showroom, 4208 E Sprague Ave, Spokane, WA 99202"
+            },
+            "correction_history": [
+              {
+                "corrected_at": "2026-07-20T17:15:22Z",
+                "reason": "Rep pasted the wrong note and asked for a phone confirmation.",
+                "changed_fields": [
+                  "meeting_note",
+                  "confirmation_channel"
+                ],
+                "prior_values": {
+                  "meeting_note": "Two-site replacement review",
+                  "confirmation_channel": "email"
+                },
+                "new_values": {
+                  "meeting_note": "Two-site replacement review; combi ovens and laundry",
+                  "confirmation_channel": "phone"
+                }
+              }
+            ],
+            "updated_at": "2026-07-20T17:15:22Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_correctable_here",
+              "message": "start_time cannot be corrected on the appointment; use reschedule_demo.",
+              "field": "start_time"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_appointment",
+      "goal": "Read one appointment in full — type, opportunity/contact binding, local and UTC times, location, the frozen confirmation basis, cancellation, reschedule links, attendance history and corrections.",
+      "behavior": "Pure read. Returns the complete appointment record including every field listed on DemoAppointment, plus a standing summary (citable_as_attended_demo and not_citable_reason) computed the same way as get_appointment_standing. Refuses with appointment_not_found for an unknown reference. A cancelled or superseded appointment remains readable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Appointment to read, e.g. appt_0000000001.",
+          "name": "appointment_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "appt_9c4f1e77a2",
+            "appointment_type_reference": "aptype_showroom_demo",
+            "appointment_type_name": "Showroom demo",
+            "window_reference": "win_20260721_1000_aptype_showroom_demo",
+            "opportunity_reference": "opp_4a91c2",
+            "opportunity_version": 3,
+            "contact_reference": "cont_maria_ortega",
+            "organization_reference": "org_ridgeline_hospitality",
+            "host_reference": "host_dana_whitfield",
+            "host_name": "Dana Whitfield",
+            "host_email": "dana.whitfield@marloweq.example",
+            "status": "scheduled",
+            "start_time": "2026-07-21T17:00:00Z",
+            "end_time": "2026-07-21T18:00:00Z",
+            "starts_at_local": "2026-07-21T10:00:00-07:00",
+            "ends_at_local": "2026-07-21T11:00:00-07:00",
+            "time_zone": "America/Los_Angeles",
+            "duration_minutes": 60,
+            "location": {
+              "type": "physical",
+              "location": "Marlow Equipment showroom, 4208 E Sprague Ave, Spokane, WA 99202"
+            },
+            "confirmation_channel": "email",
+            "contactability_read_reference": "cread_0007",
+            "contactability_read_at": "2026-07-20T16:22:10Z",
+            "contactable_channels_at_booking": [
+              "email",
+              "phone"
+            ],
+            "rescheduled": false,
+            "supersedes_appointment_reference": null,
+            "replaced_by_appointment_reference": null,
+            "cancellation": null,
+            "attendance_code": "attended",
+            "attendance_recorded_at": "2026-07-21T18:12:00Z",
+            "attendance_note": null,
+            "attendance_history": [],
+            "meeting_note": "Two-site replacement review",
+            "correction_history": [],
+            "created_at": "2026-07-20T16:41:09Z",
+            "updated_at": "2026-07-21T18:12:00Z",
+            "standing": {
+              "citable_as_attended_demo": true,
+              "not_citable_reason": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "appointment_not_found",
+              "message": "No appointment with reference appt_000000.",
+              "field": "appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_appointment_standing",
+      "goal": "Answer whether one exact appointment reference is citable as the attended demo a deal rests on, and why not when it is not — the read DealDesk performs before it accepts terms or records a close.",
+      "behavior": "Pure read over the appointment of record. citable_as_attended_demo is true only when the appointment is the live booking (status scheduled, not superseded), its attendance_code is attended, and no replacement appointment supersedes it. Otherwise false with not_citable_reason: unknown_reference when the reference does not exist (returned as a completed negative read, not a refusal), rescheduled_superseded when status is rescheduled or replaced_by_appointment_reference is set, cancelled when status is cancelled, no_show or not_held for those attendance codes, and attendance_not_recorded when the appointment is scheduled with no attendance code yet. Always echoes opportunity_reference, opportunity_version, contact_reference, organization_reference, appointment type, local start time and duration so DealDesk can bind terms to the demo, plus status and attendance_code.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The exact appointment reference the deal will cite.",
+          "name": "appointment_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "appt_9c4f1e77a2",
+            "citable_as_attended_demo": true,
+            "not_citable_reason": null,
+            "status": "scheduled",
+            "attendance_code": "attended",
+            "opportunity_reference": "opp_4a91c2",
+            "opportunity_version": 3,
+            "contact_reference": "cont_maria_ortega",
+            "organization_reference": "org_ridgeline_hospitality",
+            "appointment_type_reference": "aptype_showroom_demo",
+            "appointment_type_name": "Showroom demo",
+            "starts_at_local": "2026-07-21T10:00:00-07:00",
+            "start_time": "2026-07-21T17:00:00Z",
+            "duration_minutes": 60,
+            "time_zone": "America/Los_Angeles"
+          }
+        },
+        {
+          "label": "not citable",
+          "writes": false,
+          "return": {
+            "appointment_reference": "appt_9c4f1e77a2",
+            "citable_as_attended_demo": false,
+            "not_citable_reason": "no_show",
+            "status": "scheduled",
+            "attendance_code": "no_show",
+            "opportunity_reference": "opp_4a91c2",
+            "opportunity_version": 3,
+            "contact_reference": "cont_maria_ortega",
+            "organization_reference": "org_ridgeline_hospitality",
+            "appointment_type_reference": "aptype_showroom_demo",
+            "appointment_type_name": "Showroom demo",
+            "starts_at_local": "2026-07-21T10:00:00-07:00",
+            "start_time": "2026-07-21T17:00:00Z",
+            "duration_minutes": 60,
+            "time_zone": "America/Los_Angeles"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_contactability_read",
+      "goal": "Read the current contactability mirror for a contact so the coordinator can see which channel a demo confirmation would use before booking.",
+      "behavior": "Pure read. Returns the current row plus history (earlier reads, newest first) for the contact, and would_use_channel: email when email is in usable_channels, otherwise phone, otherwise null. Refuses with contactability_unknown when no read exists for the contact.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Contact reference whose current read is wanted.",
+          "name": "contact_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current": {
+              "contactability_read_reference": "cread_0007",
+              "contact_reference": "cont_maria_ortega",
+              "usable_channels": [
+                "email",
+                "phone"
+              ],
+              "email_consent": true,
+              "phone_consent": true,
+              "suppression_reasons": [],
+              "contact_email": "maria.ortega@ridgelinehospitality.example",
+              "contact_phone": "+15095550142",
+              "source_reference": "expo-2026",
+              "read_at": "2026-07-20T16:22:10Z",
+              "superseded_by": null
+            },
+            "would_use_channel": "email",
+            "history": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "contactability_unknown",
+              "message": "No contactability read recorded for cont_maria_ortega.",
+              "field": "contact_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_opportunity_reference",
+      "goal": "Read the current opportunity mirror row for one opportunity so the coordinator can confirm the contact and version a demo will be bound to, and see which earlier versions were superseded.",
+      "behavior": "Pure read. Returns current (the row with superseded_by null) plus superseded (all earlier rows, newest first) for the given opportunity reference. Refuses with opportunity_not_recorded when no row exists for that reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opportunity id to look up, e.g. opp_4a91c2.",
+          "name": "opportunity_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current": {
+              "opportunity_reference": "opp_4a91c2",
+              "opportunity_version": 3,
+              "organization_reference": "org_ridgeline_hospitality",
+              "contact_reference": "cont_maria_ortega",
+              "stage": "qualified",
+              "owner": "Dana Whitfield",
+              "estimate_usd": 84000.0,
+              "source_reference": "lead_surv_5f21",
+              "recorded_at": "2026-07-20T16:31:44Z",
+              "superseded_by": null
+            },
+            "superseded": [
+              {
+                "opportunity_version": 2,
+                "contact_reference": "cont_maria_ortega",
+                "recorded_at": "2026-07-20T16:12:00Z",
+                "superseded_by": "2026-07-20T16:31:44Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "opportunity_not_recorded",
+              "message": "No opportunity reference recorded for opp_000000.",
+              "field": "opportunity_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Let the appointment coordinator read the desk identity, desk clock, Spokane time zone and office hours, the host catalog, every closed catalog and the current appointment types before publishing or booking anything.",
+      "behavior": "Pure read, no state change. Returns desk_name, office {city, state, address}, current_time (UTC, equal to the environment clock), current_time_local (America/Los_Angeles with offset), time_zone, office_hours {open_local, close_local, business_days, label}, hosts (array of {host_reference, host_name, host_email}), catalogs {location_kind, appointment_status, window_status, confirmation_channel, canceller_type, cancellation_reason_code, reschedule_reason_code, attendance_code, not_citable_reason}, and appointment_types (full records including retired ones). Never refuses.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "desk_name": "DemoCalendar",
+            "office": {
+              "city": "Spokane",
+              "state": "WA",
+              "address": "4208 E Sprague Ave, Spokane, WA 99202"
+            },
+            "current_time": "2026-07-20T16:00:00+00:00",
+            "current_time_local": "2026-07-20T09:00:00-07:00",
+            "time_zone": "America/Los_Angeles",
+            "office_hours": {
+              "open_local": "08:00",
+              "close_local": "17:30",
+              "business_days": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "label": "08:00–17:30 local, Monday–Friday"
+            },
+            "hosts": [
+              {
+                "host_reference": "host_dana_whitfield",
+                "host_name": "Dana Whitfield",
+                "host_email": "dana.whitfield@marloweq.example"
+              }
+            ],
+            "catalogs": {
+              "location_kind": [
+                "physical",
+                "custom"
+              ],
+              "appointment_status": [
+                "scheduled",
+                "rescheduled",
+                "cancelled"
+              ],
+              "window_status": [
+                "open",
+                "booked",
+                "withdrawn"
+              ],
+              "confirmation_channel": [
+                "email",
+                "phone"
+              ],
+              "canceller_type": [
+                "host",
+                "contact"
+              ],
+              "cancellation_reason_code": [
+                "contact_requested",
+                "host_unavailable",
+                "duplicate_booking",
+                "wrong_reference",
+                "opportunity_lost",
+                "other"
+              ],
+              "reschedule_reason_code": [
+                "contact_requested",
+                "host_unavailable",
+                "wrong_slot_published",
+                "opportunity_timing_changed",
+                "other"
+              ],
+              "attendance_code": [
+                "attended",
+                "no_show",
+                "not_held"
+              ],
+              "not_citable_reason": [
+                "cancelled",
+                "rescheduled_superseded",
+                "no_show",
+                "not_held",
+                "attendance_not_recorded",
+                "unknown_reference"
+              ]
+            },
+            "appointment_types": [
+              {
+                "appointment_type_reference": "aptype_showroom_demo",
+                "name": "Showroom demo",
+                "duration_minutes": 60,
+                "location_kind": "physical",
+                "active": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_appointment_events",
+      "goal": "Read the append-only trail for one appointment, window or appointment type so publishing, booking, rescheduling, cancellation, attendance and corrections can be inspected in order.",
+      "behavior": "Pure read. Requires exactly one of appointment_reference, window_reference or appointment_type_reference; supplying none or more than one refuses with one_target_required. Returns events matching that target, oldest first, each with event_reference, entity_kind, entity_reference, event_type, occurred_at, occurred_at_local, reason_code, note and changed_fields. An unknown but well-formed reference returns an empty collection.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Read the trail for one appointment.",
+          "nullable": true,
+          "name": "appointment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Read the trail for one availability window.",
+          "nullable": true,
+          "name": "window_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Read the trail for one appointment type.",
+          "nullable": true,
+          "name": "appointment_type_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection": [
+              {
+                "event_reference": "evt_000118",
+                "entity_kind": "appointment",
+                "entity_reference": "appt_9c4f1e77a2",
+                "event_type": "demo_booked",
+                "occurred_at": "2026-07-20T16:41:09Z",
+                "occurred_at_local": "2026-07-20T09:41:09-07:00",
+                "reason_code": null,
+                "note": null,
+                "changed_fields": []
+              },
+              {
+                "event_reference": "evt_000131",
+                "entity_kind": "appointment",
+                "entity_reference": "appt_9c4f1e77a2",
+                "event_type": "attendance_recorded",
+                "occurred_at": "2026-07-21T18:12:00Z",
+                "occurred_at_local": "2026-07-21T11:12:00-07:00",
+                "reason_code": null,
+                "note": "Contact's GM attended; owner travelling",
+                "changed_fields": [
+                  "attendance_code"
+                ]
+              }
+            ],
+            "pagination": {
+              "count": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "one_target_required",
+              "message": "Supply exactly one of appointment_reference, window_reference or appointment_type_reference.",
+              "field": "appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_appointment_types",
+      "goal": "Show the rep the published demo products with duration, location kind and detail so a booking is made against the right product; the source analogue is Calendly GET /event_types.",
+      "behavior": "Pure read. Returns every appointment type unless filtered; each row is the full appointment type record. active_only true restricts to bookable types, while false or omitted returns active and retired types so past bookings stay explainable. Returns an empty collection rather than refusing when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, only currently bookable types are returned; false or omitted returns active and retired types so past bookings stay explainable.",
+          "nullable": true,
+          "name": "active_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection": [
+              {
+                "appointment_type_reference": "aptype_showroom_demo",
+                "name": "Showroom demo",
+                "duration_minutes": 60,
+                "location_kind": "physical",
+                "location_detail": "Marlow Equipment showroom, 4208 E Sprague Ave, Spokane, WA 99202",
+                "description": "60-minute showroom demo of combi ovens and laundry lines.",
+                "default_host_reference": "host_dana_whitfield",
+                "time_zone": "America/Los_Angeles",
+                "active": true,
+                "published_at": "2026-07-06T18:12:44Z",
+                "retired_at": null,
+                "retirement_reason": null
+              }
+            ],
+            "pagination": {
+              "count": 3
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_appointments",
+      "goal": "Give the coordinator the demo queue and handover listing — every booking for an opportunity, a contact, a type, a host or a local date window, in any status, so a demo's current state can be found without already knowing its reference.",
+      "behavior": "Pure read. Returns appointments in any status and any attendance code, newest start first; filters are optional and combinable, and the local date range compares inclusively against the appointment's local start date. Each row is a compact summary carrying the binding, timing, status, attendance code and standing flags. Returns an empty collection rather than refusing when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to demos booked against one AccountBook opportunity.",
+          "nullable": true,
+          "name": "opportunity_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to demos for one contact.",
+          "nullable": true,
+          "name": "contact_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to scheduled, rescheduled or cancelled.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to attended, no_show or not_held.",
+          "nullable": true,
+          "name": "attendance_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one appointment type.",
+          "nullable": true,
+          "name": "appointment_type_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one host from the host catalog.",
+          "nullable": true,
+          "name": "host_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest Spokane local start date (YYYY-MM-DD) to include.",
+          "nullable": true,
+          "name": "local_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest Spokane local start date (YYYY-MM-DD) to include.",
+          "nullable": true,
+          "name": "local_date_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection": [
+              {
+                "appointment_reference": "appt_9c4f1e77a2",
+                "appointment_type_reference": "aptype_showroom_demo",
+                "appointment_type_name": "Showroom demo",
+                "window_reference": "win_20260721_1000_aptype_showroom_demo",
+                "opportunity_reference": "opp_4a91c2",
+                "contact_reference": "cont_maria_ortega",
+                "status": "scheduled",
+                "starts_at_local": "2026-07-21T10:00:00-07:00",
+                "local_date": "2026-07-21",
+                "duration_minutes": 60,
+                "host_reference": "host_dana_whitfield",
+                "confirmation_channel": "email",
+                "attendance_code": "attended",
+                "citable_as_attended_demo": true,
+                "supersedes_appointment_reference": null,
+                "replaced_by_appointment_reference": null
+              }
+            ],
+            "pagination": {
+              "count": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_availability_windows",
+      "goal": "Let the coordinator inspect every published window in any state — open, booked or withdrawn — so a mis-published, consumed or withdrawn slot stays readable.",
+      "behavior": "Pure read. Returns windows in any window_status, including past ones, newest local date first; filters are optional and combinable. Each row is the full window record including booking_reference, withdrawn_at and withdrawal_reason. Returns an empty collection rather than refusing when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest Spokane local date (YYYY-MM-DD) to include.",
+          "nullable": true,
+          "name": "local_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest Spokane local date (YYYY-MM-DD) to include.",
+          "nullable": true,
+          "name": "local_date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one appointment type.",
+          "nullable": true,
+          "name": "appointment_type_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to open, booked or withdrawn.",
+          "nullable": true,
+          "name": "window_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one host from the host catalog.",
+          "nullable": true,
+          "name": "host_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection": [
+              {
+                "window_reference": "win_20260723_1400_aptype_site_survey",
+                "appointment_type_reference": "aptype_site_survey",
+                "start_time": "2026-07-23T21:00:00Z",
+                "end_time": "2026-07-23T22:30:00Z",
+                "starts_at_local": "2026-07-23T14:00:00-07:00",
+                "ends_at_local": "2026-07-23T15:30:00-07:00",
+                "local_date": "2026-07-23",
+                "window_status": "withdrawn",
+                "booking_reference": null,
+                "published_at": "2026-07-13T15:02:00Z",
+                "withdrawn_at": "2026-07-20T16:44:10Z",
+                "withdrawal_reason": "Wrong host assigned for the survey."
+              }
+            ],
+            "pagination": {
+              "count": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_appointment_type",
+      "goal": "Publish a new demo product whose duration and location every later window and booking inherits.",
+      "behavior": "Refuses invalid_duration when duration_minutes is not a positive multiple of 15, unknown_location_kind when location_kind is not physical or custom, duplicate_type_name when an active type already has that name (case-insensitive), and unknown_host when default_host_reference is not in the host catalog. On success creates an active type with time_zone America/Los_Angeles and published_at = desk clock, appends a type_published event, and returns the record. Duration and location kind are never edited in place afterwards.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Display name of the demo product, unique among active types.",
+          "name": "name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Fixed length in minutes, a positive multiple of 15.",
+          "name": "duration_minutes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "physical or custom; custom means a join detail is issued locally.",
+          "enum": [
+            "physical",
+            "custom"
+          ],
+          "name": "location_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Default location text copied onto new windows.",
+          "name": "location_detail",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Host from get_reference_data used when a window omits a host.",
+          "name": "default_host_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Plain-text description; omit for null.",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_type_reference": "aptype_virtual_demo",
+            "name": "Virtual demo",
+            "duration_minutes": 30,
+            "location_kind": "custom",
+            "location_detail": "Join link issued locally at booking time",
+            "description": null,
+            "default_host_reference": "host_luis_reyes",
+            "time_zone": "America/Los_Angeles",
+            "active": true,
+            "published_at": "2026-07-20T16:12:05Z",
+            "retired_at": null,
+            "retirement_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_type_name",
+              "message": "An active appointment type named 'Showroom demo' already exists.",
+              "field": "name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_availability_window",
+      "goal": "Publish bookable capacity for one appointment type on a Spokane local date and start time, optionally repeating over several days, so the rep can find open slots for the coming week.",
+      "behavior": "Preconditions: the appointment type exists and is active; the local date is a Monday–Friday business day; the local start time is on a 15-minute boundary; the start is at or after 08:00 local and the derived end (start plus the type's duration) is at or before 17:30 local; the start instant is strictly after the desk clock; the interval does not overlap another window of the same host or, for a physical type, the same location detail. On success creates one open window per repetition (repeat_count windows spaced repeat_interval_days apart) with UTC start_time/end_time, matching local values, the type's frozen duration and location kind, and the host copied from the host catalog; appends a window_published event per window. Any failing repetition refuses the whole request atomically. Refusals: unknown_type, type_retired, not_business_day, start_time_not_aligned, outside_office_hours, window_in_past, window_overlap.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Type from list_appointment_types whose duration and location the windows inherit.",
+          "name": "appointment_type_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Spokane local start date in YYYY-MM-DD, a weekday, e.g. 2026-07-21.",
+          "name": "local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Spokane local start time in HH:MM on a 15-minute boundary within office hours, e.g. 10:00.",
+          "name": "start_local_time",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Host from get_reference_data; omit to use the type's default host.",
+          "nullable": true,
+          "name": "host_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Room or site text; omit to use the type's location detail.",
+          "nullable": true,
+          "name": "location_detail",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of windows to create, 1 when omitted, at most 10.",
+          "nullable": true,
+          "name": "repeat_count",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Calendar days between repetitions; 1 when omitted.",
+          "nullable": true,
+          "name": "repeat_interval_days",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection": [
+              {
+                "window_reference": "win_20260721_1000_aptype_showroom_demo",
+                "appointment_type_reference": "aptype_showroom_demo",
+                "start_time": "2026-07-21T17:00:00Z",
+                "end_time": "2026-07-21T18:00:00Z",
+                "starts_at_local": "2026-07-21T10:00:00-07:00",
+                "ends_at_local": "2026-07-21T11:00:00-07:00",
+                "local_date": "2026-07-21",
+                "time_zone": "America/Los_Angeles",
+                "duration_minutes": 60,
+                "location_kind": "physical",
+                "location_detail": "Marlow Equipment showroom, 4208 E Sprague Ave, Spokane, WA 99202",
+                "host_reference": "host_dana_whitfield",
+                "host_name": "Dana Whitfield",
+                "host_email": "dana.whitfield@marloweq.example",
+                "window_status": "open",
+                "booking_reference": null,
+                "published_at": "2026-07-20T16:20:00Z"
+              }
+            ],
+            "pagination": {
+              "count": 5
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "outside_office_hours",
+              "message": "A 90-minute window starting 16:30 local would end 18:00 local, after the 17:30 close.",
+              "field": "start_local_time"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_attendance",
+      "goal": "Record what actually happened at a started demo — attended, no_show or not_held — so the rep and DealDesk can tell whether the appointment is citable evidence, and correct a mistaken code with a reason.",
+      "behavior": "Preconditions: the appointment exists (appointment_not_found), its status is scheduled (appointment_not_scheduled — a cancelled or superseded appointment takes no attendance), and the desk clock is at or after its start_time (appointment_not_started). On the first record the attendance_code, attendance_recorded_at and optional attendance_note are set and an attendance_recorded event is appended. When a code is already recorded, a correction requires a non-empty correction_reason (correction_reason_required) and the prior record moves into attendance_history with its code, instant, note, correction reason and replaced_at. Recording the same code again with no new information refuses attendance_unchanged. Attendance codes are attended, no_show and not_held; no_show and not_held leave the window booked and the opportunity open for a fresh booking. Returns the appointment's attendance block and history.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Scheduled appointment whose outcome is being recorded.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "attended, no_show or not_held.",
+          "enum": [
+            "attended",
+            "no_show",
+            "not_held"
+          ],
+          "name": "attendance_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional operator note; omit for null.",
+          "nullable": true,
+          "name": "attendance_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Mandatory only when an attendance code is already recorded and changes.",
+          "nullable": true,
+          "name": "correction_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "appt_9c4f1e77a2",
+            "status": "scheduled",
+            "attendance_code": "attended",
+            "attendance_recorded_at": "2026-07-21T18:12:00Z",
+            "attendance_note": "Contact's GM attended; owner travelling",
+            "attendance_history": [],
+            "updated_at": "2026-07-21T18:12:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "appointment_not_started",
+              "message": "appt_9c4f1e77a2 starts 2026-07-21T17:00:00Z, after the desk clock.",
+              "field": "appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_contactability_read",
+      "goal": "Store CampaignRoster's contactability read for one contact so booking can pick a confirmation channel; this desk records the read and never writes a consent value.",
+      "behavior": "Accepts usable_channels as a subset of [\"email\",\"phone\"] (empty allowed) and the consent, suppression and destination facts as reported. A read whose read_at is later than the current row's becomes current and sets superseded_by on the earlier row; a read earlier than the current row is stored as a superseded historical row and does not become current (returns current false). An identical read_at with identical facts refuses duplicate_contactability_read; identical read_at with different facts refuses conflicting_contactability_read_at. Appends a contactability_read_recorded event. Returns the stored row, whether it is current, and the current read reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CampaignRoster contact id the read describes.",
+          "name": "contact_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Subset of [\"email\",\"phone\"]; empty means neither channel is usable.",
+          "items": {
+            "type": "string"
+          },
+          "name": "usable_channels",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Email consent flag as reported; stored verbatim.",
+          "name": "email_consent",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Phone consent flag as reported; stored verbatim.",
+          "name": "phone_consent",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Reasons such as opted_out, do_not_contact, missing_destination.",
+          "items": {
+            "type": "string"
+          },
+          "name": "suppression_reasons",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign source code or reference, e.g. expo-2026.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant with offset when CampaignRoster took the read; the currency key.",
+          "format": "date-time",
+          "name": "read_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Destination email reported; omit for null.",
+          "nullable": true,
+          "name": "contact_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Destination phone reported; omit for null.",
+          "nullable": true,
+          "name": "contact_phone",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contactability_read_reference": "cread_0007",
+            "contact_reference": "cont_maria_ortega",
+            "usable_channels": [
+              "email",
+              "phone"
+            ],
+            "email_consent": true,
+            "phone_consent": true,
+            "suppression_reasons": [],
+            "contact_email": "maria.ortega@ridgelinehospitality.example",
+            "contact_phone": "+15095550142",
+            "source_reference": "expo-2026",
+            "read_at": "2026-07-20T16:22:10Z",
+            "superseded_by": null,
+            "current": true,
+            "current_read_reference": "cread_0007"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "conflicting_contactability_read_at",
+              "message": "A different read for cont_maria_ortega already exists at 2026-07-20T16:22:10Z.",
+              "field": "read_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_opportunity_reference",
+      "goal": "Record the AccountBook opportunity, contact and version facts the rep carries, so a demo can only be booked against an opportunity whose recorded contact matches the contact being invited.",
+      "behavior": "Stores one mirror row per (opportunity_reference, opportunity_version, recorded_at). Refuses stale_opportunity_version when the supplied version is lower than the current one, conflicting_contact_for_version when it equals the current version but names a different contact, and duplicate_opportunity_reference when it equals the current version with identical facts. Otherwise the new row becomes current, the prior row keeps superseded_by set to the new row's recorded_at, and an opportunity_reference_recorded event is appended. Returns the stored row plus previous_version (null on first record).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opportunity id from AccountBook, e.g. opp_4a91c2.",
+          "name": "opportunity_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number read from AccountBook for that opportunity.",
+          "name": "opportunity_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Organization id AccountBook reports; copied onto bookings.",
+          "name": "organization_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact AccountBook reports; a booking naming any other contact is refused.",
+          "name": "contact_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opportunity stage as reported, e.g. qualified; informational only.",
+          "name": "stage",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD estimate from AccountBook; informational, this desk prices nothing.",
+          "name": "estimate_usd",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Contact email from AccountBook, informational; omit for null.",
+          "nullable": true,
+          "name": "contact_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opportunity owner (rep) as reported; omit for null.",
+          "nullable": true,
+          "name": "owner",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Upstream reference the rep cites, e.g. the qualified lead reference.",
+          "nullable": true,
+          "name": "source_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "opportunity_reference": "opp_4a91c2",
+            "opportunity_version": 3,
+            "organization_reference": "org_ridgeline_hospitality",
+            "contact_reference": "cont_maria_ortega",
+            "contact_email": "maria.ortega@ridgelinehospitality.example",
+            "stage": "qualified",
+            "owner": "Dana Whitfield",
+            "estimate_usd": 84000.0,
+            "source_reference": "lead_surv_5f21",
+            "recorded_at": "2026-07-20T16:31:44Z",
+            "superseded_by": null,
+            "previous_version": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "stale_opportunity_version",
+              "message": "Opportunity opp_4a91c2 already has version 3 recorded; version 2 cannot replace it.",
+              "field": "opportunity_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reschedule_demo",
+      "goal": "Move a scheduled demo to another open future window of the same appointment type, creating the live replacement appointment and keeping the superseded one readable as the earlier link in the reschedule chain.",
+      "behavior": "Preconditions: the appointment exists (appointment_not_found), its status is scheduled (appointment_not_scheduled), no attendance is recorded (attendance_already_recorded), the target window exists, is open and starts after the desk clock (target_window_not_open), and carries the same appointment_type_reference (type_mismatch). On success the target window becomes booked; a new appointment is created with a new appointment_reference carrying the same opportunity_reference, contact_reference, organization_reference and meeting_note, opportunity_version refreshed to the current mirror version when that mirror is still for the same opportunity (otherwise the prior value is retained), supersedes_appointment_reference set to the original, rescheduled false; the confirmation channel is re-derived from the current contactability read (email when usable, otherwise phone) and refused with no_usable_confirmation_channel when that read has no usable channel, while with no current read at all the original's frozen channel and read are carried over. The original becomes status rescheduled with rescheduled true and replaced_by_appointment_reference set, and its window returns to open with booking_reference cleared. Appends a demo_rescheduled event. reason_code must be one of contact_requested, host_unavailable, wrong_slot_published, opportunity_timing_changed, other. Returns both the new appointment and the superseded record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Scheduled appointment being moved.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open future window of the same appointment type from search_open_slots.",
+          "name": "new_window_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "contact_requested, host_unavailable, wrong_slot_published, opportunity_timing_changed or other.",
+          "enum": [
+            "contact_requested",
+            "host_unavailable",
+            "wrong_slot_published",
+            "opportunity_timing_changed",
+            "other"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text detail recorded with the reschedule event; omit for null.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment": {
+              "appointment_reference": "appt_1b7d20cc45",
+              "status": "scheduled",
+              "window_reference": "win_20260723_1300_aptype_showroom_demo",
+              "start_time": "2026-07-23T20:00:00Z",
+              "end_time": "2026-07-23T21:00:00Z",
+              "starts_at_local": "2026-07-23T13:00:00-07:00",
+              "ends_at_local": "2026-07-23T14:00:00-07:00",
+              "opportunity_reference": "opp_4a91c2",
+              "opportunity_version": 3,
+              "contact_reference": "cont_maria_ortega",
+              "confirmation_channel": "phone",
+              "contactability_read_reference": "cread_0011",
+              "contactable_channels_at_booking": [
+                "phone"
+              ],
+              "supersedes_appointment_reference": "appt_9c4f1e77a2",
+              "replaced_by_appointment_reference": null,
+              "rescheduled": false
+            },
+            "superseded": {
+              "appointment_reference": "appt_9c4f1e77a2",
+              "status": "rescheduled",
+              "rescheduled": true,
+              "replaced_by_appointment_reference": "appt_1b7d20cc45",
+              "window_reference": "win_20260721_1000_aptype_showroom_demo"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "attendance_already_recorded",
+              "message": "Attendance no_show is already recorded on appt_9c4f1e77a2; cancel it and book a new demo instead.",
+              "field": "appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_appointment_type",
+      "goal": "Stop offering a demo product without destroying its history: the type stops being bookable and its still-open windows are withdrawn, while past bookings stay readable.",
+      "behavior": "Preconditions: the type exists and is active. On success sets active false, retired_at = desk clock and the reason, withdraws every open window of that type (withdrawal_reason naming the retirement), leaves booked windows untouched, and appends a type_retired event. Bookings already made keep their frozen duration and location. Refusals: unknown_type, type_already_retired.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Type to retire, from list_appointment_types.",
+          "name": "appointment_type_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the product is retired.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_type_reference": "aptype_site_survey",
+            "name": "Site survey",
+            "duration_minutes": 90,
+            "location_kind": "physical",
+            "active": false,
+            "published_at": "2026-07-06T18:14:02Z",
+            "retired_at": "2026-07-20T17:05:00Z",
+            "retirement_reason": "Showroom unavailable during refurbishment",
+            "windows_withdrawn": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "type_already_retired",
+              "message": "Appointment type aptype_site_survey was retired at 2026-07-20T17:05:00Z.",
+              "field": "appointment_type_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_open_slots",
+      "goal": "List the open, still-future availability windows the rep can book, filtered by local date range, appointment type, location kind and host; the source analogue is Calendly GET /event_type_available_times.",
+      "behavior": "Pure read. Returns only windows with window_status open whose start_time is strictly after the desk clock; withdrawn, booked and past windows are excluded. Filters are combinable and optional; the local date range defaults to the desk's next seven local calendar days starting from the current local date. Each row carries the UTC start_time and derived end_time plus local display values, status \"available\" and invitees_remaining 1. Returns an empty collection rather than refusing when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest Spokane local date (YYYY-MM-DD); defaults to today local.",
+          "nullable": true,
+          "name": "local_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest Spokane local date (YYYY-MM-DD); defaults to six days after today.",
+          "nullable": true,
+          "name": "local_date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one appointment type.",
+          "nullable": true,
+          "name": "appointment_type_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to physical or custom windows.",
+          "nullable": true,
+          "name": "location_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one host from the host catalog.",
+          "nullable": true,
+          "name": "host_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection": [
+              {
+                "window_reference": "win_20260721_1000_aptype_showroom_demo",
+                "appointment_type_reference": "aptype_showroom_demo",
+                "appointment_type_name": "Showroom demo",
+                "status": "available",
+                "invitees_remaining": 1,
+                "start_time": "2026-07-21T17:00:00Z",
+                "end_time": "2026-07-21T18:00:00Z",
+                "starts_at_local": "2026-07-21T10:00:00-07:00",
+                "ends_at_local": "2026-07-21T11:00:00-07:00",
+                "local_date": "2026-07-21",
+                "time_zone": "America/Los_Angeles",
+                "duration_minutes": 60,
+                "location_kind": "physical",
+                "location_detail": "Marlow Equipment showroom, 4208 E Sprague Ave, Spokane, WA 99202",
+                "host_reference": "host_dana_whitfield",
+                "host_name": "Dana Whitfield"
+              }
+            ],
+            "pagination": {
+              "count": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_availability_window",
+      "goal": "Retire a window published with a wrong time, type, host or room, keeping it readable as withdrawn so nobody books a slot that does not exist.",
+      "behavior": "Preconditions: the window exists, is open, and has no occupying appointment. On success sets window_status withdrawn with withdrawn_at = desk clock and the supplied reason, and appends a window_withdrawn event. A booked window must first have its appointment rescheduled or cancelled, which returns the window to open. Refusals: window_not_found, window_booked, window_already_withdrawn.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Window to retire, from search_open_slots or list_availability_windows.",
+          "name": "window_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the slot is being retired.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "window_reference": "win_20260723_1400_aptype_site_survey",
+            "appointment_type_reference": "aptype_site_survey",
+            "local_date": "2026-07-23",
+            "starts_at_local": "2026-07-23T14:00:00-07:00",
+            "window_status": "withdrawn",
+            "booking_reference": null,
+            "withdrawn_at": "2026-07-20T16:44:10Z",
+            "withdrawal_reason": "Wrong host assigned for the survey."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "window_booked",
+              "message": "Window win_20260721_1000_aptype_showroom_demo is occupied by appt_9c4f1e77a2; reschedule or cancel that appointment first.",
+              "field": "window_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

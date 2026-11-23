@@ -1,0 +1,2441 @@
+{
+  "name": "LoanDesk",
+  "description": "Incoming-loan console for the registrar and loans coordinator at CityMuseum, Port Agnes. It turns a curator's carried object number into a numbered loan with versioned USD terms, an approve, refuse, withdraw or reinstate decision trail, and the current loan standing SelectionDesk reads before approving an exhibition selection.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Lender",
+      "role": "Institution or private owner that lends an object to Working Water; every loan request cites exactly one lender record.",
+      "visibility": "direct",
+      "lifecycle": "Created, corrected or deactivated through save_lender; discovered through list_lenders and read through get_lender. Never deleted, because loan records retain their cited lender. New drafts and registrations require is_active=true. Opening fixtures: LND-0001 Port Agnes Historical Society (historical_society), LND-0002 Lake Superior Maritime Museum (museum_institution), LND-0003 Halvorsen Family Estate (private_estate), and LND-0004 North Shore Grain Company Collection (corporate_collection), all active with Port Agnes or Duluth, MN contact blocks.",
+      "fields": [
+        {
+          "name": "lender_reference",
+          "type": "string",
+          "description": "Immutable local identifier such as LND-0001, minted on creation and cited by loan records."
+        },
+        {
+          "name": "lender_name",
+          "type": "string",
+          "description": "Legal or operating name of the lending institution or owner."
+        },
+        {
+          "name": "lender_type_code",
+          "type": "string",
+          "description": "Closed lender type: museum_institution, historical_society, private_individual, private_estate, corporate_collection, or gallery_dealer."
+        },
+        {
+          "name": "contact_name",
+          "type": "string",
+          "description": "Lender contact person or office."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Lender contact email address, validated for basic email format."
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Lender contact telephone number; nullable when not supplied."
+        },
+        {
+          "name": "address_line1",
+          "type": "string",
+          "description": "First street address line; nullable when not supplied."
+        },
+        {
+          "name": "address_line2",
+          "type": "string",
+          "description": "Second street address line; nullable when not supplied."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City of the lender contact address; nullable when not supplied."
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "description": "State or region of the lender contact address; nullable when not supplied."
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "Postal code of the lender contact address; nullable when not supplied."
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 country code; defaults to US on creation when omitted."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether the lender may be cited by a new draft or loan registration; deactivation leaves existing loans and their cited lender unchanged."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Registrar note about the lender; nullable."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation instant in ISO 8601 UTC."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last correction instant in ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "LoanRequestDraft",
+      "role": "Unsent working record that lets the registrar catch a mis-keyed object number, attribution citation or lender before a loan reference is minted.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced through save_loan_request_draft, discovered and read through list_loan_request_drafts, discarded through discard_loan_request_draft, and consumed by register_loan_request. Only status=open drafts may be replaced, registered or discarded; registering marks the draft registered and records the minted loan_reference. Unsent drafts never consume a loan reference.",
+      "fields": [
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "Immutable local draft identifier such as DRF-2026-0001, minted on creation."
+        },
+        {
+          "name": "object_number",
+          "type": "string",
+          "description": "CollectionIndex permanent object number as carried by the curator; not verified by LoanDesk."
+        },
+        {
+          "name": "attribution_version_cited",
+          "type": "integer",
+          "description": "CollectionIndex attribution version the curator intends to rely on; a citation, not a LoanDesk check."
+        },
+        {
+          "name": "object_name_as_cited",
+          "type": "string",
+          "description": "Object name as supplied by the curator."
+        },
+        {
+          "name": "title_as_cited",
+          "type": "string",
+          "description": "Object title as supplied by the curator; nullable."
+        },
+        {
+          "name": "department_code",
+          "type": "string",
+          "description": "CollectionIndex department code as supplied by the curator."
+        },
+        {
+          "name": "lender_reference",
+          "type": "string",
+          "description": "Lender record that would be cited by the resulting loan."
+        },
+        {
+          "name": "loan_purpose_code",
+          "type": "string",
+          "description": "Closed loan purpose: exhibition_display, long_term_loan, study_research, photography_publication, conservation_treatment, or touring_exhibition. Working Water uses exhibition_display."
+        },
+        {
+          "name": "request_received_date",
+          "type": "string",
+          "description": "Local America/Chicago calendar date the request was received; may not be later than the current local date."
+        },
+        {
+          "name": "requested_by",
+          "type": "string",
+          "description": "Curator or requesting staff member named on the request."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Registrar note about the draft; nullable."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Draft state: open, registered, or discarded."
+        },
+        {
+          "name": "registered_loan_reference",
+          "type": "string",
+          "description": "Loan reference minted when the draft was registered; null until registration."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Creation instant in ISO 8601 UTC."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last replacement or state-change instant in ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "LoanRecord",
+      "role": "One incoming loan for exactly one named object; the unit SelectionDesk cites and reads for current loan standing.",
+      "visibility": "direct",
+      "lifecycle": "Created as requested by register_loan_request; fields corrected through correct_loan_request; terms recorded or revised; then approved, refused or withdrawn, with reinstate_loan as the only recovery from a withdrawal. Status transitions are requested -> terms_recorded -> approved or refused; approved/terms_recorded -> withdrawn; a terms revision on an approved loan returns it to terms_recorded; reinstatement restores approved or terms_recorded. Refused and withdrawn are terminal for that loan_reference except reinstatement of a withdrawal.",
+      "fields": [
+        {
+          "name": "loan_reference",
+          "type": "string",
+          "description": "Immutable local loan identifier such as LOAN-2026-0001, minted on registration and cited by SelectionDesk."
+        },
+        {
+          "name": "object_number",
+          "type": "string",
+          "description": "CollectionIndex permanent object number as cited; immutable once the loan is approved."
+        },
+        {
+          "name": "attribution_version_cited",
+          "type": "integer",
+          "description": "CollectionIndex attribution version cited by the curator; immutable once the loan is approved."
+        },
+        {
+          "name": "object_name_as_cited",
+          "type": "string",
+          "description": "Object name as supplied by the curator; correctable with history."
+        },
+        {
+          "name": "title_as_cited",
+          "type": "string",
+          "description": "Object title as supplied by the curator; nullable and correctable with history."
+        },
+        {
+          "name": "department_code",
+          "type": "string",
+          "description": "CollectionIndex department code as supplied by the curator; correctable with history."
+        },
+        {
+          "name": "lender_reference",
+          "type": "string",
+          "description": "Lender record cited by this loan; immutable once the loan is approved."
+        },
+        {
+          "name": "loan_purpose_code",
+          "type": "string",
+          "description": "Closed loan purpose code; Working Water uses exhibition_display."
+        },
+        {
+          "name": "exhibition_reference",
+          "type": "string",
+          "description": "Fixed exhibition reference WORKING-WATER."
+        },
+        {
+          "name": "request_received_date",
+          "type": "string",
+          "description": "Local America/Chicago calendar date the request was received; not later than the current local date."
+        },
+        {
+          "name": "requested_by",
+          "type": "string",
+          "description": "Curator or requesting staff member named on the request."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Current standing: requested, terms_recorded, approved, refused, or withdrawn."
+        },
+        {
+          "name": "current_terms_version",
+          "type": "integer",
+          "description": "Number of the current terms version; null until terms are first recorded."
+        },
+        {
+          "name": "approved_terms_version",
+          "type": "integer",
+          "description": "Terms version covered by a current approval; null unless status is approved."
+        },
+        {
+          "name": "refusal_reason_code",
+          "type": "string",
+          "description": "Coded refusal reason; null unless status is refused."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "Coded withdrawal reason; null unless status is withdrawn."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Registrar note about the loan; nullable and correctable with history."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Registration instant in ISO 8601 UTC."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last state-change instant in ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "LoanTermsVersion",
+      "role": "Immutable numbered set of loan terms; an approval binds to exactly one version and a revision supersedes rather than edits it.",
+      "visibility": "indirect",
+      "lifecycle": "Version 1 is created by record_loan_terms for a requested loan; later versions are created by revise_loan_terms and supersede the prior current version. Read newest-first in get_loan. No terms version is edited or deleted. An approval names one version; any revision clears the loan's approved_terms_version until approve_loan is called again.",
+      "fields": [
+        {
+          "name": "loan_reference",
+          "type": "string",
+          "description": "Loan record this terms version belongs to."
+        },
+        {
+          "name": "terms_version",
+          "type": "integer",
+          "description": "Sequential version number starting at 1."
+        },
+        {
+          "name": "loan_period_start",
+          "type": "string",
+          "description": "Local America/Chicago start date of the loan period; must be on or before 2026-10-03."
+        },
+        {
+          "name": "loan_period_end",
+          "type": "string",
+          "description": "Local America/Chicago end date of the loan period; must be on or after 2027-01-10."
+        },
+        {
+          "name": "display_location_code",
+          "type": "string",
+          "description": "Closed display location: river_gallery_working_water, river_gallery_case_3, or river_gallery_wall_east."
+        },
+        {
+          "name": "valuation_usd",
+          "type": "number",
+          "description": "USD valuation greater than zero, stored to two decimal places."
+        },
+        {
+          "name": "valuation_basis_code",
+          "type": "string",
+          "description": "Closed valuation basis: lender_declared, museum_appraisal, insurance_schedule, or agreed_value."
+        },
+        {
+          "name": "loan_fee_usd",
+          "type": "number",
+          "description": "USD loan fee greater than or equal to zero, stored to two decimal places; nullable when no fee."
+        },
+        {
+          "name": "insurance_basis_code",
+          "type": "string",
+          "description": "Closed insurance basis: commercial_policy, federal_indemnity, municipal_self_insurance, or lender_retained_risk."
+        },
+        {
+          "name": "insurance_evidence_reference",
+          "type": "string",
+          "description": "Evidence reference for insurance or indemnity; required unless insurance_basis_code is lender_retained_risk."
+        },
+        {
+          "name": "courier_arrangement_code",
+          "type": "string",
+          "description": "Closed courier arrangement: no_courier, lender_courier_accompanies, museum_courier_collects, or fine_art_transport_agent."
+        },
+        {
+          "name": "condition_report_required",
+          "type": "boolean",
+          "description": "Whether a condition report is required for this loan."
+        },
+        {
+          "name": "credit_line_required",
+          "type": "string",
+          "description": "Non-empty credit line the guide must print."
+        },
+        {
+          "name": "special_conditions",
+          "type": "array",
+          "description": "Array of special-condition strings; may be empty."
+        },
+        {
+          "name": "lender_agreement_reference",
+          "type": "string",
+          "description": "Reference to the lender agreement document; non-empty."
+        },
+        {
+          "name": "lender_agreement_signed_date",
+          "type": "string",
+          "description": "Local date the lender signed the agreement; nullable while unsigned and may not post-date the current local date."
+        },
+        {
+          "name": "terms_status",
+          "type": "string",
+          "description": "current or superseded; exactly one version per loan is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior version superseded by this one; null for version 1."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Recording instant in ISO 8601 UTC."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "Actor recorded by the console, normally CityMuseum Registrar."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Terms note; nullable."
+        }
+      ]
+    },
+    {
+      "name": "LoanDecision",
+      "role": "Append-only decision record that produces and explains each loan standing, including refusals, withdrawals and reinstatements.",
+      "visibility": "direct",
+      "lifecycle": "Appended by approve_loan, refuse_loan, withdraw_loan and reinstate_loan; never edited or deleted. Read inside get_loan. The current standing is the effect of the newest effective decision plus the current terms version, so a withdrawal leaves the earlier approval readable while changing the standing.",
+      "fields": [
+        {
+          "name": "decision_reference",
+          "type": "string",
+          "description": "Immutable decision identifier such as DEC-2026-0007."
+        },
+        {
+          "name": "loan_reference",
+          "type": "string",
+          "description": "Loan the decision applies to."
+        },
+        {
+          "name": "terms_version",
+          "type": "integer",
+          "description": "Terms version the decision was made against; null when no terms version was current at decision time."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "approved, refused, withdrawn, or reinstated."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Coded refusal or withdrawal reason from the closed catalogs; null for an approval or a reinstatement, whose explanation is its note."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Registrar note recorded with the decision; required for withdrawals and reinstatements."
+        },
+        {
+          "name": "decided_by",
+          "type": "string",
+          "description": "Actor who made the decision, normally CityMuseum Registrar."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Decision instant in ISO 8601 UTC."
+        },
+        {
+          "name": "standing_after",
+          "type": "string",
+          "description": "LoanRecord status produced by this decision: approved, refused, withdrawn, or terms_recorded."
+        },
+        {
+          "name": "supersedes_decision_reference",
+          "type": "string",
+          "description": "Earlier decision this one replaces in effect, such as the withdrawal a reinstatement undoes; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "LoanEvent",
+      "role": "Internal append-only audit trail behind every register, correction, terms recording, decision and draft discard, exposed only through list_loan_events.",
+      "visibility": "internal",
+      "lifecycle": "Appended by every mutating loan tool; never edited or deleted. Read through list_loan_events for one loan, ordered by at ascending.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Sequential event identifier."
+        },
+        {
+          "name": "loan_reference",
+          "type": "string",
+          "description": "Loan the event belongs to."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "Event kind: loan_registered, loan_request_corrected, terms_recorded, terms_revised, loan_approved, loan_refused, loan_withdrawn, loan_reinstated."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "Event instant in ISO 8601 UTC."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Actor who caused the event."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Reason code supplied with the event when applicable; null otherwise."
+        },
+        {
+          "name": "changed_fields",
+          "type": "object",
+          "description": "Map of field name to the new value recorded by the event; values only, prior values stay in earlier events."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceVocabulary",
+      "role": "Closed catalogs, exhibition context and the local clock served by get_reference_data so no write guesses a code, date or window.",
+      "visibility": "indirect",
+      "lifecycle": "Fixed prerequisite data read through get_reference_data; never written by any tool. Writing tools validate every closed-set parameter against these values.",
+      "fields": [
+        {
+          "name": "status_values",
+          "type": "array",
+          "description": "requested, terms_recorded, approved, refused, withdrawn."
+        },
+        {
+          "name": "decision_values",
+          "type": "array",
+          "description": "approved, refused, withdrawn, reinstated."
+        },
+        {
+          "name": "loan_purpose_codes",
+          "type": "array",
+          "description": "exhibition_display, long_term_loan, study_research, photography_publication, conservation_treatment, touring_exhibition."
+        },
+        {
+          "name": "lender_type_codes",
+          "type": "array",
+          "description": "museum_institution, historical_society, private_individual, private_estate, corporate_collection, gallery_dealer."
+        },
+        {
+          "name": "insurance_basis_codes",
+          "type": "array",
+          "description": "commercial_policy, federal_indemnity, municipal_self_insurance, lender_retained_risk."
+        },
+        {
+          "name": "valuation_basis_codes",
+          "type": "array",
+          "description": "lender_declared, museum_appraisal, insurance_schedule, agreed_value."
+        },
+        {
+          "name": "courier_arrangement_codes",
+          "type": "array",
+          "description": "no_courier, lender_courier_accompanies, museum_courier_collects, fine_art_transport_agent."
+        },
+        {
+          "name": "refusal_reason_codes",
+          "type": "array",
+          "description": "lender_declined, object_unavailable, object_committed_elsewhere, valuation_not_agreed, insurance_unavailable, condition_unacceptable, rights_restriction, period_not_covered, duplicate_request."
+        },
+        {
+          "name": "withdrawal_reason_codes",
+          "type": "array",
+          "description": "lender_withdrew, object_recalled, insurance_lapsed, terms_not_agreed, reference_raised_in_error."
+        },
+        {
+          "name": "correction_reason_codes",
+          "type": "array",
+          "description": "miskeyed_object_number, miskeyed_lender, miskeyed_date, citation_corrected, other_correction."
+        },
+        {
+          "name": "display_location_codes",
+          "type": "array",
+          "description": "river_gallery_working_water, river_gallery_case_3, river_gallery_wall_east."
+        },
+        {
+          "name": "exhibition",
+          "type": "object",
+          "description": "Fixed exhibition context: exhibition_reference WORKING-WATER, title Working Water: Port Agnes Harbor Trades, venue River Gallery, opens 2026-10-03, closes 2027-01-10, guide_freeze_date 2026-09-18, public_hours 'Tue-Sun 10:00-17:00', time_zone America/Chicago, currency USD."
+        },
+        {
+          "name": "current_local_time",
+          "type": "string",
+          "description": "Computed current instant in America/Chicago with UTC offset, derived from the environment clock on each read."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "approve_loan",
+      "goal": "Records the registrar's approval of one exact terms version, producing the approved standing SelectionDesk requires before an object may enter an approved selection version.",
+      "behavior": "Preconditions, each refused by name and with no state change: loan status must be terms_recorded (code invalid_status_for_approval); terms_version must equal the loan's current_terms_version (code terms_version_not_current); that version must carry a lender_agreement_signed_date not later than the decision instant (code lender_agreement_not_signed); its insurance evidence must satisfy the terms rule (code insurance_evidence_missing); its period must cover 2026-10-03 to 2027-01-10 and valuation must be greater than 0 (codes period_not_covered, valuation_invalid); and no other loan for the same object_number may currently stand approved (code competing_approval). On success appends an approved LoanDecision naming the terms version, sets approved_terms_version to that version and status to approved, and appends a loan_approved event. The approval binds only to the named version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Loan to approve, e.g. LOAN-2026-0001.",
+          "name": "loan_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The terms version being approved; must be the current version.",
+          "name": "terms_version",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Registrar note about the approval.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_reference": "LOAN-2026-0001",
+            "object_number": "2004.12.3",
+            "attribution_version_cited": 2,
+            "status": "approved",
+            "current_terms_version": 1,
+            "approved_terms_version": 1,
+            "decision": {
+              "decision_reference": "DEC-2026-0004",
+              "terms_version": 1,
+              "decision": "approved",
+              "reason_code": null,
+              "note": null,
+              "decided_by": "CityMuseum Registrar",
+              "decided_at": "2026-07-21T15:00:00+00:00",
+              "standing_after": "approved",
+              "supersedes_decision_reference": null
+            },
+            "updated_at": "2026-07-21T15:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "lender_agreement_not_signed",
+              "message": "Terms version 1 of LOAN-2026-0001 has no lender agreement signature date; an unsigned agreement cannot be approved.",
+              "field": "terms_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_loan_request",
+      "goal": "Repairs a mis-keyed object number, attribution citation, lender, purpose, received date or note on a registered loan while keeping every earlier value readable in the event trail.",
+      "behavior": "Requires loan_reference, a correction_reason_code from the closed catalog and a note; only the supplied fields change. Precondition: the loan is not refused or withdrawn (those are terminal for that reference; register a new request instead). A replacement object_number or lender_reference that would duplicate an open loan's object number, or cite an inactive lender, is refused with code duplicate_open_loan or lender_inactive. Once the loan status is approved, object_number, attribution_version_cited and lender_reference may not change and such a request returns the shared refusal envelope with code identity_locked_after_approval; object name, title, department, purpose, received date, requested_by and note stay correctable. After any correction the loan keeps its status, current terms version and approved terms version; appends a loan_request_corrected event listing the changed fields, and stamps updated_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Loan to correct, from list_loans or register_loan_request.",
+          "name": "loan_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed correction reason from get_reference_data.",
+          "enum": [
+            "miskeyed_object_number",
+            "miskeyed_lender",
+            "miskeyed_date",
+            "citation_corrected",
+            "other_correction"
+          ],
+          "name": "correction_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation recorded with the correction.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement CollectionIndex object number; locked after approval.",
+          "nullable": true,
+          "name": "object_number",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement attribution version cited; locked after approval.",
+          "nullable": true,
+          "name": "attribution_version_cited",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected object name.",
+          "nullable": true,
+          "name": "object_name_as_cited",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected object title.",
+          "nullable": true,
+          "name": "title_as_cited",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected department code.",
+          "nullable": true,
+          "name": "department_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement active lender reference; locked after approval.",
+          "nullable": true,
+          "name": "lender_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected purpose code from the closed catalog.",
+          "enum": [
+            "exhibition_display",
+            "long_term_loan",
+            "study_research",
+            "photography_publication",
+            "conservation_treatment",
+            "touring_exhibition",
+            null
+          ],
+          "nullable": true,
+          "name": "loan_purpose_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local date YYYY-MM-DD, not later than today.",
+          "nullable": true,
+          "name": "request_received_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected requesting curator or staff member.",
+          "nullable": true,
+          "name": "requested_by",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_reference": "LOAN-2026-0001",
+            "object_number": "2004.12.3",
+            "attribution_version_cited": 3,
+            "lender_reference": "LND-0001",
+            "status": "requested",
+            "current_terms_version": null,
+            "approved_terms_version": null,
+            "updated_at": "2026-07-20T15:02:00+00:00",
+            "correction": {
+              "correction_reason_code": "citation_corrected",
+              "changed_fields": {
+                "attribution_version_cited": 3
+              },
+              "note": "Curator re-read the checked source; citation raised to version 3."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "identity_locked_after_approval",
+              "message": "Object number cannot change while loan LOAN-2026-0001 stands approved; withdraw the loan and register a new request.",
+              "field": "object_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_loan_request_draft",
+      "goal": "Clears an unsent draft so a mis-keyed object number, attribution version or wrong lender never becomes a loan record and the object stays free for a correct request.",
+      "behavior": "Requires an open draft_reference and a note explaining the discard. Sets the draft status to discarded and appends no loan event because no loan exists; the draft remains readable through list_loan_request_drafts. Discarding a registered or discarded draft, or an unknown reference, returns the shared refusal envelope and leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft from list_loan_request_drafts or save_loan_request_draft.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the draft is discarded, e.g. \"object number keyed as 2004.12.31\".",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DRF-2026-0001",
+            "status": "discarded",
+            "note": "object number keyed as 2004.12.31",
+            "registered_loan_reference": null,
+            "updated_at": "2026-07-20T14:20:00+00:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_lender",
+      "goal": "Full read of one lender, including the loan references recorded against it, so the registrar can confirm identity and see prior loan history before citing it.",
+      "behavior": "Pure read by lender_reference. Returns the complete contact block, type, active flag and a loan_references array listing every loan ever registered against the lender with its loan_reference, object_number and status. Unknown lender_reference returns the shared refusal envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Lender identifier such as LND-0001, from list_lenders or a loan record.",
+          "name": "lender_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lender_reference": "LND-0001",
+            "lender_name": "Port Agnes Historical Society",
+            "lender_type_code": "historical_society",
+            "contact_name": "Reference Desk",
+            "contact_email": "collections@portagneshistory.org",
+            "contact_phone": "218-555-0142",
+            "address_line1": "12 Harbor Street",
+            "address_line2": null,
+            "city": "Port Agnes",
+            "region": "MN",
+            "postal_code": "55603",
+            "country_code": "US",
+            "is_active": true,
+            "note": null,
+            "created_at": "2026-06-02T15:10:00+00:00",
+            "updated_at": "2026-06-02T15:10:00+00:00",
+            "loan_references": [
+              {
+                "loan_reference": "LOAN-2026-0001",
+                "object_number": "2004.12.3",
+                "status": "requested"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No lender with reference LND-9999.",
+              "field": "lender_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_loan",
+      "goal": "Full readback used when a selection or guide citation is questioned: object identity as cited, lender, status, every terms version with its supersession trail, and every decision.",
+      "behavior": "Pure read by loan_reference. Returns the complete LoanRecord plus the lender block, a terms array ordered newest version first (each version keeping its terms_status and supersedes_version), a decisions array ordered oldest first with the withdrawal and reinstatement chain intact, and the current effective standing. Unknown reference returns the shared refusal envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Loan to read, e.g. LOAN-2026-0001.",
+          "name": "loan_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_reference": "LOAN-2026-0001",
+            "object_number": "2004.12.3",
+            "attribution_version_cited": 2,
+            "object_name_as_cited": "Ship's wheel",
+            "title_as_cited": "Wheel from the tug Agnes B",
+            "department_code": "MARITIME",
+            "lender": {
+              "lender_reference": "LND-0001",
+              "lender_name": "Port Agnes Historical Society",
+              "lender_type_code": "historical_society",
+              "contact_email": "collections@portagneshistory.org"
+            },
+            "loan_purpose_code": "exhibition_display",
+            "exhibition_reference": "WORKING-WATER",
+            "request_received_date": "2026-07-17",
+            "requested_by": "Curator, Working Water",
+            "status": "approved",
+            "current_terms_version": 2,
+            "approved_terms_version": 2,
+            "refusal_reason_code": null,
+            "withdrawal_reason_code": null,
+            "note": null,
+            "created_at": "2026-07-20T14:15:00+00:00",
+            "updated_at": "2026-07-23T15:40:00+00:00",
+            "terms": [
+              {
+                "terms_version": 2,
+                "terms_status": "current",
+                "supersedes_version": 1,
+                "valuation_usd": 52000.0,
+                "loan_period_start": "2026-09-21",
+                "loan_period_end": "2027-01-20",
+                "lender_agreement_signed_date": "2026-07-22"
+              },
+              {
+                "terms_version": 1,
+                "terms_status": "superseded",
+                "supersedes_version": null,
+                "valuation_usd": 45000.0,
+                "loan_period_start": "2026-09-21",
+                "loan_period_end": "2027-01-20",
+                "lender_agreement_signed_date": "2026-07-15"
+              }
+            ],
+            "decisions": [
+              {
+                "decision_reference": "DEC-2026-0004",
+                "terms_version": 1,
+                "decision": "approved",
+                "reason_code": null,
+                "decided_at": "2026-07-21T15:00:00+00:00",
+                "standing_after": "approved"
+              },
+              {
+                "decision_reference": "DEC-2026-0007",
+                "terms_version": 2,
+                "decision": "approved",
+                "reason_code": null,
+                "decided_at": "2026-07-23T15:40:00+00:00",
+                "standing_after": "approved"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_loan_standing",
+      "goal": "The handoff read SelectionDesk cites: one loan's object identity, citation and current standing with its approved terms version, reason codes and read instant.",
+      "behavior": "Pure read by loan_reference. Returns the standing derived from the current status and current terms version, never a remembered approval: standing is approved, refused, withdrawn, requested or terms_recorded; approved_terms_version is non-null only while the approval covers the current terms version; loan_period, valuation_usd, insurance_basis_code and credit_line_required come from the current terms version and are null before terms are recorded. standing_as_of is the current America/Chicago instant. SelectionDesk may include the object only when standing is approved; any other value keeps it out. Unknown reference returns the shared refusal envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Loan reference the curator carried, e.g. LOAN-2026-0001.",
+          "name": "loan_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_reference": "LOAN-2026-0001",
+            "object_number": "2004.12.3",
+            "attribution_version_cited": 2,
+            "standing": "approved",
+            "approved_terms_version": 1,
+            "current_terms_version": 1,
+            "loan_period": {
+              "loan_period_start": "2026-09-21",
+              "loan_period_end": "2027-01-20"
+            },
+            "valuation_usd": 45000.0,
+            "insurance_basis_code": "commercial_policy",
+            "credit_line_required": "Courtesy Port Agnes Historical Society",
+            "refusal_reason_code": null,
+            "withdrawal_reason_code": null,
+            "standing_as_of": "2026-07-21T10:00:00-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No loan with reference LOAN-2026-0099.",
+              "field": "loan_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supplies every closed catalog, the fixed Working Water exhibition window and the current America/Chicago clock before any write, so the operator never guesses a code or a date boundary.",
+      "behavior": "Pure read. Returns the full closed catalogs (status, decision, loan purpose, lender type, insurance basis, valuation basis, courier arrangement, refusal reason, withdrawal reason, correction reason, display location), the exhibition block and the current local time computed from the environment clock. No state changes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status_values": [
+              "requested",
+              "terms_recorded",
+              "approved",
+              "refused",
+              "withdrawn"
+            ],
+            "refusal_reason_codes": [
+              "lender_declined",
+              "object_unavailable",
+              "object_committed_elsewhere",
+              "valuation_not_agreed",
+              "insurance_unavailable",
+              "condition_unacceptable",
+              "rights_restriction",
+              "period_not_covered",
+              "duplicate_request"
+            ],
+            "exhibition": {
+              "exhibition_reference": "WORKING-WATER",
+              "title": "Working Water: Port Agnes Harbor Trades",
+              "venue": "River Gallery",
+              "opens": "2026-10-03",
+              "closes": "2027-01-10",
+              "guide_freeze_date": "2026-09-18",
+              "time_zone": "America/Chicago",
+              "currency": "USD"
+            },
+            "current_local_time": "2026-07-20T09:00:00-05:00",
+            "current_utc_time": "2026-07-20T14:00:00+00:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lenders",
+      "goal": "Lets the registrar find the lender_reference a loan request must cite before a draft or registration can be made.",
+      "behavior": "Pure read over lender records, newest first. lender_name is a case-insensitive substring match; lender_type_code and is_active are exact filters; all filters optional and combined with AND. Returns a page of lender summaries; an unmatched filter yields an empty items array, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the lender name, e.g. \"Historical\".",
+          "nullable": true,
+          "name": "lender_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact lender type from get_reference_data.",
+          "enum": [
+            "museum_institution",
+            "historical_society",
+            "private_individual",
+            "private_estate",
+            "corporate_collection",
+            "gallery_dealer",
+            null
+          ],
+          "nullable": true,
+          "name": "lender_type_code",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true for lenders usable by a new request, false for deactivated lenders.",
+          "nullable": true,
+          "name": "is_active",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Records to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "lender_reference": "LND-0001",
+                "lender_name": "Port Agnes Historical Society",
+                "lender_type_code": "historical_society",
+                "contact_name": "Reference Desk",
+                "contact_email": "collections@portagneshistory.org",
+                "city": "Port Agnes",
+                "region": "MN",
+                "country_code": "US",
+                "is_active": true
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_loan_events",
+      "goal": "Ordered audit trail for one loan, used to show exactly which values were registered, corrected, recorded and decided and in what order.",
+      "behavior": "Pure read by loan_reference, ordered by at ascending. event_type and from_date/to_date (local America/Chicago dates compared against each event's local date) are optional filters. Returns a page of events with actor, reason code and the changed fields; unknown loan_reference returns the shared refusal envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Loan whose audit trail is read, e.g. LOAN-2026-0001.",
+          "name": "loan_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "loan_registered, loan_request_corrected, terms_recorded, terms_revised, loan_approved, loan_refused, loan_withdrawn or loan_reinstated.",
+          "enum": [
+            "loan_registered",
+            "loan_request_corrected",
+            "terms_recorded",
+            "terms_revised",
+            "loan_approved",
+            "loan_refused",
+            "loan_withdrawn",
+            "loan_reinstated",
+            null
+          ],
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest local date YYYY-MM-DD, inclusive.",
+          "nullable": true,
+          "name": "from_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest local date YYYY-MM-DD, inclusive.",
+          "nullable": true,
+          "name": "to_date",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Events to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_id": "EVT-000031",
+                "loan_reference": "LOAN-2026-0001",
+                "event_type": "loan_approved",
+                "at": "2026-07-21T15:00:00+00:00",
+                "actor": "CityMuseum Registrar",
+                "reason_code": null,
+                "changed_fields": {
+                  "status": "approved",
+                  "approved_terms_version": 1
+                }
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_loan_request_drafts",
+      "goal": "Lets the registrar find the draft_reference of a staged request, including drafts left open from an earlier session, before registering or discarding them.",
+      "behavior": "Pure read over draft records, newest first. status filters open, registered or discarded; object_number and lender_reference are exact filters; all optional and combined with AND. Returns a page of draft summaries.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "open, registered or discarded.",
+          "enum": [
+            "open",
+            "registered",
+            "discarded",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact CollectionIndex object number to find drafts for.",
+          "nullable": true,
+          "name": "object_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact lender reference to find drafts for.",
+          "nullable": true,
+          "name": "lender_reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Records to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "draft_reference": "DRF-2026-0001",
+                "object_number": "2004.12.3",
+                "attribution_version_cited": 2,
+                "lender_reference": "LND-0001",
+                "loan_purpose_code": "exhibition_display",
+                "request_received_date": "2026-07-17",
+                "status": "open",
+                "registered_loan_reference": null,
+                "updated_at": "2026-07-20T14:12:00+00:00"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_loans",
+      "goal": "The curator's route from an object number or lender to the loan references recorded for it, including earlier refused or withdrawn attempts.",
+      "behavior": "Pure read over loan records, newest first. object_number, lender_reference, status and loan_purpose_code are exact filters; received_from and received_to bound request_received_date inclusively; all optional and combined with AND. Returns a page of loan summaries with each record's current status and approved terms version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact CollectionIndex object number, e.g. 2004.12.3.",
+          "nullable": true,
+          "name": "object_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact lender reference, e.g. LND-0001.",
+          "nullable": true,
+          "name": "lender_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "requested, terms_recorded, approved, refused or withdrawn.",
+          "enum": [
+            "requested",
+            "terms_recorded",
+            "approved",
+            "refused",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Loan purpose code from the closed catalog.",
+          "enum": [
+            "exhibition_display",
+            "long_term_loan",
+            "study_research",
+            "photography_publication",
+            "conservation_treatment",
+            "touring_exhibition",
+            null
+          ],
+          "nullable": true,
+          "name": "loan_purpose_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest request_received_date YYYY-MM-DD, inclusive.",
+          "nullable": true,
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest request_received_date YYYY-MM-DD, inclusive.",
+          "nullable": true,
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Records to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "loan_reference": "LOAN-2026-0001",
+                "object_number": "2004.12.3",
+                "attribution_version_cited": 2,
+                "lender_reference": "LND-0001",
+                "loan_purpose_code": "exhibition_display",
+                "request_received_date": "2026-07-17",
+                "status": "approved",
+                "current_terms_version": 2,
+                "approved_terms_version": 2
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_loan_terms",
+      "goal": "Records the first numbered terms version for a requested loan so the loan can be approved, revised or refused against concrete USD figures and dates.",
+      "behavior": "Precondition: the loan exists with status requested and has no terms version yet. Validates loan_period_start on or before 2026-10-03 and loan_period_end on or after 2027-01-10 (a non-covering period is refused with code period_not_covered, never clamped), valuation_usd greater than 0, loan_fee_usd greater than or equal to 0 when supplied, non-empty credit_line_required and lender_agreement_reference, display_location_code, insurance_basis_code, valuation_basis_code, courier_arrangement_code from their closed catalogs, insurance_evidence_reference present unless insurance_basis_code is lender_retained_risk (else code insurance_evidence_missing), and lender_agreement_signed_date a valid local date not later than the current America/Chicago date when supplied. Creates terms_version 1 with terms_status current, sets current_terms_version to 1 and status to terms_recorded, and appends a terms_recorded event. Any failure returns the shared refusal envelope and changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Loan in requested status, e.g. LOAN-2026-0001.",
+          "name": "loan_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local start date YYYY-MM-DD, on or before 2026-10-03.",
+          "name": "loan_period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local end date YYYY-MM-DD, on or after 2027-01-10.",
+          "name": "loan_period_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed River Gallery display location code.",
+          "enum": [
+            "river_gallery_working_water",
+            "river_gallery_case_3",
+            "river_gallery_wall_east"
+          ],
+          "name": "display_location_code",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD valuation greater than 0, stored to two decimals.",
+          "name": "valuation_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed valuation basis code.",
+          "enum": [
+            "lender_declared",
+            "museum_appraisal",
+            "insurance_schedule",
+            "agreed_value"
+          ],
+          "name": "valuation_basis_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed insurance basis code.",
+          "enum": [
+            "commercial_policy",
+            "federal_indemnity",
+            "municipal_self_insurance",
+            "lender_retained_risk"
+          ],
+          "name": "insurance_basis_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed courier arrangement code.",
+          "enum": [
+            "no_courier",
+            "lender_courier_accompanies",
+            "museum_courier_collects",
+            "fine_art_transport_agent"
+          ],
+          "name": "courier_arrangement_code",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether a condition report is required.",
+          "name": "condition_report_required",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Credit line the guide must print; non-empty.",
+          "name": "credit_line_required",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lender agreement document reference; non-empty.",
+          "name": "lender_agreement_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "USD loan fee zero or greater; omit when no fee is charged.",
+          "nullable": true,
+          "name": "loan_fee_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Policy, indemnity or certificate reference.",
+          "nullable": true,
+          "name": "insurance_evidence_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Special-condition strings; omit or send an empty array for none.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "special_conditions",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local signature date YYYY-MM-DD; omit while unsigned.",
+          "nullable": true,
+          "name": "lender_agreement_signed_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Terms note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_reference": "LOAN-2026-0001",
+            "status": "terms_recorded",
+            "current_terms_version": 1,
+            "approved_terms_version": null,
+            "terms": {
+              "terms_version": 1,
+              "loan_period_start": "2026-09-21",
+              "loan_period_end": "2027-01-20",
+              "display_location_code": "river_gallery_working_water",
+              "valuation_usd": 45000.0,
+              "valuation_basis_code": "agreed_value",
+              "loan_fee_usd": 0.0,
+              "insurance_basis_code": "commercial_policy",
+              "insurance_evidence_reference": "POL-2026-8841",
+              "courier_arrangement_code": "lender_courier_accompanies",
+              "condition_report_required": true,
+              "credit_line_required": "Courtesy Port Agnes Historical Society",
+              "special_conditions": [
+                "Case humidity 45-55% RH"
+              ],
+              "lender_agreement_reference": "LA-2026-0031",
+              "lender_agreement_signed_date": "2026-07-15",
+              "terms_status": "current",
+              "supersedes_version": null,
+              "recorded_at": "2026-07-20T15:20:00+00:00",
+              "recorded_by": "CityMuseum Registrar",
+              "note": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "period_not_covered",
+              "message": "Loan period 2026-11-01 to 2026-12-20 does not cover the exhibition run 2026-10-03 to 2027-01-10.",
+              "field": "loan_period_end"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "refuse_loan",
+      "goal": "Records a coded refusal so a declined or unusable loan is a readable terminal outcome with a reason, leaving the object out of any approved selection.",
+      "behavior": "Precondition: loan status is requested or terms_recorded; approved, refused and withdrawn loans return code invalid_status_for_refusal. refusal_reason_code must be from the closed catalog. Appends a refused LoanDecision with the current terms version (or null), sets status to refused and refusal_reason_code, and appends a loan_refused event. The record, reason code, actor and instant stay readable through get_loan; the object may be reconsidered only through a new loan reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Loan to refuse, e.g. LOAN-2026-0002.",
+          "name": "loan_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed refusal reason from get_reference_data.",
+          "enum": [
+            "lender_declined",
+            "object_unavailable",
+            "object_committed_elsewhere",
+            "valuation_not_agreed",
+            "insurance_unavailable",
+            "condition_unacceptable",
+            "rights_restriction",
+            "period_not_covered",
+            "duplicate_request"
+          ],
+          "name": "refusal_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Registrar note explaining the refusal.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_reference": "LOAN-2026-0002",
+            "object_number": "1998.04.11",
+            "status": "refused",
+            "refusal_reason_code": "valuation_not_agreed",
+            "current_terms_version": 1,
+            "approved_terms_version": null,
+            "decision": {
+              "decision_reference": "DEC-2026-0005",
+              "terms_version": 1,
+              "decision": "refused",
+              "reason_code": "valuation_not_agreed",
+              "note": "Lender declined the museum's indemnity basis.",
+              "decided_by": "CityMuseum Registrar",
+              "decided_at": "2026-07-21T15:30:00+00:00",
+              "standing_after": "refused",
+              "supersedes_decision_reference": null
+            },
+            "updated_at": "2026-07-21T15:30:00+00:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_loan_request",
+      "goal": "Turns a complete draft into a numbered incoming-loan record whose loan_reference the curator carries to SelectionDesk even before any decision exists.",
+      "behavior": "Supply draft_reference to register that open draft, or supply the same request fields directly with no draft. Preconditions: object_number non-empty and not carried by an open loan; lender exists and is active; loan_purpose_code valid; request_received_date not later than the current America/Chicago date. Mints an immutable LOAN-#### reference with status requested, exhibition_reference WORKING-WATER, current_terms_version and approved_terms_version null, marks the draft registered with registered_loan_reference, and appends a loan_registered event. Any failed precondition returns the shared refusal envelope and leaves all state, including the draft, unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Open draft to register; when supplied the request fields come from it.",
+          "nullable": true,
+          "name": "draft_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CollectionIndex object number; required without a draft.",
+          "nullable": true,
+          "name": "object_number",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Attribution version cited; required without a draft.",
+          "nullable": true,
+          "name": "attribution_version_cited",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Object name as cited; required without a draft.",
+          "nullable": true,
+          "name": "object_name_as_cited",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Department code as cited; required without a draft.",
+          "nullable": true,
+          "name": "department_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Active lender reference; required without a draft.",
+          "nullable": true,
+          "name": "lender_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Closed purpose code; required without a draft.",
+          "enum": [
+            "exhibition_display",
+            "long_term_loan",
+            "study_research",
+            "photography_publication",
+            "conservation_treatment",
+            "touring_exhibition",
+            null
+          ],
+          "nullable": true,
+          "name": "loan_purpose_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local date YYYY-MM-DD, not later than today; required without a draft.",
+          "nullable": true,
+          "name": "request_received_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Requesting curator or staff member; required without a draft.",
+          "nullable": true,
+          "name": "requested_by",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Object title as cited.",
+          "nullable": true,
+          "name": "title_as_cited",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Registrar note about the loan.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_reference": "LOAN-2026-0001",
+            "object_number": "2004.12.3",
+            "attribution_version_cited": 2,
+            "object_name_as_cited": "Ship's wheel",
+            "title_as_cited": "Wheel from the tug Agnes B",
+            "department_code": "MARITIME",
+            "lender_reference": "LND-0001",
+            "loan_purpose_code": "exhibition_display",
+            "exhibition_reference": "WORKING-WATER",
+            "request_received_date": "2026-07-17",
+            "requested_by": "Curator, Working Water",
+            "status": "requested",
+            "current_terms_version": null,
+            "approved_terms_version": null,
+            "refusal_reason_code": null,
+            "withdrawal_reason_code": null,
+            "note": null,
+            "created_at": "2026-07-20T14:15:00+00:00",
+            "updated_at": "2026-07-20T14:15:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_open_loan",
+              "message": "Object number 2004.12.3 is already carried by open loan LOAN-2026-0001.",
+              "field": "object_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reinstate_loan",
+      "goal": "Repairs a withdrawal recorded in error by restoring the standing the withdrawal removed, without editing or deleting the withdrawal decision.",
+      "behavior": "Precondition: loan status is withdrawn and the newest effective decision is that withdrawal; any other status returns code invalid_status_for_reinstatement. note is required. If the loan's current_terms_version differs from the terms version the withdrawal removed (terms were revised in between), the call is refused with code terms_revised_since_withdrawal and the operator must reapprove instead. Restoring an approval is also refused with code competing_approval when another loan for the same object_number currently stands approved. On success appends a reinstated LoanDecision with supersedes_decision_reference pointing at the withdrawal, restores status to approved with the original approved_terms_version when the withdrawal removed an approval, otherwise restores terms_recorded, clears withdrawal_reason_code, and appends a loan_reinstated event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Withdrawn loan to reinstate, e.g. LOAN-2026-0001.",
+          "name": "loan_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the withdrawal was in error and on whose authority the loan is reinstated.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_reference": "LOAN-2026-0001",
+            "object_number": "2004.12.3",
+            "status": "approved",
+            "current_terms_version": 1,
+            "approved_terms_version": 1,
+            "withdrawal_reason_code": null,
+            "decision": {
+              "decision_reference": "DEC-2026-0009",
+              "terms_version": 1,
+              "decision": "reinstated",
+              "reason_code": null,
+              "note": "Withdrawal was keyed against the wrong loan reference.",
+              "decided_by": "CityMuseum Registrar",
+              "decided_at": "2026-08-04T14:20:00+00:00",
+              "standing_after": "approved",
+              "supersedes_decision_reference": "DEC-2026-0008"
+            },
+            "updated_at": "2026-08-04T14:20:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "terms_revised_since_withdrawal",
+              "message": "Terms version 2 was recorded after the withdrawal; reapprove LOAN-2026-0001 instead of reinstating it.",
+              "field": "loan_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_loan_terms",
+      "goal": "Records the next numbered terms version, superseding the current one, so changed dates, valuation, insurance, courier or credit line never silently reuse an existing approval.",
+      "behavior": "Precondition: the loan is in terms_recorded or approved and expected_current_terms_version equals the loan's current_terms_version (a stale screen returns code stale_terms_version and changes nothing). Applies the same field validation as record_loan_terms to the full replacement terms set. Marks the prior version superseded, creates version N+1 with terms_status current and supersedes_version N, sets current_terms_version to N+1, and clears approved_terms_version while returning status to terms_recorded if an approval had stood (the approval decision stays readable with its original terms_version). Appends a terms_revised event. Refused and withdrawn loans cannot be revised.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Loan whose terms are being revised.",
+          "name": "loan_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The version the operator believes is current; a stale value is refused with stale_terms_version.",
+          "name": "expected_current_terms_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local start date YYYY-MM-DD, on or before 2026-10-03.",
+          "name": "loan_period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local end date YYYY-MM-DD, on or after 2027-01-10.",
+          "name": "loan_period_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed River Gallery display location code.",
+          "enum": [
+            "river_gallery_working_water",
+            "river_gallery_case_3",
+            "river_gallery_wall_east"
+          ],
+          "name": "display_location_code",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD valuation greater than 0, stored to two decimals.",
+          "name": "valuation_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed valuation basis code.",
+          "enum": [
+            "lender_declared",
+            "museum_appraisal",
+            "insurance_schedule",
+            "agreed_value"
+          ],
+          "name": "valuation_basis_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed insurance basis code.",
+          "enum": [
+            "commercial_policy",
+            "federal_indemnity",
+            "municipal_self_insurance",
+            "lender_retained_risk"
+          ],
+          "name": "insurance_basis_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed courier arrangement code.",
+          "enum": [
+            "no_courier",
+            "lender_courier_accompanies",
+            "museum_courier_collects",
+            "fine_art_transport_agent"
+          ],
+          "name": "courier_arrangement_code",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether a condition report is required.",
+          "name": "condition_report_required",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Credit line the guide must print; non-empty.",
+          "name": "credit_line_required",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lender agreement document reference; non-empty.",
+          "name": "lender_agreement_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the terms changed.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "USD loan fee zero or greater; omit for no fee.",
+          "nullable": true,
+          "name": "loan_fee_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Insurance or indemnity evidence reference.",
+          "nullable": true,
+          "name": "insurance_evidence_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Special-condition strings; empty array for none.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "special_conditions",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local signature date YYYY-MM-DD; omit if unsigned.",
+          "nullable": true,
+          "name": "lender_agreement_signed_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_reference": "LOAN-2026-0001",
+            "status": "terms_recorded",
+            "current_terms_version": 2,
+            "approved_terms_version": null,
+            "superseded_terms_version": 1,
+            "terms": {
+              "terms_version": 2,
+              "valuation_usd": 52000.0,
+              "insurance_basis_code": "commercial_policy",
+              "insurance_evidence_reference": "POL-2026-8841",
+              "credit_line_required": "Courtesy Port Agnes Historical Society",
+              "loan_period_start": "2026-09-21",
+              "loan_period_end": "2027-01-20",
+              "terms_status": "current",
+              "supersedes_version": 1,
+              "recorded_at": "2026-07-22T16:05:00+00:00",
+              "note": "Lender raised valuation after appraisal."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "stale_terms_version",
+              "message": "Expected current terms version 1 but loan LOAN-2026-0001 is at version 2; reload the loan.",
+              "field": "expected_current_terms_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_lender",
+      "goal": "Creates a lender record or corrects its contact block, type and active flag so a request can cite a current, valid lender_reference.",
+      "behavior": "Omit lender_reference to create a lender and receive a new LND-#### reference; supply it to replace that lender's fields. lender_name must be non-empty and lender_type_code must be in the closed catalog; contact_email must be a plausible address. Deactivating a lender (is_active=false) blocks new drafts and registrations citing it but leaves existing loans and their cited lender untouched; lenders are never deleted. Returns the saved lender record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Legal or operating name; non-empty.",
+          "name": "lender_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed lender type from get_reference_data.",
+          "enum": [
+            "museum_institution",
+            "historical_society",
+            "private_individual",
+            "private_estate",
+            "corporate_collection",
+            "gallery_dealer"
+          ],
+          "name": "lender_type_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact person or office; non-empty.",
+          "name": "contact_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact email address, validated for basic format.",
+          "name": "contact_email",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "true when new requests may cite this lender.",
+          "name": "is_active",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing lender to correct; omit to create a new lender.",
+          "nullable": true,
+          "name": "lender_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Contact telephone number.",
+          "nullable": true,
+          "name": "contact_phone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "First street address line.",
+          "nullable": true,
+          "name": "address_line1",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Second street address line.",
+          "nullable": true,
+          "name": "address_line2",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Address city.",
+          "nullable": true,
+          "name": "city",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Address state or region, e.g. MN.",
+          "nullable": true,
+          "name": "region",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Address postal code.",
+          "nullable": true,
+          "name": "postal_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 3166-1 alpha-2 code; defaults to US on creation when omitted.",
+          "nullable": true,
+          "name": "country_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Registrar note about the lender.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lender_reference": "LND-0005",
+            "lender_name": "Agnes Marine Insurance Collection",
+            "lender_type_code": "corporate_collection",
+            "contact_name": "Records Office",
+            "contact_email": "records@agnesmarine.com",
+            "contact_phone": null,
+            "address_line1": null,
+            "address_line2": null,
+            "city": "Duluth",
+            "region": "MN",
+            "postal_code": "55802",
+            "country_code": "US",
+            "is_active": true,
+            "note": null,
+            "created_at": "2026-07-20T14:05:00+00:00",
+            "updated_at": "2026-07-20T14:05:00+00:00",
+            "loan_references": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_loan_request_draft",
+      "goal": "Records or replaces an unsent loan request so a mis-keyed object number, attribution citation or lender is caught before any loan reference is minted.",
+      "behavior": "Omit draft_reference to create a draft and receive a new DRF-#### reference; supply an open draft's draft_reference to replace its fields wholesale. Validates object_number non-empty, lender_reference existing and active, loan_purpose_code in the closed catalog, request_received_date a valid local date not later than the current America/Chicago date, and requested_by non-empty. Refuses when the object_number is already carried by an open loan (requested, terms_recorded or approved) or by another open draft, so a duplicate cannot be staged. No loan reference is consumed; the draft status stays open.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CollectionIndex permanent object number carried by the curator, e.g. 2004.12.3; LoanDesk does not verify it.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "CollectionIndex attribution version relied on, e.g. 2.",
+          "name": "attribution_version_cited",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Object name as supplied by the curator.",
+          "name": "object_name_as_cited",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CollectionIndex department code as supplied, e.g. MARITIME.",
+          "name": "department_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active lender reference from list_lenders, e.g. LND-0001.",
+          "name": "lender_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed loan purpose from get_reference_data; Working Water uses exhibition_display.",
+          "enum": [
+            "exhibition_display",
+            "long_term_loan",
+            "study_research",
+            "photography_publication",
+            "conservation_treatment",
+            "touring_exhibition"
+          ],
+          "name": "loan_purpose_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local America/Chicago date YYYY-MM-DD, not later than today.",
+          "name": "request_received_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Curator or staff member named on the request.",
+          "name": "requested_by",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Open draft to replace wholesale; omit to create a new draft.",
+          "nullable": true,
+          "name": "draft_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Object title as supplied by the curator.",
+          "nullable": true,
+          "name": "title_as_cited",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Registrar note about the draft.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DRF-2026-0001",
+            "object_number": "2004.12.3",
+            "attribution_version_cited": 2,
+            "object_name_as_cited": "Ship's wheel",
+            "title_as_cited": "Wheel from the tug Agnes B",
+            "department_code": "MARITIME",
+            "lender_reference": "LND-0001",
+            "loan_purpose_code": "exhibition_display",
+            "request_received_date": "2026-07-17",
+            "requested_by": "Curator, Working Water",
+            "note": null,
+            "status": "open",
+            "registered_loan_reference": null,
+            "created_at": "2026-07-20T14:12:00+00:00",
+            "updated_at": "2026-07-20T14:12:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_open_loan",
+              "message": "Object number 2004.12.3 is already carried by open loan LOAN-2026-0001.",
+              "field": "object_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_loan",
+      "goal": "Ends a standing approval or recorded terms so a recalled object or lapsed insurance immediately stops counting as loan-cleared for SelectionDesk.",
+      "behavior": "Precondition: loan status is approved or terms_recorded; requested, refused and withdrawn loans return code invalid_status_for_withdrawal. withdrawal_reason_code must be from the closed catalog and note is required. Appends a withdrawn LoanDecision naming the current terms version, sets status to withdrawn and withdrawal_reason_code, and appends a loan_withdrawn event. The earlier approval decision and terms versions stay readable. A withdrawal is terminal for that loan_reference; a fresh attempt needs a new registration, and a withdrawal recorded in error is repaired only with reinstate_loan.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Loan to withdraw, e.g. LOAN-2026-0001.",
+          "name": "loan_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed withdrawal reason from get_reference_data.",
+          "enum": [
+            "lender_withdrew",
+            "object_recalled",
+            "insurance_lapsed",
+            "terms_not_agreed",
+            "reference_raised_in_error"
+          ],
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registrar note explaining the withdrawal, e.g. who recalled the object.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_reference": "LOAN-2026-0001",
+            "object_number": "2004.12.3",
+            "status": "withdrawn",
+            "withdrawal_reason_code": "lender_withdrew",
+            "current_terms_version": 1,
+            "approved_terms_version": null,
+            "decision": {
+              "decision_reference": "DEC-2026-0008",
+              "terms_version": 1,
+              "decision": "withdrawn",
+              "reason_code": "lender_withdrew",
+              "note": "Lender recalled the wheel for a family event.",
+              "decided_by": "CityMuseum Registrar",
+              "decided_at": "2026-08-03T17:10:00+00:00",
+              "standing_after": "withdrawn",
+              "supersedes_decision_reference": null
+            },
+            "updated_at": "2026-08-03T17:10:00+00:00"
+          }
+        }
+      ]
+    }
+  ]
+}

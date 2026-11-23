@@ -1,0 +1,2151 @@
+{
+  "name": "LeadDesk",
+  "description": "The sales representative's qualification desk for Marlow Equipment's inside-sales office in Spokane: it mirrors the surviving lead handed over by LeadInbox, records need, sites, replacement window, USD budget band and decision maker, and issues numbered qualified or disqualified decisions with reason codes, supersede, reopen, correction, void and a standing read for downstream conversion.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "LeadReference",
+      "role": "The mirrored copy of a LeadInbox lead that anchors exactly one qualification case; it supplies the intake channel, source campaign code, contact destinations and lead state that every decision, correction and standing read is validated against.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_lead_reference from the values the rep read in LeadInbox; advanced by record_lead_standing when LeadInbox publishes a higher lineage_version or a new lead_state, which also reopens any current decision; read by get_lead, list_leads and every decision tool; a MERGED mirror never anchors a case and names its survivor; a VOID mirror anchors nothing.",
+      "fields": [
+        {
+          "name": "lead_reference",
+          "type": "string",
+          "description": "Opaque, stable LeadInbox reference the qualification case is keyed on (e.g. LEAD-2026-0715-041); it is never reissued or rewritten, only re-pointed through correct_qualification."
+        },
+        {
+          "name": "lineage_version",
+          "type": "integer",
+          "description": "LeadInbox lineage counter, 1 at first capture and advanced by merges, splits and corrections; a value higher than the one a decision cited makes that decision non-convertible."
+        },
+        {
+          "name": "lead_state",
+          "type": "string",
+          "description": "Mirrored LeadInbox intake state: ACTIVE, MERGED or VOID. Only ACTIVE may carry a case or a decision."
+        },
+        {
+          "name": "merged_into_lead_reference",
+          "type": "string",
+          "description": "Surviving lead reference when lead_state is MERGED; null otherwise. Names the reference the rep must re-key to."
+        },
+        {
+          "name": "intake_channel",
+          "type": "string",
+          "description": "WEBSITE_FORM or EXPO_BADGE_SCAN, copied from LeadInbox."
+        },
+        {
+          "name": "source_campaign_code",
+          "type": "string",
+          "description": "Campaign code published by LeadInbox (e.g. the Inland Hospitality Expo 14-15 July 2026 code); the rep carries it to CampaignRoster and the standing read returns it."
+        },
+        {
+          "name": "company_name",
+          "type": "string",
+          "description": "Company as stated at intake; identifies the case to the rep and to downstream desks."
+        },
+        {
+          "name": "contact_first_name",
+          "type": "string",
+          "description": "Given name of the person who submitted the inquiry."
+        },
+        {
+          "name": "contact_last_name",
+          "type": "string",
+          "description": "Family name of the person who submitted the inquiry."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email destination as captured at intake; returned by the standing read for the CampaignRoster handoff and demo confirmation."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone destination in E.164 or local format as captured at intake; returned by the standing read."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Site city from the inquiry, used with state to judge service-area eligibility."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Two-letter state code of the site (e.g. WA, ID)."
+        },
+        {
+          "name": "interest_note",
+          "type": "string",
+          "description": "The contact's stated requirement as captured at intake; context for the qualification need_summary."
+        },
+        {
+          "name": "lead_received_at",
+          "type": "string",
+          "description": "UTC instant (ISO 8601, e.g. 2026-07-15T18:20:00Z) the inquiry reached LeadInbox; the lower bound for any decision's decided_at."
+        },
+        {
+          "name": "source_read_at",
+          "type": "string",
+          "description": "UTC instant the rep read the record in LeadInbox, supplied on each mirror call."
+        },
+        {
+          "name": "mirrored_at",
+          "type": "string",
+          "description": "UTC instant this mirror was created or last advanced, stamped from current_time."
+        }
+      ]
+    },
+    {
+      "name": "QualificationCase",
+      "role": "The durable qualification for one lead reference, independent of how many decision versions it has had; its qualification_reference is the stable key downstream conversion cites.",
+      "visibility": "direct",
+      "lifecycle": "Opened with its qualification_reference on the first save_qualification_draft for an ACTIVE lead; case_state moves OPEN to QUALIFIED or DISQUALIFIED when a decision version is issued, to REOPENED when the rep calls reopen_qualification or when record_lead_standing invalidates the current version, back to QUALIFIED or DISQUALIFIED when the next decision version is issued, and to VOID through void_qualification, which is terminal for that case only; read by get_qualification, list_qualifications and get_qualification_standing.",
+      "fields": [
+        {
+          "name": "qualification_reference",
+          "type": "string",
+          "description": "Stable reference issued on the first draft save (e.g. QUAL-2026-0042) and reused for every later version; the key AccountBook and the standing read cite."
+        },
+        {
+          "name": "lead_reference",
+          "type": "string",
+          "description": "The mirrored lead this case is keyed on; changed only by a correct_qualification re-point, which requires the target lead to be mirrored, ACTIVE and free of another live case."
+        },
+        {
+          "name": "lead_lineage_version_cited",
+          "type": "integer",
+          "description": "Lineage version the current decision was made against; compared with the lead mirror's current lineage_version to decide convertibility."
+        },
+        {
+          "name": "case_state",
+          "type": "string",
+          "description": "OPEN, QUALIFIED, DISQUALIFIED, REOPENED or VOID."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "UTC instant the case was opened by the first draft save."
+        },
+        {
+          "name": "last_decided_at",
+          "type": "string",
+          "description": "UTC instant of the most recently issued decision version; null while no decision has been issued."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Number of the single CURRENT version; null while OPEN, REOPENED or VOID."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason recorded by void_qualification; null unless case_state is VOID."
+        }
+      ]
+    },
+    {
+      "name": "QualificationVersion",
+      "role": "The numbered, immutable decision record that keeps every qualified or disqualified judgement, the facts it rested on and its retirement status readable after supersession, reopening or voiding.",
+      "visibility": "direct",
+      "lifecycle": "Created only by qualify_lead, disqualify_lead and supersede_qualification; version_number is monotonic per case and records are never renumbered or deleted; status is CURRENT until superseded (SUPERSEDED by supersede_qualification), reopened (REOPENED by reopen_qualification or record_lead_standing) or voided (VOID by void_qualification); correct_qualification amends reason, facts, decided_at or the cited lead in place and appends to corrections, keeping prior values readable.",
+      "fields": [
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1..n, monotonic per case; a reopened case continues numbering from the highest existing version."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "QUALIFIED or DISQUALIFIED; fixed for the life of the version."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Closed code from the catalog matching the decision, validated against get_reference_data; correctable within the same decision family."
+        },
+        {
+          "name": "decision_note",
+          "type": "string",
+          "description": "Required on a DISQUALIFIED version and optional context on a QUALIFIED one; explains the judgement."
+        },
+        {
+          "name": "qualification_comments",
+          "type": "string",
+          "description": "Optional free-text comment carried on the decision record."
+        },
+        {
+          "name": "facts",
+          "type": "object",
+          "description": "Frozen QualificationFacts snapshot the decision rested on; partial when a disqualified version was issued without complete facts, null when no draft existed."
+        },
+        {
+          "name": "lead_lineage_version_cited",
+          "type": "integer",
+          "description": "Lead lineage version at the moment the decision was issued; a later mirror lineage makes the standing read refuse with LEAD_LINEAGE_CHANGED."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "UTC instant of the decision, stamped from current_time when issued and changeable only by correct_qualification between the lead's lead_received_at and current_time."
+        },
+        {
+          "name": "decided_at_local",
+          "type": "string",
+          "description": "The same instant in America/Los_Angeles (e.g. 2026-07-20T09:12:00-07:00)."
+        },
+        {
+          "name": "version_status",
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED, REOPENED or VOID; exactly one CURRENT version per case, and none while the case is OPEN, REOPENED or VOID."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "The version this one replaced when issued by supersede_qualification; null otherwise."
+        },
+        {
+          "name": "reopen_reason",
+          "type": "string",
+          "description": "Reason the version was retired to REOPENED, either by the rep or by a lead standing change; null while the version was never reopened."
+        },
+        {
+          "name": "corrections",
+          "type": "array",
+          "description": "Append-only list of correction entries, each {corrected_at, fields: {field_name: {from, to}}}; prior values stay readable here."
+        }
+      ]
+    },
+    {
+      "name": "QualificationDraft",
+      "role": "Staged qualification facts for one case that have not yet been judged; it lets the rep assemble and fix facts without producing a version, and it is frozen into a version or discarded.",
+      "visibility": "indirect",
+      "lifecycle": "Created and patched by save_qualification_draft, which also opens the case on first use; consumed (cleared) when qualify_lead, disqualify_lead or supersede_qualification freezes it into a version; deleted by discard_qualification_draft; never returned by get_qualification_standing and never visible to AccountBook.",
+      "fields": [
+        {
+          "name": "qualification_reference",
+          "type": "string",
+          "description": "The case this draft belongs to; one draft per case."
+        },
+        {
+          "name": "need_summary",
+          "type": "string",
+          "description": "The customer's stated requirement, free text; required for a qualified decision."
+        },
+        {
+          "name": "site_count",
+          "type": "integer",
+          "description": "Number of premises in scope, integer >= 1; required for a qualified decision."
+        },
+        {
+          "name": "replacement_timeframe_code",
+          "type": "string",
+          "description": "Stated purchase window from the replacement_timeframe catalog (2026-Q3, 2026-Q4, 2027-Q1, 2027-Q2, 2027-H2, UNDECIDED); required for a qualified decision."
+        },
+        {
+          "name": "budget_band_code",
+          "type": "string",
+          "description": "Stated USD budget band from the budget_band catalog (LT_25K, 25K_50K, 50K_100K, 100K_250K, 250K_PLUS); required for a qualified decision."
+        },
+        {
+          "name": "budget_evidence_note",
+          "type": "string",
+          "description": "Optional free text on how the budget was evidenced (e.g. owner confirmation, capital plan)."
+        },
+        {
+          "name": "decision_maker_confirmed",
+          "type": "boolean",
+          "description": "Whether a decision maker was identified; required for a qualified decision, and when true a name and title are required."
+        },
+        {
+          "name": "decision_maker_name",
+          "type": "string",
+          "description": "Name of the confirmed decision maker; required when decision_maker_confirmed is true."
+        },
+        {
+          "name": "decision_maker_title",
+          "type": "string",
+          "description": "Stated title of the decision maker; required when decision_maker_confirmed is true."
+        },
+        {
+          "name": "decision_maker_role_code",
+          "type": "string",
+          "description": "Role from the decision_maker_role catalog (OWNER, GENERAL_MANAGER, PURCHASING_MANAGER, FACILITIES_DIRECTOR, EXECUTIVE_CHEF, OTHER)."
+        },
+        {
+          "name": "current_equipment_note",
+          "type": "string",
+          "description": "Optional free text describing the equipment being replaced."
+        },
+        {
+          "name": "competitor_note",
+          "type": "string",
+          "description": "Optional free text naming an incumbent or competing supplier."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the last save, stamped from current_time."
+        }
+      ]
+    },
+    {
+      "name": "QualificationEvent",
+      "role": "Append-only audit trail proving what happened to a lead mirror, case or decision and when, so the retirement of an earlier qualification is inspectable.",
+      "visibility": "internal",
+      "lifecycle": "Appended by record_lead_reference, record_lead_standing, save_qualification_draft, discard_qualification_draft, qualify_lead, disqualify_lead, supersede_qualification, reopen_qualification, correct_qualification and void_qualification; read only through list_qualification_events; never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Monotonic identifier, e.g. QEV-000123."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "LEAD_MIRRORED, LEAD_STANDING_RECORDED, DRAFT_SAVED, DRAFT_DISCARDED, QUALIFIED, DISQUALIFIED, SUPERSEDED, REOPENED, CORRECTED or VOIDED."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant stamped from current_time when the event was appended."
+        },
+        {
+          "name": "lead_reference",
+          "type": "string",
+          "description": "Lead the event concerns; null for a case-only correction."
+        },
+        {
+          "name": "qualification_reference",
+          "type": "string",
+          "description": "Case the event concerns; null for lead mirror events."
+        },
+        {
+          "name": "version_number_after",
+          "type": "integer",
+          "description": "Version number current after the event; null when the case has no current version."
+        },
+        {
+          "name": "details",
+          "type": "object",
+          "description": "Compact change detail, e.g. {from_status, to_status, reason} or {corrected_fields: [...]}."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_qualification",
+      "goal": "Repairs a mis-keyed value on an existing decision version — a wrong reason code in the same decision family, a mistyped fact, a wrong decided_at or a wrong lead reference — without rewriting the decision or losing the prior value.",
+      "behavior": "Requires the version to exist on the case and at least one correctable value to be supplied, otherwise NOTHING_TO_CORRECT. A decision flip is refused with DECISION_CHANGE_REQUIRES_SUPERSEDE; a reason_code outside the catalog for the version's decision is refused with VALIDATION_ERROR. decided_at must fall between the cited lead's lead_received_at and current_time, otherwise DECIDED_AT_OUT_OF_RANGE. Re-pointing with new_lead_reference requires that lead to be mirrored, ACTIVE and free of another non-void case, and is refused with CASE_DECIDED while a CURRENT version exists (reopen first) or with TARGET_LEAD_HAS_CASE; on success the case and version cite the new lead and its current lineage_version. Every change appends a corrections entry holding the prior and new value; the version status, number and decision never change. Returns the corrected version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case holding the version to correct.",
+          "name": "qualification_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version being corrected.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The decision the version is believed to carry; any value other than the stored decision is refused.",
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Correct surviving lead reference when the case was keyed on the wrong lead; only while no CURRENT version exists.",
+          "nullable": true,
+          "name": "new_lead_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement reason code from the same decision family as the version.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected decision note.",
+          "nullable": true,
+          "name": "decision_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected free-text comment.",
+          "nullable": true,
+          "name": "qualification_comments",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected ISO 8601 decision instant; must be at or after the lead's lead_received_at and not after current_time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "decided_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected need summary.",
+          "nullable": true,
+          "name": "need_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected site count, integer at least 1.",
+          "nullable": true,
+          "name": "site_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected timeframe code from the catalog.",
+          "nullable": true,
+          "name": "replacement_timeframe_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected USD budget band code from the catalog.",
+          "nullable": true,
+          "name": "budget_band_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected budget evidence note.",
+          "nullable": true,
+          "name": "budget_evidence_note",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Corrected decision-maker flag.",
+          "nullable": true,
+          "name": "decision_maker_confirmed",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected decision-maker name.",
+          "nullable": true,
+          "name": "decision_maker_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected decision-maker title.",
+          "nullable": true,
+          "name": "decision_maker_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected role code from the catalog.",
+          "nullable": true,
+          "name": "decision_maker_role_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected equipment note.",
+          "nullable": true,
+          "name": "current_equipment_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected competitor note.",
+          "nullable": true,
+          "name": "competitor_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "qualification_reference": "QUAL-2026-0042",
+            "lead_reference": "LEAD-2026-0714-018",
+            "case_state": "QUALIFIED",
+            "current_version_number": 1,
+            "version": {
+              "version_number": 1,
+              "decision": "QUALIFIED",
+              "reason_code": "REPLACEMENT_PLANNED",
+              "decision_note": "Two Spokane properties, Q4 replacement funded.",
+              "facts": {
+                "need_summary": "Replace two commercial ranges and a 60 lb laundry line across two Spokane properties.",
+                "site_count": 2,
+                "replacement_timeframe_code": "2026-Q4",
+                "budget_band_code": "50K_100K",
+                "budget_evidence_note": "Owner confirmed capital plan for Q4.",
+                "decision_maker_confirmed": true,
+                "decision_maker_name": "Dana Okafor",
+                "decision_maker_title": "Director of Operations",
+                "decision_maker_role_code": "GENERAL_MANAGER",
+                "current_equipment_note": null,
+                "competitor_note": null
+              },
+              "lead_lineage_version_cited": 1,
+              "decided_at": "2026-07-20T16:22:00Z",
+              "decided_at_local": "2026-07-20T09:22:00-07:00",
+              "version_status": "CURRENT",
+              "supersedes_version_number": null,
+              "reopen_reason": null,
+              "corrected": true,
+              "corrections": [
+                {
+                  "corrected_at": "2026-07-20T18:05:00Z",
+                  "fields": {
+                    "reason_code": {
+                      "from": "MULTI_SITE_ROLLOUT",
+                      "to": "REPLACEMENT_PLANNED"
+                    },
+                    "budget_band_code": {
+                      "from": "100K_250K",
+                      "to": "50K_100K"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DECISION_CHANGE_REQUIRES_SUPERSEDE",
+              "message": "Correction cannot change decision QUALIFIED to DISQUALIFIED; use supersede_qualification.",
+              "field": "decision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_qualification_draft",
+      "goal": "Drops staged facts that were entered against the wrong lead or are being reworked, without producing a decision version or disturbing the case reference or any existing version.",
+      "behavior": "Deletes the case's draft and leaves the case state, its qualification_reference and every version untouched, so a later save_qualification_draft reuses the same reference and the standing read keeps keying on it. Refuses DRAFT_NOT_FOUND when no draft exists and NOT_FOUND for an unknown reference. Returns the reference, the discarded field names and the unchanged case state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case reference returned by save_qualification_draft.",
+          "name": "qualification_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "qualification_reference": "QUAL-2026-0042",
+            "lead_reference": "LEAD-2026-0714-018",
+            "discarded_fields": [
+              "need_summary",
+              "site_count",
+              "budget_band_code"
+            ],
+            "case_state": "OPEN",
+            "current_version_number": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAFT_NOT_FOUND",
+              "message": "Case QUAL-2026-0042 has no draft to discard.",
+              "field": "qualification_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "disqualify_lead",
+      "goal": "Issues a numbered DISQUALIFIED decision version with a reason code and note, ending the case as not convertible while keeping any staged facts readable.",
+      "behavior": "Requires an existing case with no CURRENT version and a mirrored ACTIVE lead (MERGED or VOID refused with LEAD_NOT_ACTIVE; already decided with CASE_ALREADY_DECIDED). Validates reason_code against the disqualified reason codes and requires a non-blank decision_note. Complete facts are not required: the current draft, if any, is frozen into the version and otherwise facts is null. Creates version max+1 with status CURRENT, stamps decided_at from current_time, cites the mirror's lineage_version, sets the case to DISQUALIFIED, clears the draft, and returns the version; get_qualification_standing then reports DISQUALIFIED and not convertible.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case reference issued by save_qualification_draft.",
+          "name": "qualification_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NO_BUDGET, NO_DECISION_AUTHORITY, TIMING_TOO_FAR_OUT, CANNOT_CONTACT, NO_LONGER_INTERESTED, OUTSIDE_SERVICE_AREA or AWARDED_TO_COMPETITOR.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-blank explanation of the disqualification.",
+          "name": "decision_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text comment stored on the version.",
+          "nullable": true,
+          "name": "qualification_comments",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "qualification_reference": "QUAL-2026-0042",
+            "lead_reference": "LEAD-2026-0714-018",
+            "case_state": "DISQUALIFIED",
+            "current_version_number": 1,
+            "last_decided_at": "2026-07-20T16:30:00Z",
+            "version": {
+              "version_number": 1,
+              "decision": "DISQUALIFIED",
+              "reason_code": "TIMING_TOO_FAR_OUT",
+              "decision_note": "Capital cycle slips to 2028; no spend this selling period.",
+              "qualification_comments": null,
+              "facts": {
+                "need_summary": "Wants a full kitchen rebuild.",
+                "site_count": 2,
+                "replacement_timeframe_code": "UNDECIDED",
+                "budget_band_code": null,
+                "budget_evidence_note": null,
+                "decision_maker_confirmed": false,
+                "decision_maker_name": null,
+                "decision_maker_title": null,
+                "decision_maker_role_code": null,
+                "current_equipment_note": null,
+                "competitor_note": null
+              },
+              "lead_lineage_version_cited": 1,
+              "decided_at": "2026-07-20T16:30:00Z",
+              "decided_at_local": "2026-07-20T09:30:00-07:00",
+              "version_status": "CURRENT",
+              "supersedes_version_number": null,
+              "reopen_reason": null,
+              "corrections": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_ALREADY_DECIDED",
+              "message": "Case QUAL-2026-0042 already has current version 1; use supersede_qualification to change the decision.",
+              "field": "qualification_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_lead",
+      "goal": "Reads the mirrored lead and shows whether a qualification case is already keyed on it, so the rep can confirm the survivor, lineage version and destinations before deciding.",
+      "behavior": "Pure read by lead reference. Returns the mirror exactly as stored plus the live qualification summary (null when no case exists) and the count of voided cases for that lead. Refuses an unknown reference with NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored lead reference.",
+          "name": "lead_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_reference": "LEAD-2026-0714-018",
+            "lineage_version": 1,
+            "lead_state": "ACTIVE",
+            "merged_into_lead_reference": null,
+            "intake_channel": "EXPO_BADGE_SCAN",
+            "source_campaign_code": "EXPO-IHE-2026",
+            "company_name": "Riverbend Hospitality Group",
+            "contact_first_name": "Dana",
+            "contact_last_name": "Okafor",
+            "email": "d.okafor@riverbendhg.example",
+            "phone": "+1-509-555-0142",
+            "city": "Spokane",
+            "state": "WA",
+            "interest_note": "Replacing two ranges and a laundry line across two properties.",
+            "lead_received_at": "2026-07-14T17:05:00Z",
+            "source_read_at": "2026-07-20T16:02:00Z",
+            "mirrored_at": "2026-07-20T16:02:00Z",
+            "qualification": {
+              "qualification_reference": "QUAL-2026-0042",
+              "case_state": "OPEN",
+              "current_version_number": null,
+              "last_decided_at": null
+            },
+            "voided_case_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_qualification",
+      "goal": "Reads one qualification case with its full version chain, frozen facts and correction history, so the rep and downstream desks can see exactly which judgement stands and what it rested on.",
+      "behavior": "Pure read by qualification_reference. Returns the case summary, the stored draft if any, and every version newest first with its facts snapshot, decided_at in UTC and America/Los_Angeles, status, supersession link, reopen reason and corrections. Refuses an unknown reference with NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case reference to read.",
+          "name": "qualification_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "qualification_reference": "QUAL-2026-0042",
+            "lead_reference": "LEAD-2026-0714-018",
+            "lead_lineage_version_cited": 1,
+            "lead_state": "ACTIVE",
+            "lead_lineage_version": 1,
+            "case_state": "QUALIFIED",
+            "opened_at": "2026-07-20T16:15:00Z",
+            "last_decided_at": "2026-07-20T16:22:00Z",
+            "current_version_number": 1,
+            "void_reason": null,
+            "draft": null,
+            "versions": [
+              {
+                "version_number": 1,
+                "decision": "QUALIFIED",
+                "reason_code": "REPLACEMENT_PLANNED",
+                "decision_note": "Two Spokane properties, Q4 replacement funded.",
+                "qualification_comments": null,
+                "facts": {
+                  "need_summary": "Replace two commercial ranges and a 60 lb laundry line across two Spokane properties.",
+                  "site_count": 2,
+                  "replacement_timeframe_code": "2026-Q4",
+                  "budget_band_code": "50K_100K",
+                  "budget_evidence_note": "Owner confirmed capital plan for Q4.",
+                  "decision_maker_confirmed": true,
+                  "decision_maker_name": "Dana Okafor",
+                  "decision_maker_title": "Director of Operations",
+                  "decision_maker_role_code": "GENERAL_MANAGER",
+                  "current_equipment_note": null,
+                  "competitor_note": null
+                },
+                "lead_lineage_version_cited": 1,
+                "decided_at": "2026-07-20T16:22:00Z",
+                "decided_at_local": "2026-07-20T09:22:00-07:00",
+                "version_status": "CURRENT",
+                "supersedes_version_number": null,
+                "reopen_reason": null,
+                "corrected": true,
+                "corrections": [
+                  {
+                    "corrected_at": "2026-07-20T18:05:00Z",
+                    "fields": {
+                      "reason_code": {
+                        "from": "MULTI_SITE_ROLLOUT",
+                        "to": "REPLACEMENT_PLANNED"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_qualification_standing",
+      "goal": "Returns the single record AccountBook converts on and CampaignRoster enrols from: whether the qualification currently stands, which version and lead lineage it cites, and the contact destinations and campaign code to carry forward.",
+      "behavior": "Pure read by lead_reference, returning the same qualification_reference for that case on every call so repeated downstream conversion attempts converge. The call succeeds whether or not the qualification stands: convertible is true only when a CURRENT version exists, its decision is QUALIFIED, the case is not VOID, the mirror is ACTIVE and the mirror's lineage_version equals the version's lead_lineage_version_cited; otherwise the successful response carries convertible false with refusal_reason NO_QUALIFICATION (no live case), CASE_VOID, LEAD_NOT_ACTIVE (including MERGED, whose message names the survivor), NO_CURRENT_DECISION (OPEN or REOPENED), DISQUALIFIED, or LEAD_LINEAGE_CHANGED, together with the stored facts and destinations of the last decided version when one exists. Only an unknown lead_reference is refused, with the shared error envelope and no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored lead reference downstream conversion is keyed on.",
+          "name": "lead_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "convertible": true,
+            "refusal_reason": null,
+            "qualification_reference": "QUAL-2026-0042",
+            "version_number": 1,
+            "decision": "QUALIFIED",
+            "reason_code": "REPLACEMENT_PLANNED",
+            "case_state": "QUALIFIED",
+            "lead_reference": "LEAD-2026-0714-018",
+            "lead_state": "ACTIVE",
+            "lead_lineage_version_cited": 1,
+            "lead_lineage_version": 1,
+            "decided_at": "2026-07-20T16:22:00Z",
+            "facts": {
+              "need_summary": "Replace two commercial ranges and a 60 lb laundry line across two Spokane properties.",
+              "site_count": 2,
+              "replacement_timeframe_code": "2026-Q4",
+              "budget_band_code": "50K_100K",
+              "budget_evidence_note": "Owner confirmed capital plan for Q4.",
+              "decision_maker_confirmed": true,
+              "decision_maker_name": "Dana Okafor",
+              "decision_maker_title": "Director of Operations",
+              "decision_maker_role_code": "GENERAL_MANAGER",
+              "current_equipment_note": null,
+              "competitor_note": null
+            },
+            "company_name": "Riverbend Hospitality Group",
+            "contact_first_name": "Dana",
+            "contact_last_name": "Okafor",
+            "email": "d.okafor@riverbendhg.example",
+            "phone": "+1-509-555-0142",
+            "city": "Spokane",
+            "state": "WA",
+            "source_campaign_code": "EXPO-IHE-2026",
+            "intake_channel": "EXPO_BADGE_SCAN"
+          }
+        },
+        {
+          "label": "success_not_convertible",
+          "return": {
+            "convertible": false,
+            "refusal_reason": "LEAD_LINEAGE_CHANGED",
+            "refusal_message": "Lead LEAD-2026-0714-018 lineage advanced to 2; reopen the qualification and record a new decision.",
+            "qualification_reference": "QUAL-2026-0042",
+            "version_number": 1,
+            "decision": "QUALIFIED",
+            "reason_code": "REPLACEMENT_PLANNED",
+            "case_state": "QUALIFIED",
+            "lead_reference": "LEAD-2026-0714-018",
+            "lead_state": "ACTIVE",
+            "lead_lineage_version_cited": 1,
+            "lead_lineage_version": 2,
+            "decided_at": "2026-07-20T16:22:00Z",
+            "facts": {
+              "need_summary": "Replace two commercial ranges and a 60 lb laundry line across two Spokane properties.",
+              "site_count": 2,
+              "replacement_timeframe_code": "2026-Q4",
+              "budget_band_code": "50K_100K",
+              "budget_evidence_note": "Owner confirmed capital plan for Q4.",
+              "decision_maker_confirmed": true,
+              "decision_maker_name": "Dana Okafor",
+              "decision_maker_title": "Director of Operations",
+              "decision_maker_role_code": "GENERAL_MANAGER",
+              "current_equipment_note": null,
+              "competitor_note": null
+            },
+            "company_name": "Riverbend Hospitality Group",
+            "contact_first_name": "Dana",
+            "contact_last_name": "Okafor",
+            "email": "d.okafor@riverbendhg.example",
+            "phone": "+1-509-555-0142",
+            "city": "Spokane",
+            "state": "WA",
+            "source_campaign_code": "EXPO-IHE-2026",
+            "intake_channel": "EXPO_BADGE_SCAN"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No mirrored lead LEAD-2026-0799-001 on file; mirror it from LeadInbox first.",
+              "field": "lead_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supplies every closed code list a decision or fact entry must cite, so the rep can pick valid codes before saving a draft, qualifying, disqualifying or reading standing.",
+      "behavior": "Pure read with no parameters. Returns the six catalogs (budget bands in USD, replacement timeframes, decision-maker roles, qualified reason codes, disqualified reason codes, standing refusal codes) plus the mirror vocabulary (lead states, intake channels) and case/version statuses. Every code-taking tool validates its input against these lists and refuses an unknown code with VALIDATION_ERROR naming the offending field.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "budget_bands": [
+              {
+                "code": "50K_100K",
+                "label": "$50,000-$99,999 USD"
+              }
+            ],
+            "replacement_timeframes": [
+              {
+                "code": "2026-Q4",
+                "label": "Q4 2026"
+              }
+            ],
+            "decision_maker_roles": [
+              {
+                "code": "GENERAL_MANAGER",
+                "label": "General manager"
+              }
+            ],
+            "qualified_reason_codes": [
+              "BANT_FULLY_MET",
+              "MULTI_SITE_ROLLOUT",
+              "REPLACEMENT_PLANNED",
+              "COMPETITIVE_DISPLACEMENT",
+              "EXPO_FOLLOW_UP"
+            ],
+            "disqualified_reason_codes": [
+              "NO_BUDGET",
+              "NO_DECISION_AUTHORITY",
+              "TIMING_TOO_FAR_OUT",
+              "CANNOT_CONTACT",
+              "NO_LONGER_INTERESTED",
+              "OUTSIDE_SERVICE_AREA",
+              "AWARDED_TO_COMPETITOR"
+            ],
+            "standing_refusal_codes": [
+              "LEAD_NOT_ACTIVE",
+              "LEAD_LINEAGE_CHANGED",
+              "NO_CURRENT_DECISION",
+              "DISQUALIFIED",
+              "CASE_VOID",
+              "NO_QUALIFICATION"
+            ],
+            "lead_states": [
+              "ACTIVE",
+              "MERGED",
+              "VOID"
+            ],
+            "intake_channels": [
+              "WEBSITE_FORM",
+              "EXPO_BADGE_SCAN"
+            ],
+            "case_states": [
+              "OPEN",
+              "QUALIFIED",
+              "DISQUALIFIED",
+              "REOPENED",
+              "VOID"
+            ],
+            "version_statuses": [
+              "CURRENT",
+              "SUPERSEDED",
+              "REOPENED",
+              "VOID"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_leads",
+      "goal": "Discovery over the mirrored leads so the rep can find the surviving lead handed over by LeadInbox by state, channel, campaign code or company before opening a case.",
+      "behavior": "Pure read. Filters are combined with AND; all are optional. Returns a page of lead summaries (newest mirrored_at first) with limit (1-100, default 25) and offset (default 0) plus total. Refuses limit outside 1-100 with VALIDATION_ERROR and an unknown lead_state or intake_channel with VALIDATION_ERROR.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by ACTIVE, MERGED or VOID.",
+          "nullable": true,
+          "name": "lead_state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by WEBSITE_FORM or EXPO_BADGE_SCAN.",
+          "nullable": true,
+          "name": "intake_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact campaign code filter, e.g. the Inland Hospitality Expo 2026 code.",
+          "nullable": true,
+          "name": "source_campaign_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring match on company_name.",
+          "nullable": true,
+          "name": "company_query",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-100; defaults to 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Zero-based offset; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 25,
+            "offset": 0,
+            "leads": [
+              {
+                "lead_reference": "LEAD-2026-0714-018",
+                "lineage_version": 1,
+                "lead_state": "ACTIVE",
+                "merged_into_lead_reference": null,
+                "intake_channel": "EXPO_BADGE_SCAN",
+                "source_campaign_code": "EXPO-IHE-2026",
+                "company_name": "Riverbend Hospitality Group",
+                "city": "Spokane",
+                "state": "WA",
+                "lead_received_at": "2026-07-14T17:05:00Z",
+                "mirrored_at": "2026-07-20T16:02:00Z",
+                "qualification_reference": null,
+                "case_state": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_qualification_events",
+      "goal": "Reads the append-only audit trail of one lead or case, so the rep can show when a decision was retired, reopened, corrected or voided and why.",
+      "behavior": "Pure read; requires either lead_reference or qualification_reference (both supplied must agree) and refuses with VALIDATION_ERROR when neither is given. Filters optionally by event_type and an inclusive occurred_at window. Returns events oldest first with limit (1-200, default 50), offset and total.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Lead whose mirror and case events are wanted.",
+          "nullable": true,
+          "name": "lead_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case whose events are wanted; when both are supplied they must agree.",
+          "nullable": true,
+          "name": "qualification_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LEAD_MIRRORED, LEAD_STANDING_RECORDED, DRAFT_SAVED, DRAFT_DISCARDED, QUALIFIED, DISQUALIFIED, SUPERSEDED, REOPENED, CORRECTED or VOIDED.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO 8601 lower bound on occurred_at.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_at_start",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO 8601 upper bound on occurred_at.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_at_end",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-200; defaults to 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Zero-based offset; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 50,
+            "offset": 0,
+            "events": [
+              {
+                "event_id": "QEV-000118",
+                "event_type": "QUALIFIED",
+                "occurred_at": "2026-07-20T16:22:00Z",
+                "lead_reference": "LEAD-2026-0714-018",
+                "qualification_reference": "QUAL-2026-0042",
+                "version_number_after": 1,
+                "details": {
+                  "decision": "QUALIFIED",
+                  "reason_code": "MULTI_SITE_ROLLOUT"
+                }
+              },
+              {
+                "event_id": "QEV-000124",
+                "event_type": "CORRECTED",
+                "occurred_at": "2026-07-20T18:05:00Z",
+                "lead_reference": "LEAD-2026-0714-018",
+                "qualification_reference": "QUAL-2026-0042",
+                "version_number_after": 1,
+                "details": {
+                  "corrected_fields": [
+                    "reason_code",
+                    "budget_band_code"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "Supply lead_reference or qualification_reference.",
+              "field": "lead_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_qualifications",
+      "goal": "Discovery over cases so the rep can find the qualification for a lead or every case in a given state, decision, reason code or decision window before reading or correcting it.",
+      "behavior": "Pure read; filters combine with AND and all are optional. Returns a page of case summaries (most recently decided first, undecided last) with limit (1-100, default 25), offset (default 0) and total. decision_window_start/end are inclusive UTC bounds on last_decided_at. Refuses limit outside 1-100 and unknown case_state or decision values with VALIDATION_ERROR.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "OPEN, QUALIFIED, DISQUALIFIED, REOPENED or VOID.",
+          "nullable": true,
+          "name": "case_state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact lead reference filter.",
+          "nullable": true,
+          "name": "lead_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "QUALIFIED or DISQUALIFIED, matched on the current version.",
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact reason code on the current version.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO 8601 lower bound on last_decided_at.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "decision_window_start",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO 8601 upper bound on last_decided_at.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "decision_window_end",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-100; defaults to 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Zero-based offset; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 25,
+            "offset": 0,
+            "qualifications": [
+              {
+                "qualification_reference": "QUAL-2026-0042",
+                "lead_reference": "LEAD-2026-0714-018",
+                "company_name": "Riverbend Hospitality Group",
+                "case_state": "QUALIFIED",
+                "current_version_number": 1,
+                "decision": "QUALIFIED",
+                "reason_code": "REPLACEMENT_PLANNED",
+                "last_decided_at": "2026-07-20T16:22:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "qualify_lead",
+      "goal": "Issues a numbered QUALIFIED decision version that freezes the staged facts, so AccountBook and CampaignRoster have one standing qualification to consume.",
+      "behavior": "Requires an existing case whose current version is not already CURRENT (OPEN or REOPENED) and a mirrored lead still ACTIVE; MERGED or VOID leads are refused with LEAD_NOT_ACTIVE and an already-decided case with CASE_ALREADY_DECIDED (use supersede_qualification). Validates reason_code against the qualified reason codes and requires complete draft facts: need_summary, site_count >= 1, replacement_timeframe_code, budget_band_code, decision_maker_confirmed, plus decision_maker_name and decision_maker_title when confirmed is true; a missing set is refused with MISSING_FACTS listing missing_fields and no version is created. On success it freezes the draft into version max+1 with status CURRENT, stamps decided_at from current_time in UTC and America/Los_Angeles, cites the mirror's current lineage_version, sets the case to QUALIFIED with that current version, clears the draft and returns the version plus case summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case reference issued by save_qualification_draft.",
+          "name": "qualification_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BANT_FULLY_MET, MULTI_SITE_ROLLOUT, REPLACEMENT_PLANNED, COMPETITIVE_DISPLACEMENT or EXPO_FOLLOW_UP.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional context for the judgement.",
+          "nullable": true,
+          "name": "decision_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text comment stored on the version.",
+          "nullable": true,
+          "name": "qualification_comments",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "qualification_reference": "QUAL-2026-0042",
+            "lead_reference": "LEAD-2026-0714-018",
+            "case_state": "QUALIFIED",
+            "current_version_number": 1,
+            "last_decided_at": "2026-07-20T16:22:00Z",
+            "version": {
+              "version_number": 1,
+              "decision": "QUALIFIED",
+              "reason_code": "MULTI_SITE_ROLLOUT",
+              "decision_note": "Two Spokane properties, Q4 replacement funded.",
+              "qualification_comments": null,
+              "facts": {
+                "need_summary": "Replace two commercial ranges and a 60 lb laundry line across two Spokane properties.",
+                "site_count": 2,
+                "replacement_timeframe_code": "2026-Q4",
+                "budget_band_code": "100K_250K",
+                "budget_evidence_note": "Owner confirmed capital plan for Q4.",
+                "decision_maker_confirmed": true,
+                "decision_maker_name": "Dana Okafor",
+                "decision_maker_title": "Director of Operations",
+                "decision_maker_role_code": "GENERAL_MANAGER",
+                "current_equipment_note": "Two 2011 ranges, one failing washer-extractor.",
+                "competitor_note": null
+              },
+              "lead_lineage_version_cited": 1,
+              "decided_at": "2026-07-20T16:22:00Z",
+              "decided_at_local": "2026-07-20T09:22:00-07:00",
+              "version_status": "CURRENT",
+              "supersedes_version_number": null,
+              "reopen_reason": null,
+              "corrections": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MISSING_FACTS",
+              "message": "Qualification requires the missing fact groups before a decision can be issued.",
+              "field": "facts",
+              "missing_fields": [
+                "budget_band_code",
+                "decision_maker_name",
+                "decision_maker_title"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_lead_reference",
+      "goal": "Mirrors the surviving lead the rep read in LeadInbox so a qualification case can be keyed on it, carrying the lead state, intake channel, source campaign code and contact destinations forward.",
+      "behavior": "Creates the lead mirror for a lead reference not yet on file. Refuses a blank or missing lead_reference (VALIDATION_ERROR), a lead_reference already mirrored (LEAD_ALREADY_MIRRORED, directing the rep to record_lead_standing), a lead_received_at later than current_time (VALIDATION_ERROR), merged_into_lead_reference supplied with a non-MERGED state or omitted with MERGED (VALIDATION_ERROR), and an unknown lead_state or intake_channel (VALIDATION_ERROR). Stores mirrored_at from current_time and returns the mirror; the lead then appears in list_leads and can anchor a case only while ACTIVE.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Surviving lead reference exactly as shown in LeadInbox.",
+          "name": "lead_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "LeadInbox lineage_version observed for this lead, at least 1.",
+          "name": "lineage_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, MERGED or VOID as observed in LeadInbox.",
+          "name": "lead_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WEBSITE_FORM or EXPO_BADGE_SCAN.",
+          "name": "intake_channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign code published by LeadInbox for the inquiry.",
+          "name": "source_campaign_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Company name captured at intake.",
+          "name": "company_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact given name.",
+          "name": "contact_first_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact family name.",
+          "name": "contact_last_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Email destination captured at intake.",
+          "name": "email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Phone destination captured at intake.",
+          "name": "phone",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site city from the inquiry.",
+          "name": "city",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Two-letter state code of the site, e.g. WA.",
+          "name": "state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant the inquiry reached LeadInbox.",
+          "format": "date-time",
+          "name": "lead_received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant the rep read the record in LeadInbox.",
+          "format": "date-time",
+          "name": "source_read_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional stated requirement captured at intake.",
+          "nullable": true,
+          "name": "interest_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Survivor reference; required when lead_state is MERGED and forbidden otherwise.",
+          "nullable": true,
+          "name": "merged_into_lead_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_reference": "LEAD-2026-0714-018",
+            "lineage_version": 1,
+            "lead_state": "ACTIVE",
+            "merged_into_lead_reference": null,
+            "intake_channel": "EXPO_BADGE_SCAN",
+            "source_campaign_code": "EXPO-IHE-2026",
+            "company_name": "Riverbend Hospitality Group",
+            "contact_first_name": "Dana",
+            "contact_last_name": "Okafor",
+            "email": "d.okafor@riverbendhg.example",
+            "phone": "+1-509-555-0142",
+            "city": "Spokane",
+            "state": "WA",
+            "interest_note": "Replacing two ranges and a laundry line across two properties.",
+            "lead_received_at": "2026-07-14T17:05:00Z",
+            "source_read_at": "2026-07-20T16:02:00Z",
+            "mirrored_at": "2026-07-20T16:02:00Z",
+            "qualification_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LEAD_ALREADY_MIRRORED",
+              "message": "Lead LEAD-2026-0714-018 is already mirrored; use record_lead_standing to record a newer observation.",
+              "field": "lead_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_lead_standing",
+      "goal": "Records a newer observation of an already-mirrored lead when LeadInbox advances its lineage or changes its state, and retires any current decision when the lead itself is merged away or voided.",
+      "behavior": "Requires an existing mirror and a lineage_version strictly greater than the mirrored one; equal or lower values are refused with STALE_LINEAGE and no change is made. On a state change to MERGED or VOID the current decision version becomes REOPENED with reopen_reason LEAD_STATE_MERGED or LEAD_STATE_VOID, the case becomes REOPENED with no current version, and the retired version number is returned; a VOID case is left untouched. On a lineage advance while the lead stays ACTIVE the decision is not rewritten: the case stays as it was and get_qualification_standing begins refusing with LEAD_LINEAGE_CHANGED until the rep reopens and re-records. Returns the updated mirror plus the affected qualification summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored lead reference being re-observed.",
+          "name": "lead_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "New LeadInbox lineage_version; must exceed the stored value.",
+          "name": "lineage_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Observed state: ACTIVE, MERGED or VOID.",
+          "name": "lead_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant the rep read the updated record in LeadInbox.",
+          "format": "date-time",
+          "name": "source_read_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Survivor reference; required when the observed state is MERGED and forbidden otherwise.",
+          "nullable": true,
+          "name": "merged_into_lead_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead": {
+              "lead_reference": "LEAD-2026-0714-018",
+              "lineage_version": 2,
+              "lead_state": "MERGED",
+              "merged_into_lead_reference": "LEAD-2026-0714-021",
+              "intake_channel": "EXPO_BADGE_SCAN",
+              "source_campaign_code": "EXPO-IHE-2026",
+              "company_name": "Riverbend Hospitality Group",
+              "email": "d.okafor@riverbendhg.example",
+              "phone": "+1-509-555-0142",
+              "lead_received_at": "2026-07-14T17:05:00Z",
+              "source_read_at": "2026-07-20T17:40:00Z",
+              "mirrored_at": "2026-07-20T17:40:00Z"
+            },
+            "qualification": {
+              "qualification_reference": "QUAL-2026-0042",
+              "case_state": "REOPENED",
+              "current_version_number": null,
+              "retired_version_number": 1,
+              "retired_version_status": "REOPENED",
+              "reopen_reason": "LEAD_STATE_MERGED"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_LINEAGE",
+              "message": "lineage_version 1 does not exceed the mirrored 2; re-read the lead in LeadInbox.",
+              "field": "lineage_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reopen_qualification",
+      "goal": "Pulls a standing decision back for re-work when the lead or the case has changed, leaving no current version until the rep records the next decision.",
+      "behavior": "Requires a case with a CURRENT version; a case with none is refused with NO_CURRENT_DECISION. Marks that version REOPENED with the supplied reopen_reason, sets the case to REOPENED with current_version_number null, keeps the version and its facts readable, and keeps the same qualification_reference so downstream conversion still keys on one case. The next qualify_lead, disqualify_lead or supersede_qualification continues numbering from the highest existing version. Returns the case summary and the retired version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case whose current decision is being pulled back.",
+          "name": "qualification_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the decision no longer stands, e.g. LEAD_LINEAGE_CHANGED, MERGE_CORRECTED, LEAD_VOIDED, FACTS_CHANGED_BY_CUSTOMER or MANAGER_REVIEW.",
+          "name": "reopen_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "qualification_reference": "QUAL-2026-0042",
+            "lead_reference": "LEAD-2026-0714-018",
+            "case_state": "REOPENED",
+            "current_version_number": null,
+            "retired_version": {
+              "version_number": 1,
+              "decision": "QUALIFIED",
+              "reason_code": "MULTI_SITE_ROLLOUT",
+              "version_status": "REOPENED",
+              "reopen_reason": "LEAD_LINEAGE_CHANGED"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_CURRENT_DECISION",
+              "message": "Case QUAL-2026-0042 has no current decision to reopen.",
+              "field": "qualification_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_qualification_draft",
+      "goal": "Stages or revises the qualification facts for one mirrored lead, issuing the stable qualification_reference on first use so facts can be assembled and corrected before any decision exists.",
+      "behavior": "Opens the case (state OPEN, qualification_reference issued) and its draft when the lead has none, otherwise patches the existing draft and returns the same qualification_reference. Requires a mirrored lead with lead_state ACTIVE; MERGED is refused with LEAD_NOT_ACTIVE naming the survivor in the message, VOID with LEAD_NOT_ACTIVE, an unknown reference with NOT_FOUND, and a case already decided with CASE_NOT_OPEN (use supersede_qualification). Omitted fact parameters leave the stored value unchanged; supplied values replace it. Validates site_count >= 1, closed codes against get_reference_data, and refuses a blank need_summary. Returns the draft; a draft never appears in the standing read.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored ACTIVE lead reference the case is keyed on.",
+          "name": "lead_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The customer's stated requirement; required before a qualified decision.",
+          "nullable": true,
+          "name": "need_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of premises in scope, integer at least 1.",
+          "nullable": true,
+          "name": "site_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "2026-Q3, 2026-Q4, 2027-Q1, 2027-Q2, 2027-H2 or UNDECIDED.",
+          "nullable": true,
+          "name": "replacement_timeframe_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LT_25K, 25K_50K, 50K_100K, 100K_250K or 250K_PLUS (USD).",
+          "nullable": true,
+          "name": "budget_band_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note on how the budget was evidenced.",
+          "nullable": true,
+          "name": "budget_evidence_note",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether a decision maker was identified; true requires name and title for a qualified decision.",
+          "nullable": true,
+          "name": "decision_maker_confirmed",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name of the confirmed decision maker.",
+          "nullable": true,
+          "name": "decision_maker_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stated title of the decision maker.",
+          "nullable": true,
+          "name": "decision_maker_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "OWNER, GENERAL_MANAGER, PURCHASING_MANAGER, FACILITIES_DIRECTOR, EXECUTIVE_CHEF or OTHER.",
+          "nullable": true,
+          "name": "decision_maker_role_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note describing equipment being replaced.",
+          "nullable": true,
+          "name": "current_equipment_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note naming an incumbent or competing supplier.",
+          "nullable": true,
+          "name": "competitor_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "qualification_reference": "QUAL-2026-0042",
+            "lead_reference": "LEAD-2026-0714-018",
+            "case_state": "OPEN",
+            "current_version_number": null,
+            "draft": {
+              "need_summary": "Replace two commercial ranges and a 60 lb laundry line across two Spokane properties.",
+              "site_count": 2,
+              "replacement_timeframe_code": "2026-Q4",
+              "budget_band_code": "100K_250K",
+              "budget_evidence_note": "Owner confirmed capital plan for Q4.",
+              "decision_maker_confirmed": true,
+              "decision_maker_name": "Dana Okafor",
+              "decision_maker_title": "Director of Operations",
+              "decision_maker_role_code": "GENERAL_MANAGER",
+              "current_equipment_note": "Two 2011 ranges, one failing washer-extractor.",
+              "competitor_note": null,
+              "updated_at": "2026-07-20T16:15:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LEAD_NOT_ACTIVE",
+              "message": "Lead LEAD-2026-0714-018 is MERGED; work the survivor LEAD-2026-0714-021 instead.",
+              "field": "lead_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_qualification",
+      "goal": "Changes the decision or judges it on changed facts by issuing the next numbered version, retiring the current one while keeping it readable.",
+      "behavior": "Requires a case with a CURRENT version and cites that version in base_version_number; a stale base is refused with STALE_VERSION and the current number in the message, and no version is created. The lead must still be ACTIVE at the mirrored lineage version (MERGED/VOID refused with LEAD_NOT_ACTIVE; a mirror lineage_version higher than the current version cited is refused with LEAD_LINEAGE_CHANGED, directing the rep to reopen_qualification first). Validates reason_code against the catalog for the chosen decision; QUALIFIED requires the complete fact groups (from the supplied fact parameters, falling back to the stored draft), and DISQUALIFIED requires decision_note. On success the current version becomes SUPERSEDED, version max+1 is created CURRENT citing supersedes_version_number and the mirror's lineage_version, the case state follows the new decision, the draft is cleared, and the response returns the new version plus the superseded one.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case being superseded.",
+          "name": "qualification_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The version the rep believes is current; must equal the stored CURRENT version.",
+          "name": "base_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "QUALIFIED or DISQUALIFIED.",
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Code from the catalog matching the chosen decision.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required for DISQUALIFIED; optional context for QUALIFIED.",
+          "nullable": true,
+          "name": "decision_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text comment stored on the new version.",
+          "nullable": true,
+          "name": "qualification_comments",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Updated need; omit to reuse the stored draft or the superseded version's value.",
+          "nullable": true,
+          "name": "need_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Updated site count, integer at least 1; omit to reuse the previous value.",
+          "nullable": true,
+          "name": "site_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Updated timeframe code; omit to reuse the previous value.",
+          "nullable": true,
+          "name": "replacement_timeframe_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Updated USD band code; omit to reuse the previous value.",
+          "nullable": true,
+          "name": "budget_band_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional budget evidence note for the new version.",
+          "nullable": true,
+          "name": "budget_evidence_note",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Updated decision-maker flag; omit to reuse the previous value.",
+          "nullable": true,
+          "name": "decision_maker_confirmed",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Updated decision-maker name.",
+          "nullable": true,
+          "name": "decision_maker_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Updated decision-maker title.",
+          "nullable": true,
+          "name": "decision_maker_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Updated role code from the decision_maker_role catalog.",
+          "nullable": true,
+          "name": "decision_maker_role_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional updated equipment note.",
+          "nullable": true,
+          "name": "current_equipment_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional updated competitor note.",
+          "nullable": true,
+          "name": "competitor_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "qualification_reference": "QUAL-2026-0042",
+            "lead_reference": "LEAD-2026-0714-018",
+            "case_state": "QUALIFIED",
+            "current_version_number": 2,
+            "superseded_version": {
+              "version_number": 1,
+              "decision": "QUALIFIED",
+              "reason_code": "MULTI_SITE_ROLLOUT",
+              "version_status": "SUPERSEDED"
+            },
+            "version": {
+              "version_number": 2,
+              "decision": "QUALIFIED",
+              "reason_code": "BANT_FULLY_MET",
+              "decision_note": "Third property added; budget raised to the 250K+ band.",
+              "qualification_comments": null,
+              "facts": {
+                "need_summary": "Replace three ranges and two laundry lines across three Spokane-area properties.",
+                "site_count": 3,
+                "replacement_timeframe_code": "2026-Q4",
+                "budget_band_code": "250K_PLUS",
+                "budget_evidence_note": "Board approved in July.",
+                "decision_maker_confirmed": true,
+                "decision_maker_name": "Dana Okafor",
+                "decision_maker_title": "Director of Operations",
+                "decision_maker_role_code": "GENERAL_MANAGER",
+                "current_equipment_note": null,
+                "competitor_note": null
+              },
+              "lead_lineage_version_cited": 1,
+              "decided_at": "2026-07-21T17:05:00Z",
+              "decided_at_local": "2026-07-21T10:05:00-07:00",
+              "version_status": "CURRENT",
+              "supersedes_version_number": 1,
+              "reopen_reason": null,
+              "corrections": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_VERSION",
+              "message": "base_version_number 1 is not the current version; version 2 is current.",
+              "field": "base_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_qualification",
+      "goal": "Withdraws a whole case that was opened against a reference later found to be the wrong company, leaving the case and every version readable but never current or convertible.",
+      "behavior": "Requires a case that is not already VOID and a non-blank void_reason. Sets case_state to VOID with void_reason, marks the current version (if any) VOID and leaves all other versions with their existing status so the history stays readable; no further decision can be issued on the case and get_qualification_standing reports CASE_VOID. The lead itself is untouched, so the rep can mirror a corrected reference and open a new case. Returns the voided case with its version chain.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to void.",
+          "name": "qualification_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the case is withdrawn, e.g. WRONG_COMPANY or WRONG_LEAD_REFERENCE.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "qualification_reference": "QUAL-2026-0042",
+            "lead_reference": "LEAD-2026-0714-018",
+            "case_state": "VOID",
+            "void_reason": "WRONG_COMPANY",
+            "current_version_number": null,
+            "versions": [
+              {
+                "version_number": 1,
+                "decision": "QUALIFIED",
+                "reason_code": "REPLACEMENT_PLANNED",
+                "version_status": "VOID",
+                "decided_at": "2026-07-20T16:22:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_VOID",
+              "message": "Case QUAL-2026-0042 is already void.",
+              "field": "qualification_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

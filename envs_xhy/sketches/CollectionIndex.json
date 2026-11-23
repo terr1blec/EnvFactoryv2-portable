@@ -1,0 +1,2417 @@
+{
+  "name": "CollectionIndex",
+  "description": "Staff cataloguing console of CityMuseum, Port Agnes, used by the collections registrar to browse curatorial departments, register objects under permanent object numbers, and read the current attribution version for the Working Water exhibition. It records versioned, cited-source attribution revisions, void and supersede paths, detail corrections and retirement with full readback.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Department",
+      "role": "Curatorial department that owns objects and supplies the browse facet and department filter the curator uses to narrow the collection before searching.",
+      "visibility": "direct",
+      "lifecycle": "Created or corrected by save_department (the code is the key and never changes); listed by list_departments with a computed live object count; referenced by ObjectRecord.department_code, which must name an existing department when an object is catalogued or its department is revised.",
+      "fields": [
+        {
+          "name": "department_code",
+          "type": "string",
+          "description": "Stable uppercase 2-4 letter code (MAR, DEC, DOC, PHO, ART) that is the department key; set at creation and never changed, because objects and downstream citations refer to it."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, e.g. 'Maritime History'; correctable through save_department without changing the code."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Short description of the department shown in browse results."
+        },
+        {
+          "name": "collecting_scope",
+          "type": "string",
+          "description": "Free-text statement of what the department collects."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "description": "Whether the department is currently collecting; an inactive department keeps its objects and remains selectable by code."
+        },
+        {
+          "name": "live_object_count",
+          "type": "integer",
+          "description": "Computed count of objects with status 'catalogued' in this department, returned by list_departments; not stored on the department."
+        }
+      ]
+    },
+    {
+      "name": "ObjectRecord",
+      "role": "The catalogued physical object and the unit the curator carries downstream by its permanent object number; owns identity, catalogue description, provenance, rights and the pointer to the current attribution version.",
+      "visibility": "direct",
+      "lifecycle": "Created as an unsent draft by save_object_draft, discarded by discard_object_draft, published to 'catalogued' by catalogue_object (which records attribution version 1), detail-corrected by revise_object_details (appending an ObjectRevision), retired by retire_object and returned to 'catalogued' by restore_object. Read by search_objects and get_object; drafts are readable but not citable, retired records are readable by number but excluded from default search. The opening catalogue holds the five departments and a small set of catalogued Working Water candidates, including one loan_in harbour painting already at attribution version 1.",
+      "fields": [
+        {
+          "name": "object_number",
+          "type": "string",
+          "description": "Permanent public identifier such as 'PAHM 1908.4.1' (letter prefix, space, 4-digit year, dot-separated numbers); unique across all objects and former numbers, never reused after cataloguing, and the only key carried downstream."
+        },
+        {
+          "name": "former_object_numbers",
+          "type": "array",
+          "description": "Numbers of retired records this record replaces, recorded at cataloguing; searches and check_object_number resolve them to this record."
+        },
+        {
+          "name": "department_code",
+          "type": "string",
+          "description": "Owning department; must name an existing Department at cataloguing and at any department correction."
+        },
+        {
+          "name": "object_name",
+          "type": "string",
+          "description": "Controlled, AAT-style object name such as 'gill-net boat model' or 'fish-house scale'."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "The object's own title, nullable; clears only when explicitly set to null on a detail revision."
+        },
+        {
+          "name": "brief_description",
+          "type": "string",
+          "description": "Short catalogue description of the object."
+        },
+        {
+          "name": "production",
+          "type": "object",
+          "description": "Catalogue-level date group {date_display, date_earliest, date_latest, date_qualifier, place_name, place_authority_id, culture_or_period}: display text plus ISO 8601 bounds and a date qualifier, kept separate so a circa date is never narrowed to a year."
+        },
+        {
+          "name": "materials_and_technique",
+          "type": "array",
+          "description": "Ordered array of AAT-grounded statements, e.g. ['white oak','galvanized steel']; order is preserved."
+        },
+        {
+          "name": "dimensions",
+          "type": "array",
+          "description": "Ordered array of {part, height, width, depth, diameter, unit} with unit in cm|mm|in; values are stored in the unit supplied and never converted."
+        },
+        {
+          "name": "provenance_summary",
+          "type": "string",
+          "description": "Free-text provenance statement."
+        },
+        {
+          "name": "ownership_entries",
+          "type": "array",
+          "description": "Ordered dated ownership statements {sequence, date_from, date_to, display_date, holder_name, note}; gaps in the sequence are normal and are never filled in by the console."
+        },
+        {
+          "name": "credit_line",
+          "type": "string",
+          "description": "Credit line as it must appear on a label."
+        },
+        {
+          "name": "rights_statement_uri",
+          "type": "string",
+          "description": "One URI from the closed RightsStatements.org / Creative Commons catalog; required before the object can be catalogued."
+        },
+        {
+          "name": "rights_holder",
+          "type": "string",
+          "description": "Named rights holder, when known."
+        },
+        {
+          "name": "ownership_basis",
+          "type": "string",
+          "description": "'permanent_collection' or 'loan_in'; changing it is a detail revision."
+        },
+        {
+          "name": "loan_reference",
+          "type": "string",
+          "description": "Opaque loan reference transcribed from LoanDesk for a loan_in object; CollectionIndex stores it and never derives or judges loan standing."
+        },
+        {
+          "name": "loan_reference_recorded_at",
+          "type": "string",
+          "description": "UTC instant the current loan_reference was recorded; null when there is no loan reference, and cleared when the object returns to permanent_collection."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'draft' (unsent, uncitable, number reusable only by discard), 'catalogued' (searchable and citable), or 'retired' (terminal until restore_object)."
+        },
+        {
+          "name": "current_attribution_version",
+          "type": "integer",
+          "description": "Number of the current non-void AttributionVersion; null when every recorded version is void, which reads report explicitly."
+        },
+        {
+          "name": "attribution_version_count",
+          "type": "integer",
+          "description": "Number of attribution versions ever recorded for the object, including voided ones; never decreases."
+        },
+        {
+          "name": "catalogued_at",
+          "type": "string",
+          "description": "UTC instant the draft was published to 'catalogued'; null while draft."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "UTC instant of retirement; cleared on restore."
+        },
+        {
+          "name": "retirement_reason_code",
+          "type": "string",
+          "description": "Closed retirement reason recorded by retire_object; retained after restore for audit."
+        },
+        {
+          "name": "retirement_note",
+          "type": "string",
+          "description": "Free-text note recorded with the retirement."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the draft was first created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the most recent write to this record."
+        }
+      ]
+    },
+    {
+      "name": "AttributionVersion",
+      "role": "The immutable, numbered curatorial attribution that downstream members cite as object_number + attribution_version; it carries the maker, attributed date and place, basis and the transcribed SourceArchive citation.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 is created by catalogue_object; each revise_attribution appends the next integer version, marks the previous current version 'superseded' and makes the new one 'current'. void_attribution_version marks a version 'void' and, if it was current, restores the highest-numbered non-void version to 'current' or leaves the object with no current version. No field of a recorded version is ever edited; read through get_attribution_version, list_attribution_versions and get_object.",
+      "fields": [
+        {
+          "name": "object_number",
+          "type": "string",
+          "description": "The object this version attributes; the first half of the downstream citation key."
+        },
+        {
+          "name": "attribution_version",
+          "type": "integer",
+          "description": "Integer version number starting at 1 and increasing by one per revision; the second half of the downstream citation key."
+        },
+        {
+          "name": "maker",
+          "type": "object",
+          "description": "{display_name, actor_kind (person|organization|unidentified|unknown), authority_ids [{scheme (ULAN|LOCNAF|VIAF|TGN|local), value}], maker_place}; null or an unidentified/unknown actor when no maker is named."
+        },
+        {
+          "name": "attribution_qualifier",
+          "type": "string",
+          "description": "Closed art-historical qualifier: attributed_to, workshop_of, circle_of, follower_of, school_of, after, unattributed, unknown_maker."
+        },
+        {
+          "name": "date_display",
+          "type": "string",
+          "description": "Attributed production date as catalogued, e.g. 'c. 1908'."
+        },
+        {
+          "name": "date_earliest",
+          "type": "string",
+          "description": "ISO 8601 earliest bound of the attributed date; must not be later than date_latest."
+        },
+        {
+          "name": "date_latest",
+          "type": "string",
+          "description": "ISO 8601 latest bound of the attributed date."
+        },
+        {
+          "name": "date_qualifier",
+          "type": "string",
+          "description": "Closed qualifier: exact, circa, before, after, range, period, unknown."
+        },
+        {
+          "name": "place_name",
+          "type": "string",
+          "description": "Place of production as attributed in this version."
+        },
+        {
+          "name": "place_authority_id",
+          "type": "string",
+          "description": "External authority id for the place (TGN or local), recorded as a string and not resolved."
+        },
+        {
+          "name": "culture_or_period",
+          "type": "string",
+          "description": "Culture or period as attributed in this version."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "'documented_source' (citation required), 'curatorial_convention' (registrar judgement, no citation) or 'undetermined' (no maker settled, no citation)."
+        },
+        {
+          "name": "citation",
+          "type": "object",
+          "description": "{source_reference, source_revision_id, anchor_type (page|image), page_or_image_anchor, citation_check_reference, checked_at} transcribed from a SourceArchive citation check; present exactly when basis is documented_source."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Why the version was recorded: new_research, source_correction, cataloguing_error, connoisseurship_review, former_attribution_confirmed, collection_review."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text curator note recorded with the version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'current' (citable), 'superseded' (readable, replaced by superseded_by_version, not citable) or 'void' (readable, never current or citable again)."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Version number this one replaced when it was recorded, or null when it superseded nothing."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Version number that superseded this one; cleared if this version is restored to current by a later void of its successor."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant the version was voided; null otherwise."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "Closed void reason: wrong_source, wrong_anchor, wrong_maker, duplicate_record, data_entry_error."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Free-text explanation recorded with the void."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the version was recorded; never changes."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "Actor that recorded the version; always 'collections_registrar' for this console."
+        }
+      ]
+    },
+    {
+      "fields": [
+        {
+          "description": "The object this detail correction applies to.",
+          "name": "object_number",
+          "type": "string"
+        },
+        {
+          "description": "Sequential correction number for the object, starting at 1; never decreases and is not an attribution version.",
+          "name": "revision_number",
+          "type": "integer"
+        },
+        {
+          "description": "Names of the catalogue fields changed by this revision, from the closed set of detail fields (department_code, object_name, title, brief_description, production, materials_and_technique, dimensions, provenance_summary, ownership_entries, credit_line, rights_statement_uri, rights_holder, ownership_basis, loan_reference, former_object_numbers).",
+          "name": "changed_fields",
+          "type": "array"
+        },
+        {
+          "description": "Values of the changed fields as stored after the correction, so a previous state can be reconstructed without editing the object.",
+          "name": "snapshot",
+          "type": "object"
+        },
+        {
+          "description": "Closed reason code for the correction (new_research, source_correction, cataloguing_error, connoisseurship_review, former_attribution_confirmed, collection_review).",
+          "name": "reason_code",
+          "type": "string"
+        },
+        {
+          "description": "Free-text explanation supplied by the registrar.",
+          "name": "note",
+          "type": "string"
+        },
+        {
+          "description": "UTC instant the correction was recorded.",
+          "name": "recorded_at",
+          "type": "string"
+        },
+        {
+          "description": "Actor that recorded the correction; always 'collections_registrar' for this console.",
+          "name": "recorded_by",
+          "type": "string"
+        }
+      ],
+      "lifecycle": "Appended only by revise_object_details; listed newest-first in the detail_revisions array of get_object. Never edited or deleted, and never affects an AttributionVersion.",
+      "name": "ObjectRevision",
+      "role": "Append-only snapshot history for non-attribution catalogue corrections (department, name, description, materials, dimensions, provenance, rights, credit line, ownership basis and loan reference), so a corrected catalogue entry keeps its earlier state.",
+      "visibility": "indirect"
+    },
+    {
+      "fields": [
+        {
+          "description": "Sequential event identifier unique within the object, assigned in recording order.",
+          "name": "event_id",
+          "type": "integer"
+        },
+        {
+          "description": "The object the event concerns.",
+          "name": "object_number",
+          "type": "string"
+        },
+        {
+          "description": "Attribution version the event concerns, or null for catalogue-level events such as a detail revision or retirement.",
+          "name": "attribution_version",
+          "type": "integer"
+        },
+        {
+          "description": "Closed event type: draft_created, draft_replaced, draft_discarded, catalogued, details_revised, attribution_revised, attribution_voided, retired, restored.",
+          "name": "event_type",
+          "type": "string"
+        },
+        {
+          "description": "UTC instant of the event.",
+          "name": "at",
+          "type": "string"
+        },
+        {
+          "description": "Actor that caused the event; always 'collections_registrar' for this console.",
+          "name": "actor",
+          "type": "string"
+        },
+        {
+          "description": "Reason code supplied with the causing write, when that write took one.",
+          "name": "reason_code",
+          "type": "string"
+        },
+        {
+          "description": "Names of the fields the causing write changed; empty for events that created or voided a whole record.",
+          "name": "changed_fields",
+          "type": "array"
+        }
+      ],
+      "lifecycle": "Appended by every successful mutating tool (save_object_draft, discard_object_draft, catalogue_object, revise_object_details, revise_attribution, void_attribution_version, retire_object, restore_object) and returned as the events array of get_object so each state change is observable; never edited or deleted.",
+      "name": "ObjectEvent",
+      "role": "Internal append-only audit trail behind the events array returned by get_object, recording every catalogue, revision, void, retirement and restore for one object.",
+      "visibility": "internal"
+    },
+    {
+      "fields": [
+        {
+          "description": "Vocabulary name, e.g. 'attribution_qualifiers', 'rights_statements', 'retirement_reason_codes', 'void_reason_codes', 'date_qualifiers', 'dimension_units', 'authority_schemes', 'anchor_types', 'event_types'.",
+          "name": "vocabulary_name",
+          "type": "string"
+        },
+        {
+          "description": "The closed set of accepted values for that vocabulary; writing tools reject any value outside it, and get_reference_data returns every vocabulary in full.",
+          "name": "values",
+          "type": "array"
+        }
+      ],
+      "lifecycle": "Static closed catalog loaded with the environment and served in full by get_reference_data; no tool adds or removes values, so every enum accepted by a write is discoverable before the write.",
+      "name": "ReferenceVocabulary",
+      "role": "Holds the closed vocabularies (attribution qualifiers, reason codes, rights statement URIs, date qualifiers, units, authority schemes, statuses, anchor types) that every writing tool validates against and that get_reference_data serves in full.",
+      "visibility": "indirect"
+    }
+  ],
+  "tools": [
+    {
+      "behavior": "Publishes an existing draft: sets status catalogued, catalogued_at to the current clock, and records AttributionVersion 1 with the supplied attribution fields and citation. Refusals leave the draft untouched: the object must exist and be a draft; the draft must have department_code, object_name and a rights_statement_uri from the closed catalog; a loan_in draft must already carry a loan_reference; basis documented_source requires a complete citation block (source_reference, source_revision_id, anchor_type, page_or_image_anchor, citation_check_reference, checked_at); a citation supplied with basis curatorial_convention is refused as unsourced dressing; a qualifier of unattributed or unknown_maker requires the maker to be omitted and basis undetermined; any other qualifier requires a maker display_name; date_earliest must not be later than date_latest. Each former_object_numbers entry must currently be a retired object number. Appends a catalogued event and returns the published object with version 1.",
+      "goal": "Turns a complete draft into a citable catalogued object and records its first attribution version, producing the object_number plus attribution_version pair the curator carries into the selection.",
+      "name": "catalogue_object",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": {
+              "object_number": "PAHM 2026.1.1",
+              "status": "catalogued",
+              "department_code": "MAR",
+              "object_name": "net-mending needle",
+              "rights_statement_uri": "http://rightsstatements.org/vocab/NoC-US/1.0/",
+              "ownership_basis": "permanent_collection",
+              "loan_reference": null,
+              "current_attribution_version": 1,
+              "attribution_version_count": 1,
+              "former_object_numbers": [],
+              "catalogued_at": "2026-07-20T14:00:00+00:00"
+            },
+            "attribution": {
+              "object_number": "PAHM 2026.1.1",
+              "attribution_version": 1,
+              "maker": {
+                "display_name": "unidentified Port Agnes needle maker",
+                "actor_kind": "unidentified",
+                "authority_ids": [],
+                "maker_place": "Port Agnes, Minnesota"
+              },
+              "attribution_qualifier": "attributed_to",
+              "basis": "curatorial_convention",
+              "citation": null,
+              "reason_code": "collection_review",
+              "status": "current",
+              "supersedes_version": null,
+              "recorded_at": "2026-07-20T14:00:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "incomplete_citation",
+              "message": "basis documented_source requires source_revision_id, anchor_type, page_or_image_anchor, citation_check_reference and checked_at from SourceArchive.",
+              "field": "citation"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The draft to publish; it must currently be in status 'draft'.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of attributed_to, workshop_of, circle_of, follower_of, school_of, after, unattributed, unknown_maker.",
+          "enum": [
+            "attributed_to",
+            "workshop_of",
+            "circle_of",
+            "follower_of",
+            "school_of",
+            "after",
+            "unattributed",
+            "unknown_maker"
+          ],
+          "name": "attribution_qualifier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "documented_source, curatorial_convention or undetermined.",
+          "enum": [
+            "documented_source",
+            "curatorial_convention",
+            "undetermined"
+          ],
+          "name": "basis",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why version 1 is recorded, e.g. 'new_research' or 'collection_review'.",
+          "enum": [
+            "new_research",
+            "source_correction",
+            "cataloguing_error",
+            "connoisseurship_review",
+            "former_attribution_confirmed",
+            "collection_review"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Block with display_name, actor_kind (person, organization, unidentified, unknown), authority_ids [{scheme, value}] and maker_place; omit for unattributed or unknown_maker.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          },
+          "nullable": true,
+          "name": "maker",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Attributed date as catalogued, e.g. 'c. 1908'.",
+          "nullable": true,
+          "name": "date_display",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 earliest bound (YYYY-MM-DD).",
+          "format": "date",
+          "name": "date_earliest",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 latest bound (YYYY-MM-DD); not earlier than date_earliest.",
+          "format": "date",
+          "name": "date_latest",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "exact, circa, before, after, range, period or unknown.",
+          "enum": [
+            "exact",
+            "circa",
+            "before",
+            "after",
+            "range",
+            "period",
+            "unknown"
+          ],
+          "name": "date_qualifier",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Place of production as attributed.",
+          "nullable": true,
+          "name": "place_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "External TGN or local place id, stored as a string.",
+          "nullable": true,
+          "name": "place_authority_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Culture or period as attributed.",
+          "nullable": true,
+          "name": "culture_or_period",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "SourceArchive transcription with source_reference, source_revision_id, anchor_type (page|image), page_or_image_anchor, citation_check_reference, checked_at; required exactly when basis is documented_source.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "citation",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text note recorded with the version.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Numbers of retired records this record replaces.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "former_object_numbers",
+          "required": false
+        }
+      ],
+      "writes": true
+    },
+    {
+      "name": "check_object_number",
+      "goal": "Catches a mis-keyed or already-taken object number before anything is created, and explains a number that belongs to a retired record or is listed as a former number, so the curator can carry the right identity downstream.",
+      "behavior": "Pure read with no preconditions; it reserves nothing and changes no state, so the same number can still be used by a later save_object_draft. Normalises the proposed value by trimming, collapsing internal whitespace to one space, and upper-casing the letter prefix, then reports whether the normalised form matches ^[A-Z]{2,6} \\d{4}(\\.\\d+)*$. When the normalised number is already carried by an object, is_in_use is true and in_use_by names that object's object_number, status and object_name. When it appears in another object's former_object_numbers, is_former_number_of names the replacement object. A malformed proposal is a successful check with is_valid_format false and a format_message, not a refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The proposed number, e.g. 'PAHM 1908.4.1'.",
+          "name": "object_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proposed": " pahm 1908.4.1 ",
+            "normalized": "PAHM 1908.4.1",
+            "is_valid_format": true,
+            "is_in_use": true,
+            "in_use_by": {
+              "object_number": "PAHM 1908.4.1",
+              "status": "catalogued",
+              "object_name": "Painting"
+            },
+            "is_former_number_of": null,
+            "reserved": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "missing_object_number",
+              "message": "object_number is required.",
+              "field": "object_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "behavior": "Deletes a never-catalogued draft and frees its number for a later record, which is the only way a wrong object number or a wrongly started draft is cleared. Refuses when the object is not a draft: a catalogued object is corrected by revision, a retired one by restore, and nothing already catalogued is ever deleted. Appends a draft_discarded event; the freed number is no longer reported as in use by check_object_number, though its audit event is not a citable record.",
+      "goal": "Clears an unsent draft so a mis-keyed object number or abandoned draft does not permanently consume a number that no catalogue record ever used.",
+      "name": "discard_object_draft",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object_number": "PAHM 2026.1.1",
+            "discarded": true,
+            "status_before": "draft",
+            "discarded_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_a_draft",
+              "message": "PAHM 1938.14.2 is catalogued; correct it with revise_object_details or retire_object instead of discarding it.",
+              "field": "object_number"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The draft to delete; it must currently be in status 'draft'.",
+          "name": "object_number",
+          "required": true
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Pure read. Returns one frozen version with every recorded field: object_number, attribution_version, maker block, attribution_qualifier, date_display, date_earliest, date_latest, date_qualifier, place_name, place_authority_id, culture_or_period, basis, citation block, reason_code, note, status, supersedes_version, superseded_by_version, voided_at, void_reason_code, void_note, recorded_at, recorded_by, plus is_citable (true only when status is 'current'). A superseded or voided version is returned in full with its replacement or void details, which is how a downstream member detects that the version it cited is no longer current. Refuses an unknown object number or a version number never recorded for that object.",
+      "goal": "Reads one exact object_number + attribution_version pair so the curator or a downstream member can confirm the attribution it cited and detect that the version has since been superseded or voided.",
+      "name": "get_attribution_version",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attribution": {
+              "object_number": "PAHM 1963.2.7",
+              "attribution_version": 1,
+              "maker": {
+                "display_name": "Lindqvist, Anders",
+                "actor_kind": "person",
+                "authority_ids": [
+                  {
+                    "scheme": "ULAN",
+                    "value": "500123456"
+                  }
+                ],
+                "maker_place": "Port Agnes, Minnesota"
+              },
+              "attribution_qualifier": "attributed_to",
+              "date_display": "c. 1908",
+              "date_earliest": "1907-01-01",
+              "date_latest": "1909-12-31",
+              "date_qualifier": "circa",
+              "place_name": "Port Agnes, Minnesota",
+              "place_authority_id": null,
+              "culture_or_period": null,
+              "basis": "documented_source",
+              "citation": {
+                "source_reference": "Port Agnes Harbor Commission Annual Report 1908",
+                "source_revision_id": "SRC-1908-AR-rev1",
+                "anchor_type": "page",
+                "page_or_image_anchor": "p. 14",
+                "citation_check_reference": "CHK-2026-0031",
+                "checked_at": "2026-07-20T14:00:00+00:00"
+              },
+              "reason_code": "new_research",
+              "note": "Attribution taken from the 1908 commission report.",
+              "status": "superseded",
+              "supersedes_version": null,
+              "superseded_by_version": 2,
+              "voided_at": null,
+              "void_reason_code": null,
+              "void_note": null,
+              "recorded_at": "2026-07-20T14:00:00+00:00",
+              "recorded_by": "collections_registrar"
+            },
+            "is_citable": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "attribution_version_not_found",
+              "message": "PAHM 1963.2.7 has no attribution version 4.",
+              "field": "attribution_version"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The object whose version is read.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version number, starting at 1.",
+          "name": "attribution_version",
+          "required": true
+        }
+      ],
+      "writes": false
+    },
+    {
+      "behavior": "Pure read. Returns the full stored record: object_number, former_object_numbers, department_code, object_name, title, brief_description, production date group, materials_and_technique, dimensions, provenance_summary, ownership_entries, credit_line, rights_statement_uri, rights_holder, ownership_basis, loan_reference, loan_reference_recorded_at, status, current_attribution_version, attribution_version_count, catalogued_at, retired_at, retirement_reason_code, retirement_note, created_at, updated_at, plus attribution_versions (summary rows for every version: attribution_version, maker_display_name, attribution_qualifier, status, basis, reason_code, recorded_at) and detail_revision_count. Drafts and retired objects are readable here. An unknown or malformed number is refused with object_not_found rather than an empty record; a number listed in another object's former_object_numbers is refused with a message naming the replacement object so a stale citation can be traced.",
+      "goal": "Reads one complete object record by its stable object number so the curator can confirm identity, catalogue description, provenance, rights and which attribution version is current before citing it downstream.",
+      "name": "get_object",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": {
+              "object_number": "PAHM 1938.14.2",
+              "former_object_numbers": [],
+              "department_code": "MAR",
+              "object_name": "gill-net boat model",
+              "title": "Two-masted gill-net boat",
+              "brief_description": "Rigged model of a Port Agnes gill-net boat.",
+              "production": {
+                "date_display": "c. 1908",
+                "date_earliest": "1907-01-01",
+                "date_latest": "1909-12-31",
+                "date_qualifier": "circa",
+                "place_name": "Port Agnes, Minnesota",
+                "place_authority_id": null,
+                "culture_or_period": null
+              },
+              "materials_and_technique": [
+                "white oak",
+                "galvanized steel"
+              ],
+              "dimensions": [
+                {
+                  "part": "overall",
+                  "height": 42.5,
+                  "width": 61.0,
+                  "depth": 14.0,
+                  "diameter": null,
+                  "unit": "cm"
+                }
+              ],
+              "provenance_summary": "Built by the maker's family, Port Agnes; transferred to the museum, 1938.",
+              "ownership_entries": [
+                {
+                  "sequence": 1,
+                  "date_from": "1908-01-01",
+                  "date_to": null,
+                  "display_date": "1908",
+                  "holder_name": "Bergström family, Port Agnes",
+                  "note": null
+                }
+              ],
+              "credit_line": "Gift of the Bergström family, 1938",
+              "rights_statement_uri": "http://rightsstatements.org/vocab/InC/1.0/",
+              "rights_holder": "CityMuseum, Port Agnes",
+              "ownership_basis": "permanent_collection",
+              "loan_reference": null,
+              "loan_reference_recorded_at": null,
+              "status": "catalogued",
+              "current_attribution_version": 1,
+              "attribution_version_count": 1,
+              "catalogued_at": "2026-07-20T14:00:00+00:00",
+              "retired_at": null,
+              "retirement_reason_code": null,
+              "retirement_note": null,
+              "created_at": "2026-07-20T14:00:00+00:00",
+              "updated_at": "2026-07-20T14:00:00+00:00",
+              "attribution_versions": [
+                {
+                  "attribution_version": 1,
+                  "maker_display_name": "Bergström, Sofia",
+                  "attribution_qualifier": "attributed_to",
+                  "status": "current",
+                  "basis": "documented_source",
+                  "reason_code": "new_research",
+                  "recorded_at": "2026-07-20T14:00:00+00:00"
+                }
+              ],
+              "detail_revision_count": 0
+            },
+            "events": [
+              {
+                "event_id": 1,
+                "attribution_version": 1,
+                "event_type": "catalogued",
+                "at": "2026-07-20T14:00:00+00:00",
+                "actor": "collections_registrar",
+                "reason_code": "new_research",
+                "changed_fields": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "object_not_found",
+              "message": "No object is catalogued under PAHM 1908.4.1; that number is recorded as a former number of PAHM 1908.4.2.",
+              "field": "object_number"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The stable object number, e.g. 'PAHM 1938.14.2'.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When true, also returns the append-only events array; defaults to false.",
+          "name": "include_events",
+          "required": false
+        }
+      ],
+      "writes": false
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the registrar every closed vocabulary and the console's clock context before any write, so no department, qualifier, rights URI, reason code, unit, authority scheme or anchor type has to be guessed; the values returned here are the ones the writing tools validate against.",
+      "behavior": "Pure read with no preconditions. Returns current_time (the console's single clock, rendered as an ISO 8601 instant with offset), time_zone, instant_format, and a vocabularies object holding every closed set in full: departments (code and name), object_statuses, attribution_statuses, attribution_bases, attribution_qualifiers, attribution_reason_codes, retirement_reason_codes, void_reason_codes, date_qualifiers, dimension_units, authority_schemes, actor_kinds, anchor_types, event_types, and rights_statements (the complete RightsStatements.org 1.0 vocabulary plus the Creative Commons public-domain and licence URIs, each as its full URI). Never writes and never expires anything.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_time": "2026-07-20T14:00:00+00:00",
+            "time_zone": "America/Chicago",
+            "instant_format": "ISO 8601 instant with UTC offset, e.g. 2026-07-20T14:00:00+00:00",
+            "vocabularies": {
+              "departments": [
+                {
+                  "department_code": "MAR",
+                  "name": "Maritime History"
+                }
+              ],
+              "object_statuses": [
+                "draft",
+                "catalogued",
+                "retired"
+              ],
+              "attribution_statuses": [
+                "current",
+                "superseded",
+                "void"
+              ],
+              "attribution_bases": [
+                "documented_source",
+                "curatorial_convention",
+                "undetermined"
+              ],
+              "attribution_qualifiers": [
+                "attributed_to",
+                "workshop_of",
+                "circle_of",
+                "follower_of",
+                "school_of",
+                "after",
+                "unattributed",
+                "unknown_maker"
+              ],
+              "attribution_reason_codes": [
+                "new_research",
+                "source_correction",
+                "cataloguing_error",
+                "connoisseurship_review",
+                "former_attribution_confirmed",
+                "collection_review"
+              ],
+              "retirement_reason_codes": [
+                "deaccessioned",
+                "transferred_out",
+                "record_replaced",
+                "registered_in_error"
+              ],
+              "void_reason_codes": [
+                "wrong_source",
+                "wrong_anchor",
+                "wrong_maker",
+                "duplicate_record",
+                "data_entry_error"
+              ],
+              "date_qualifiers": [
+                "exact",
+                "circa",
+                "before",
+                "after",
+                "range",
+                "period",
+                "unknown"
+              ],
+              "dimension_units": [
+                "cm",
+                "mm",
+                "in"
+              ],
+              "authority_schemes": [
+                "ULAN",
+                "LOCNAF",
+                "VIAF",
+                "TGN",
+                "local"
+              ],
+              "actor_kinds": [
+                "person",
+                "organization",
+                "unidentified",
+                "unknown"
+              ],
+              "anchor_types": [
+                "page",
+                "image"
+              ],
+              "event_types": [
+                "draft_created",
+                "draft_replaced",
+                "draft_discarded",
+                "catalogued",
+                "details_revised",
+                "attribution_revised",
+                "attribution_voided",
+                "retired",
+                "restored"
+              ],
+              "rights_statements": [
+                "http://rightsstatements.org/vocab/InC/1.0/",
+                "http://rightsstatements.org/vocab/NoC-US/1.0/",
+                "http://rightsstatements.org/vocab/CNE/1.0/",
+                "http://rightsstatements.org/vocab/UND/1.0/",
+                "https://creativecommons.org/publicdomain/zero/1.0/"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "behavior": "Pure read. Returns every recorded version for one object, newest-first, each row carrying attribution_version, maker_display_name, attribution_qualifier, status, basis, reason_code, citation_source_reference, citation_source_revision_id, superseded_by_version, void_reason_code, recorded_at, and is_citable. A former attribution therefore stays visible rather than disappearing. The optional status filter narrows to 'current', 'superseded' or 'void'. Refuses an unknown object number. Available for drafts, catalogued and retired objects alike.",
+      "goal": "Shows the full attribution history of one object newest-first so the registrar can demonstrate a former attribution, its citation and why it was superseded or voided.",
+      "name": "list_attribution_versions",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object_number": "PAHM 1963.2.7",
+            "current_attribution_version": 2,
+            "versions": [
+              {
+                "attribution_version": 2,
+                "maker_display_name": "Sundberg, Erik",
+                "attribution_qualifier": "attributed_to",
+                "status": "current",
+                "basis": "documented_source",
+                "reason_code": "source_correction",
+                "citation_source_reference": "Port Agnes Trades Gazette, 12 May 1911",
+                "citation_source_revision_id": "SRC-1911-TG-rev2",
+                "superseded_by_version": null,
+                "void_reason_code": null,
+                "recorded_at": "2026-07-20T14:00:00+00:00",
+                "is_citable": true
+              },
+              {
+                "attribution_version": 1,
+                "maker_display_name": "Lindqvist, Anders",
+                "attribution_qualifier": "attributed_to",
+                "status": "superseded",
+                "basis": "documented_source",
+                "reason_code": "new_research",
+                "citation_source_reference": "Port Agnes Harbor Commission Annual Report 1908",
+                "citation_source_revision_id": "SRC-1908-AR-rev1",
+                "superseded_by_version": 2,
+                "void_reason_code": null,
+                "recorded_at": "2026-07-20T14:00:00+00:00",
+                "is_citable": false
+              }
+            ],
+            "total": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "object_not_found",
+              "message": "No object is recorded under PAHM 1900.1.1.",
+              "field": "object_number"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The object whose attribution history is listed.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: 'current', 'superseded' or 'void'.",
+          "enum": [
+            "current",
+            "superseded",
+            "void",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "writes": false
+    },
+    {
+      "name": "list_departments",
+      "goal": "Lets the registrar browse the curatorial departments before searching, and supplies the department_code that search_objects, save_object_draft, catalogue_object and revise_object_details all require.",
+      "behavior": "Pure read. Returns every department ordered by department_code with its name, description, collecting_scope, is_active, and live_object_count (objects currently in status 'catalogued' in that department, computed at call time and never stored). The optional is_active filter narrows the list; omitting it returns active and inactive departments alike, because an inactive department still owns objects.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When supplied, returns only departments whose active flag equals it; omit to return active and inactive departments alike.",
+          "nullable": true,
+          "name": "is_active",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "departments": [
+              {
+                "department_code": "MAR",
+                "name": "Maritime History",
+                "description": "Harbor trades, boatbuilding and fishing gear.",
+                "collecting_scope": "Vessels, models, gear and workwear of Port Agnes harbor trades, 1850-1960.",
+                "is_active": true,
+                "live_object_count": 2
+              }
+            ],
+            "total": 5
+          }
+        }
+      ]
+    },
+    {
+      "goal": "Lists one object's append-only audit events in recording order.",
+      "name": "list_object_events",
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The object whose events are listed.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter such as 'attribution_revised' or 'retired'.",
+          "enum": [
+            "draft_created",
+            "draft_replaced",
+            "draft_discarded",
+            "catalogued",
+            "details_revised",
+            "attribution_revised",
+            "attribution_voided",
+            "retired",
+            "restored",
+            null
+          ],
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Earliest event date to include (YYYY-MM-DD).",
+          "format": "date",
+          "name": "date_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Latest event date to include (YYYY-MM-DD).",
+          "format": "date",
+          "name": "date_to",
+          "required": false
+        }
+      ]
+    },
+    {
+      "behavior": "Pure read. Returns the append-only ObjectRevision chain for one object newest-first, each row giving revision_number, changed_fields, snapshot (the stored values after that correction), reason_code, note, recorded_at and recorded_by. Retired objects keep their full revision history readable. Refuses an unknown object number; an object with no detail corrections returns an empty revisions array with total 0.",
+      "goal": "Reads the non-attribution detail corrections of one object so a corrected department, rights statement, provenance entry or loan reference can be traced to the values it replaced.",
+      "name": "list_object_revisions",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object_number": "PAHM 1972.3.11",
+            "revisions": [
+              {
+                "revision_number": 1,
+                "changed_fields": [
+                  "rights_statement_uri"
+                ],
+                "snapshot": {
+                  "rights_statement_uri": "http://rightsstatements.org/vocab/NoC-US/1.0/"
+                },
+                "reason_code": "cataloguing_error",
+                "note": "Rights statement corrected to the public-domain statement.",
+                "recorded_at": "2026-07-20T14:00:00+00:00",
+                "recorded_by": "collections_registrar"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "object_not_found",
+              "message": "No object is recorded under PAHM 1800.1.1.",
+              "field": "object_number"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The object whose detail revision chain is read.",
+          "name": "object_number",
+          "required": true
+        }
+      ],
+      "writes": false
+    },
+    {
+      "behavior": "Reverses a mistaken retirement: status returns to catalogued, retired_at is cleared, and the same object_number and same current_attribution_version are kept; retirement_reason_code and retirement_note are retained for audit and both the retired and restored events remain in the event list. No attribution version is created or changed, so a version that was current before retirement is current again with its original fields and citation. Refusals leave state unchanged: the object must exist and be retired. Appends a restored event and returns the restored record summary.",
+      "goal": "Undoes a mistaken retirement so the object returns to the catalogue with its number and current attribution intact, without minting a new identity or attribution version.",
+      "name": "restore_object",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": {
+              "object_number": "PAHM 1951.7.1",
+              "status": "catalogued",
+              "retired_at": null,
+              "retirement_reason_code": "transferred_out",
+              "retirement_note": "Transferred to the Port Agnes Historical Society, July 2026.",
+              "current_attribution_version": 1,
+              "attribution_version_count": 1,
+              "updated_at": "2026-07-20T14:00:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_retired",
+              "message": "PAHM 1951.7.1 is catalogued, not retired.",
+              "field": "object_number"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The retired object to return to the catalogue.",
+          "name": "object_number",
+          "required": true
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Terminally withdraws a catalogued object from the current catalogue: status becomes retired, retired_at is set to the clock, and retirement_reason_code and retirement_note are stored. All attribution versions, detail revisions and events stay readable through get_object, get_attribution_version, list_attribution_versions and list_object_revisions, and the number remains permanently in use so it is never reassigned. Retired objects drop out of default search but remain reachable with status retired, and the object can only be returned to the catalogue by restore_object. Refusals leave state unchanged: the object must exist and be catalogued (a draft is discarded, not retired; an already retired object is refused). Appends a retired event and returns the retired record summary.",
+      "goal": "Withdraws an object from the current catalogue when it is deaccessioned, transferred out, replaced by a differently numbered record or was registered in error, while keeping its identity and attribution history readable.",
+      "name": "retire_object",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": {
+              "object_number": "PAHM 1951.7.1",
+              "status": "retired",
+              "retired_at": "2026-07-20T14:00:00+00:00",
+              "retirement_reason_code": "transferred_out",
+              "retirement_note": "Transferred to the Port Agnes Historical Society, July 2026.",
+              "current_attribution_version": 1,
+              "attribution_version_count": 1,
+              "former_object_numbers": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already_retired",
+              "message": "PAHM 1951.7.1 is already retired.",
+              "field": "object_number"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The catalogued object to retire.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "deaccessioned, transferred_out, record_replaced or registered_in_error.",
+          "enum": [
+            "deaccessioned",
+            "transferred_out",
+            "record_replaced",
+            "registered_in_error"
+          ],
+          "name": "retirement_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text explanation retained with the retirement and after any restore.",
+          "nullable": true,
+          "name": "retirement_note",
+          "required": false
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Records attribution_version = n+1 for one catalogued object, marks version n superseded with superseded_by_version = n+1, and makes n+1 current; object.current_attribution_version becomes n+1 and attribution_version_count increases by one. The superseded version is never mutated in any other way. When the object currently has no non-void version (all voided), the new version is numbered count+1 and becomes current without superseding anything. Refusals leave every version unchanged: the object must exist and be catalogued (drafts have no attribution, retired objects must be restored first); expected_current_version, when supplied, must equal the object's current_attribution_version, otherwise a stale conflict is returned; basis documented_source requires the full citation block (source_reference, source_revision_id, anchor_type, page_or_image_anchor, citation_check_reference, checked_at) transcribed from SourceArchive, and checked_at must not be later than the current clock; basis curatorial_convention or undetermined must carry no citation; basis undetermined and qualifiers unattributed or unknown_maker require the maker to be omitted, and any other qualifier requires a maker display_name; anchor_type must be page or image and match the anchor supplied; date_earliest must not be later than date_latest. A reissued source is handled by citing the new source_revision_id in a new version, never by editing the old one. Appends an attribution_revised event and returns the new version plus the superseded version number.",
+      "goal": "Records a new, evidenced curatorial attribution that supersedes the current version while preserving it, which is how a curator's corrected attribution with a cited SourceArchive check reaches the selection and the guide.",
+      "name": "revise_attribution",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attribution": {
+              "object_number": "PAHM 1963.2.7",
+              "attribution_version": 2,
+              "maker": {
+                "display_name": "Sundberg, Erik",
+                "actor_kind": "person",
+                "authority_ids": [
+                  {
+                    "scheme": "ULAN",
+                    "value": "500987654"
+                  }
+                ],
+                "maker_place": "Port Agnes, Minnesota"
+              },
+              "attribution_qualifier": "attributed_to",
+              "date_display": "c. 1908",
+              "date_earliest": "1907-01-01",
+              "date_latest": "1909-12-31",
+              "date_qualifier": "circa",
+              "place_name": "Port Agnes, Minnesota",
+              "place_authority_id": null,
+              "culture_or_period": null,
+              "basis": "documented_source",
+              "citation": {
+                "source_reference": "Port Agnes Trades Gazette, 12 May 1911",
+                "source_revision_id": "SRC-1911-TG-rev2",
+                "anchor_type": "page",
+                "page_or_image_anchor": "p. 3",
+                "citation_check_reference": "CHK-2026-0044",
+                "checked_at": "2026-07-20T14:00:00+00:00"
+              },
+              "reason_code": "source_correction",
+              "note": "Reissued gazette names Sundberg as the painter.",
+              "status": "current",
+              "supersedes_version": 1,
+              "superseded_by_version": null,
+              "voided_at": null,
+              "void_reason_code": null,
+              "void_note": null,
+              "recorded_at": "2026-07-20T14:00:00+00:00",
+              "recorded_by": "collections_registrar"
+            },
+            "object": {
+              "object_number": "PAHM 1963.2.7",
+              "current_attribution_version": 2,
+              "attribution_version_count": 2
+            },
+            "superseded_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "stale_attribution_version",
+              "message": "expected_current_version 1 does not match the current attribution version 2.",
+              "field": "expected_current_version"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The catalogued object whose attribution is revised.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of attributed_to, workshop_of, circle_of, follower_of, school_of, after, unattributed, unknown_maker.",
+          "enum": [
+            "attributed_to",
+            "workshop_of",
+            "circle_of",
+            "follower_of",
+            "school_of",
+            "after",
+            "unattributed",
+            "unknown_maker"
+          ],
+          "name": "attribution_qualifier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "documented_source (citation required), curatorial_convention or undetermined.",
+          "enum": [
+            "documented_source",
+            "curatorial_convention",
+            "undetermined"
+          ],
+          "name": "basis",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the version is recorded, e.g. 'source_correction'.",
+          "enum": [
+            "new_research",
+            "source_correction",
+            "cataloguing_error",
+            "connoisseurship_review",
+            "former_attribution_confirmed",
+            "collection_review"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Block with display_name, actor_kind, authority_ids [{scheme, value}] and maker_place; omit for unattributed or unknown_maker.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          },
+          "nullable": true,
+          "name": "maker",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Attributed date as catalogued, e.g. 'c. 1908'.",
+          "nullable": true,
+          "name": "date_display",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 earliest bound (YYYY-MM-DD).",
+          "format": "date",
+          "name": "date_earliest",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 latest bound (YYYY-MM-DD); not earlier than date_earliest.",
+          "format": "date",
+          "name": "date_latest",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "exact, circa, before, after, range, period or unknown.",
+          "enum": [
+            "exact",
+            "circa",
+            "before",
+            "after",
+            "range",
+            "period",
+            "unknown"
+          ],
+          "name": "date_qualifier",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Place of production as attributed.",
+          "nullable": true,
+          "name": "place_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "External TGN or local place id, stored as a string.",
+          "nullable": true,
+          "name": "place_authority_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Culture or period as attributed.",
+          "nullable": true,
+          "name": "culture_or_period",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "SourceArchive transcription with source_reference, source_revision_id, anchor_type (page|image), page_or_image_anchor, citation_check_reference and checked_at; required exactly when basis is documented_source.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "citation",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text note recorded with the version.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The version the caller believes is current; a mismatch is refused as stale so a concurrent change is not silently overwritten.",
+          "nullable": true,
+          "name": "expected_current_version",
+          "required": false
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Corrects non-attribution catalogue fields on a catalogued object and appends an ObjectRevision; attribution versions are untouched. Each supplied field replaces the stored value, omitted fields are retained, and changed_fields and snapshot are recorded. Refusals leave the object unchanged: object must be catalogued (a draft is edited with save_object_draft; a retired object must be restored first); department_code must name an existing department; rights_statement_uri must be in the closed rights catalog; date_qualifier and dimension units must be in their closed sets and date_earliest must not be later than date_latest; changing ownership_basis to loan_in requires a loan_reference either already stored or supplied here; changing it to permanent_collection clears loan_reference and loan_reference_recorded_at. object_number cannot be changed here: an identity error is corrected by retire_object with reason record_replaced and a new record listing the old number in former_object_numbers. Appends a details_revised event and returns the updated object with the new revision number.",
+      "goal": "Corrects department, description, materials, dimensions, provenance, rights, credit line or loan reference on a catalogued object, keeping earlier values in the revision chain while attribution versions stay exactly as recorded.",
+      "name": "revise_object_details",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": {
+              "object_number": "PAHM 1972.3.11",
+              "status": "catalogued",
+              "department_code": "DOC",
+              "rights_statement_uri": "http://rightsstatements.org/vocab/NoC-US/1.0/",
+              "ownership_basis": "permanent_collection",
+              "loan_reference": null,
+              "loan_reference_recorded_at": null,
+              "current_attribution_version": 1,
+              "attribution_version_count": 1,
+              "updated_at": "2026-07-20T14:00:00+00:00"
+            },
+            "revision": {
+              "revision_number": 1,
+              "changed_fields": [
+                "rights_statement_uri"
+              ],
+              "snapshot": {
+                "rights_statement_uri": "http://rightsstatements.org/vocab/NoC-US/1.0/"
+              },
+              "reason_code": "cataloguing_error",
+              "recorded_at": "2026-07-20T14:00:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "object_not_catalogued",
+              "message": "PAHM 2026.1.1 is a draft; edit it with save_object_draft, or restore a retired object before revising it.",
+              "field": "object_number"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The catalogued object to correct.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the correction is recorded, e.g. 'cataloguing_error'.",
+          "enum": [
+            "new_research",
+            "source_correction",
+            "cataloguing_error",
+            "connoisseurship_review",
+            "former_attribution_confirmed",
+            "collection_review"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text explanation of the correction.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected owning department code from list_departments.",
+          "nullable": true,
+          "name": "department_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected controlled object name.",
+          "nullable": true,
+          "name": "object_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected title; pass null to clear it, omit to retain the stored title.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected short description.",
+          "nullable": true,
+          "name": "brief_description",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Corrected date group with date_display, date_earliest, date_latest, date_qualifier, place_name, place_authority_id, culture_or_period.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "production",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement ordered list of material statements.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "materials_and_technique",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement list of objects with part, height, width, depth, diameter, unit.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "dimensions",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected provenance statement.",
+          "nullable": true,
+          "name": "provenance_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement ownership statements with sequence, date_from, date_to, display_date, holder_name, note.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "ownership_entries",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected credit line.",
+          "nullable": true,
+          "name": "credit_line",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected rights URI from the closed catalog.",
+          "nullable": true,
+          "name": "rights_statement_uri",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected rights holder.",
+          "nullable": true,
+          "name": "rights_holder",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "permanent_collection or loan_in.",
+          "enum": [
+            "permanent_collection",
+            "loan_in",
+            null
+          ],
+          "nullable": true,
+          "name": "ownership_basis",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque LoanDesk reference; required when switching to loan_in unless one is already stored.",
+          "nullable": true,
+          "name": "loan_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement list of replaced numbers, each a retired object number.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "former_object_numbers",
+          "required": false
+        }
+      ],
+      "writes": true
+    },
+    {
+      "name": "save_department",
+      "goal": "Creates a curatorial department or corrects an existing one's name, description, scope or active flag, so browse facets and the department codes objects are filed under stay accurate.",
+      "behavior": "Upserts by department_code: when the code does not exist the department is created; when it does exist the supplied fields are replaced and omitted fields are retained. department_code must match ^[A-Z]{2,4}$ after trimming and upper-casing, and is never changed by this tool — renaming a department changes only its name, because objects and downstream citations refer to the code. description and collecting_scope must be non-empty strings when supplied; is_active defaults to true only at creation. Returns the stored department with its current live_object_count. A code of an existing department cannot be repurposed for a different department.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable key of 2-4 letters, e.g. 'MAR'.",
+          "name": "department_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Display name, e.g. 'Maritime History'.",
+          "nullable": true,
+          "name": "name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short description shown in browse.",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text statement of what the department collects.",
+          "nullable": true,
+          "name": "collecting_scope",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the department is collecting; defaults to true at creation.",
+          "nullable": true,
+          "name": "is_active",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "department": {
+              "department_code": "MAR",
+              "name": "Maritime History",
+              "description": "Harbor trades, boatbuilding and fishing gear.",
+              "collecting_scope": "Vessels, models, gear and workwear of Port Agnes harbor trades, 1850-1960.",
+              "is_active": true,
+              "live_object_count": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_department_code",
+              "message": "department_code must be 2-4 letters.",
+              "field": "department_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "behavior": "Creates a new unsent draft, or replaces the existing draft with the same object_number, in one call. When creating, the normalised object_number must be unique across all objects and former numbers; when the number names a catalogued or retired object the call is refused, because a catalogued record is corrected by revise_object_details and never overwritten. Fields supplied replace the stored draft values; fields omitted are retained on replacement and left null on creation. At least department_code and object_name must be present for the draft to be saved. department_code must name an existing department. rights_statement_uri must be one of the closed rights catalog; date_qualifier, dimension units and authority schemes must come from get_reference_data; date_earliest must not be later than date_latest. ownership_basis 'loan_in' without a loan_reference is accepted on a draft but blocks catalogue_object. The draft is invisible to default search and cannot be cited. Appends a draft_created or draft_replaced event and returns the stored draft with status 'draft'.",
+      "goal": "Records or replaces an unsent draft object so catalogue data can be assembled over several sittings before the registrar publishes it with catalogue_object.",
+      "name": "save_object_draft",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": {
+              "object_number": "PAHM 2026.1.1",
+              "department_code": "MAR",
+              "object_name": "net-mending needle",
+              "title": "Bone net-mending needle",
+              "brief_description": null,
+              "production": {
+                "date_display": "c. 1910",
+                "date_earliest": "1909-01-01",
+                "date_latest": "1911-12-31",
+                "date_qualifier": "circa",
+                "place_name": "Port Agnes, Minnesota",
+                "place_authority_id": null,
+                "culture_or_period": null
+              },
+              "materials_and_technique": [
+                "bone"
+              ],
+              "dimensions": [],
+              "provenance_summary": null,
+              "ownership_entries": [],
+              "credit_line": null,
+              "rights_statement_uri": null,
+              "rights_holder": null,
+              "ownership_basis": "permanent_collection",
+              "loan_reference": null,
+              "loan_reference_recorded_at": null,
+              "status": "draft",
+              "current_attribution_version": null,
+              "attribution_version_count": 0,
+              "catalogued_at": null,
+              "retired_at": null,
+              "retirement_reason_code": null,
+              "retirement_note": null,
+              "created_at": "2026-07-20T14:00:00+00:00",
+              "updated_at": "2026-07-20T14:00:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "object_number_in_use",
+              "message": "PAHM 1938.14.2 is already a catalogued object and cannot be overwritten by a draft.",
+              "field": "object_number"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Proposed permanent number, e.g. 'PAHM 2026.1.1'; reuse of a draft's own number replaces that draft.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Owning department code from list_departments.",
+          "name": "department_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Controlled object name, e.g. 'net-mending needle'.",
+          "name": "object_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The object's own title, if it has one.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short catalogue description.",
+          "nullable": true,
+          "name": "brief_description",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Date group with keys date_display, date_earliest, date_latest, date_qualifier, place_name, place_authority_id, culture_or_period.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "production",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Ordered material statements, e.g. ['white oak'].",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "materials_and_technique",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Objects with keys part, height, width, depth, diameter, unit (cm|mm|in).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "dimensions",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text provenance statement.",
+          "nullable": true,
+          "name": "provenance_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Objects with keys sequence, date_from, date_to, display_date, holder_name, note; gaps are normal and never filled in.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "ownership_entries",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Credit line as it must appear on a label.",
+          "nullable": true,
+          "name": "credit_line",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One URI from the rights catalog; required before cataloguing.",
+          "nullable": true,
+          "name": "rights_statement_uri",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Named rights holder, when known.",
+          "nullable": true,
+          "name": "rights_holder",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "'permanent_collection' (default) or 'loan_in'.",
+          "enum": [
+            "permanent_collection",
+            "loan_in"
+          ],
+          "name": "ownership_basis",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque LoanDesk reference transcribed for a loan_in object.",
+          "nullable": true,
+          "name": "loan_reference",
+          "required": false
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Pure read. Free text matches against object_number, title, object_name, brief_description, materials_and_technique statements, provenance_summary, and the current attribution's maker display_name and place_name. All supplied filters combine with AND. status defaults to 'catalogued', so drafts and retired objects are excluded unless status is set to 'draft' or 'retired' explicitly; results are ordered by object_number ascending. Each row carries the identity facts the curator cites downstream: object_number, department_code, object_name, title, maker_display_name (from the current attribution version, null when there is none), attribution_version (current version number, null when every version is void), attribution_status ('current', 'superseded' when no version is current but a non-void history exists, 'has_voided' when any version is void, 'none' when no version exists), ownership_basis, loan_reference (null unless recorded), rights_statement_uri, and status. Pagination is page (1-based) and page_size (default 25, maximum 100); the response reports total and has_more. An inverted date window (date_from later than date_to) is refused.",
+      "goal": "Lets the curator find candidate objects by text, department, object name, number prefix, production date window, ownership basis, attribution state or loan reference, and read the exact object_number and attribution_version the selection will cite.",
+      "name": "search_objects",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "object_number": "PAHM 1938.14.2",
+                "department_code": "MAR",
+                "object_name": "gill-net boat model",
+                "title": "Two-masted gill-net boat",
+                "maker_display_name": "Bergström, Sofia",
+                "attribution_version": 1,
+                "attribution_status": "current",
+                "ownership_basis": "permanent_collection",
+                "loan_reference": null,
+                "rights_statement_uri": "http://rightsstatements.org/vocab/InC/1.0/",
+                "status": "catalogued"
+              }
+            ],
+            "page": 1,
+            "page_size": 25,
+            "total": 1,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_date_range",
+              "message": "date_from must not be later than date_to.",
+              "field": "date_from"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free text to match.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One department code from list_departments, e.g. 'MAR'.",
+          "nullable": true,
+          "name": "department_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact controlled object name, e.g. 'gill-net boat model'.",
+          "nullable": true,
+          "name": "object_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Match numbers beginning with this value, e.g. 'PAHM 1938'.",
+          "nullable": true,
+          "name": "object_number_prefix",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Earliest production date bound to match (YYYY-MM-DD); rows whose date_latest is on or after it.",
+          "format": "date",
+          "name": "date_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Latest production date bound to match (YYYY-MM-DD); rows whose date_earliest is on or before it.",
+          "format": "date",
+          "name": "date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "'permanent_collection' or 'loan_in'.",
+          "enum": [
+            "permanent_collection",
+            "loan_in",
+            null
+          ],
+          "nullable": true,
+          "name": "ownership_basis",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "'current', 'superseded', 'has_voided' or 'none'.",
+          "enum": [
+            "current",
+            "superseded",
+            "has_voided",
+            "none",
+            null
+          ],
+          "nullable": true,
+          "name": "attribution_status",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true only objects with a recorded loan_reference, false only those without.",
+          "nullable": true,
+          "name": "has_loan_reference",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Object status filter; defaults to 'catalogued'.",
+          "enum": [
+            "catalogued",
+            "draft",
+            "retired"
+          ],
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; defaults to 25.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "writes": false
+    },
+    {
+      "behavior": "Marks one recorded attribution version void with a reason code and note, which is the correction path for a version recorded against the wrong source, wrong anchor or wrong maker. If the voided version was current, the highest-numbered non-void version becomes current again with superseded_by_version cleared, and object.current_attribution_version is set to it; if no non-void version remains, current_attribution_version becomes null and every read reports explicitly that the object has no current attribution and nothing is citable. The voided version keeps all its fields, stays readable through get_attribution_version and list_attribution_versions, and can never be current or citable again. Refusals leave state unchanged: the object and version must exist; a version already void is refused; a version that is neither current nor superseded (impossible by construction) is refused. Appends an attribution_voided event and returns the voided version with the object's resulting current version.",
+      "goal": "Retires a wrongly recorded attribution version without deleting it, restoring the prior version as current or leaving the object explicitly without a citable attribution.",
+      "name": "void_attribution_version",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attribution": {
+              "object_number": "PAHM 1963.2.7",
+              "attribution_version": 2,
+              "status": "void",
+              "superseded_by_version": null,
+              "voided_at": "2026-07-20T14:00:00+00:00",
+              "void_reason_code": "wrong_anchor",
+              "void_note": "Check was anchored to the wrong page of the reissued gazette.",
+              "recorded_at": "2026-07-20T14:00:00+00:00"
+            },
+            "object": {
+              "object_number": "PAHM 1963.2.7",
+              "current_attribution_version": 1,
+              "attribution_version_count": 2
+            },
+            "restored_current_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "attribution_version_already_void",
+              "message": "Attribution version 2 of PAHM 1963.2.7 is already void.",
+              "field": "attribution_version"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The object whose version is being voided.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The integer version number to void; it must exist and not be void.",
+          "name": "attribution_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_source, wrong_anchor, wrong_maker, duplicate_record or data_entry_error.",
+          "enum": [
+            "wrong_source",
+            "wrong_anchor",
+            "wrong_maker",
+            "duplicate_record",
+            "data_entry_error"
+          ],
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text explanation of why the version is void.",
+          "nullable": true,
+          "name": "void_note",
+          "required": false
+        }
+      ],
+      "writes": true
+    }
+  ]
+}

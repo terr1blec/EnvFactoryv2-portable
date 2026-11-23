@@ -1,0 +1,2288 @@
+{
+  "name": "ProposalDesk",
+  "description": "The account manager's costed-proposal desk at Northlight Studio in Providence: it records qualified-inquiry and completed design-export handoffs, opens proposals on an inquiry reference, writes USD fee lines and a cited asset export, issues numbered awaiting-approval revisions with 30-day validity, and records client scope changes as new revisions that supersede the earlier one.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "QualifiedInquiryRecord",
+      "role": "ProposalDesk's immutable snapshot of the InquiryDesk qualified-lead handoff: it is the only source of a proposal's business, contact, project type, budget band and launch facts, and the gate that must be satisfied before a proposal can exist.",
+      "visibility": "direct",
+      "lifecycle": "Created only by record_qualified_inquiry, one record per (inquiry_reference, summary_version), never edited afterwards; listed by list_qualified_inquiries; consumed by create_proposal and correct_proposal_header. A later recorded summary_version for the same inquiry becomes the latest and turns earlier versions historical, which blocks issue_revision until a proposal re-pins its header.",
+      "fields": [
+        {
+          "name": "inquiry_reference",
+          "type": "string",
+          "description": "InquiryDesk's inquiry reference; the natural key quoted by every proposal opened on it."
+        },
+        {
+          "name": "summary_version",
+          "type": "integer",
+          "description": "InquiryDesk qualified-summary version, 1 or greater; a higher version recorded later supersedes earlier versions as the latest."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Must be \"qualified\"; any other value is refused at recording, so a declined inquiry never produces a record here."
+        },
+        {
+          "name": "business_name",
+          "type": "string",
+          "description": "Client business name copied from the InquiryDesk summary and re-copied onto the proposal header."
+        },
+        {
+          "name": "contact_first_name",
+          "type": "string",
+          "description": "Client contact first name from the inquiry summary."
+        },
+        {
+          "name": "contact_last_name",
+          "type": "string",
+          "description": "Client contact last name from the inquiry summary."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Client contact email from the inquiry summary."
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Client contact phone from the inquiry summary."
+        },
+        {
+          "name": "project_type_code",
+          "type": "string",
+          "description": "Project type from InquiryDesk's own closed catalog; stored verbatim and never invented or re-mapped here."
+        },
+        {
+          "name": "budget_band_code",
+          "type": "string",
+          "description": "Budget band code from InquiryDesk's catalog; a band label, never a quoted price."
+        },
+        {
+          "name": "budget_min_usd",
+          "type": "number",
+          "description": "Lower bound of the budget band in USD, 2 decimals; must be less than or equal to budget_max_usd."
+        },
+        {
+          "name": "budget_max_usd",
+          "type": "number",
+          "description": "Upper bound of the budget band in USD, 2 decimals; must be greater than or equal to budget_min_usd."
+        },
+        {
+          "name": "desired_launch_date",
+          "type": "string",
+          "description": "Client's desired launch date as an America/New_York calendar date (YYYY-MM-DD)."
+        },
+        {
+          "name": "qualified_at",
+          "type": "string",
+          "description": "Instant InquiryDesk qualified the lead, ISO 8601 with the -04:00 studio offset."
+        },
+        {
+          "name": "qualified_by",
+          "type": "string",
+          "description": "Name or role of the intake coordinator who qualified the lead at InquiryDesk."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant this snapshot was recorded in ProposalDesk, ISO 8601 with the -04:00 studio offset."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "The signed-in account manager who recorded the snapshot."
+        }
+      ]
+    },
+    {
+      "name": "ExportEvidence",
+      "role": "ProposalDesk's mirror of one DesignLibrary design-export attempt, keyed by export_reference; it is what a revision may cite and what issue_revision re-validates, including failed and superseded exports kept inspectable.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_export_evidence and advanced only forward along pending -> completed|failed, completed -> superseded, each step appending a status_history entry; listed by list_export_evidence; validated by cite_design_export and re-validated by issue_revision; cited snapshots are frozen onto the issued revision so later status changes never rewrite what was quoted.",
+      "fields": [
+        {
+          "name": "export_reference",
+          "type": "string",
+          "description": "DesignLibrary export reference; natural key and the value a proposal revision cites."
+        },
+        {
+          "name": "asset_reference",
+          "type": "string",
+          "description": "DesignLibrary editable asset reference the export was produced from; immutable once recorded."
+        },
+        {
+          "name": "asset_revision",
+          "type": "integer",
+          "description": "DesignLibrary asset revision number, 1 or greater; a different counter from the proposal revision_number and from included_design_revision_rounds, immutable once recorded."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "Export file format, one of PDF or PNG; immutable once recorded."
+        },
+        {
+          "name": "file_checksum",
+          "type": "string",
+          "description": "SHA-256 hex digest (64 lowercase hex characters) of the delivered file; immutable once recorded and snapshotted into a citation."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Instant DesignLibrary reported the export completed, ISO 8601 with the -04:00 offset; null while pending and required when the status is completed."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Current status, one of pending, completed, failed, superseded; only completed is citable."
+        },
+        {
+          "name": "status_history",
+          "type": "array",
+          "description": "Append-only entries {prior_status, changed_at, note} recording each status move, so earlier statuses stay readable."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the export was first recorded in ProposalDesk, ISO 8601 with the -04:00 offset."
+        }
+      ]
+    },
+    {
+      "name": "Proposal",
+      "role": "The account manager's working record for one inquiry: it owns the proposal reference, the copied header facts, the status and the pointer to the current issued revision that SignoffDesk binds an envelope to.",
+      "visibility": "direct",
+      "lifecycle": "Created as draft by create_proposal; header re-pinned by correct_proposal_header; status moved to awaiting_approval by issue_revision and to withdrawn (terminal) by withdraw_proposal; read by list_proposals and get_proposal. The reference is allocated once and never reused.",
+      "fields": [
+        {
+          "name": "proposal_reference",
+          "type": "string",
+          "description": "Allocated reference in the form PROP-<creation local year>-<4-digit sequence>, e.g. PROP-2026-0001; quoted downstream."
+        },
+        {
+          "name": "inquiry_reference",
+          "type": "string",
+          "description": "The recorded qualified inquiry this proposal was opened on."
+        },
+        {
+          "name": "inquiry_summary_version",
+          "type": "integer",
+          "description": "The qualified-summary version the header facts were copied from; must equal the inquiry's latest recorded version before a revision may be issued."
+        },
+        {
+          "name": "business_name",
+          "type": "string",
+          "description": "Copy of the recorded summary's business name; changed only by correct_proposal_header."
+        },
+        {
+          "name": "contact_first_name",
+          "type": "string",
+          "description": "Copy of the recorded summary's contact first name."
+        },
+        {
+          "name": "contact_last_name",
+          "type": "string",
+          "description": "Copy of the recorded summary's contact last name."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Copy of the recorded summary's contact email."
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Copy of the recorded summary's contact phone."
+        },
+        {
+          "name": "project_type_code",
+          "type": "string",
+          "description": "Copy of the recorded summary's project type code."
+        },
+        {
+          "name": "budget_band_code",
+          "type": "string",
+          "description": "Copy of the recorded summary's budget band code; never a quoted price."
+        },
+        {
+          "name": "budget_min_usd",
+          "type": "number",
+          "description": "Copy of the recorded summary's budget band lower bound in USD."
+        },
+        {
+          "name": "budget_max_usd",
+          "type": "number",
+          "description": "Copy of the recorded summary's budget band upper bound in USD."
+        },
+        {
+          "name": "desired_launch_date",
+          "type": "string",
+          "description": "Copy of the recorded summary's desired launch date (America/New_York calendar date)."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always USD (ISO 4217); every fee line and total on this proposal is in this currency."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Proposal status, one of draft, awaiting_approval, withdrawn; withdrawn is terminal and blocks all further revision writes."
+        },
+        {
+          "name": "current_revision_number",
+          "type": "integer",
+          "description": "Highest issued revision number, or null before the first issue; the revision SignoffDesk must be bound to."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the proposal was opened, ISO 8601 with the -04:00 studio offset."
+        },
+        {
+          "name": "created_by",
+          "type": "string",
+          "description": "The signed-in account manager who opened the proposal."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Instant of withdrawal, or null while the proposal is live."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "Reason code from the withdrawal_reasons catalog, or null while live."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Free-text note supplied with the withdrawal, retained for readback."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the last write to the proposal or its revisions."
+        }
+      ]
+    },
+    {
+      "name": "ProposalRevision",
+      "role": "One numbered costed version of the proposal: it carries the scope, fee total, cited export, validity window and supersession links, and is the exact object SignoffDesk builds an envelope for and InvoiceDesk derives the deposit basis from.",
+      "visibility": "direct",
+      "lifecycle": "Revision 1 is created as a draft with create_proposal; later drafts come from open_scope_change_revision pre-populated from the current revision. A draft is edited only by update_draft_revision, set_fee_lines and cite_design_export, then issued by issue_revision, which makes it immutable and supersedes the previous current revision; withdraw_proposal moves the draft and the current revision to withdrawn.",
+      "fields": [
+        {
+          "name": "proposal_reference",
+          "type": "string",
+          "description": "Owning proposal reference; with revision_number it identifies the revision."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Contiguous proposal revision number 1..n, never reused or renumbered; distinct from asset_revision and from included_design_revision_rounds."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "One of draft, awaiting_approval, superseded, withdrawn; only draft is editable and at most one revision is awaiting_approval at a time."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Revision title, editable while draft; null if never set."
+        },
+        {
+          "name": "scope_summary",
+          "type": "string",
+          "description": "Narrative costed scope the coordinator carries into the signature envelope, editable while draft."
+        },
+        {
+          "name": "deliverables",
+          "type": "array",
+          "description": "Ordered named deliverables, each {name, description}; names are unique within the revision and editable while draft."
+        },
+        {
+          "name": "phases",
+          "type": "array",
+          "description": "Ordered named project phases (strings), editable while draft."
+        },
+        {
+          "name": "included_design_revision_rounds",
+          "type": "integer",
+          "description": "Creative revision rounds included in the fee, 0 or greater, defaulting to the standard 2; not the proposal revision number."
+        },
+        {
+          "name": "assumptions",
+          "type": "string",
+          "description": "Stated assumptions of the costed scope, editable while draft."
+        },
+        {
+          "name": "exclusions",
+          "type": "string",
+          "description": "Stated exclusions of the costed scope, editable while draft."
+        },
+        {
+          "name": "proposed_launch_date",
+          "type": "string",
+          "description": "Launch date proposed in this revision (America/New_York calendar date), editable while draft."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always USD."
+        },
+        {
+          "name": "fee_total_usd",
+          "type": "number",
+          "description": "Sum of the revision's rounded line totals in USD, 2 decimals; must exceed 0 before the revision can be issued and is the accepted-fee basis InvoiceDesk bills 50% of."
+        },
+        {
+          "name": "citation",
+          "type": "object",
+          "description": "The frozen export snapshot {asset_reference, asset_revision, export_reference, format, file_checksum, cited_at} set by cite_design_export and re-validated at issue; null until cited."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Instant the revision was issued, ISO 8601 with the -04:00 studio offset; null while draft."
+        },
+        {
+          "name": "issued_by",
+          "type": "string",
+          "description": "The signed-in account manager who issued the revision; null while draft."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "Last America/New_York calendar date on which the issue is open for approval, equal to the local issue date plus 30 calendar days; null while draft."
+        },
+        {
+          "name": "supersedes_revision",
+          "type": "integer",
+          "description": "The revision number this issue replaced, or null for revision 1."
+        },
+        {
+          "name": "superseded_by_revision",
+          "type": "integer",
+          "description": "The revision number that replaced this one when it was superseded, or null while it is still current."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "Instant this revision was superseded, or null."
+        },
+        {
+          "name": "change_reason_code",
+          "type": "string",
+          "description": "Scope-change reason code from the closed catalog when the revision was opened as a client change or corrective re-issue; null for revision 1."
+        },
+        {
+          "name": "client_request_reference",
+          "type": "string",
+          "description": "The client's change-request reference recorded with the scope change; null for revision 1."
+        },
+        {
+          "name": "client_requested_at",
+          "type": "string",
+          "description": "Instant the client asked for the change, between the current revision's issued_at and the recording time."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the revision row was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the last write to the draft revision or its issue."
+        }
+      ]
+    },
+    {
+      "name": "FeeLine",
+      "role": "An ordered cost line of one draft revision; the only input to fee_total_usd and therefore to the accepted-fee basis the downstream deposit rests on.",
+      "visibility": "indirect",
+      "lifecycle": "Replaced wholesale by set_fee_lines while the owning revision is a draft, copied forward into a scope-change draft, and frozen once the revision is issued; read inside revision objects from get_proposal and list_proposal_revisions.",
+      "fields": [
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "1-based position in the revision's ordered line list; reassigned on every set_fee_lines call."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "What the line bills for, non-empty."
+        },
+        {
+          "name": "deliverable_name",
+          "type": "string",
+          "description": "Optional name linking the line to a deliverable or phase of the same revision; must match a stored name, null when unlinked."
+        },
+        {
+          "name": "quantity",
+          "type": "number",
+          "description": "Decimal quantity greater than zero."
+        },
+        {
+          "name": "unit_price_usd",
+          "type": "number",
+          "description": "Unit price in USD, 2 decimals at most, zero or greater."
+        },
+        {
+          "name": "line_total_usd",
+          "type": "number",
+          "description": "round_half_up(quantity x unit_price_usd, 2) in USD, recomputed by set_fee_lines."
+        }
+      ]
+    },
+    {
+      "name": "ProposalEvent",
+      "role": "Append-only audit trail of every write to a proposal and its revisions, giving the before/after values that prove a header correction, a fee change or a supersession happened.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every proposal-scoped mutating tool (created, scope updated, fee lines set, export cited, issued, superseded, scope change opened, header corrected, withdrawn); read by list_proposal_events; never edited or deleted. The inquiry and export recording tools are audited by their own records' recorded_at and status_history instead.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Allocated event identifier, e.g. EVT-000001."
+        },
+        {
+          "name": "proposal_reference",
+          "type": "string",
+          "description": "Proposal the event belongs to."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Revision the event concerns, or null for proposal-level events such as created, header corrected and withdrawn."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of created, scope updated, fee lines set, export cited, issued, superseded, scope change opened, header corrected, withdrawn."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Instant the event happened, ISO 8601 with the -04:00 studio offset."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "The signed-in account manager who performed the write."
+        },
+        {
+          "name": "detail",
+          "type": "object",
+          "description": "Before/after values and reason codes relevant to the event, e.g. {prior_state, new_state, valid_until, superseded_revision} for an issue."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceCatalog",
+      "role": "The closed value sets and fixed terms that every validation, status transition and readback depends on.",
+      "visibility": "internal",
+      "lifecycle": "Fixed for the life of the environment; surfaced read-only through get_reference_data and enforced by the write tools. Inquiry-derived catalogs (project_type_code, budget_band_code) are deliberately absent because they arrive only inside a recorded qualified summary.",
+      "fields": [
+        {
+          "name": "export_formats",
+          "type": "array",
+          "description": "PDF, PNG; the only formats a citable export may have."
+        },
+        {
+          "name": "currencies",
+          "type": "array",
+          "description": "USD only (ISO 4217)."
+        },
+        {
+          "name": "proposal_statuses",
+          "type": "array",
+          "description": "draft, awaiting_approval, withdrawn."
+        },
+        {
+          "name": "revision_states",
+          "type": "array",
+          "description": "draft, awaiting_approval, superseded, withdrawn."
+        },
+        {
+          "name": "export_statuses",
+          "type": "array",
+          "description": "pending, completed, failed, superseded."
+        },
+        {
+          "name": "scope_change_reasons",
+          "type": "array",
+          "description": "added_deliverable, removed_deliverable, revised_deliverable, timeline_change, fee_adjustment."
+        },
+        {
+          "name": "withdrawal_reasons",
+          "type": "array",
+          "description": "client_declined, client_went_silent, opened_in_error, replaced_by_new_proposal."
+        },
+        {
+          "name": "fixed_terms",
+          "type": "object",
+          "description": "{validity_days: 30, standard_design_revision_rounds: 2, currency: USD, money_decimals: 2}."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cite_design_export",
+      "goal": "Pins the completed DesignLibrary export — asset revision plus export reference — that a draft revision quotes, so the issued revision carries a frozen format and checksum the coordinator can bind an envelope to.",
+      "behavior": "Preconditions: the proposal is not withdrawn and revision_number is a draft revision. Looks up export_reference in the recorded export evidence and requires status == completed, format PDF or PNG, a 64-hex file_checksum, and that asset_reference and asset_revision match the supplied values; pending, failed and superseded exports are refused with export_not_citable. Stores the citation snapshot {asset_reference, asset_revision, export_reference, format, file_checksum, cited_at} on the draft, replacing any prior citation, and records an export cited event. Re-citing the same export is accepted and refreshes cited_at. Returns the revision with the citation and its fee total.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Proposal reference from list_proposals.",
+          "name": "proposal_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The draft revision to cite the export on.",
+          "name": "revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DesignLibrary asset reference the export came from.",
+          "name": "asset_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "DesignLibrary asset revision number, 1 or greater; must match the recorded export.",
+          "name": "asset_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Completed export reference from list_export_evidence.",
+          "name": "export_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proposal_reference": "PROP-2026-0001",
+            "revision_number": 1,
+            "state": "draft",
+            "citation": {
+              "asset_reference": "ASSET-FPB-LOGO",
+              "asset_revision": 3,
+              "export_reference": "EXP-2026-0117",
+              "format": "PDF",
+              "file_checksum": "9f2c0b7d4a1e5c8896b3f0d21c7e4a5b6d8e9f0a1b2c3d4e5f60718293a4b5c6",
+              "cited_at": "2026-07-20T10:41:00-04:00"
+            },
+            "fee_total_usd": 7600.0,
+            "updated_at": "2026-07-20T10:41:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "export_not_citable",
+              "message": "Export EXP-2026-0119 has status pending and cannot be cited.",
+              "field": "export_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_proposal_header",
+      "goal": "Repairs or re-pins the copied business, contact, project, budget-band and launch facts on a proposal so a newer qualified summary can be adopted and a blocked issue can proceed, without letting the manager hand-type a band or launch date.",
+      "behavior": "Preconditions: the proposal exists and is not withdrawn. Re-pins the header to summary_version (or to the latest recorded summary when omitted) and requires every supplied business/contact/project_type/budget_band/budget_min/budget_max/desired_launch_date value to equal that recorded summary exactly; any value that differs is refused with header_value_mismatch because those facts come only from InquiryDesk. Requires a non-empty reason. Updates inquiry_summary_version and the copied header facts, leaving every issued or superseded revision's frozen scope, fee total and citation untouched, and records a header corrected event with the prior and new values. A commercial change that must reach a client goes through open_scope_change_revision, not this tool.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Proposal reference from list_proposals.",
+          "name": "proposal_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the header is being corrected or re-pinned; stored on the header corrected event.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Recorded summary version to re-pin to; omit to use the inquiry's latest version.",
+          "nullable": true,
+          "name": "summary_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected business name; must equal the target recorded summary.",
+          "nullable": true,
+          "name": "business_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected contact first name; must equal the target summary.",
+          "nullable": true,
+          "name": "contact_first_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected contact last name; must equal the target summary.",
+          "nullable": true,
+          "name": "contact_last_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected contact email; must equal the target summary.",
+          "nullable": true,
+          "name": "contact_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected contact phone; must equal the target summary.",
+          "nullable": true,
+          "name": "contact_phone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected project type code; must equal the target summary.",
+          "nullable": true,
+          "name": "project_type_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected budget band code; must equal the target summary.",
+          "nullable": true,
+          "name": "budget_band_code",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional corrected budget band lower bound; must equal the target summary.",
+          "nullable": true,
+          "name": "budget_min_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional corrected budget band upper bound; must equal the target summary.",
+          "nullable": true,
+          "name": "budget_max_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional corrected desired launch date, YYYY-MM-DD; must equal the target summary.",
+          "nullable": true,
+          "name": "desired_launch_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proposal_reference": "PROP-2026-0001",
+            "inquiry_reference": "INQ-2026-0042",
+            "inquiry_summary_version": 2,
+            "business_name": "Fox Point Bakery",
+            "contact": {
+              "first_name": "Dana",
+              "last_name": "Reyes",
+              "email": "dana@foxpointbakery.example",
+              "phone": "+1-401-555-0199"
+            },
+            "project_type_code": "brand_identity",
+            "budget_band_code": "band_10k_15k",
+            "budget": {
+              "min_usd": 10000.0,
+              "max_usd": 15000.0,
+              "currency": "USD"
+            },
+            "desired_launch_date": "2026-11-02",
+            "status": "draft",
+            "current_revision_number": null,
+            "prior_values": {
+              "inquiry_summary_version": 1,
+              "budget_band_code": "band_5k_10k",
+              "desired_launch_date": "2026-10-05",
+              "contact_phone": "+1-401-555-0148"
+            },
+            "reason": "Client revised budget band and launch date at InquiryDesk; adopting summary version 2.",
+            "updated_at": "2026-07-21T09:20:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "header_value_mismatch",
+              "message": "budget_band_code band_7k_9k does not match the latest recorded summary band_10k_15k.",
+              "field": "budget_band_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_proposal",
+      "goal": "Opens the working proposal on a recorded qualified inquiry, allocating the proposal reference and revision 1 as an editable draft that the costed scope, fee lines and export citation are written onto.",
+      "behavior": "Preconditions: a qualified inquiry is recorded for inquiry_reference (the latest recorded summary_version is used) and the inquiry has no proposal whose status is not withdrawn. Copies every header fact from that recorded summary (business, contact, project type, budget band with USD range, desired launch date), sets inquiry_summary_version, currency = USD, status = draft, current_revision_number = null, and creates revision 1 as a draft with included_design_revision_rounds = 2, empty deliverables/phases/fee lines and no citation. Allocates proposal_reference as PROP-<current local year>-<4-digit sequence>, never reused even after withdrawal. Refuses with no_recorded_inquiry when no qualified summary is recorded and proposal_exists when a live proposal already exists for the inquiry. Records a created event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Recorded qualified inquiry reference from list_qualified_inquiries.",
+          "name": "inquiry_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional working title for revision 1; can be set later with update_draft_revision.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proposal_reference": "PROP-2026-0001",
+            "inquiry_reference": "INQ-2026-0042",
+            "inquiry_summary_version": 1,
+            "business_name": "Fox Point Bakery",
+            "contact": {
+              "first_name": "Dana",
+              "last_name": "Reyes",
+              "email": "dana@foxpointbakery.example",
+              "phone": "+1-401-555-0148"
+            },
+            "project_type_code": "brand_identity",
+            "budget_band_code": "band_5k_10k",
+            "budget": {
+              "min_usd": 5000.0,
+              "max_usd": 10000.0,
+              "currency": "USD"
+            },
+            "desired_launch_date": "2026-10-05",
+            "currency": "USD",
+            "status": "draft",
+            "current_revision_number": null,
+            "created_at": "2026-07-20T10:20:00-04:00",
+            "created_by": "account_manager",
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "updated_at": "2026-07-20T10:20:00-04:00",
+            "revisions": [
+              {
+                "revision_number": 1,
+                "state": "draft",
+                "title": "Fox Point Bakery brand identity",
+                "included_design_revision_rounds": 2,
+                "fee_total_usd": 0.0,
+                "citation": null,
+                "issued_at": null,
+                "valid_until": null,
+                "supersedes_revision": null,
+                "superseded_by_revision": null,
+                "change_reason_code": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_recorded_inquiry",
+              "message": "No qualified inquiry summary is recorded for INQ-2026-0099.",
+              "field": "inquiry_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_proposal",
+      "goal": "Reads one case end to end so the account manager can confirm the current revision, its fee, its cited asset revision and export, the supersession trail and the audit events before handing off to SignoffDesk.",
+      "behavior": "Pure read by proposal reference. Returns the header with the copied inquiry facts and pinned summary version, proposal status and current_revision_number, the full current revision (scope, deliverables, phases, rounds, assumptions, exclusions, proposed launch, fee lines with line totals, fee_total_usd, frozen citation, issued_at, issued_by, valid_until, supersedes/superseded links, change reason fields) with a derived validity_state of not_issued, open_for_approval or expired computed from the current studio-local date and valid_until without mutating the stored state, the ordered list of all revisions with their states, every recorded export evidence referenced by any revision's citation, and the event trail. Returns not_found for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Proposal reference from list_proposals.",
+          "name": "proposal_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proposal_reference": "PROP-2026-0001",
+            "inquiry_reference": "INQ-2026-0042",
+            "inquiry_summary_version": 1,
+            "business_name": "Fox Point Bakery",
+            "contact": {
+              "first_name": "Dana",
+              "last_name": "Reyes",
+              "email": "dana@foxpointbakery.example",
+              "phone": "+1-401-555-0148"
+            },
+            "project_type_code": "brand_identity",
+            "budget_band_code": "band_5k_10k",
+            "budget": {
+              "min_usd": 5000.0,
+              "max_usd": 10000.0,
+              "currency": "USD"
+            },
+            "desired_launch_date": "2026-10-05",
+            "currency": "USD",
+            "status": "awaiting_approval",
+            "current_revision_number": 2,
+            "created_at": "2026-07-20T10:20:00-04:00",
+            "created_by": "account_manager",
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "updated_at": "2026-07-24T11:35:00-04:00",
+            "current_revision": {
+              "revision_number": 2,
+              "state": "awaiting_approval",
+              "title": "Fox Point Bakery brand identity",
+              "scope_summary": "Logo suite, packaging system, launch collateral and signage.",
+              "deliverables": [
+                {
+                  "name": "Logo suite",
+                  "description": "Primary mark, secondary mark, favicon"
+                },
+                {
+                  "name": "Packaging system",
+                  "description": "Box, bag and label templates"
+                },
+                {
+                  "name": "Storefront signage",
+                  "description": "Exterior sign artwork"
+                }
+              ],
+              "phases": [
+                "Discovery",
+                "Identity design",
+                "Packaging",
+                "Signage",
+                "Handoff"
+              ],
+              "included_design_revision_rounds": 2,
+              "assumptions": "Client supplies product photography.",
+              "exclusions": "Print production and media buying.",
+              "proposed_launch_date": "2026-10-05",
+              "currency": "USD",
+              "fee_lines": [
+                {
+                  "line_number": 1,
+                  "description": "Brand identity package",
+                  "deliverable_name": "Logo suite",
+                  "quantity": 1,
+                  "unit_price_usd": 4800.0,
+                  "line_total_usd": 4800.0
+                },
+                {
+                  "line_number": 2,
+                  "description": "Packaging templates",
+                  "deliverable_name": "Packaging system",
+                  "quantity": 2,
+                  "unit_price_usd": 1250.0,
+                  "line_total_usd": 2500.0
+                },
+                {
+                  "line_number": 3,
+                  "description": "Storefront signage artwork",
+                  "deliverable_name": "Storefront signage",
+                  "quantity": 1,
+                  "unit_price_usd": 900.0,
+                  "line_total_usd": 900.0
+                }
+              ],
+              "fee_total_usd": 8200.0,
+              "citation": {
+                "asset_reference": "ASSET-FPB-LOGO",
+                "asset_revision": 3,
+                "export_reference": "EXP-2026-0117",
+                "format": "PDF",
+                "file_checksum": "9f2c0b7d4a1e5c8896b3f0d21c7e4a5b6d8e9f0a1b2c3d4e5f60718293a4b5c6",
+                "cited_at": "2026-07-20T10:41:00-04:00"
+              },
+              "issued_at": "2026-07-24T11:35:00-04:00",
+              "issued_by": "account_manager",
+              "valid_until": "2026-08-23",
+              "validity_state": "open_for_approval",
+              "supersedes_revision": 1,
+              "superseded_by_revision": null,
+              "superseded_at": null,
+              "change_reason_code": "added_deliverable",
+              "client_request_reference": "CR-FPB-02",
+              "client_requested_at": "2026-07-24T11:15:00-04:00"
+            },
+            "revisions": [
+              {
+                "revision_number": 1,
+                "state": "superseded",
+                "fee_total_usd": 7600.0,
+                "issued_at": "2026-07-20T10:45:00-04:00",
+                "valid_until": "2026-08-19",
+                "citation": {
+                  "asset_revision": 3,
+                  "export_reference": "EXP-2026-0117"
+                },
+                "supersedes_revision": null,
+                "superseded_by_revision": 2,
+                "superseded_at": "2026-07-24T11:35:00-04:00",
+                "change_reason_code": null
+              },
+              {
+                "revision_number": 2,
+                "state": "awaiting_approval",
+                "fee_total_usd": 8200.0,
+                "issued_at": "2026-07-24T11:35:00-04:00",
+                "valid_until": "2026-08-23",
+                "citation": {
+                  "asset_revision": 3,
+                  "export_reference": "EXP-2026-0117"
+                },
+                "supersedes_revision": 1,
+                "superseded_by_revision": null,
+                "superseded_at": null,
+                "change_reason_code": "added_deliverable"
+              }
+            ],
+            "export_evidence": [
+              {
+                "export_reference": "EXP-2026-0117",
+                "asset_reference": "ASSET-FPB-LOGO",
+                "asset_revision": 3,
+                "format": "PDF",
+                "status": "completed",
+                "completed_at": "2026-07-20T10:12:00-04:00"
+              }
+            ],
+            "events": [
+              {
+                "event_id": "EVT-000001",
+                "event_type": "created",
+                "revision_number": null,
+                "occurred_at": "2026-07-20T10:20:00-04:00",
+                "actor": "account_manager",
+                "detail": {
+                  "status": "draft"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No proposal exists for reference PROP-2026-0099.",
+              "field": "proposal_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Reads the closed catalogs and fixed terms before any write, so the account manager knows which statuses, reason codes, formats and terms the write tools will accept.",
+      "behavior": "Pure read of the static catalogs; takes no parameters. Returns export_formats, currencies, proposal_statuses, revision_states, export_statuses, scope_change_reasons, withdrawal_reasons and fixed_terms. project_type_code and budget_band_code are deliberately not returned because they reach ProposalDesk only inside a recorded qualified summary.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "export_formats": [
+              "PDF",
+              "PNG"
+            ],
+            "currencies": [
+              "USD"
+            ],
+            "proposal_statuses": [
+              "draft",
+              "awaiting_approval",
+              "withdrawn"
+            ],
+            "revision_states": [
+              "draft",
+              "awaiting_approval",
+              "superseded",
+              "withdrawn"
+            ],
+            "export_statuses": [
+              "pending",
+              "completed",
+              "failed",
+              "superseded"
+            ],
+            "scope_change_reasons": [
+              "added_deliverable",
+              "removed_deliverable",
+              "revised_deliverable",
+              "timeline_change",
+              "fee_adjustment"
+            ],
+            "withdrawal_reasons": [
+              "client_declined",
+              "client_went_silent",
+              "opened_in_error",
+              "replaced_by_new_proposal"
+            ],
+            "fixed_terms": {
+              "validity_days": 30,
+              "standard_design_revision_rounds": 2,
+              "currency": "USD",
+              "money_decimals": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_revision",
+      "goal": "Turns a complete draft into the current awaiting-approval revision with a 30-day validity, superseding the previous current revision so downstream signing, scheduling and billing can bind to exactly one revision.",
+      "behavior": "Preconditions: the proposal is not withdrawn and revision_number is a draft revision. Refuses with incomplete_revision when fee lines are empty or fee_total_usd <= 0, with citation_missing when no citation is set, with export_not_citable when the cited export's recorded status is no longer completed (re-validated at issue), with stale_inquiry_summary when the proposal's inquiry_summary_version is not the latest recorded summary for its inquiry, and with revision_not_draft otherwise. On success stamps issued_at from the current clock in studio local time (-04:00), valid_until = the local issue date + 30 calendar days, issued_by, and freezes the citation snapshot and fee total; sets supersedes_revision to the previously current revision, flips that revision to superseded with superseded_by_revision and superseded_at, sets the proposal to awaiting_approval with current_revision_number = revision_number, and records issued and superseded events. An issued revision is never edited afterwards; a correction requires a further revision via open_scope_change_revision.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Proposal reference from list_proposals.",
+          "name": "proposal_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The draft revision to issue as awaiting approval.",
+          "name": "revision_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proposal_reference": "PROP-2026-0001",
+            "proposal_status": "awaiting_approval",
+            "current_revision_number": 1,
+            "revision": {
+              "revision_number": 1,
+              "state": "awaiting_approval",
+              "title": "Fox Point Bakery brand identity",
+              "scope_summary": "Logo suite, packaging system and launch collateral for a Providence bakery.",
+              "included_design_revision_rounds": 2,
+              "proposed_launch_date": "2026-10-05",
+              "currency": "USD",
+              "fee_total_usd": 7600.0,
+              "citation": {
+                "asset_reference": "ASSET-FPB-LOGO",
+                "asset_revision": 3,
+                "export_reference": "EXP-2026-0117",
+                "format": "PDF",
+                "file_checksum": "9f2c0b7d4a1e5c8896b3f0d21c7e4a5b6d8e9f0a1b2c3d4e5f60718293a4b5c6",
+                "cited_at": "2026-07-20T10:41:00-04:00"
+              },
+              "issued_at": "2026-07-20T10:45:00-04:00",
+              "issued_by": "account_manager",
+              "valid_until": "2026-08-19",
+              "validity_state": "open_for_approval",
+              "supersedes_revision": null,
+              "superseded_by_revision": null,
+              "change_reason_code": null
+            },
+            "superseded_revision": null,
+            "updated_at": "2026-07-20T10:45:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "stale_inquiry_summary",
+              "message": "Proposal header is pinned to inquiry summary version 1 but version 2 is the latest recorded summary.",
+              "field": "proposal_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_export_evidence",
+      "goal": "Lets the account manager find a completed PDF or PNG export to cite on a draft revision, and inspect failed or superseded exports so a bad record is visible rather than silently reused.",
+      "behavior": "Pure read over recorded export evidence, newest recorded first. Optional filters: asset_reference (exact), status (pending, completed, failed or superseded), format (PDF or PNG), export_reference (exact). Paginated with limit (default 20, max 100) and offset (default 0). Each item reports citable = (status == \"completed\"). An unmatched filter returns an empty page, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact DesignLibrary asset reference to filter by.",
+          "nullable": true,
+          "name": "asset_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Export status to filter by: pending, completed, failed or superseded.",
+          "enum": [
+            "pending",
+            "completed",
+            "failed",
+            "superseded",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Export format to filter by: PDF or PNG.",
+          "enum": [
+            "PDF",
+            "PNG",
+            null
+          ],
+          "nullable": true,
+          "name": "format",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact export reference to filter by.",
+          "nullable": true,
+          "name": "export_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1 to 100; default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of matching records to skip; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "export_reference": "EXP-2026-0117",
+                "asset_reference": "ASSET-FPB-LOGO",
+                "asset_revision": 3,
+                "format": "PDF",
+                "file_checksum": "9f2c0b7d4a1e5c8896b3f0d21c7e4a5b6d8e9f0a1b2c3d4e5f60718293a4b5c6",
+                "status": "completed",
+                "completed_at": "2026-07-20T10:12:00-04:00",
+                "recorded_at": "2026-07-20T10:13:00-04:00",
+                "citable": true
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_proposal_events",
+      "goal": "Returns the append-only audit trail of one proposal with before/after values, so a fee change, header correction, issue or supersession can be verified after the fact.",
+      "behavior": "Pure read by proposal reference, ordered by occurred_at ascending then event_id. Optional filters: event_type (created, scope updated, fee lines set, export cited, issued, superseded, scope change opened, header corrected, withdrawn) and revision_number. Paginated with limit (default 50, max 200) and offset (default 0). Returns items with event_id, event_type, revision_number, occurred_at, actor and a detail object holding prior and new values or reason codes; total, limit and offset are included. Returns not_found for an unknown proposal reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Proposal reference from list_proposals.",
+          "name": "proposal_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by event type: created, scope updated, fee lines set, export cited, issued, superseded, scope change opened, header corrected or withdrawn.",
+          "enum": [
+            "created",
+            "scope updated",
+            "fee lines set",
+            "export cited",
+            "issued",
+            "superseded",
+            "scope change opened",
+            "header corrected",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Only events concerning this revision number.",
+          "nullable": true,
+          "name": "revision_number",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1 to 200; default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of matching events to skip; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_id": "EVT-000006",
+                "event_type": "issued",
+                "revision_number": 2,
+                "occurred_at": "2026-07-24T11:35:00-04:00",
+                "actor": "account_manager",
+                "detail": {
+                  "prior_state": "draft",
+                  "new_state": "awaiting_approval",
+                  "fee_total_usd": 8200.0,
+                  "valid_until": "2026-08-23",
+                  "supersedes_revision": 1
+                }
+              },
+              {
+                "event_id": "EVT-000007",
+                "event_type": "superseded",
+                "revision_number": 1,
+                "occurred_at": "2026-07-24T11:35:00-04:00",
+                "actor": "account_manager",
+                "detail": {
+                  "prior_state": "awaiting_approval",
+                  "new_state": "superseded",
+                  "superseded_by_revision": 2
+                }
+              }
+            ],
+            "total": 2,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_proposal_revisions",
+      "goal": "Shows the numbered revision trail of one proposal so the account manager and the downstream coordinator can prove which revision is current, what it costs, what it cites and which revision superseded it.",
+      "behavior": "Pure read by proposal reference, ordered by revision_number ascending. Optional filters: state (draft, awaiting_approval, superseded or withdrawn) and current_only (true returns only the proposal's current revision). Each row reports revision_number, state, title, included_design_revision_rounds, fee_total_usd, currency, cited asset_revision and export_reference with format, issued_at, issued_by, valid_until, derived validity_state (not_issued, open_for_approval or expired computed against the current studio-local date), supersedes_revision, superseded_by_revision, superseded_at, change_reason_code, client_request_reference and client_requested_at. Returns not_found for an unknown proposal reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Proposal reference from list_proposals.",
+          "name": "proposal_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by revision state: draft, awaiting_approval, superseded or withdrawn.",
+          "enum": [
+            "draft",
+            "awaiting_approval",
+            "superseded",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, return only the proposal's current revision; default false returns all.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proposal_reference": "PROP-2026-0001",
+            "current_revision_number": 2,
+            "items": [
+              {
+                "revision_number": 1,
+                "state": "superseded",
+                "title": "Fox Point Bakery brand identity",
+                "included_design_revision_rounds": 2,
+                "fee_total_usd": 7600.0,
+                "currency": "USD",
+                "asset_revision": 3,
+                "export_reference": "EXP-2026-0117",
+                "export_format": "PDF",
+                "issued_at": "2026-07-20T10:45:00-04:00",
+                "issued_by": "account_manager",
+                "valid_until": "2026-08-19",
+                "validity_state": "expired",
+                "supersedes_revision": null,
+                "superseded_by_revision": 2,
+                "superseded_at": "2026-07-24T11:35:00-04:00",
+                "change_reason_code": null,
+                "client_request_reference": null,
+                "client_requested_at": null
+              },
+              {
+                "revision_number": 2,
+                "state": "awaiting_approval",
+                "title": "Fox Point Bakery brand identity",
+                "included_design_revision_rounds": 2,
+                "fee_total_usd": 8200.0,
+                "currency": "USD",
+                "asset_revision": 3,
+                "export_reference": "EXP-2026-0117",
+                "export_format": "PDF",
+                "issued_at": "2026-07-24T11:35:00-04:00",
+                "issued_by": "account_manager",
+                "valid_until": "2026-08-23",
+                "validity_state": "open_for_approval",
+                "supersedes_revision": 1,
+                "superseded_by_revision": null,
+                "superseded_at": null,
+                "change_reason_code": "added_deliverable",
+                "client_request_reference": "CR-FPB-02",
+                "client_requested_at": "2026-07-24T11:15:00-04:00"
+              }
+            ],
+            "total": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_proposals",
+      "goal": "Finds the proposal the account manager is working on and returns the proposal reference that SignoffDesk, StudioFloor and InvoiceDesk are keyed to.",
+      "behavior": "Pure read over all proposals, most recently updated first. Optional filters: status (draft, awaiting_approval, withdrawn), inquiry_reference (exact), revision_state (returns proposals having at least one revision in that state: draft, awaiting_approval, superseded or withdrawn) and updated_since (ISO 8601 instant). Paginated with limit (default 20, max 100) and offset (default 0). Each row reports the proposal reference, inquiry reference and pinned summary version, status, current revision number with its state, fee total, valid_until and derived validity_state, and updated_at. Withdrawn proposals remain listed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by proposal status: draft, awaiting_approval or withdrawn.",
+          "enum": [
+            "draft",
+            "awaiting_approval",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by the inquiry reference the proposal was opened on.",
+          "nullable": true,
+          "name": "inquiry_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to proposals having at least one revision in this state: draft, awaiting_approval, superseded or withdrawn.",
+          "enum": [
+            "draft",
+            "awaiting_approval",
+            "superseded",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "revision_state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only proposals updated at or after this ISO 8601 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "updated_since",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1 to 100; default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of matching proposals to skip; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "proposal_reference": "PROP-2026-0001",
+                "inquiry_reference": "INQ-2026-0042",
+                "inquiry_summary_version": 1,
+                "business_name": "Fox Point Bakery",
+                "status": "awaiting_approval",
+                "current_revision_number": 1,
+                "current_revision_state": "awaiting_approval",
+                "fee_total_usd": 7600.0,
+                "currency": "USD",
+                "valid_until": "2026-08-19",
+                "validity_state": "open_for_approval",
+                "created_at": "2026-07-20T10:20:00-04:00",
+                "updated_at": "2026-07-20T10:45:00-04:00"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_qualified_inquiries",
+      "goal": "Lets the account manager find a recorded qualified inquiry and see which summary version is latest before opening a proposal or re-pinning a header.",
+      "behavior": "Pure read over recorded qualified snapshots, newest first. Optional filters: inquiry_reference (exact) and latest_only (true returns only the highest summary_version per inquiry). Paginated with limit (default 20, max 100) and offset (default 0). Returns items, total, limit, offset; an unknown filter value returns an empty page, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact inquiry reference to filter by; omit to list every recorded inquiry.",
+          "nullable": true,
+          "name": "inquiry_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, return only the highest recorded summary_version per inquiry; default false.",
+          "nullable": true,
+          "name": "latest_only",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1 to 100; default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of matching records to skip; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "inquiry_reference": "INQ-2026-0042",
+                "summary_version": 1,
+                "is_latest": true,
+                "state": "qualified",
+                "business_name": "Fox Point Bakery",
+                "project_type_code": "brand_identity",
+                "budget_band_code": "band_5k_10k",
+                "budget": {
+                  "min_usd": 5000.0,
+                  "max_usd": 10000.0,
+                  "currency": "USD"
+                },
+                "desired_launch_date": "2026-10-05",
+                "qualified_at": "2026-07-20T09:40:00-04:00",
+                "recorded_at": "2026-07-20T10:05:00-04:00"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_scope_change_revision",
+      "goal": "Records a client scope change or a corrective re-issue and opens the next numbered revision as a draft pre-populated from the current revision, leaving the current revision in force until the new one is issued.",
+      "behavior": "Preconditions: the proposal is not withdrawn and has a current issued revision; change_reason_code is one of added_deliverable, removed_deliverable, revised_deliverable, timeline_change, fee_adjustment; client_request_reference is non-empty; client_requested_at is an ISO 8601 instant not earlier than the current revision's issued_at and not later than the current time. Creates revision N+1 as a draft copying the current revision's title, scope, deliverables, phases, included_design_revision_rounds, assumptions, exclusions, proposed_launch_date, fee lines and citation, stamping change_reason_code, client_request_reference and client_requested_at; the current revision stays awaiting_approval and current_revision_number is unchanged until the new revision is issued. Refuses with no_current_revision when nothing is issued yet and proposal_withdrawn when the proposal is withdrawn. Records a scope change opened event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Proposal reference from list_proposals.",
+          "name": "proposal_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of added_deliverable, removed_deliverable, revised_deliverable, timeline_change, fee_adjustment.",
+          "enum": [
+            "added_deliverable",
+            "removed_deliverable",
+            "revised_deliverable",
+            "timeline_change",
+            "fee_adjustment"
+          ],
+          "name": "change_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The client's change-request reference, e.g. CR-FPB-02.",
+          "name": "client_request_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the client asked for the change, ISO 8601 with offset; not before the current revision's issued_at and not after the current time.",
+          "format": "date-time",
+          "name": "client_requested_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proposal_reference": "PROP-2026-0001",
+            "proposal_status": "awaiting_approval",
+            "current_revision_number": 1,
+            "revision": {
+              "revision_number": 2,
+              "state": "draft",
+              "title": "Fox Point Bakery brand identity",
+              "scope_summary": "Logo suite, packaging system and launch collateral for a Providence bakery.",
+              "deliverables": [
+                {
+                  "name": "Logo suite",
+                  "description": "Primary mark, secondary mark, favicon"
+                },
+                {
+                  "name": "Packaging system",
+                  "description": "Box, bag and label templates"
+                }
+              ],
+              "phases": [
+                "Discovery",
+                "Identity design",
+                "Packaging",
+                "Handoff"
+              ],
+              "included_design_revision_rounds": 2,
+              "assumptions": "Client supplies product photography.",
+              "exclusions": "Print production and media buying.",
+              "proposed_launch_date": "2026-10-05",
+              "currency": "USD",
+              "fee_total_usd": 7600.0,
+              "citation": {
+                "asset_reference": "ASSET-FPB-LOGO",
+                "asset_revision": 3,
+                "export_reference": "EXP-2026-0117",
+                "format": "PDF",
+                "file_checksum": "9f2c0b7d4a1e5c8896b3f0d21c7e4a5b6d8e9f0a1b2c3d4e5f60718293a4b5c6",
+                "cited_at": "2026-07-20T10:41:00-04:00"
+              },
+              "issued_at": null,
+              "issued_by": null,
+              "valid_until": null,
+              "validity_state": "not_issued",
+              "supersedes_revision": null,
+              "superseded_by_revision": null,
+              "superseded_at": null,
+              "change_reason_code": "added_deliverable",
+              "client_request_reference": "CR-FPB-02",
+              "client_requested_at": "2026-07-24T11:15:00-04:00",
+              "created_at": "2026-07-24T11:20:00-04:00",
+              "updated_at": "2026-07-24T11:20:00-04:00"
+            },
+            "current_revision_unchanged": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_current_revision",
+              "message": "Proposal PROP-2026-0002 has no issued revision to base a scope change on.",
+              "field": "proposal_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_export_evidence",
+      "goal": "Mirrors a DesignLibrary export attempt by its export reference so a revision can cite it; keeps pending, failed and superseded exports inspectable instead of overwriting them.",
+      "behavior": "First recording of an export_reference stores asset_reference, asset_revision (>= 1), format (PDF or PNG), file_checksum (64 lowercase hex characters), status (pending, completed or failed; superseded cannot be a first status) and completed_at (required when status is completed, otherwise null). Re-recording the same reference may only move the status forward along pending -> completed or pending -> failed, and completed -> superseded, appending a status_history entry {prior_status, changed_at, note}; asset_reference, asset_revision, format and file_checksum are immutable once recorded and a differing value is refused. Re-recording the identical status is accepted and changes nothing; any backward or repeated-terminal move is refused. No proposal or revision state changes here.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DesignLibrary export reference, e.g. EXP-2026-0117; the value a revision cites.",
+          "name": "export_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DesignLibrary editable asset reference the export came from.",
+          "name": "asset_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "DesignLibrary asset revision number, 1 or greater (not a proposal revision).",
+          "name": "asset_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Export file format, PDF or PNG.",
+          "enum": [
+            "PDF",
+            "PNG"
+          ],
+          "name": "format",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHA-256 hex digest of the delivered file, 64 hex characters.",
+          "name": "file_checksum",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reported export status: pending, completed, failed or superseded (not as a first status).",
+          "enum": [
+            "pending",
+            "completed",
+            "failed",
+            "superseded"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant DesignLibrary reported completion, ISO 8601 with offset; required when status is completed and otherwise omit or null.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "completed_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short note stored on the appended status_history entry.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "export_reference": "EXP-2026-0117",
+            "asset_reference": "ASSET-FPB-LOGO",
+            "asset_revision": 3,
+            "format": "PDF",
+            "file_checksum": "9f2c0b7d4a1e5c8896b3f0d21c7e4a5b6d8e9f0a1b2c3d4e5f60718293a4b5c6",
+            "status": "completed",
+            "completed_at": "2026-07-20T10:12:00-04:00",
+            "status_history": [
+              {
+                "prior_status": "pending",
+                "changed_at": "2026-07-20T10:12:00-04:00",
+                "note": "DesignLibrary reported completion"
+              }
+            ],
+            "recorded_at": "2026-07-20T10:13:00-04:00",
+            "citable": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_qualified_inquiry",
+      "goal": "Captures the InquiryDesk qualified-lead handoff that every proposal must be opened on; without this record no proposal can exist and no budget band, project type or launch date can be supplied.",
+      "behavior": "Preconditions: summary_version >= 1, state == \"qualified\", budget_min_usd <= budget_max_usd with both >= 0 and at most 2 decimals, desired_launch_date a YYYY-MM-DD date, qualified_at an ISO 8601 instant not later than the current time, non-empty business name, contact names and project/budget codes. Creates the immutable snapshot with recorded_at from the current clock and recorded_by as the signed-in account manager. Re-sending the same (inquiry_reference, summary_version) with identical facts returns the stored record unchanged; the same pair with any differing fact is refused because a changed handoff is a new summary_version. A higher summary_version for the same inquiry is accepted and becomes the latest, making earlier versions historical. No proposal, revision or fee state changes here.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "InquiryDesk inquiry reference, e.g. INQ-2026-0042; every proposal quotes it.",
+          "name": "inquiry_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Qualified-summary version, 1 or greater; a higher version becomes the latest.",
+          "name": "summary_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inquiry state as reported by InquiryDesk; must be \"qualified\".",
+          "name": "state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client business name from the qualified summary.",
+          "name": "business_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client contact first name.",
+          "name": "contact_first_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client contact last name.",
+          "name": "contact_last_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client contact email.",
+          "name": "contact_email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client contact phone.",
+          "name": "contact_phone",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Project type code from InquiryDesk's own catalog, stored verbatim.",
+          "name": "project_type_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Budget band label from InquiryDesk's catalog, never a quoted price.",
+          "name": "budget_band_code",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Budget band lower bound in USD, at most 2 decimals, 0 or greater.",
+          "name": "budget_min_usd",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Budget band upper bound in USD, at most 2 decimals, >= the lower bound.",
+          "name": "budget_max_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client's desired launch date as YYYY-MM-DD.",
+          "name": "desired_launch_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant InquiryDesk qualified the lead, ISO 8601 with offset; not later than now.",
+          "format": "date-time",
+          "name": "qualified_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name or role of the intake coordinator who qualified the lead.",
+          "name": "qualified_by",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inquiry_reference": "INQ-2026-0042",
+            "summary_version": 1,
+            "state": "qualified",
+            "business_name": "Fox Point Bakery",
+            "contact": {
+              "first_name": "Dana",
+              "last_name": "Reyes",
+              "email": "dana@foxpointbakery.example",
+              "phone": "+1-401-555-0148"
+            },
+            "project_type_code": "brand_identity",
+            "budget_band_code": "band_5k_10k",
+            "budget": {
+              "min_usd": 5000.0,
+              "max_usd": 10000.0,
+              "currency": "USD"
+            },
+            "desired_launch_date": "2026-10-05",
+            "qualified_at": "2026-07-20T09:40:00-04:00",
+            "qualified_by": "intake_coordinator",
+            "recorded_at": "2026-07-20T10:05:00-04:00",
+            "recorded_by": "account_manager"
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_fee_lines",
+      "goal": "Prices the draft revision in USD by replacing its ordered fee lines and recomputing the fee total that becomes the accepted-fee basis SignoffDesk and InvoiceDesk rely on.",
+      "behavior": "Preconditions: the proposal is not withdrawn and revision_number is a draft revision. Replaces the entire line list in the supplied order, numbering lines 1..n. Each line needs a non-empty description, quantity > 0 (at most 3 decimals), unit_price_usd >= 0 with at most 2 decimals, and an optional deliverable_name that must match a stored deliverable or phase name of the same revision. line_total_usd = round_half_up(quantity x unit_price_usd, 2); fee_total_usd = sum of the rounded line totals, stored to 2 decimals and never re-rounded. Refuses an empty list, quantity <= 0, a negative or over-precise unit price, and an unmatched deliverable_name. Records a fee lines set event with the prior and new totals and returns the revision with its lines and total.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Proposal reference from list_proposals.",
+          "name": "proposal_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The draft revision whose fee lines are being set.",
+          "name": "revision_number",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered items, each {description, deliverable_name|null, quantity, unit_price_usd}; at least one is required. quantity > 0 with at most 3 decimals; unit_price_usd >= 0 with at most 2 decimals; deliverable_name must match a stored deliverable or phase name.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "fee_lines",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proposal_reference": "PROP-2026-0001",
+            "revision_number": 1,
+            "state": "draft",
+            "currency": "USD",
+            "fee_lines": [
+              {
+                "line_number": 1,
+                "description": "Brand identity package",
+                "deliverable_name": "Logo suite",
+                "quantity": 1,
+                "unit_price_usd": 4800.0,
+                "line_total_usd": 4800.0
+              },
+              {
+                "line_number": 2,
+                "description": "Packaging templates",
+                "deliverable_name": "Packaging system",
+                "quantity": 2,
+                "unit_price_usd": 1250.0,
+                "line_total_usd": 2500.0
+              },
+              {
+                "line_number": 3,
+                "description": "Additional concept exploration",
+                "deliverable_name": null,
+                "quantity": 2.5,
+                "unit_price_usd": 120.0,
+                "line_total_usd": 300.0
+              }
+            ],
+            "fee_total_usd": 7600.0,
+            "updated_at": "2026-07-20T10:38:00-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_draft_revision",
+      "goal": "Writes the costed scope of a draft revision — deliverables, phases, included design revision rounds, assumptions, exclusions and proposed launch date — before the revision is issued.",
+      "behavior": "Preconditions: the proposal exists and is not withdrawn, and revision_number is a draft revision of it. Applies only the supplied fields; omitted fields keep their stored values. deliverables is an ordered list of {name, description} with non-empty, unique names; phases an ordered list of non-empty names; included_design_revision_rounds an integer 0 or greater; proposed_launch_date an America/New_York calendar date not earlier than the current local date. Renaming or removing a deliverable or phase name that a stored fee line still links to is refused until set_fee_lines updates that link. Issued, superseded and withdrawn revisions are immutable and refused with revision_not_draft. Records a scope updated event and returns the full revision including its fee lines, total and citation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Proposal reference from list_proposals.",
+          "name": "proposal_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The draft revision number to edit.",
+          "name": "revision_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Revision title; omit to leave unchanged.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Narrative costed scope carried into the signature envelope; omit to leave unchanged.",
+          "nullable": true,
+          "name": "scope_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Ordered objects {name, description}; unique non-empty names; replaces the whole list.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "deliverables",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Ordered phase names (strings); replaces the whole list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "phases",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Creative design revision rounds included in the fee, 0 or greater; the standard scope is 2; omit to leave unchanged.",
+          "nullable": true,
+          "name": "included_design_revision_rounds",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stated assumptions; omit to leave unchanged.",
+          "nullable": true,
+          "name": "assumptions",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stated exclusions; omit to leave unchanged.",
+          "nullable": true,
+          "name": "exclusions",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Launch date proposed in this revision, YYYY-MM-DD, not earlier than today.",
+          "nullable": true,
+          "name": "proposed_launch_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proposal_reference": "PROP-2026-0001",
+            "revision_number": 1,
+            "state": "draft",
+            "title": "Fox Point Bakery brand identity",
+            "scope_summary": "Logo suite, packaging system and launch collateral for a Providence bakery.",
+            "deliverables": [
+              {
+                "name": "Logo suite",
+                "description": "Primary mark, secondary mark, favicon"
+              },
+              {
+                "name": "Packaging system",
+                "description": "Box, bag and label templates"
+              }
+            ],
+            "phases": [
+              "Discovery",
+              "Identity design",
+              "Packaging",
+              "Handoff"
+            ],
+            "included_design_revision_rounds": 2,
+            "assumptions": "Client supplies product photography.",
+            "exclusions": "Print production and media buying.",
+            "proposed_launch_date": "2026-10-05",
+            "currency": "USD",
+            "fee_lines": [],
+            "fee_total_usd": 0.0,
+            "citation": null,
+            "issued_at": null,
+            "issued_by": null,
+            "valid_until": null,
+            "validity_state": "not_issued",
+            "supersedes_revision": null,
+            "superseded_by_revision": null,
+            "superseded_at": null,
+            "change_reason_code": null,
+            "client_request_reference": null,
+            "client_requested_at": null,
+            "created_at": "2026-07-20T10:20:00-04:00",
+            "updated_at": "2026-07-20T10:31:00-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_proposal",
+      "goal": "Terminates a proposal that will not be pursued — wrong inquiry, client declined or replaced — while keeping its reference and full revision history readable and preventing any further revision.",
+      "behavior": "Preconditions: the proposal exists and is not already withdrawn; withdrawal_reason_code is one of client_declined, client_went_silent, opened_in_error, replaced_by_new_proposal and the note is non-empty. Sets the proposal to withdrawn with withdrawn_at, withdrawal_reason_code and withdrawal_note, moves any draft revision and the current awaiting-approval revision to withdrawn, and leaves already superseded revisions as superseded; no earlier revision is revived and the proposal reference is never reused. Every later write against the proposal (update_draft_revision, set_fee_lines, cite_design_export, issue_revision, open_scope_change_revision, correct_proposal_header) is refused with proposal_withdrawn. Records a withdrawn event; get_proposal and list_proposal_events keep returning the terminated record and its history.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Proposal reference from list_proposals.",
+          "name": "proposal_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of client_declined, client_went_silent, opened_in_error, replaced_by_new_proposal.",
+          "enum": [
+            "client_declined",
+            "client_went_silent",
+            "opened_in_error",
+            "replaced_by_new_proposal"
+          ],
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short explanation retained on the withdrawn proposal and its event.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "proposal_reference": "PROP-2026-0002",
+            "inquiry_reference": "INQ-2026-0042",
+            "status": "withdrawn",
+            "current_revision_number": 1,
+            "withdrawn_at": "2026-07-22T15:05:00-04:00",
+            "withdrawal_reason_code": "opened_in_error",
+            "withdrawal_note": "Opened on the wrong inquiry reference; reopening on the correct one.",
+            "revisions": [
+              {
+                "revision_number": 1,
+                "state": "withdrawn",
+                "issued_at": "2026-07-21T11:00:00-04:00",
+                "valid_until": "2026-08-20",
+                "fee_total_usd": 7600.0,
+                "superseded_by_revision": null
+              }
+            ],
+            "updated_at": "2026-07-22T15:05:00-04:00"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,2239 @@
+{
+  "name": "StoryDesk",
+  "description": "The drafting desk of the Arden Falls city newsroom: the assigned reporter opens a story case from a TipLine assignment reference, drafts numbered revisions in English and Spanish citing SourceIndex quote checks, records verification questions, submits for review and reworks after a return. It never publishes.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "AssignmentHandoff",
+      "role": "StoryDesk's read-only mirror of a TipLine assignment; the only route into a story case and the source of the slug, brief, reporter, filing window and claimed document provenance.",
+      "visibility": "direct",
+      "lifecycle": "Created by the first record_assignment_handoff call and amended by each later call for the same assignment_reference (handoff_version increments, amended_at set, reason code required). Read by list_assignments, open_story_case and get_story_case. A withdrawal marks the linked case withdrawn and is terminal for the handoff. StoryDesk never invents or edits TipLine's values, and never inherits the tip's raw text.",
+      "fields": [
+        {
+          "name": "assignment_reference",
+          "type": "string",
+          "description": "Opaque TipLine key, immutable, e.g. eastside-lead-lines; the only identifier a case can be opened from."
+        },
+        {
+          "name": "slug",
+          "type": "string",
+          "description": "Story slug from TipLine, immutable after version 1; a later handoff naming a different slug is refused."
+        },
+        {
+          "name": "brief",
+          "type": "string",
+          "description": "Assignment brief; replaced wholesale by each amending handoff version."
+        },
+        {
+          "name": "reporter_id",
+          "type": "string",
+          "description": "Assigned reporter's TipLine roster id; changed by a reporter_reassigned amendment."
+        },
+        {
+          "name": "reporter_display_name",
+          "type": "string",
+          "description": "Reporter name as it travels onto the case and into revision bylines."
+        },
+        {
+          "name": "filing_due_at",
+          "type": "string",
+          "description": "Filing window deadline, RFC 3339 with the -04:00 Arden Falls offset; advisory only, moved by a filing_window_moved amendment."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "low | normal | high."
+        },
+        {
+          "name": "topic_codes",
+          "type": "array",
+          "description": "Topic codes the assignment belongs to, e.g. [\"eastside-water\",\"public-health\"]; filterable in list_assignments."
+        },
+        {
+          "name": "claimed_document_kind",
+          "type": "string",
+          "description": "utility_notice | agency_report | council_transcript | press_release | other — the sender's claimed provenance, not a verified source."
+        },
+        {
+          "name": "claimed_document_title",
+          "type": "string",
+          "description": "Title as claimed by the sender; travels onto the case header."
+        },
+        {
+          "name": "claimed_document_date",
+          "type": "string",
+          "description": "Date (YYYY-MM-DD) the sender claims for the document."
+        },
+        {
+          "name": "assignment_opened_at",
+          "type": "string",
+          "description": "When TipLine opened the assignment, RFC 3339 with -04:00."
+        },
+        {
+          "name": "assignment_status",
+          "type": "string",
+          "description": "open | withdrawn. Withdrawn is terminal for this handoff and for the linked case."
+        },
+        {
+          "name": "handoff_version",
+          "type": "integer",
+          "description": "1 on first receipt, +1 on each amendment; the case records which version it inherited."
+        },
+        {
+          "name": "amended_at",
+          "type": "string",
+          "description": "Timestamp of the latest amendment, null on version 1."
+        },
+        {
+          "name": "amendment_reason_code",
+          "type": "string",
+          "description": "filing_window_moved | reporter_reassigned | brief_amended | provenance_corrected | assignment_withdrawn; null on version 1."
+        }
+      ]
+    },
+    {
+      "name": "StoryCase",
+      "role": "One drafting case per assignment; holds the inherited assignment snapshot, the revision numbering scope, the case status and the case-level verification questions.",
+      "visibility": "direct",
+      "lifecycle": "Created by open_story_case from a current open handoff (one case per assignment_reference, forever). Header follows later handoff versions; a withdrawal handoff sets status withdrawn, after which no draft, question or submission is accepted but every existing revision stays readable. Read by get_story_case and list_story_cases. Never holds a post reference or a publication instant.",
+      "fields": [
+        {
+          "name": "story_reference",
+          "type": "string",
+          "description": "StoryDesk-minted stable key, e.g. story-0001; used by every revision, question and readback call."
+        },
+        {
+          "name": "assignment_reference",
+          "type": "string",
+          "description": "The TipLine key this case was opened from; immutable and unique across cases."
+        },
+        {
+          "name": "slug",
+          "type": "string",
+          "description": "Snapshot of the handoff slug at open; shown beside the current handoff slug."
+        },
+        {
+          "name": "brief",
+          "type": "string",
+          "description": "Snapshot of the handoff brief at open; the current handoff brief is shown beside it when amended."
+        },
+        {
+          "name": "reporter_id",
+          "type": "string",
+          "description": "Snapshot of the assigned reporter at open."
+        },
+        {
+          "name": "reporter_display_name",
+          "type": "string",
+          "description": "Snapshot of the reporter display name at open; default byline source for new drafts."
+        },
+        {
+          "name": "filing_due_at",
+          "type": "string",
+          "description": "Snapshot of the filing deadline at open; the effective deadline used for late_submission is the current handoff version's."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "low | normal | high, snapshot at open."
+        },
+        {
+          "name": "topic_codes",
+          "type": "array",
+          "description": "Topic codes inherited from the handoff version the case opened on."
+        },
+        {
+          "name": "claimed_document_kind",
+          "type": "string",
+          "description": "Claimed provenance kind inherited at open (utility_notice | agency_report | council_transcript | press_release | other)."
+        },
+        {
+          "name": "claimed_document_title",
+          "type": "string",
+          "description": "Claimed document title inherited at open."
+        },
+        {
+          "name": "claimed_document_date",
+          "type": "string",
+          "description": "Claimed document date inherited at open."
+        },
+        {
+          "name": "inherited_handoff_version",
+          "type": "integer",
+          "description": "Handoff version the case opened on; compared with the handoff's current version to flag handoff_amended."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "When the case was opened, RFC 3339 with -04:00."
+        },
+        {
+          "name": "opened_by",
+          "type": "string",
+          "description": "Display name of the operator who opened the case."
+        },
+        {
+          "name": "primary_edition",
+          "type": "string",
+          "description": "Always en; the edition the Spanish edition translates from."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | withdrawn. Withdrawn blocks save_revision_draft, record_verification_question and submit_revision_for_review; update/discard of an existing draft and question resolution still work."
+        },
+        {
+          "name": "latest_revision_number",
+          "type": "integer",
+          "description": "Highest revision_number issued in this case; 0 before the first draft. Numbers are never reused, so discards leave visible gaps."
+        },
+        {
+          "name": "revision_count",
+          "type": "integer",
+          "description": "Number of revisions ever created in this case, including discarded ones."
+        },
+        {
+          "name": "open_question_count",
+          "type": "integer",
+          "description": "Number of verification questions still in status open."
+        }
+      ]
+    },
+    {
+      "name": "StoryRevision",
+      "role": "The numbered, citable unit the reporter drafts and the translator renders per edition, and the unit CopyDesk reviews; immutable once it leaves draft.",
+      "visibility": "direct",
+      "lifecycle": "Created by save_revision_draft (next number in the case), edited by update_revision_draft while draft, terminated by discard_revision_draft, moved to submitted by submit_revision_for_review (snapshot frozen, late flag set), and mirrored to returned or approved by record_editor_decision. submitted, returned, approved and discarded are read-only: a returned revision is never reopened — the reporter drafts the next number. Read by get_story_revision, get_story_case and list_story_cases.",
+      "fields": [
+        {
+          "name": "revision_reference",
+          "type": "string",
+          "description": "StoryDesk-minted key, e.g. rev-0002; the handle used by every citation, question, submission and decision call."
+        },
+        {
+          "name": "story_reference",
+          "type": "string",
+          "description": "Owning case."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Monotonic per case from 1, shared across editions (an en revision 2 and an es revision 3 are normal); never reused after a discard."
+        },
+        {
+          "name": "edition",
+          "type": "string",
+          "description": "en | es. Editable only while draft; an es revision must name the en revision it translates."
+        },
+        {
+          "name": "language_tag",
+          "type": "string",
+          "description": "BCP 47 tag derived from edition (en, es); never caller-set."
+        },
+        {
+          "name": "headline",
+          "type": "string",
+          "description": "Headline as it would run; required non-empty to submit."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Plain-text body paragraphs; required non-empty to submit."
+        },
+        {
+          "name": "byline",
+          "type": "string",
+          "description": "Credit line as it would be published; required non-empty to submit."
+        },
+        {
+          "name": "translated_by",
+          "type": "string",
+          "description": "Translator credit, optional; meaningful on es revisions."
+        },
+        {
+          "name": "derived_from_revision_reference",
+          "type": "string",
+          "description": "For an es revision, the en revision of the same case it renders; null for en revisions."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft | submitted | returned | approved | discarded."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "When the draft was created, RFC 3339 with -04:00."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Last edit of a draft; frozen after submission."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "When submit_revision_for_review succeeded."
+        },
+        {
+          "name": "late_submission",
+          "type": "boolean",
+          "description": "True when submitted_at is after the effective filing_due_at at submission; late submissions still succeed."
+        },
+        {
+          "name": "submitted_snapshot",
+          "type": "object",
+          "description": "Frozen copy at submission: headline, body, byline, edition, citation_references, each citation's standing at submission, open question texts, effective filing_due_at. Never rewritten afterwards, even when a cited check later goes stale."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "Mirror of CopyDesk's latest decision: returned | approved; null until a decision is recorded."
+        },
+        {
+          "name": "decision_reason_code",
+          "type": "string",
+          "description": "citations_stale | attribution_unsupported | wording_imprecise | translation_mismatch | missing_attribution | legal_review | other; required for a return, null for an approval."
+        },
+        {
+          "name": "decision_note",
+          "type": "string",
+          "description": "Editor's reasoned note mirrored from CopyDesk."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "When the latest decision was recorded."
+        },
+        {
+          "name": "decided_by",
+          "type": "string",
+          "description": "Editor display name supplied with the decision."
+        },
+        {
+          "name": "decision_history",
+          "type": "array",
+          "description": "Every decision event in order, including a superseded mis-recorded decision; the last entry is the governing one."
+        },
+        {
+          "name": "discarded_at",
+          "type": "string",
+          "description": "When an unsent draft was discarded; null otherwise."
+        },
+        {
+          "name": "discard_reason_code",
+          "type": "string",
+          "description": "abandoned | superseded_by_newer_draft | wrong_edition | wrong_citation | duplicate."
+        }
+      ]
+    },
+    {
+      "name": "RevisionCitation",
+      "role": "One attribution inside one revision: the SourceIndex quote check it relies on, the checked source wording beside the edition's own quoted wording, and the check's current standing.",
+      "visibility": "direct",
+      "lifecycle": "Created by add_citation on a draft from a SourceQuoteCheck already received, detached by remove_citation (trail kept), and re-stood whenever record_quote_check_standing appends a governing event — including for revisions already submitted or approved, whose frozen snapshot is not rewritten. Read inside get_story_revision and get_story_case counts.",
+      "fields": [
+        {
+          "name": "citation_id",
+          "type": "string",
+          "description": "StoryDesk-minted key, e.g. cit-0001."
+        },
+        {
+          "name": "revision_reference",
+          "type": "string",
+          "description": "The draft revision this attribution belongs to."
+        },
+        {
+          "name": "quote_check_reference",
+          "type": "string",
+          "description": "Opaque SourceIndex check key, e.g. qc-0001; unique among a revision's active citations."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "Copied from the SourceQuoteCheck record, never from the caller."
+        },
+        {
+          "name": "anchor_type",
+          "type": "string",
+          "description": "page_line | timecode, copied from the check."
+        },
+        {
+          "name": "page_anchor",
+          "type": "string",
+          "description": "Page/line anchor copied from the check, e.g. \"p.2 ln.14\"; null for timecode checks."
+        },
+        {
+          "name": "timecode_range",
+          "type": "string",
+          "description": "Transcript timecode range copied from the check, e.g. \"00:14:32-00:14:51\"; null for page checks."
+        },
+        {
+          "name": "checked_wording",
+          "type": "string",
+          "description": "Exact wording verified in the source, copied from the check and never machine-verified by StoryDesk."
+        },
+        {
+          "name": "check_language",
+          "type": "string",
+          "description": "Language of checked_wording, copied from the check."
+        },
+        {
+          "name": "quoted_wording",
+          "type": "string",
+          "description": "The edition's own rendering of the quotation: identical to checked_wording for en, the Spanish rendering for es."
+        },
+        {
+          "name": "claim_summary",
+          "type": "string",
+          "description": "The claim in the revision this quotation supports."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "citable | stale_superseded | withdrawn | unverified — the latest QuoteCheckStanding event whose effective_at is not later than the current clock; governs submit-worthiness."
+        },
+        {
+          "name": "standing_as_of",
+          "type": "string",
+          "description": "effective_at of the governing standing event."
+        },
+        {
+          "name": "added_at",
+          "type": "string",
+          "description": "When the citation was attached."
+        },
+        {
+          "name": "removed_at",
+          "type": "string",
+          "description": "When it was detached; null while active."
+        },
+        {
+          "name": "removal_reason_code",
+          "type": "string",
+          "description": "mis_keyed_reference | wrong_wording | claim_dropped | source_superseded."
+        }
+      ]
+    },
+    {
+      "name": "SourceQuoteCheck",
+      "role": "StoryDesk's mirror of a SourceIndex quote check, so a revision can cite the check reference and show the checked wording and anchor without StoryDesk ever opening the source itself.",
+      "visibility": "indirect",
+      "lifecycle": "Recorded by record_source_quote_check from SourceIndex's check payload (one record per quote_check_reference, never rewritten); read by list_source_quote_checks and inside every citation readback. A re-check after a source revision is superseded arrives as a new quote_check_reference against the new source_revision_id. Its current standing is computed on read from QuoteCheckStanding, never stored here.",
+      "fields": [
+        {
+          "name": "quote_check_reference",
+          "type": "string",
+          "description": "Opaque SourceIndex key, e.g. qc-0001; the value a revision cites."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "SourceIndex result reference the passage was opened from, e.g. src-utility-notice-2026-07-17."
+        },
+        {
+          "name": "source_revision_id",
+          "type": "string",
+          "description": "Revision of the source document the check was recorded against; a superseded revision makes the check stale."
+        },
+        {
+          "name": "anchor_type",
+          "type": "string",
+          "description": "page_line | timecode."
+        },
+        {
+          "name": "page_anchor",
+          "type": "string",
+          "description": "Page/line anchor for a page_line check, e.g. \"p.2 ln.14\"; null otherwise."
+        },
+        {
+          "name": "timecode_range",
+          "type": "string",
+          "description": "Transcript segment for a timecode check, e.g. \"00:14:32-00:14:51\"; null otherwise."
+        },
+        {
+          "name": "checked_wording",
+          "type": "string",
+          "description": "Exact wording verified at the anchor, as supplied by SourceIndex."
+        },
+        {
+          "name": "check_language",
+          "type": "string",
+          "description": "Language of the checked wording, e.g. en."
+        },
+        {
+          "name": "checked_at",
+          "type": "string",
+          "description": "When SourceIndex recorded the check, RFC 3339 with -04:00."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "When StoryDesk received the mirror."
+        }
+      ]
+    },
+    {
+      "name": "QuoteCheckStanding",
+      "role": "Append-only mirror of SourceIndex's citable status for a check; the record that makes a superseded document turn every citation of that check stale without StoryDesk re-reading the source.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by record_source_quote_check (initial status) and record_quote_check_standing (later changes); events must be non-decreasing in effective_at. The governing standing for any read is the latest event whose effective_at is not later than the current clock, so a future-dated event is stored but cannot clear a blocker before it is effective. Surfaced as the standing and standing_as_of of every citation and in list_source_quote_checks.",
+      "fields": [
+        {
+          "name": "quote_check_reference",
+          "type": "string",
+          "description": "The check whose standing changed."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "citable | stale_superseded | withdrawn | unverified."
+        },
+        {
+          "name": "source_revision_id",
+          "type": "string",
+          "description": "The source document revision the status applies to; must match the check's own source_revision_id."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "When the status takes effect; governs only once the clock has reached it."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "When StoryDesk received the event."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional SourceIndex note, e.g. the reissued notice's line count."
+        },
+        {
+          "name": "governing",
+          "type": "boolean",
+          "description": "Computed on read: true only for the latest event whose effective_at is not later than the current clock."
+        }
+      ]
+    },
+    {
+      "name": "VerificationQuestion",
+      "role": "An unresolved verification question on a case or a revision; frozen into a submitted snapshot and shown to the reviewer, and explicitly never a citation.",
+      "visibility": "direct",
+      "lifecycle": "Opened by record_verification_question (refused on a withdrawn case), closed by resolve_verification_question with a resolution kind; survives into submitted_snapshot when still open at submission. Read inside get_story_case and get_story_revision.",
+      "fields": [
+        {
+          "name": "question_reference",
+          "type": "string",
+          "description": "StoryDesk-minted key, e.g. q-0001."
+        },
+        {
+          "name": "story_reference",
+          "type": "string",
+          "description": "Owning case."
+        },
+        {
+          "name": "raised_on_revision_number",
+          "type": "integer",
+          "description": "Revision number the question was raised against, or null for a case-level question."
+        },
+        {
+          "name": "question_text",
+          "type": "string",
+          "description": "The open question, e.g. whether 1,200 counts households or service lines."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | resolved | withdrawn."
+        },
+        {
+          "name": "raised_at",
+          "type": "string",
+          "description": "When the question was recorded."
+        },
+        {
+          "name": "raised_by",
+          "type": "string",
+          "description": "Display name of the raiser; defaults to the case reporter."
+        },
+        {
+          "name": "resolution_note",
+          "type": "string",
+          "description": "How it was closed; an internal_answer note is context only and creates no citation."
+        },
+        {
+          "name": "resolution_kind",
+          "type": "string",
+          "description": "internal_answer | quote_check | editor_instruction."
+        },
+        {
+          "name": "resolved_at",
+          "type": "string",
+          "description": "When it was closed."
+        }
+      ]
+    },
+    {
+      "name": "RevisionEvent",
+      "role": "Append-only audit trail of everything that happened to a case and its revisions, so a superseded decision, a discard or a standing change stays inspectable.",
+      "visibility": "indirect",
+      "lifecycle": "Written as a side effect of every mutating tool; read by list_revision_events filtered by case, revision, event type or time window. Never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "StoryDesk-minted key, e.g. evt-0007."
+        },
+        {
+          "name": "story_reference",
+          "type": "string",
+          "description": "Owning case."
+        },
+        {
+          "name": "revision_reference",
+          "type": "string",
+          "description": "Revision the event concerns, or null for case-level events."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "case_opened | handoff_amended | revision_drafted | revision_updated | revision_discarded | citation_added | citation_removed | standing_recorded | question_raised | question_resolved | revision_submitted | decision_recorded."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Clock time of the event, RFC 3339 with -04:00."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Display name of the operator who caused the event."
+        },
+        {
+          "name": "details",
+          "type": "object",
+          "description": "Compact payload: revision number, edition, decision, reason code, quote_check_reference and standing, handoff_version, discard reason."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_citation",
+      "goal": "Attaches a SourceIndex quote check to a draft as an attribution, recording the checked source wording beside the edition's own quoted wording so the editor can compare them.",
+      "behavior": "Preconditions: the revision is a draft, the quote_check_reference exists in the mirrored checks, and no active citation on this revision already uses that check. Effect: mints citation_id, copies source_reference, anchor_type, page_anchor, timecode_range, checked_wording, check_language and source_revision_id from the check record (never from the caller), stores quoted_wording and claim_summary, sets added_at to the clock and appends a citation_added event. For an en revision quoted_wording must equal the check's checked_wording; an es revision may render the quotation in Spanish. StoryDesk never re-verifies wording and never changes a check's standing here. Refuses a non-draft revision, an unknown check, a duplicate active check reference, empty quoted_wording or claim_summary, and an en wording that differs from the checked wording. Returns the citation with its current standing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft revision key, e.g. 'rev-0002'.",
+          "name": "revision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Check key from list_source_quote_checks, e.g. 'qc-0001'.",
+          "name": "quote_check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The edition's rendering of the quotation: verbatim for en, the Spanish rendering for es.",
+          "name": "quoted_wording",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The claim in the revision this quotation supports.",
+          "name": "claim_summary",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_id": "cit-0004",
+            "revision_reference": "rev-0002",
+            "quote_check_reference": "qc-0001",
+            "source_reference": "src-utility-notice-2026-07-17",
+            "source_revision_id": "notice-rev-1",
+            "anchor_type": "page_line",
+            "page_anchor": "p.2 ln.14",
+            "timecode_range": null,
+            "checked_wording": "approximately 1,200 service lines in the Eastside district",
+            "check_language": "en",
+            "quoted_wording": "approximately 1,200 service lines in the Eastside district",
+            "claim_summary": "Utility counts about 1,200 affected service lines",
+            "standing": "citable",
+            "standing_as_of": "2026-07-20T10:20:00-04:00",
+            "added_at": "2026-07-20T13:45:00-04:00",
+            "removed_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "citation_duplicate_check",
+              "message": "this quote check is already cited on the revision",
+              "field": "quote_check_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_revision_draft",
+      "goal": "Terminates an unsent draft with a reason so a mistaken or abandoned draft stays inspectable while its number is never reused.",
+      "behavior": "Preconditions: the revision exists and is a draft. Effect: sets status discarded, discarded_at to the clock, stores discard_reason_code, and appends a revision_discarded event; the revision and any citations on it stay readable and the number is not reused. Refuses a non-draft revision (submitted, returned, approved and discarded are already terminal) and a reason code outside abandoned/superseded_by_newer_draft/wrong_edition/wrong_citation/duplicate. Returns the discarded revision.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft revision key, e.g. 'rev-0001'.",
+          "name": "revision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'abandoned', 'superseded_by_newer_draft', 'wrong_edition', 'wrong_citation' or 'duplicate'.",
+          "name": "discard_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision_reference": "rev-0001",
+            "story_reference": "story-0001",
+            "revision_number": 1,
+            "edition": "en",
+            "status": "discarded",
+            "discarded_at": "2026-07-20T11:30:00-04:00",
+            "discard_reason_code": "wrong_edition",
+            "citation_count": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "revision_not_draft",
+              "message": "only an unsent draft can be discarded",
+              "field": "revision_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Closed catalogues the operator needs before drafting or reading a revision: edition labels and language tags, revision statuses, decision and reason codes, citation standings, question statuses and resolution kinds.",
+      "behavior": "Pure read of static catalogues; takes no input. Returns every closed set used by the other tools so a caller can pick valid values for edition, decision, reason and resolution parameters.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "editions": [
+              {
+                "edition": "en",
+                "label": "English",
+                "language_tag": "en",
+                "primary": true
+              },
+              {
+                "edition": "es",
+                "label": "Spanish",
+                "language_tag": "es",
+                "primary": false
+              }
+            ],
+            "revision_statuses": [
+              "draft",
+              "submitted",
+              "returned",
+              "approved",
+              "discarded"
+            ],
+            "review_decisions": [
+              "returned",
+              "approved"
+            ],
+            "return_reason_codes": [
+              "citations_stale",
+              "attribution_unsupported",
+              "wording_imprecise",
+              "translation_mismatch",
+              "missing_attribution",
+              "legal_review",
+              "other"
+            ],
+            "citation_standings": [
+              "citable",
+              "stale_superseded",
+              "withdrawn",
+              "unverified"
+            ],
+            "question_statuses": [
+              "open",
+              "resolved",
+              "withdrawn"
+            ],
+            "resolution_kinds": [
+              "internal_answer",
+              "quote_check",
+              "editor_instruction"
+            ],
+            "discard_reason_codes": [
+              "abandoned",
+              "superseded_by_newer_draft",
+              "wrong_edition",
+              "wrong_citation",
+              "duplicate"
+            ],
+            "citation_removal_reason_codes": [
+              "mis_keyed_reference",
+              "wrong_wording",
+              "claim_dropped",
+              "source_superseded"
+            ],
+            "handoff_amendment_reason_codes": [
+              "filing_window_moved",
+              "reporter_reassigned",
+              "brief_amended",
+              "provenance_corrected",
+              "assignment_withdrawn"
+            ],
+            "anchor_types": [
+              "page_line",
+              "timecode"
+            ],
+            "priority_values": [
+              "low",
+              "normal",
+              "high"
+            ],
+            "edition_coverage_rule": "an es revision must name the en revision it translates and cite every currently citable quote check that en revision cites"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_story_case",
+      "goal": "The case header readback the reporter uses to see inherited assignment values, whether TipLine has amended or withdrawn the handoff, the numbered revision list per edition, and the open verification questions.",
+      "behavior": "Pure read by story_reference. Returns the case header with the inherited snapshot beside the current handoff values and a handoff_amended flag, the revisions in number order with status, edition, citation counts and open-question counts, and the open questions. Refuses an unknown story_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from open_story_case or list_story_cases, e.g. 'story-0001'.",
+          "name": "story_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "story_reference": "story-0001",
+            "assignment_reference": "eastside-lead-lines",
+            "slug": "eastside-lead-lines",
+            "brief": "Lead service lines in the Eastside district; utility notice and state report in hand.",
+            "reporter_id": "rep-014",
+            "reporter_display_name": "Marisol Vega",
+            "filing_due_at": "2026-07-20T16:00:00-04:00",
+            "effective_filing_due_at": "2026-07-20T16:00:00-04:00",
+            "priority": "high",
+            "topic_codes": [
+              "eastside-water",
+              "public-health"
+            ],
+            "claimed_document_title": "Lead Service Line Notice - Eastside",
+            "claimed_document_date": "2026-07-17",
+            "claimed_document_kind": "utility_notice",
+            "inherited_handoff_version": 1,
+            "current_handoff_version": 2,
+            "handoff_amended": true,
+            "current_handoff": {
+              "brief": "Lead service lines in the Eastside district; add council chair reaction.",
+              "reporter_id": "rep-014",
+              "filing_due_at": "2026-07-20T17:30:00-04:00",
+              "assignment_status": "open",
+              "amendment_reason_code": "filing_window_moved"
+            },
+            "primary_edition": "en",
+            "status": "open",
+            "opened_at": "2026-07-20T10:12:00-04:00",
+            "opened_by": "Marisol Vega",
+            "latest_revision_number": 3,
+            "revision_count": 3,
+            "open_question_count": 0,
+            "revisions": [
+              {
+                "revision_reference": "rev-0002",
+                "revision_number": 2,
+                "edition": "en",
+                "language_tag": "en",
+                "status": "submitted",
+                "headline": "City says lead lines serve Eastside blocks",
+                "citation_count": 3,
+                "stale_citation_count": 0,
+                "open_question_count": 0
+              },
+              {
+                "revision_reference": "rev-0003",
+                "revision_number": 3,
+                "edition": "es",
+                "language_tag": "es",
+                "status": "draft",
+                "headline": "La ciudad dice que las líneas de plomo sirven al Eastside",
+                "citation_count": 3,
+                "stale_citation_count": 0,
+                "open_question_count": 0
+              }
+            ],
+            "open_questions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "story_not_found",
+              "message": "no story case with that reference",
+              "field": "story_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_story_revision",
+      "goal": "Full readback of one revision — the call the reporter uses to check a draft and the editor's review mirrors: text, status, frozen submitted snapshot, every citation with checked wording beside the edition's quoted wording and current standing, derived-from link and decision history.",
+      "behavior": "Pure read by revision_reference. Returns the revision with language_tag derived from edition, the frozen submitted_snapshot when one exists, active citations (with removed ones listed separately and flagged removed), questions raised against its number, the decision mirror and full decision history, and discard fields. Citation standing is computed at the current clock. Refuses an unknown revision_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Revision key, e.g. 'rev-0002'.",
+          "name": "revision_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision_reference": "rev-0002",
+            "story_reference": "story-0001",
+            "revision_number": 2,
+            "edition": "en",
+            "language_tag": "en",
+            "headline": "City says lead lines serve Eastside blocks",
+            "body": "Arden Falls Water Works told Eastside residents ...",
+            "byline": "By Marisol Vega",
+            "translated_by": null,
+            "derived_from_revision_reference": "rev-0001",
+            "status": "returned",
+            "created_at": "2026-07-20T13:40:00-04:00",
+            "updated_at": "2026-07-20T13:58:00-04:00",
+            "submitted_at": "2026-07-20T14:05:00-04:00",
+            "late_submission": false,
+            "submitted_snapshot": {
+              "headline": "City says lead lines serve Eastside blocks",
+              "body": "...",
+              "byline": "By Marisol Vega",
+              "edition": "en",
+              "citation_references": [
+                "qc-0001",
+                "qc-0002",
+                "qc-0003"
+              ],
+              "citation_standings": {
+                "qc-0001": "stale_superseded",
+                "qc-0002": "citable",
+                "qc-0003": "citable"
+              },
+              "open_questions": [
+                "Does 1,200 count households or service lines?"
+              ],
+              "effective_filing_due_at": "2026-07-20T16:00:00-04:00"
+            },
+            "citations": [
+              {
+                "citation_id": "cit-0004",
+                "quote_check_reference": "qc-0001",
+                "source_reference": "src-utility-notice-2026-07-17",
+                "anchor_type": "page_line",
+                "page_anchor": "p.2 ln.14",
+                "timecode_range": null,
+                "checked_wording": "approximately 1,200 service lines in the Eastside district",
+                "check_language": "en",
+                "quoted_wording": "approximately 1,200 service lines in the Eastside district",
+                "claim_summary": "Utility counts about 1,200 affected service lines",
+                "standing": "stale_superseded",
+                "standing_as_of": "2026-07-22T09:15:00-04:00",
+                "added_at": "2026-07-20T13:45:00-04:00",
+                "removed_at": null
+              }
+            ],
+            "removed_citations": [],
+            "questions": [
+              {
+                "question_reference": "q-0001",
+                "question_text": "Does 1,200 count households or service lines?",
+                "status": "resolved",
+                "resolution_kind": "internal_answer",
+                "resolution_note": "Utility confirms service lines."
+              }
+            ],
+            "decision": "returned",
+            "decision_reason_code": "citations_stale",
+            "decision_note": "Notice was reissued; re-check the line count.",
+            "decided_at": "2026-07-22T10:00:00-04:00",
+            "decided_by": "Owen Pratt",
+            "decision_history": [
+              {
+                "decision": "returned",
+                "decision_reason_code": "citations_stale",
+                "decision_note": "Notice was reissued; re-check the line count.",
+                "decided_at": "2026-07-22T10:00:00-04:00",
+                "decided_by": "Owen Pratt"
+              }
+            ],
+            "discarded_at": null,
+            "discard_reason_code": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "revision_not_found",
+              "message": "no revision with that reference",
+              "field": "revision_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_assignments",
+      "goal": "The handoff inbox: lets the operator find the assignment reference to open a case from, filtered by status, reporter, slug, topic or whether a case already exists.",
+      "behavior": "Pure read over received handoffs, newest first. Returns one row per assignment with its current handoff version and the linked case reference when a case exists. No pagination beyond the row list; an empty filter result returns an empty assignments array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by 'open' or 'withdrawn'.",
+          "nullable": true,
+          "name": "assignment_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by assigned reporter roster id.",
+          "nullable": true,
+          "name": "reporter_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by exact slug.",
+          "nullable": true,
+          "name": "slug",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to handoffs whose topic_codes contain this value.",
+          "nullable": true,
+          "name": "topic_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Lower bound on filing_due_at, RFC 3339 with offset.",
+          "nullable": true,
+          "name": "filing_due_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Upper bound on filing_due_at, RFC 3339 with offset.",
+          "nullable": true,
+          "name": "filing_due_to",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true for assignments already opened as a case, false for unopened ones; omit for both.",
+          "nullable": true,
+          "name": "case_opened",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignments": [
+              {
+                "assignment_reference": "eastside-lead-lines",
+                "slug": "eastside-lead-lines",
+                "reporter_id": "rep-014",
+                "reporter_display_name": "Marisol Vega",
+                "filing_due_at": "2026-07-20T16:00:00-04:00",
+                "priority": "high",
+                "topic_codes": [
+                  "eastside-water",
+                  "public-health"
+                ],
+                "assignment_status": "open",
+                "handoff_version": 1,
+                "amended_at": null,
+                "case_opened": false,
+                "story_reference": null
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_revision_events",
+      "goal": "Append-only audit readback so a discarded draft, a superseded decision or a standing change stays inspectable after the fact.",
+      "behavior": "Pure read over RevisionEvents, oldest first, filterable by case, revision, event type and an occurred_at window. Returns event rows with actor and compact details; an unmatched filter returns an empty events array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Scope to one case; omit for all cases.",
+          "nullable": true,
+          "name": "story_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Scope to one revision.",
+          "nullable": true,
+          "name": "revision_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "'case_opened', 'handoff_amended', 'revision_drafted', 'revision_updated', 'revision_discarded', 'citation_added', 'citation_removed', 'standing_recorded', 'question_raised', 'question_resolved', 'revision_submitted' or 'decision_recorded'.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Lower bound on occurred_at, RFC 3339 with offset.",
+          "nullable": true,
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Upper bound on occurred_at, RFC 3339 with offset.",
+          "nullable": true,
+          "name": "occurred_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_reference": "evt-0007",
+                "story_reference": "story-0001",
+                "revision_reference": "rev-0002",
+                "event_type": "decision_recorded",
+                "occurred_at": "2026-07-22T10:00:00-04:00",
+                "actor": "Owen Pratt",
+                "details": {
+                  "decision": "returned",
+                  "decision_reason_code": "citations_stale",
+                  "edition": "en",
+                  "revision_number": 2
+                }
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_source_quote_checks",
+      "goal": "Lets the operator find the quote check references to cite, and see which are still citable after a source revision was superseded.",
+      "behavior": "Pure read over mirrored checks, newest first, with each check's governing standing and standing_as_of computed at the current clock. Filterable by source_reference, source_revision_id and standing. Returns an empty checks array when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by SourceIndex result reference.",
+          "nullable": true,
+          "name": "source_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by the source document revision checked.",
+          "nullable": true,
+          "name": "source_revision_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by governing standing: 'citable', 'stale_superseded', 'withdrawn' or 'unverified'.",
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "checks": [
+              {
+                "quote_check_reference": "qc-0001",
+                "source_reference": "src-utility-notice-2026-07-17",
+                "source_revision_id": "notice-rev-1",
+                "anchor_type": "page_line",
+                "page_anchor": "p.2 ln.14",
+                "timecode_range": null,
+                "checked_wording": "approximately 1,200 service lines in the Eastside district",
+                "check_language": "en",
+                "standing": "stale_superseded",
+                "standing_as_of": "2026-07-22T09:15:00-04:00"
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_story_cases",
+      "goal": "Discovery across drafting cases so the reporter can find the case behind an assignment, a slug or a pending review.",
+      "behavior": "Pure read over cases, newest first, with filters. Returns one row per case including latest revision number, per-status revision counts and open question count. An unmatched filter returns an empty cases array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by the TipLine assignment key.",
+          "nullable": true,
+          "name": "assignment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by exact slug.",
+          "nullable": true,
+          "name": "slug",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by reporter roster id.",
+          "nullable": true,
+          "name": "reporter_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "'draft', 'submitted', 'returned', 'approved' or 'discarded'.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only cases with at least one revision in this edition: 'en' or 'es'.",
+          "nullable": true,
+          "name": "edition",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only cases with at least one revision in this",
+          "nullable": true,
+          "name": "revision_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cases": [
+              {
+                "story_reference": "story-0001",
+                "assignment_reference": "eastside-lead-lines",
+                "slug": "eastside-lead-lines",
+                "reporter_display_name": "Marisol Vega",
+                "status": "open",
+                "latest_revision_number": 3,
+                "revision_count": 3,
+                "revisions_by_status": {
+                  "draft": 1,
+                  "submitted": 1,
+                  "returned": 0,
+                  "approved": 1,
+                  "discarded": 0
+                },
+                "open_question_count": 0
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_story_case",
+      "goal": "Opens the single drafting case for an assignment reference, inheriting the slug, brief, reporter, filing window and claimed document provenance that every revision and review downstream depends on.",
+      "behavior": "Preconditions: the assignment_reference exists in the handoff inbox, its assignment_status is open, and no case has ever been opened for it. Effect: mints story_reference, snapshots the current handoff values, sets inherited_handoff_version, primary_edition en, status open, opened_at to the clock and opened_by to the caller, initialises latest_revision_number 0, revision_count 0 and open_question_count 0, and appends a case_opened event. The tip's raw text and attachment metadata are never inherited. Refuses an unknown reference, a withdrawn handoff, or a second case for the same assignment reference. Returns the case header.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment key from list_assignments, e.g. 'eastside-lead-lines'.",
+          "name": "assignment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display name of the operator opening the case, e.g. 'Marisol Vega'.",
+          "name": "opened_by",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "story_reference": "story-0001",
+            "assignment_reference": "eastside-lead-lines",
+            "slug": "eastside-lead-lines",
+            "brief": "Lead service lines in the Eastside district; utility notice and state report in hand.",
+            "reporter_id": "rep-014",
+            "reporter_display_name": "Marisol Vega",
+            "filing_due_at": "2026-07-20T16:00:00-04:00",
+            "priority": "high",
+            "topic_codes": [
+              "eastside-water",
+              "public-health"
+            ],
+            "claimed_document_kind": "utility_notice",
+            "claimed_document_title": "Lead Service Line Notice - Eastside",
+            "claimed_document_date": "2026-07-17",
+            "inherited_handoff_version": 1,
+            "current_handoff_version": 1,
+            "handoff_amended": false,
+            "primary_edition": "en",
+            "status": "open",
+            "opened_at": "2026-07-20T10:12:00-04:00",
+            "opened_by": "Marisol Vega",
+            "latest_revision_number": 0,
+            "revision_count": 0,
+            "revisions": [],
+            "open_questions": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_assignment_handoff",
+      "goal": "Registers the TipLine assignment readback in StoryDesk's handoff inbox so the reporter can open a case; re-invocation for the same assignment records TipLine's amendment or withdrawal.",
+      "behavior": "First call for an assignment_reference stores handoff_version 1. Every later call must supply the complete handoff as TipLine now holds it, plus amendment_reason_code; it stores handoff_version + 1, sets amended_at to the clock, and applies the changed values to the linked case header without rewriting any revision already drafted. Refuses: a slug that differs from the first recorded slug, a changed assignment_opened_at, a filing_due_at or amended_at earlier than the previously recorded one, a missing slug/reporter/filing window, a filing_due_at without an offset, an amendment carrying no reason code, an amendment of an already withdrawn handoff, and a withdrawal whose reason is not assignment_withdrawn. A withdrawal sets the linked case to withdrawn. Returns the stored handoff row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "TipLine's opaque assignment key, e.g. 'eastside-lead-lines'; immutable.",
+          "name": "assignment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Story slug; immutable after the first receipt.",
+          "name": "slug",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment brief text as TipLine holds it.",
+          "name": "brief",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assigned reporter's roster id.",
+          "name": "reporter_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reporter name, the default byline source.",
+          "name": "reporter_display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Filing deadline as RFC 3339 with an offset, e.g. '2026-07-20T16:00:00-04:00'; advisory only.",
+          "name": "filing_due_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'low', 'normal' or 'high'.",
+          "name": "priority",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Topic codes, e.g. ['eastside-water'].",
+          "items": {
+            "type": "string"
+          },
+          "name": "topic_codes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'utility_notice', 'agency_report', 'council_transcript', 'press_release' or 'other'.",
+          "name": "claimed_document_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Document title as the sender claims it.",
+          "name": "claimed_document_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Claimed document date, YYYY-MM-DD.",
+          "name": "claimed_document_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "When TipLine opened it, RFC 3339 with offset; immutable.",
+          "name": "assignment_opened_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'open' or 'withdrawn'.",
+          "name": "assignment_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required from the second call on: 'filing_window_moved', 'reporter_reassigned', 'brief_amended', 'provenance_corrected' or 'assignment_withdrawn'.",
+          "nullable": true,
+          "name": "amendment_reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_reference": "eastside-lead-lines",
+            "slug": "eastside-lead-lines",
+            "brief": "Lead service lines in the Eastside district; utility notice and state report in hand.",
+            "reporter_id": "rep-014",
+            "reporter_display_name": "Marisol Vega",
+            "filing_due_at": "2026-07-20T16:00:00-04:00",
+            "priority": "high",
+            "topic_codes": [
+              "eastside-water",
+              "public-health"
+            ],
+            "claimed_document_kind": "utility_notice",
+            "claimed_document_title": "Lead Service Line Notice - Eastside",
+            "claimed_document_date": "2026-07-17",
+            "assignment_opened_at": "2026-07-20T10:05:00-04:00",
+            "assignment_status": "open",
+            "handoff_version": 1,
+            "amended_at": null,
+            "amendment_reason_code": null,
+            "case_opened": false,
+            "story_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "handoff_slug_immutable",
+              "message": "slug cannot change after the first handoff receipt",
+              "field": "slug"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_editor_decision",
+      "goal": "Mirrors CopyDesk's reasoned decision on a submitted revision — returned for rework or approved per edition — so the reporter knows what to fix and the approval of one edition never implies the other.",
+      "behavior": "Preconditions: the revision exists and its status is submitted. Effect: appends the decision to decision_history and makes it the governing decision, sets status returned or approved, stores decision_reason_code (required for a return, must be omitted or null for an approval), decision_note, decided_at to the clock and decided_by, and appends a decision_recorded event. A further decision on a revision whose latest decision is already returned may correct it (the earlier entry stays in the trail); approved is final and cannot be re-decided, and a new decision never edits the frozen submitted_snapshot. Approval applies only to this revision's edition. Refuses a non-submitted revision, an approved revision, a missing reason on a return, a reason code outside the catalogue, and a return without a note. Returns the decision mirror.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Submitted revision key, e.g. 'rev-0002'.",
+          "name": "revision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'returned' or 'approved'.",
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Editor display name, e.g. 'Owen Pratt'.",
+          "name": "decided_by",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required for a return: 'citations_stale', 'attribution_unsupported', 'wording_imprecise', 'translation_mismatch', 'missing_attribution', 'legal_review' or 'other'.",
+          "nullable": true,
+          "name": "decision_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The editor's reasoned note; required for a return.",
+          "nullable": true,
+          "name": "decision_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision_reference": "rev-0002",
+            "story_reference": "story-0001",
+            "edition": "en",
+            "status": "returned",
+            "decision": "returned",
+            "decision_reason_code": "citations_stale",
+            "decision_note": "Notice was reissued; re-check the line count before resubmitting.",
+            "decided_at": "2026-07-22T10:00:00-04:00",
+            "decided_by": "Owen Pratt",
+            "decision_history": [
+              {
+                "decision": "returned",
+                "decision_reason_code": "citations_stale",
+                "decision_note": "Notice was reissued; re-check the line count before resubmitting.",
+                "decided_at": "2026-07-22T10:00:00-04:00",
+                "decided_by": "Owen Pratt"
+              }
+            ],
+            "revision_immutable": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "decision_reason_required",
+              "message": "a return requires a reason code and note",
+              "field": "decision_reason_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_quote_check_standing",
+      "goal": "Mirrors SourceIndex's citable status change for a check so every revision citing it — including submitted and approved ones — immediately shows the new standing and cannot be submitted while it is not citable.",
+      "behavior": "Appends a QuoteCheckStanding event for an existing quote_check_reference. Refuses an unknown check, a status outside citable/stale_superseded/withdrawn/unverified, a source_revision_id that differs from the check's own, and an effective_at earlier than the latest existing event for that check (events are non-decreasing; on equal effective_at the later-recorded event governs). An event dated after the current clock is stored but does not govern until the clock reaches it, so it cannot clear a blocker early. Never edits the check, the citation, a frozen submitted snapshot, or a recorded decision. Returns the check with its governing and pending standings plus the revisions affected.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The check whose standing changed, e.g. 'qc-0001'.",
+          "name": "quote_check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'citable', 'stale_superseded', 'withdrawn' or 'unverified'.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The source document revision the check was recorded against; must equal the check's own.",
+          "name": "source_revision_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "When the change takes effect, RFC 3339 with offset; must not precede the check's latest standing event.",
+          "name": "effective_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional SourceIndex note, e.g. the reissued line count.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quote_check_reference": "qc-0001",
+            "source_revision_id": "notice-rev-1",
+            "governing_status": "stale_superseded",
+            "governing_effective_at": "2026-07-22T09:15:00-04:00",
+            "pending_events": [],
+            "affected_citations": {
+              "revisions": [
+                "rev-0002",
+                "rev-0003"
+              ],
+              "count": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "standing_effective_at_backwards",
+              "message": "effective_at must not precede the check's latest standing event",
+              "field": "effective_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_source_quote_check",
+      "goal": "Mirrors a SourceIndex quote check into StoryDesk so revisions can cite its reference, and seeds its initial citable standing; the only way a quote check becomes citable here.",
+      "behavior": "Stores one SourceQuoteCheck per quote_check_reference plus an initial QuoteCheckStanding event at effective_at (defaults to the clock) with the supplied status, and appends a standing_recorded event. Refuses a duplicate quote_check_reference, an anchor_type outside page_line/timecode, a page_line check without page_anchor, a timecode check without timecode_range, empty checked_wording, and an effective_at later than the clock (a check cannot be verified in the future). A re-check after a source revision is superseded arrives as a new quote_check_reference with a new source_revision_id; the old check is not edited. Returns the check with its governing standing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SourceIndex's check key, e.g. 'qc-0001'.",
+          "name": "quote_check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SourceIndex result reference the passage was opened from, e.g. 'src-utility-notice-2026-07-17'.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source document revision checked, e.g. 'notice-rev-1'.",
+          "name": "source_revision_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'page_line' or 'timecode'.",
+          "name": "anchor_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact wording verified at the anchor.",
+          "name": "checked_wording",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Language tag of the checked wording, e.g. 'en'.",
+          "name": "check_language",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "When SourceIndex recorded the check, RFC 3339 with offset.",
+          "name": "checked_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Page and line anchor, required for page_line checks, e.g. 'p.2 ln.14'.",
+          "nullable": true,
+          "name": "page_anchor",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Transcript segment, required for timecode checks, e.g. '00:14:32-00:14:51'.",
+          "nullable": true,
+          "name": "timecode_range",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Initial standing: 'citable', 'stale_superseded', 'withdrawn' or 'unverified'; defaults to 'citable'.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "When that standing takes effect, RFC 3339 with offset; defaults to the desk clock and must not be in the future.",
+          "nullable": true,
+          "name": "effective_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quote_check_reference": "qc-0001",
+            "source_reference": "src-utility-notice-2026-07-17",
+            "source_revision_id": "notice-rev-1",
+            "anchor_type": "page_line",
+            "page_anchor": "p.2 ln.14",
+            "timecode_range": null,
+            "checked_wording": "approximately 1,200 service lines in the Eastside district",
+            "check_language": "en",
+            "checked_at": "2026-07-20T10:20:00-04:00",
+            "recorded_at": "2026-07-20T10:21:00-04:00",
+            "standing": "citable",
+            "standing_as_of": "2026-07-20T10:20:00-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_verification_question",
+      "goal": "Records an unresolved verification question on a case or against a revision number — the desk's way of flagging, for example, whether 1,200 counts households or service lines — so it reaches the reviewer with the submission.",
+      "behavior": "Preconditions: the case exists and its status is open. Effect: mints question_reference, sets status open, raised_at to the clock, raised_by (defaults to the case reporter_display_name), stores the optional raised_on_revision_number (must be a revision number that exists in this case), increments the case's open_question_count, and appends a question_raised event. A question is never a citation and never grants citable status. Refuses a withdrawn case, an unknown story_reference, an unknown revision number, and empty question_text. Returns the question.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key, e.g. 'story-0001'.",
+          "name": "story_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The open question, e.g. 'Does 1,200 count households or service lines?'.",
+          "name": "question_text",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Revision number the question concerns; omit for a case-level question.",
+          "nullable": true,
+          "name": "raised_on_revision_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Display name of the raiser; defaults to the case reporter.",
+          "nullable": true,
+          "name": "raised_by",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "question_reference": "q-0001",
+            "story_reference": "story-0001",
+            "raised_on_revision_number": 1,
+            "question_text": "Does 1,200 count households or service lines?",
+            "status": "open",
+            "raised_at": "2026-07-20T11:15:00-04:00",
+            "raised_by": "Marisol Vega",
+            "resolution_note": null,
+            "resolution_kind": null,
+            "resolved_at": null,
+            "open_question_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "story_withdrawn",
+              "message": "the assignment was withdrawn; no new drafts or questions are accepted",
+              "field": "story_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_citation",
+      "goal": "Detaches a mis-keyed or wrongly worded citation from a draft so the reporter can re-attach the right check, keeping the add/remove trail readable.",
+      "behavior": "Preconditions: the citation exists, is active, and its revision is a draft. Effect: sets removed_at to the clock and removal_reason_code, keeps the row readable as a removed citation, and appends a citation_removed event; the revision's active citation count drops, which matters at submission. Refuses an already removed citation, a citation whose revision is no longer a draft, and a reason code outside mis_keyed_reference/wrong_wording/claim_dropped/source_superseded. Returns the detached citation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Citation key from get_story_revision, e.g. 'cit-0004'.",
+          "name": "citation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'mis_keyed_reference', 'wrong_wording', 'claim_dropped' or 'source_superseded'.",
+          "name": "removal_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_id": "cit-0004",
+            "revision_reference": "rev-0002",
+            "quote_check_reference": "qc-0001",
+            "removed_at": "2026-07-20T13:50:00-04:00",
+            "removal_reason_code": "mis_keyed_reference",
+            "active_citation_count": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "citation_revision_immutable",
+              "message": "citations can only be removed from a draft revision",
+              "field": "citation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_verification_question",
+      "goal": "Closes a verification question with its resolution note and kind, recording whether the answer came from an internal DeskWire reply, a quote check, or an editor instruction.",
+      "behavior": "Preconditions: the question exists and its status is open. Effect: sets status resolved, resolution_note, resolution_kind (internal_answer, quote_check or editor_instruction), resolved_at to the clock, decrements the case's open_question_count and appends a question_resolved event. An internal_answer note is context only: it creates no citation and grants no citable status, and any revision still attributing the claim needs its own quote check. Resolution stays available after the case is withdrawn, so a closed case's questions can still be cleared. Refuses an already resolved or withdrawn question, an unknown question_reference, an empty note and an unknown resolution_kind. Returns the question.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Question key from record_verification_question, e.g. 'q-0001'.",
+          "name": "question_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'internal_answer', 'quote_check' or 'editor_instruction'.",
+          "name": "resolution_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "How the question was answered.",
+          "name": "resolution_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "question_reference": "q-0001",
+            "story_reference": "story-0001",
+            "raised_on_revision_number": 1,
+            "status": "resolved",
+            "resolution_kind": "internal_answer",
+            "resolution_note": "Utility confirms 1,200 counts service lines.",
+            "resolved_at": "2026-07-20T11:40:00-04:00",
+            "creates_citation": false,
+            "open_question_count": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "question_not_open",
+              "message": "the question is already resolved",
+              "field": "question_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_revision_draft",
+      "goal": "Creates the next numbered draft revision of the case in an edition, so the reporter can draft the English story and the translator can draft the Spanish rendering.",
+      "behavior": "Preconditions: the case exists and its status is open. Effect: assigns revision_number = latest_revision_number + 1 (numbers are shared across editions and never reused), sets edition, derives language_tag from it, status draft, created_at and updated_at to the clock, initialises decision null and appends a revision_drafted event. For edition es, derived_from_revision_reference is required and must be an en revision of the same case; for edition en it is optional and, if supplied, must be an earlier en revision of the same case (rework provenance) — never itself, another case's revision, or an es revision. Refuses a withdrawn case, an unknown story_reference, an unknown or mismatched derived_from_revision_reference, a missing derived link on an es draft, empty headline/body/byline, an edition outside en/es, and translated_by supplied on an en draft. Returns the new revision.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from open_story_case, e.g. 'story-0001'.",
+          "name": "story_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'en' or 'es'; language_tag is derived from it.",
+          "name": "edition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Headline as it would run; must not be blank.",
+          "name": "headline",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plain-text body paragraphs; must not be blank.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Credit line, e.g. 'By Marisol Vega'; must not be blank.",
+          "name": "byline",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Translator credit; only on an es draft.",
+          "nullable": true,
+          "name": "translated_by",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For es, the en revision this renders (required); for en, optionally the earlier en revision reworked.",
+          "nullable": true,
+          "name": "derived_from_revision_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision_reference": "rev-0001",
+            "story_reference": "story-0001",
+            "revision_number": 1,
+            "edition": "en",
+            "language_tag": "en",
+            "headline": "City says lead lines serve Eastside blocks",
+            "body": "Arden Falls Water Works told Eastside residents ...",
+            "byline": "By Marisol Vega",
+            "translated_by": null,
+            "derived_from_revision_reference": null,
+            "status": "draft",
+            "created_at": "2026-07-20T11:02:00-04:00",
+            "updated_at": "2026-07-20T11:02:00-04:00",
+            "submitted_at": null,
+            "late_submission": false,
+            "submitted_snapshot": null,
+            "citations": [],
+            "decision": null,
+            "discarded_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "translation_source_invalid",
+              "message": "an es draft must name an en revision of the same case as derived_from_revision_reference",
+              "field": "derived_from_revision_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_revision_for_review",
+      "goal": "Moves a draft to submitted for the editor's review, freezing exactly what was submitted and flagging a late filing, which is the handoff the assigning editor reads.",
+      "behavior": "Preconditions: the revision is a draft; headline, body and byline are non-empty; the revision has at least one active citation; every active citation's governing standing at the clock is citable (stale_superseded, withdrawn and unverified each block); and for an es revision, every currently citable check cited by the en revision named in derived_from_revision_reference is also cited by this revision. Effect: status submitted, submitted_at to the clock, late_submission true when submitted_at is after the case's effective filing_due_at (the current handoff version's), a frozen submitted_snapshot holding headline, body, byline, edition, active citation references with their standing at submission, the text of still-open questions and the effective filing_due_at, plus a revision_submitted event. Open questions do not block submission. Refuses a withdrawn case, a non-draft revision, empty text, no citations, a non-citable citation (naming the offending quote_check_reference), and a missing translation citation. Returns the submitted revision summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft revision key, e.g. 'rev-0002'.",
+          "name": "revision_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision_reference": "rev-0002",
+            "story_reference": "story-0001",
+            "revision_number": 2,
+            "edition": "en",
+            "status": "submitted",
+            "submitted_at": "2026-07-20T16:12:00-04:00",
+            "late_submission": true,
+            "effective_filing_due_at": "2026-07-20T16:00:00-04:00",
+            "citation_count": 3,
+            "citation_standings": {
+              "qc-0001": "citable",
+              "qc-0002": "citable",
+              "qc-0003": "citable"
+            },
+            "open_questions": [
+              "Does 1,200 count households or service lines?"
+            ],
+            "submitted_snapshot": {
+              "headline": "City says lead lines serve Eastside blocks",
+              "byline": "By Marisol Vega",
+              "citation_references": [
+                "qc-0001",
+                "qc-0002",
+                "qc-0003"
+              ],
+              "open_questions": [
+                "Does 1,200 count households or service lines?"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "citation_not_citable",
+              "message": "a cited quote check is not citable",
+              "field": "quote_check_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_revision_draft",
+      "goal": "Corrects the text, edition, translation link or byline of a draft revision before it is submitted — the only way to fix a wrong byline, edition label or typo without burning the revision number.",
+      "behavior": "Preconditions: the revision exists and its status is draft (submitted, returned, approved and discarded revisions are immutable — draft the next number instead). Effect: applies only the supplied fields, re-derives language_tag when edition changes, sets updated_at to the clock and appends a revision_updated event. Edition and derived_from_revision_reference must keep the edition rules satisfied: an es draft must still name an en revision of the same case; an en draft cannot keep a translated_by or a derived link to an es revision. Refuses a non-draft revision, an empty supplied headline/body/byline, and an edition change that breaks the translation link. Returns the updated revision.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft revision key, e.g. 'rev-0001'.",
+          "name": "revision_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement headline; omit to keep the current one.",
+          "nullable": true,
+          "name": "headline",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement body; omit to keep the current one.",
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement credit line; omit to keep the current one.",
+          "nullable": true,
+          "name": "byline",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement edition, 'en' or 'es'; language_tag is re-derived.",
+          "nullable": true,
+          "name": "edition",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement translator credit.",
+          "nullable": true,
+          "name": "translated_by",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement translation or rework link; must be an en revision of the same case.",
+          "nullable": true,
+          "name": "derived_from_revision_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision_reference": "rev-0001",
+            "revision_number": 1,
+            "edition": "en",
+            "language_tag": "en",
+            "headline": "City says lead lines serve Eastside blocks",
+            "body": "Arden Falls Water Works told Eastside residents ...",
+            "byline": "By Marisol Vega",
+            "status": "draft",
+            "updated_at": "2026-07-20T11:20:00-04:00",
+            "citation_count": 0,
+            "submitted_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "revision_immutable",
+              "message": "only a draft revision can be edited; draft the next numbered revision",
+              "field": "revision_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

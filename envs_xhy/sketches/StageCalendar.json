@@ -1,0 +1,1445 @@
+{
+  "name": "StageCalendar",
+  "description": "StageCalendar is the Wickham Theater production coordinator's versioned schedule of record for the 2026 summer-fall season in Fairhaven, Connecticut: it schedules performances in the Mainstage and Studio with local date, time, space and on-sale state, checks space availability, and issues the stable performance reference that listings and box office peers cite, moving, cancelling, reinstating or correcting performances without ever erasing a superseded version.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "VenueSpace",
+      "role": "Static inventory of the two reservable performance spaces in the Wickham Theater, carrying the seat capacity, the changeover buffer and the default performance duration that the space-conflict check and duration defaults rest on.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with the season and never created or edited through a tool; read by list_spaces and get_reference_data and consumed by schedule_performance (duration default), move_performance, correct_performance and check_space_availability (buffer and conflict windows).",
+      "fields": [
+        {
+          "name": "space_code",
+          "type": "string",
+          "description": "Stable space identifier from the closed catalogue MAINSTAGE | STUDIO."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name: Mainstage or Studio."
+        },
+        {
+          "name": "seat_capacity",
+          "type": "integer",
+          "description": "Seats in the house; 640 for the Mainstage (fixed by the shared facts) and 120 for the Studio (simulator-local fixture). Informational only - StageCalendar does not size or sell seats."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "proscenium (Mainstage) or black_box (Studio)."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the space may still be scheduled; both spaces are active for the 2026 season."
+        },
+        {
+          "name": "changeover_buffer_minutes",
+          "type": "integer",
+          "description": "Local minutes that must separate one performance's end from the next performance's start in this space: 60 Mainstage, 30 Studio (house policy constant)."
+        },
+        {
+          "name": "default_duration_minutes",
+          "type": "integer",
+          "description": "Duration applied when schedule_performance omits duration_minutes: 150 Mainstage, 120 Studio."
+        }
+      ]
+    },
+    {
+      "name": "Production",
+      "role": "Season-level container that a performance belongs to and that supplies the title peers show next to a performance reference; also the unit the cross-space double-booking rule uses.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for the 2026 summer-fall season and never created or edited through a tool; read by list_productions and echoed on performance reads; consumed by schedule_performance, correct_performance (production_code change) and the same-production overlap check in moves and corrections. run_first_date and run_last_date are derived from its non-cancelled performances.",
+      "fields": [
+        {
+          "name": "production_code",
+          "type": "string",
+          "description": "Stable production identifier cited by peers alongside the performance reference, e.g. PROD-MAIN-2026."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Production title shown next to the performance reference."
+        },
+        {
+          "name": "season_code",
+          "type": "string",
+          "description": "Season the production belongs to; SEASON-2026 for the 2026-07-24 to 2026-11-15 run."
+        },
+        {
+          "name": "primary_space_code",
+          "type": "string",
+          "description": "Space the production primarily performs in: MAINSTAGE or STUDIO."
+        },
+        {
+          "name": "run_first_date",
+          "type": "string",
+          "description": "Derived earliest local_date among the production's non-cancelled performances; null when none remain."
+        },
+        {
+          "name": "run_last_date",
+          "type": "string",
+          "description": "Derived latest local_date among the production's non-cancelled performances; null when none remain."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active for both seeded season productions."
+        }
+      ]
+    },
+    {
+      "name": "Performance",
+      "role": "The schedule-of-record record and the cross-member identity: its stable performance_reference is what Playbill publishes and TicketWindow keys orders to, and its current fields are the date, time, space and status every peer must re-read after a change.",
+      "visibility": "direct",
+      "lifecycle": "Created by schedule_performance at version 1 with schedule_status scheduled and on_sale_state not_on_sale (or on_sale when on_sale_at is not later than current_time); the two opening fixtures for 2026-08-07 PREVIEW and 2026-08-08 19:30 OPENING are seeded at version 1 with on_sale_state on_sale and change_type scheduled, so they remain unmoved at version 1 at open. Changed only by move_performance, cancel_performance, reinstate_performance, put_performance_on_sale, take_performance_off_sale and correct_performance, each of which appends a PerformanceVersion and rewrites the current fields. Read by list_performances, get_performance and (through its versions) get_version_history. Never deleted; a performance scheduled in error is cancelled with reason scheduled_in_error.",
+      "fields": [
+        {
+          "name": "performance_reference",
+          "type": "string",
+          "description": "Stable identifier such as PRF-2026-0002; never changes across moves, corrections, cancellation or reinstatement."
+        },
+        {
+          "name": "production_code",
+          "type": "string",
+          "description": "Owning production; changeable only by correct_performance."
+        },
+        {
+          "name": "current_version",
+          "type": "integer",
+          "description": "Highest version number; every mutation requires expected_version to equal it."
+        },
+        {
+          "name": "schedule_status",
+          "type": "string",
+          "description": "scheduled | moved | cancelled. Set to moved by a move, cancelled by a cancellation, restored by reinstatement."
+        },
+        {
+          "name": "on_sale_state",
+          "type": "string",
+          "description": "not_on_sale | on_sale | sale_closed. Owned here and published by Playbill; carried across a move unless close_sale is set, forced to sale_closed by cancellation, restored by reinstatement."
+        },
+        {
+          "name": "performance_type",
+          "type": "string",
+          "description": "PREVIEW | PRESS | OPENING | REGULAR; correctable with wrong_type_keyed."
+        },
+        {
+          "name": "space_code",
+          "type": "string",
+          "description": "MAINSTAGE | STUDIO; current space, changeable by a move or a correction."
+        },
+        {
+          "name": "local_date",
+          "type": "string",
+          "description": "Local calendar date YYYY-MM-DD in America/New_York; must fall inside the season window."
+        },
+        {
+          "name": "local_time",
+          "type": "string",
+          "description": "Local 24-hour wall-clock curtain time HH:MM in America/New_York."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Running time in minutes; defaults to the space policy at scheduling and is used to derive end_time and the busy interval."
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "Derived HH:MM local end = local_time + duration_minutes; an end_time not later than local_time means the performance runs past midnight."
+        },
+        {
+          "name": "on_sale_at",
+          "type": "string",
+          "description": "Local date-time YYYY-MM-DDTHH:MM at which the public sale opened or is planned to open; null when none is set. Does not by itself change on_sale_state."
+        },
+        {
+          "name": "is_moved",
+          "type": "boolean",
+          "description": "Derived: true when schedule_status is moved."
+        },
+        {
+          "name": "last_change_type",
+          "type": "string",
+          "description": "change_type of the current version: scheduled | put_on_sale | taken_off_sale | moved | cancelled | reinstated | corrected."
+        },
+        {
+          "name": "last_change_reason_code",
+          "type": "string",
+          "description": "reason_code of the current version, or null when that change carried none."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the performance was scheduled, e.g. 2026-07-01T14:00:00Z."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant the current version was appended."
+        }
+      ]
+    },
+    {
+      "name": "PerformanceVersion",
+      "role": "Immutable snapshot of one performance at one point in its life; the version chain is the audit and correction history and nothing in it is ever overwritten or deleted, so Playbill can publish a superseding entry and TicketWindow can still see what was sold.",
+      "visibility": "direct",
+      "lifecycle": "Appended only by the six mutation tools, each of which stamps the next version number, the change_type, the reason_code and note and superseded_by on the previously current version. Read by get_performance_version (one frozen version) and get_version_history (the chain, newest first); get_performance exposes the superseded version numbers as pointers.",
+      "fields": [
+        {
+          "name": "performance_reference",
+          "type": "string",
+          "description": "The stable reference this version belongs to."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Monotonic version number starting at 1."
+        },
+        {
+          "name": "production_code",
+          "type": "string",
+          "description": "Owning production as of this version."
+        },
+        {
+          "name": "performance_type",
+          "type": "string",
+          "description": "PREVIEW | PRESS | OPENING | REGULAR as of this version."
+        },
+        {
+          "name": "space_code",
+          "type": "string",
+          "description": "Space as of this version."
+        },
+        {
+          "name": "local_date",
+          "type": "string",
+          "description": "Local date YYYY-MM-DD as of this version; a superseded version keeps the date that was sold."
+        },
+        {
+          "name": "local_time",
+          "type": "string",
+          "description": "Local wall-clock time HH:MM as of this version."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Running time as of this version."
+        },
+        {
+          "name": "end_time",
+          "type": "string",
+          "description": "Derived local end time HH:MM for this version's date and duration."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Always America/New_York; the UTC offset is resolved from local_date at read time and returned as utc_offset."
+        },
+        {
+          "name": "schedule_status",
+          "type": "string",
+          "description": "scheduled | moved | cancelled as of this version."
+        },
+        {
+          "name": "on_sale_state",
+          "type": "string",
+          "description": "not_on_sale | on_sale | sale_closed as of this version."
+        },
+        {
+          "name": "on_sale_at",
+          "type": "string",
+          "description": "Local sale-opening date-time as of this version, or null."
+        },
+        {
+          "name": "change_type",
+          "type": "string",
+          "description": "scheduled | put_on_sale | taken_off_sale | moved | cancelled | reinstated | corrected - what produced this version."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Catalogue reason for this change (move, cancellation, correction, reinstatement or off-sale catalogue), null for a first scheduling."
+        },
+        {
+          "name": "change_note",
+          "type": "string",
+          "description": "Operator's stated explanation for the change; required for moves, cancellations, corrections and reinstatements."
+        },
+        {
+          "name": "moved_from",
+          "type": "object",
+          "description": "Present only on a moved version: {local_date, local_time, space_code} of the immediately preceding version."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the version was appended."
+        },
+        {
+          "name": "superseded_by",
+          "type": "integer",
+          "description": "Version number that replaced this one, or null for the current version."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceData",
+      "role": "Closed catalogues and season constants served in one read so no caller has to guess statuses, performance types, reason codes, spaces or the season boundary.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with the environment and never edited; served by get_reference_data and used by every write tool to validate closed-set values and the season window.",
+      "fields": [
+        {
+          "name": "season",
+          "type": "object",
+          "description": "SEASON-2026 with first_date 2026-07-24, last_date 2026-11-15, time_zone America/New_York and dst_ends 2026-11-01T02:00 local."
+        },
+        {
+          "name": "spaces",
+          "type": "array",
+          "description": "The two VenueSpace records with capacities, changeover buffers and default durations."
+        },
+        {
+          "name": "performance_types",
+          "type": "array",
+          "description": "PREVIEW, PRESS, OPENING, REGULAR."
+        },
+        {
+          "name": "schedule_statuses",
+          "type": "array",
+          "description": "scheduled, moved, cancelled."
+        },
+        {
+          "name": "on_sale_states",
+          "type": "array",
+          "description": "not_on_sale, on_sale, sale_closed."
+        },
+        {
+          "name": "change_types",
+          "type": "array",
+          "description": "scheduled, put_on_sale, taken_off_sale, moved, cancelled, reinstated, corrected."
+        },
+        {
+          "name": "move_reason_codes",
+          "type": "array",
+          "description": "artist_illness, company_conflict, venue_conflict, technical_delay, weather_emergency, ticketing_demand, other."
+        },
+        {
+          "name": "cancellation_reason_codes",
+          "type": "array",
+          "description": "production_cancelled, artist_withdrawal, venue_unavailable, force_majeure, scheduled_in_error, other."
+        },
+        {
+          "name": "correction_reason_codes",
+          "type": "array",
+          "description": "wrong_date_keyed, wrong_time_keyed, wrong_space_keyed, wrong_production_keyed, wrong_type_keyed, other."
+        },
+        {
+          "name": "reinstatement_reason_codes",
+          "type": "array",
+          "description": "cancellation_in_error, dispute_resolved."
+        },
+        {
+          "name": "off_sale_reason_codes",
+          "type": "array",
+          "description": "Simulator-local catalogue for taking a performance off sale: sale_window_closed, capacity_hold, pricing_review, other."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_performance",
+      "goal": "Cancel a scheduled performance with a catalogue reason and note, leaving the reference readable as cancelled so the box office refunds every affected order and the listings editor publishes the cancellation.",
+      "behavior": "Preconditions: expected_version must equal current_version (stale_version); the performance must not already be cancelled (already_cancelled); reason_code must come from cancellation_reason_codes (production_cancelled | artist_withdrawal | venue_unavailable | force_majeure | scheduled_in_error | other); change_note is required and non-empty. Appends a version with change_type cancelled, schedule_status cancelled and on_sale_state forced to sale_closed, keeping the original local_date, local_time, space_code, duration_minutes and on_sale_at visible in the record so ticket holders can see what was sold. The reference is never deleted or reused; recovery is only through reinstate_performance, which appends a further version. Returns the resulting current record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Performance to cancel, from list_performances or a write response.",
+          "name": "performance_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "current_version the caller last read; a stale value is refused.",
+          "name": "expected_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cancellation reason: production_cancelled, artist_withdrawal, venue_unavailable, force_majeure, scheduled_in_error or other.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required explanation stored on the appended version.",
+          "name": "change_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "performance_reference": "PRF-2026-0002",
+            "current_version": 2,
+            "production_code": "PROD-MAIN-2026",
+            "performance_type": "OPENING",
+            "space_code": "MAINSTAGE",
+            "local_date": "2026-08-08",
+            "local_time": "19:30",
+            "duration_minutes": 150,
+            "end_time": "22:00",
+            "schedule_status": "cancelled",
+            "on_sale_state": "sale_closed",
+            "on_sale_at": "2026-07-10T10:00",
+            "change_type": "cancelled",
+            "reason_code": "artist_withdrawal",
+            "change_note": "Lead artist withdrew; the opening night is cancelled.",
+            "moved_from": null,
+            "updated_at": "2026-07-27T16:05:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_space_availability",
+      "goal": "Return free/busy intervals for one or more spaces over a half-open local window, so the coordinator can avoid a space or company conflict before scheduling, moving or correcting a performance.",
+      "behavior": "Pure read, no reservation. Accepts one or more space_code values and the half-open window [window_start, window_end) as local date-times YYYY-MM-DDTHH:MM in America/New_York. Non-cancelled performances in each space contribute a busy interval of their start plus changeover buffer: [start - buffer, start + duration + buffer) clipped to the window; busy entries carry performance_reference, production_code, local_date, local_time, end_time, busy_start, busy_end and schedule_status. Returns per-space busy arrays plus a conflicts flag (true when any busy interval exists) and the window echoed with its utc_offset. Refuses with invalid_window when window_end is not after window_start, and with unknown_space for a space_code outside MAINSTAGE | STUDIO. Read-only; crossing midnight is supported by comparing date-times, not clock strings.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "Space codes to check, each MAINSTAGE or STUDIO; at least one.",
+          "items": {
+            "type": "string"
+          },
+          "name": "space_codes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive window start as local date-time YYYY-MM-DDTHH:MM in America/New_York.",
+          "name": "window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exclusive window end in the same form; must be after window_start.",
+          "name": "window_end",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "window": {
+              "window_start": "2026-08-11T18:00",
+              "window_end": "2026-08-12T00:00",
+              "time_zone": "America/New_York",
+              "utc_offset": "-04:00"
+            },
+            "spaces": [
+              {
+                "space_code": "MAINSTAGE",
+                "busy": [
+                  {
+                    "performance_reference": "PRF-2026-0002",
+                    "production_code": "PROD-MAIN-2026",
+                    "local_date": "2026-08-11",
+                    "local_time": "19:30",
+                    "end_time": "22:00",
+                    "busy_start": "2026-08-11T18:30",
+                    "busy_end": "2026-08-11T23:00",
+                    "schedule_status": "moved"
+                  }
+                ]
+              }
+            ],
+            "conflicts": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_performance",
+      "goal": "Repair a transcription mistake on a performance (wrong date, time, space, production, type, duration or sale opening) by appending a corrected version without turning it into a rescheduling decision.",
+      "behavior": "Preconditions: expected_version must equal current_version (stale_version); the current version's change_type must not be moved or cancelled (use_move_or_reinstate instead - a real rescheduling or a cancelled performance must be stated as a move or a reinstatement); correction_reason_code must come from correction_reason_codes (wrong_date_keyed | wrong_time_keyed | wrong_space_keyed | wrong_production_keyed | wrong_type_keyed | other); change_note required and non-empty; at least one corrected field supplied and different (nothing_to_correct); the resulting local_date must be inside the season window (outside_season) and, when the date-time moves into the past, refused with in_past; the resulting interval must clear the space and same-production conflict checks (space_conflict / production_conflict). Appends a version with change_type corrected, preserving the existing schedule_status, on_sale_state and moved_from position - so a corrected date does not become moved and an already-moved performance's status stays moved. The response restates that peers holding the reference must re-read the current version. Returns the resulting current record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Performance to correct.",
+          "name": "performance_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "current_version the caller last read; a stale value is refused.",
+          "name": "expected_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Correction reason: wrong_date_keyed, wrong_time_keyed, wrong_space_keyed, wrong_production_keyed, wrong_type_keyed or other.",
+          "name": "correction_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required explanation of the transcription error and its repair.",
+          "name": "change_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected owning production code; omit to keep the current production.",
+          "nullable": true,
+          "name": "production_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected space MAINSTAGE or STUDIO; omit to keep the current space.",
+          "nullable": true,
+          "name": "space_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected type PREVIEW, PRESS, OPENING or REGULAR; omit to keep the current type.",
+          "nullable": true,
+          "name": "performance_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local date YYYY-MM-DD; omit to keep the current date.",
+          "nullable": true,
+          "name": "local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local curtain time HH:MM; omit to keep the current time.",
+          "nullable": true,
+          "name": "local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected running time 1-600; omit to keep the current duration.",
+          "nullable": true,
+          "name": "duration_minutes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local sale-opening date-time YYYY-MM-DDTHH:MM; omit to keep the current value.",
+          "nullable": true,
+          "name": "on_sale_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "performance_reference": "PRF-2026-0002",
+            "current_version": 2,
+            "production_code": "PROD-MAIN-2026",
+            "performance_type": "OPENING",
+            "space_code": "MAINSTAGE",
+            "local_date": "2026-08-08",
+            "local_time": "20:00",
+            "duration_minutes": 150,
+            "end_time": "22:30",
+            "schedule_status": "scheduled",
+            "on_sale_state": "on_sale",
+            "change_type": "corrected",
+            "reason_code": "wrong_time_keyed",
+            "change_note": "Curtain keyed as 19:30; the contracted start is 20:00.",
+            "peers_must_reread_current_version": true,
+            "updated_at": "2026-07-22T18:40:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "use_move_or_reinstate",
+              "message": "The current version came from a move; state the change as a move, or reinstate a cancelled performance instead.",
+              "field": "performance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_performance",
+      "goal": "Read one performance's current schedule of record by its stable reference - the read the listings editor and the box office make after a move to learn the revised date, time, space and status.",
+      "behavior": "Pure read. Looks up performance_reference and returns the current version's fields only, never a superseded date as if current: performance_reference, production_code, title, current_version, schedule_status, on_sale_state, performance_type, space_code, space_name, local_date, local_time, duration_minutes, end_time, time_zone, utc_offset (resolved from local_date, e.g. -04:00 in August and -05:00 after 2026-11-01), starts_at_utc, on_sale_at, is_moved, last_change_type, last_change_reason_code, created_at, updated_at, and superseded_versions (ascending list of replaced version numbers, empty at version 1). An unknown reference is refused with not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable reference such as PRF-2026-0002, from list_performances or a write response.",
+          "name": "performance_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "performance_reference": "PRF-2026-0002",
+            "production_code": "PROD-MAIN-2026",
+            "title": "The Salt Harvest",
+            "current_version": 1,
+            "schedule_status": "scheduled",
+            "on_sale_state": "on_sale",
+            "performance_type": "OPENING",
+            "space_code": "MAINSTAGE",
+            "space_name": "Mainstage",
+            "local_date": "2026-08-08",
+            "local_time": "19:30",
+            "duration_minutes": 150,
+            "end_time": "22:00",
+            "time_zone": "America/New_York",
+            "utc_offset": "-04:00",
+            "starts_at_utc": "2026-08-08T23:30:00Z",
+            "on_sale_at": "2026-07-10T10:00",
+            "is_moved": false,
+            "last_change_type": "scheduled",
+            "last_change_reason_code": null,
+            "created_at": "2026-07-01T14:00:00Z",
+            "updated_at": "2026-07-01T14:00:00Z",
+            "superseded_versions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No performance exists with reference PRF-2026-9999.",
+              "field": "performance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_performance_version",
+      "goal": "Read one frozen version of a performance in full, so the coordinator can prove what the schedule said on any earlier date and the box office can see the date that was sold before a move.",
+      "behavior": "Pure read. Requires performance_reference and version; returns that version's full snapshot: performance_reference, version, production_code, title, performance_type, space_code, space_name, local_date, local_time, duration_minutes, end_time, time_zone, utc_offset, starts_at_utc, schedule_status, on_sale_state, on_sale_at, change_type, reason_code, change_note, moved_from (object with local_date, local_time, space_code, or null), created_at, superseded_by. Refuses with not_found for an unknown reference or a version number outside 1..current_version. Versions are never edited, so repeated reads are identical.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable reference, from list_performances or a write response.",
+          "name": "performance_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number to read, 1-based; version 1 is the original scheduling snapshot.",
+          "name": "version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "performance_reference": "PRF-2026-0002",
+            "version": 1,
+            "production_code": "PROD-MAIN-2026",
+            "title": "The Salt Harvest",
+            "performance_type": "OPENING",
+            "space_code": "MAINSTAGE",
+            "space_name": "Mainstage",
+            "local_date": "2026-08-08",
+            "local_time": "19:30",
+            "duration_minutes": 150,
+            "end_time": "22:00",
+            "time_zone": "America/New_York",
+            "utc_offset": "-04:00",
+            "starts_at_utc": "2026-08-08T23:30:00Z",
+            "schedule_status": "scheduled",
+            "on_sale_state": "on_sale",
+            "on_sale_at": "2026-07-10T10:00",
+            "change_type": "scheduled",
+            "reason_code": null,
+            "change_note": null,
+            "moved_from": null,
+            "created_at": "2026-07-01T14:00:00Z",
+            "superseded_by": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give the coordinator and every peer the closed catalogues and season constants so scheduling, on-sale, move, cancellation, correction and reinstatement calls use values the schedule of record accepts.",
+      "behavior": "Pure read with no parameters; state unchanged. Returns the season object (code, first_date 2026-07-24, last_date 2026-11-15, time_zone America/New_York, dst_ends 2026-11-01T02:00), the spaces array (code, name, seat_capacity, kind, active, changeover_buffer_minutes, default_duration_minutes), and the arrays performance_types, schedule_statuses, on_sale_states, change_types, move_reason_codes, cancellation_reason_codes, correction_reason_codes, reinstatement_reason_codes, off_sale_reason_codes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "season": {
+              "season_code": "SEASON-2026",
+              "first_date": "2026-07-24",
+              "last_date": "2026-11-15",
+              "time_zone": "America/New_York",
+              "dst_ends": "2026-11-01T02:00"
+            },
+            "spaces": [
+              {
+                "space_code": "MAINSTAGE",
+                "name": "Mainstage",
+                "seat_capacity": 640,
+                "kind": "proscenium",
+                "active": true,
+                "changeover_buffer_minutes": 60,
+                "default_duration_minutes": 150
+              }
+            ],
+            "performance_types": [
+              "PREVIEW",
+              "PRESS",
+              "OPENING",
+              "REGULAR"
+            ],
+            "schedule_statuses": [
+              "scheduled",
+              "moved",
+              "cancelled"
+            ],
+            "on_sale_states": [
+              "not_on_sale",
+              "on_sale",
+              "sale_closed"
+            ],
+            "change_types": [
+              "scheduled",
+              "put_on_sale",
+              "taken_off_sale",
+              "moved",
+              "cancelled",
+              "reinstated",
+              "corrected"
+            ],
+            "move_reason_codes": [
+              "artist_illness",
+              "company_conflict",
+              "venue_conflict",
+              "technical_delay",
+              "weather_emergency",
+              "ticketing_demand",
+              "other"
+            ],
+            "cancellation_reason_codes": [
+              "production_cancelled",
+              "artist_withdrawal",
+              "venue_unavailable",
+              "force_majeure",
+              "scheduled_in_error",
+              "other"
+            ],
+            "correction_reason_codes": [
+              "wrong_date_keyed",
+              "wrong_time_keyed",
+              "wrong_space_keyed",
+              "wrong_production_keyed",
+              "wrong_type_keyed",
+              "other"
+            ],
+            "reinstatement_reason_codes": [
+              "cancellation_in_error",
+              "dispute_resolved"
+            ],
+            "off_sale_reason_codes": [
+              "sale_window_closed",
+              "capacity_hold",
+              "pricing_review",
+              "other"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_version_history",
+      "goal": "Return a performance's whole version chain newest-first so the coordinator can audit every move, sale change, correction, cancellation and reinstatement without losing a superseded date.",
+      "behavior": "Pure read. Requires performance_reference; returns versions ordered by version descending. include_superseded defaults true and, when false, returns only the current version. Each entry carries version, change_type, reason_code, change_note, schedule_status, on_sale_state, space_code, local_date, local_time, duration_minutes, end_time, performance_type, moved_from, created_at, superseded_by. Refuses with not_found for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable reference, from list_performances or a write response.",
+          "name": "performance_reference",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "true (the default) returns the full chain; false returns only the current version.",
+          "name": "include_superseded",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "performance_reference": "PRF-2026-0002",
+            "current_version": 2,
+            "versions": [
+              {
+                "version": 2,
+                "change_type": "moved",
+                "reason_code": "artist_illness",
+                "change_note": "Lead unavailable 8 August; opening night moved to 11 August.",
+                "schedule_status": "moved",
+                "on_sale_state": "on_sale",
+                "performance_type": "OPENING",
+                "space_code": "MAINSTAGE",
+                "local_date": "2026-08-11",
+                "local_time": "19:30",
+                "duration_minutes": 150,
+                "end_time": "22:00",
+                "moved_from": {
+                  "local_date": "2026-08-08",
+                  "local_time": "19:30",
+                  "space_code": "MAINSTAGE"
+                },
+                "created_at": "2026-07-27T16:05:00Z",
+                "superseded_by": null
+              },
+              {
+                "version": 1,
+                "change_type": "scheduled",
+                "reason_code": null,
+                "change_note": null,
+                "schedule_status": "scheduled",
+                "on_sale_state": "on_sale",
+                "performance_type": "OPENING",
+                "space_code": "MAINSTAGE",
+                "local_date": "2026-08-08",
+                "local_time": "19:30",
+                "duration_minutes": 150,
+                "end_time": "22:00",
+                "moved_from": null,
+                "created_at": "2026-07-02T13:00:00Z",
+                "superseded_by": 2
+              }
+            ],
+            "total": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_performances",
+      "goal": "Search the season's performances by production, space, date, status, on-sale state or type so the coordinator can review the run and a peer can find the current date and status of the performances it holds references for.",
+      "behavior": "Pure read returning current-version fields only; superseded dates are never returned here. Filters combine with AND. from_date/to_date are inclusive local dates (YYYY-MM-DD). Ordered by local_date, local_time, performance_reference. Page defaults to 1 and page_size to 25 (maximum 100); an empty match returns items [] with total 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one production from list_productions.",
+          "nullable": true,
+          "name": "production_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one space, MAINSTAGE or STUDIO.",
+          "nullable": true,
+          "name": "space_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on the current local_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "from_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on the current local_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "to_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter on current status: scheduled, moved or cancelled.",
+          "nullable": true,
+          "name": "schedule_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter on current on-sale state: not_on_sale, on_sale or sale_closed.",
+          "nullable": true,
+          "name": "on_sale_state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter on type: PREVIEW, PRESS, OPENING or REGULAR.",
+          "nullable": true,
+          "name": "performance_type",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; defaults to 25.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "performance_reference": "PRF-2026-0002",
+                "production_code": "PROD-MAIN-2026",
+                "title": "The Salt Harvest",
+                "performance_type": "OPENING",
+                "space_code": "MAINSTAGE",
+                "local_date": "2026-08-08",
+                "local_time": "19:30",
+                "duration_minutes": 150,
+                "end_time": "22:00",
+                "schedule_status": "scheduled",
+                "on_sale_state": "on_sale",
+                "current_version": 1,
+                "is_moved": false
+              }
+            ],
+            "page": 1,
+            "page_size": 25,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_productions",
+      "goal": "Let the coordinator choose the production a new performance is scheduled under, and give peers the title and production code shown beside a performance reference.",
+      "behavior": "Pure read. Returns every production in the requested season ordered by production_code, each with production_code, title, season_code, primary_space_code, status and the run_first_date/run_last_date derived from its non-cancelled performances (null when none remain). Unknown season_code returns an empty productions array; no paging.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Season to list; defaults to SEASON-2026, the only season in the environment.",
+          "nullable": true,
+          "name": "season_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on production status; the valid value is active.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "productions": [
+              {
+                "production_code": "PROD-MAIN-2026",
+                "title": "The Salt Harvest",
+                "season_code": "SEASON-2026",
+                "primary_space_code": "MAINSTAGE",
+                "run_first_date": "2026-08-07",
+                "run_last_date": "2026-08-15",
+                "status": "active"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_spaces",
+      "goal": "Give the reservable spaces, their capacities, changeover buffers and default durations so the coordinator can pick a space before scheduling, moving or correcting a performance.",
+      "behavior": "Pure read. Returns the spaces array ordered by space_code with space_code, name, seat_capacity, kind, active, changeover_buffer_minutes and default_duration_minutes; active_only filters out inactive spaces. State unchanged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "boolean",
+          "description": "When true (the default) return only spaces that may still be scheduled.",
+          "name": "active_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "spaces": [
+              {
+                "space_code": "MAINSTAGE",
+                "name": "Mainstage",
+                "seat_capacity": 640,
+                "kind": "proscenium",
+                "active": true,
+                "changeover_buffer_minutes": 60,
+                "default_duration_minutes": 150
+              },
+              {
+                "space_code": "STUDIO",
+                "name": "Studio",
+                "seat_capacity": 120,
+                "kind": "black_box",
+                "active": true,
+                "changeover_buffer_minutes": 30,
+                "default_duration_minutes": 120
+              }
+            ],
+            "total": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "move_performance",
+      "goal": "Issue a new version of a scheduled performance with a revised date, time or space plus a stated reason, so the box office can find the orders on the reference and the listings editor can publish a superseding entry.",
+      "behavior": "Preconditions: expected_version must equal current_version (stale_version with the current version in message); the performance must not be cancelled (performance_cancelled - reinstate first); at least one of new_local_date, new_local_time, new_space_code must be supplied and must actually differ from the current values (nothing_to_move); the resulting local_date must fall inside 2026-07-24..2026-11-15 (outside_season) and the resulting local date-time must not already have elapsed (in_past); reason_code must come from move_reason_codes (artist_illness | company_conflict | venue_conflict | technical_delay | weather_emergency | ticketing_demand | other); change_note is required and non-empty. The resulting interval must not overlap another non-cancelled performance in that space (space_conflict, honouring the space changeover buffer) nor another non-cancelled performance of the same production in any space (production_conflict). Appends a version with change_type moved, schedule_status moved, moved_from holding the immediately preceding local_date, local_time and space_code, on_sale_state carried over unchanged unless close_sale is true (then sale_closed). duration_minutes and performance_type are carried over. A second move supersedes the first and both earlier dates stay readable through get_version_history. Returns the resulting current record including moved_from.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Performance to move, from list_performances or a write response.",
+          "name": "performance_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "current_version the caller last read; a stale value is refused.",
+          "name": "expected_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Move reason: artist_illness, company_conflict, venue_conflict, technical_delay, weather_emergency, ticketing_demand or other.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required explanation of the rescheduling decision.",
+          "name": "change_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Revised local date YYYY-MM-DD inside the season window; omit to keep the current date.",
+          "nullable": true,
+          "name": "new_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Revised local time HH:MM; omit to keep the current time.",
+          "nullable": true,
+          "name": "new_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Revised space MAINSTAGE or STUDIO; omit to keep the current space.",
+          "nullable": true,
+          "name": "new_space_code",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true the move also closes the sale; default false keeps the existing on-sale state so existing orders can be exchanged.",
+          "name": "close_sale",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "performance_reference": "PRF-2026-0002",
+            "current_version": 2,
+            "production_code": "PROD-MAIN-2026",
+            "performance_type": "OPENING",
+            "space_code": "MAINSTAGE",
+            "local_date": "2026-08-11",
+            "local_time": "19:30",
+            "duration_minutes": 150,
+            "end_time": "22:00",
+            "time_zone": "America/New_York",
+            "utc_offset": "-04:00",
+            "schedule_status": "moved",
+            "on_sale_state": "on_sale",
+            "on_sale_at": "2026-07-10T10:00",
+            "is_moved": true,
+            "change_type": "moved",
+            "reason_code": "artist_illness",
+            "change_note": "Lead unavailable 8 August; opening night moved to 11 August.",
+            "moved_from": {
+              "local_date": "2026-08-08",
+              "local_time": "19:30",
+              "space_code": "MAINSTAGE"
+            },
+            "updated_at": "2026-07-27T16:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "nothing_to_move",
+              "message": "The supplied date, time and space match the current version; a move must change at least one of them.",
+              "field": "new_local_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "put_performance_on_sale",
+      "goal": "Open a scheduled performance for sale so Playbill can publish it on sale and the box office can sell against its reference.",
+      "behavior": "Preconditions: expected_version must equal current_version (else stale_version with the current version in message); the performance must not be cancelled (refused with performance_cancelled); on_sale_state must not already be on_sale (refused with already_on_sale). on_sale_at defaults to the current America/New_York local date-time and is stored as given, allowing a future planned sale opening; a value earlier than the performance's own start is accepted, later is refused with on_sale_after_performance. Appends a version with change_type put_on_sale, on_sale_state on_sale, keeping local_date, local_time, space_code, duration_minutes and schedule_status. Returns the resulting current record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Performance to open for sale, from list_performances or a write response.",
+          "name": "performance_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "current_version the caller last read; a stale value is refused.",
+          "name": "expected_version",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local date-time YYYY-MM-DDTHH:MM the sale opens; defaults to the current local time.",
+          "nullable": true,
+          "name": "on_sale_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "performance_reference": "PRF-2026-0007",
+            "current_version": 2,
+            "production_code": "PROD-MAIN-2026",
+            "performance_type": "REGULAR",
+            "space_code": "MAINSTAGE",
+            "local_date": "2026-08-14",
+            "local_time": "19:30",
+            "duration_minutes": 150,
+            "end_time": "22:00",
+            "schedule_status": "scheduled",
+            "on_sale_state": "on_sale",
+            "on_sale_at": "2026-07-20T10:05",
+            "change_type": "put_on_sale",
+            "reason_code": null,
+            "change_note": null,
+            "updated_at": "2026-07-20T14:05:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "reinstate_performance",
+      "goal": "Recover a performance cancelled in error or later resolved by appending a reinstatement version that restores the pre-cancellation status and on-sale state.",
+      "behavior": "Preconditions: expected_version must equal current_version (stale_version); the current schedule_status must be cancelled (not_cancelled otherwise); reason_code must come from reinstatement_reason_codes (cancellation_in_error | dispute_resolved); change_note is required and non-empty. Appends a version with change_type reinstated that restores the schedule_status and on_sale_state held by the version immediately before the cancellation, keeps local_date, local_time, space_code, duration_minutes, performance_type and on_sale_at, and re-checks that the restored interval does not now conflict in the space or for the production (space_conflict / production_conflict with the blocking reference). The cancellation version stays readable with superseded_by pointing at the reinstatement. Returns the resulting current record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cancelled performance to reinstate.",
+          "name": "performance_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "current_version the caller last read, i.e. the cancellation version.",
+          "name": "expected_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reinstatement reason: cancellation_in_error or dispute_resolved.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required explanation stored on the appended version.",
+          "name": "change_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "performance_reference": "PRF-2026-0002",
+            "current_version": 3,
+            "space_code": "MAINSTAGE",
+            "local_date": "2026-08-08",
+            "local_time": "19:30",
+            "duration_minutes": 150,
+            "end_time": "22:00",
+            "schedule_status": "scheduled",
+            "on_sale_state": "on_sale",
+            "on_sale_at": "2026-07-10T10:00",
+            "is_moved": false,
+            "change_type": "reinstated",
+            "reason_code": "cancellation_in_error",
+            "change_note": "Cancellation was announced in error; the performance plays as scheduled.",
+            "updated_at": "2026-07-28T13:20:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_performance",
+      "goal": "Create a dated performance in a space under a season production, allocating the stable performance_reference that Playbill publishes and TicketWindow sells against.",
+      "behavior": "Preconditions: production_code must exist and be active, space_code must be an active space, performance_type must be one of PREVIEW | PRESS | OPENING | REGULAR, local_date must fall inside 2026-07-24..2026-11-15, and the local date-time must not already have elapsed against current_time (America/New_York). The interval [start, start + duration_minutes) must not overlap another non-cancelled performance in the same space, and must not overlap another non-cancelled performance of the same production in any space. duration_minutes defaults to the space policy (150 Mainstage, 120 Studio). Refuses unknown_production, unknown_space, invalid_performance_type, outside_season, in_past, space_conflict (with the conflicting performance_reference and production_code in message), production_conflict, or invalid_duration (1..600). On success allocates the next performance_reference, appends version 1 with change_type scheduled, schedule_status scheduled, on_sale_state not_on_sale (or on_sale when on_sale_at is supplied and not later than current_time), and returns the current record. Nothing is ever deleted: a mis-keyed performance is later cancelled with reason scheduled_in_error.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Owning production from list_productions, e.g. PROD-MAIN-2026.",
+          "name": "production_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Space from list_spaces: MAINSTAGE or STUDIO.",
+          "name": "space_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Performance date YYYY-MM-DD, America/New_York, inside the season window.",
+          "name": "local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Curtain time HH:MM, 24-hour local wall clock.",
+          "name": "local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PREVIEW, PRESS, OPENING or REGULAR.",
+          "name": "performance_type",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Running time 1-600; defaults to the space's default_duration_minutes.",
+          "nullable": true,
+          "name": "duration_minutes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional local date-time YYYY-MM-DDTHH:MM when the sale opens or is planned to open; a future value is stored without opening the sale.",
+          "nullable": true,
+          "name": "on_sale_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "performance_reference": "PRF-2026-0007",
+            "current_version": 1,
+            "production_code": "PROD-MAIN-2026",
+            "title": "The Salt Harvest",
+            "performance_type": "REGULAR",
+            "space_code": "MAINSTAGE",
+            "local_date": "2026-08-14",
+            "local_time": "19:30",
+            "duration_minutes": 150,
+            "end_time": "22:00",
+            "time_zone": "America/New_York",
+            "utc_offset": "-04:00",
+            "schedule_status": "scheduled",
+            "on_sale_state": "not_on_sale",
+            "on_sale_at": null,
+            "change_type": "scheduled",
+            "reason_code": null,
+            "change_note": null,
+            "created_at": "2026-07-20T14:05:00Z",
+            "updated_at": "2026-07-20T14:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "space_conflict",
+              "message": "MAINSTAGE is already booked by PRF-2026-0006 on 2026-08-14 including the 60-minute changeover buffer.",
+              "field": "local_time"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "take_performance_off_sale",
+      "goal": "Close a performance's public sale without changing its date, time or space, so Playbill can stop publishing it as on sale while the performance still plays.",
+      "behavior": "Preconditions: expected_version must equal current_version (stale_version otherwise); the performance must not be cancelled (performance_cancelled); on_sale_state must not already be sale_closed (already_off_sale). reason_code must come from off_sale_reason_codes (sale_window_closed | capacity_hold | pricing_review | other); change_note is optional. Appends a version with change_type taken_off_sale, on_sale_state sale_closed, leaving local_date, local_time, space_code, duration_minutes and schedule_status untouched; on_sale_at is retained. Returns the resulting current record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Performance to close the sale for.",
+          "name": "performance_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "current_version the caller last read; a stale value is refused.",
+          "name": "expected_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Off-sale reason: sale_window_closed, capacity_hold, pricing_review or other.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text explanation stored on the appended version.",
+          "nullable": true,
+          "name": "change_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "performance_reference": "PRF-2026-0007",
+            "current_version": 3,
+            "space_code": "MAINSTAGE",
+            "local_date": "2026-08-14",
+            "local_time": "19:30",
+            "duration_minutes": 150,
+            "end_time": "22:00",
+            "schedule_status": "scheduled",
+            "on_sale_state": "sale_closed",
+            "on_sale_at": "2026-07-20T10:05",
+            "change_type": "taken_off_sale",
+            "reason_code": "capacity_hold",
+            "change_note": "House held for a donor event enquiry.",
+            "updated_at": "2026-07-21T15:00:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

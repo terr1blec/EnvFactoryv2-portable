@@ -1,0 +1,1666 @@
+{
+  "name": "InquiryDesk",
+  "description": "The intake coordinator's lead-qualification console at Northlight Studio in Providence, Rhode Island: log a local-business inquiry, stage drafts, record contact attempts, qualify it into a versioned qualified summary or decline it with a coded reason, and keep every correction, reopen and void auditable.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Inquiry",
+      "role": "The one business record the intake coordinator maintains for a local-business inquiry; it carries the identity (INQ reference) the account manager keys a proposal to and every fact that the qualified summary hands downstream.",
+      "visibility": "direct",
+      "lifecycle": "Created by log_inquiry as status new with an allocated INQ-<year>-<4 digits> reference; repaired by correct_inquiry while new or qualified; moved new->qualified by qualify_inquiry, new|qualified->declined by decline_inquiry, declined->new by reopen_inquiry, and new|declined->voided by void_inquiry. voided is terminal. Read by get_inquiry and list_inquiries; never deleted. status is the single state machine every other tool guards on.",
+      "fields": [
+        {
+          "name": "inquiry_reference",
+          "type": "string",
+          "description": "INQ-<4-digit studio-local year>-<4-digit sequence>, e.g. INQ-2026-0001. Allocated only at logging, sequential per calendar year in America/New_York, never reused (voided references stay consumed); drafts never hold one."
+        },
+        {
+          "name": "business_name",
+          "type": "string",
+          "description": "The local business the inquiry came from (source Lead.Company). Required at logging and required before qualification."
+        },
+        {
+          "name": "contact_first_name",
+          "type": "string",
+          "description": "Given name of the person who made the inquiry, nullable; rendered under contact.first_name in readbacks."
+        },
+        {
+          "name": "contact_last_name",
+          "type": "string",
+          "description": "Family name of the contact, required at logging and required before qualification; rendered under contact.last_name."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Email normalized to trimmed lowercase on write; nullable, but at least one of email/phone must exist for qualification. Rendered under contact.email."
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Phone normalized to digits with a leading +1 for 10-digit US numbers (e.g. +14015550142); nullable. Rendered under contact.phone."
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Optional business website supplied at logging or replaced by correct_inquiry; nullable."
+        },
+        {
+          "name": "source_channel",
+          "type": "string",
+          "description": "Closed catalog: Web, Phone Inquiry, Partner Referral, Social, Walk-in, Repeat Client (source Lead.LeadSource). Required at logging."
+        },
+        {
+          "name": "project_type_code",
+          "type": "string",
+          "description": "One of brand_identity, website, packaging, campaign, print_collateral, motion. May be absent on a fresh log but must be a valid code before qualification."
+        },
+        {
+          "name": "budget_band_code",
+          "type": "string",
+          "description": "One of b1..b5 from BudgetBand. Always a USD range, never a quoted fee; may be absent on a fresh log but must be valid before qualification."
+        },
+        {
+          "name": "desired_launch_date",
+          "type": "string",
+          "description": "Date-only studio-local (America/New_York) target launch, e.g. 2026-10-05. When supplied to qualify_inquiry or correct_inquiry it may not precede the current local date; no lead-time rule is enforced."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "UTC instant the inquiry actually arrived. May fall outside 09:00-17:30 studio hours and may precede logged_at; never after current_time."
+        },
+        {
+          "name": "logged_at",
+          "type": "string",
+          "description": "UTC instant log_inquiry accepted the record; always the current_time at logging. Lower bound for any contact check."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text intake notes recorded at logging or replaced by correct_inquiry; nullable."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "new | qualified | declined | voided. Entering tool per state: log_inquiry/reopen_inquiry -> new, qualify_inquiry -> qualified, decline_inquiry -> declined, void_inquiry -> voided; voided has no exit."
+        },
+        {
+          "name": "qualified_at",
+          "type": "string",
+          "description": "UTC instant qualify_inquiry ran (the current_time). Retained after a decline as history and overwritten by the next qualification."
+        },
+        {
+          "name": "qualified_by",
+          "type": "string",
+          "description": "Fixed operator label 'Intake Coordinator' stamped by qualify_inquiry; nullable before the first qualification."
+        },
+        {
+          "name": "summary_version",
+          "type": "integer",
+          "description": "0 before the first qualification, then the highest QualifiedSummary version issued for this inquiry. Incremented by qualify_inquiry and by every correct_inquiry performed while qualified; retained across decline and reopen so the next qualification issues the next integer."
+        },
+        {
+          "name": "decline_reason_code",
+          "type": "string",
+          "description": "DeclineReason catalog code recorded by decline_inquiry; cleared on reopen (the history stays in InquiryEvent)."
+        },
+        {
+          "name": "decline_note",
+          "type": "string",
+          "description": "Optional note stored with a decline; cleared on reopen."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "VoidReason code (duplicate, spam, created_in_error) set by void_inquiry; never cleared."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Required note recorded with a void; never cleared."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the inquiry was logged."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the most recent accepted write to this inquiry."
+        }
+      ]
+    },
+    {
+      "name": "Draft",
+      "role": "An unsent inquiry staged by the intake coordinator before logging, so a half-taken web or phone inquiry can be captured without consuming a reference or appearing to the account manager.",
+      "visibility": "direct",
+      "lifecycle": "Created and revised by save_inquiry_draft, listed by list_inquiry_drafts, removed by discard_inquiry_draft, or consumed and deleted by log_inquiry when draft_id is supplied. Never appears in list_inquiries, never has a reference, never produces events or a summary.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "DFT-<4 digits>, allocated by save_inquiry_draft on first save; the handle used to revise, discard or promote the draft."
+        },
+        {
+          "name": "business_name",
+          "type": "string",
+          "description": "Staged business name; nullable until typed."
+        },
+        {
+          "name": "contact_first_name",
+          "type": "string",
+          "description": "Staged contact given name; nullable."
+        },
+        {
+          "name": "contact_last_name",
+          "type": "string",
+          "description": "Staged contact family name; nullable."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Staged email, normalized to trimmed lowercase on save; nullable."
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Staged phone, normalized to +1 digits on save; nullable."
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Staged business website; nullable."
+        },
+        {
+          "name": "source_channel",
+          "type": "string",
+          "description": "Staged SourceChannel catalog value; nullable."
+        },
+        {
+          "name": "project_type_code",
+          "type": "string",
+          "description": "Staged ProjectType code; nullable."
+        },
+        {
+          "name": "budget_band_code",
+          "type": "string",
+          "description": "Staged BudgetBand code; nullable."
+        },
+        {
+          "name": "desired_launch_date",
+          "type": "string",
+          "description": "Staged date-only studio-local target launch; nullable."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Staged UTC arrival instant; nullable, validated as not in the future only when the draft is logged."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Staged free-text notes; nullable."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant of the first save."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the most recent save."
+        }
+      ]
+    },
+    {
+      "name": "ContactCheck",
+      "role": "Immutable evidence that the coordinator actually reached the named business contact; qualification is gated on a reached check against the contact values currently on the inquiry.",
+      "visibility": "indirect",
+      "lifecycle": "Appended only by record_contact_check; never edited or deleted. Read back inside get_inquiry (contact_checks and last_reached_check_is_current) and listed in list_inquiry_events. A check becomes stale, not removed, when correct_inquiry changes the contact email, phone or contact person after it was recorded.",
+      "fields": [
+        {
+          "name": "check_id",
+          "type": "string",
+          "description": "CC-<4 digits>, sequential across all inquiries; quoted when reading contact evidence."
+        },
+        {
+          "name": "inquiry_reference",
+          "type": "string",
+          "description": "The inquiry this attempt belongs to."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "phone | email | in_person."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "reached | no_answer | left_message | bounced. Only reached satisfies the qualification evidence gate."
+        },
+        {
+          "name": "checked_at",
+          "type": "string",
+          "description": "UTC instant of the attempt supplied by the caller; may not be before the inquiry's logged_at nor after current_time."
+        },
+        {
+          "name": "contact_snapshot",
+          "type": "object",
+          "description": "Frozen copy of the contact actually used: {first_name, last_name, email, phone} as stored at check time. Compared to current inquiry contact values to decide staleness."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional short note about the attempt; nullable."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "Fixed operator label 'Intake Coordinator'."
+        }
+      ]
+    },
+    {
+      "name": "QualifiedSummary",
+      "role": "The handoff artifact the account manager reads before opening a proposal: the current, versioned snapshot of the qualified facts, including the budget band's resolved USD range.",
+      "visibility": "direct",
+      "lifecycle": "Issued by qualify_inquiry (version 1 or the next integer) and re-issued by correct_inquiry while qualified; the previous version's state flips to superseded and a summary_superseded event is appended. decline_inquiry supersedes the current summary so none is readable. Read through get_qualified_summary, which refuses when the inquiry is not currently qualified.",
+      "fields": [
+        {
+          "name": "inquiry_reference",
+          "type": "string",
+          "description": "The inquiry this summary qualifies; the key downstream members quote."
+        },
+        {
+          "name": "summary_version",
+          "type": "integer",
+          "description": "Starts at 1 and increments on every re-qualification or post-qualification correction for that inquiry. Consumers must use the highest current version."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "current | superseded. Only one summary per inquiry is current; superseded versions are retained and no longer returned by get_qualified_summary."
+        },
+        {
+          "name": "business_name",
+          "type": "string",
+          "description": "Business name copied from the inquiry at issue time."
+        },
+        {
+          "name": "contact",
+          "type": "object",
+          "description": "{first_name, last_name, email, phone} copied from the inquiry at issue time."
+        },
+        {
+          "name": "project_type_code",
+          "type": "string",
+          "description": "ProjectType code as qualified."
+        },
+        {
+          "name": "budget_band_code",
+          "type": "string",
+          "description": "BudgetBand code as qualified."
+        },
+        {
+          "name": "min_amount_usd",
+          "type": "number",
+          "description": "Resolved lower bound of the band in USD, e.g. 10000 for b3; never a quoted fee."
+        },
+        {
+          "name": "max_amount_usd",
+          "type": "number",
+          "description": "Resolved upper bound in USD, e.g. 24999 for b3; null for the open-ended b5 band."
+        },
+        {
+          "name": "desired_launch_date",
+          "type": "string",
+          "description": "Date-only studio-local target launch carried from the inquiry."
+        },
+        {
+          "name": "qualification_basis",
+          "type": "string",
+          "description": "Free-text basis the coordinator gave in qualify_inquiry, e.g. which deliverables and budget fit were confirmed."
+        },
+        {
+          "name": "qualified_at",
+          "type": "string",
+          "description": "UTC issue instant; rendered in America/New_York by get_qualified_summary."
+        },
+        {
+          "name": "qualified_by",
+          "type": "string",
+          "description": "Fixed operator label 'Intake Coordinator'."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "The version this one replaced, or null for the first summary."
+        }
+      ]
+    },
+    {
+      "name": "InquiryEvent",
+      "role": "Append-only audit trail proving what was logged, checked, qualified, declined, corrected, reopened, voided or superseded, so no logged inquiry is ever silently deleted.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every mutating tool (log_inquiry, record_contact_check, qualify_inquiry, decline_inquiry, reopen_inquiry, void_inquiry, correct_inquiry) and by summary supersession; read only via list_inquiry_events. Never edited or removed.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "EV-<5 digits>, strictly increasing in occurrence order."
+        },
+        {
+          "name": "inquiry_reference",
+          "type": "string",
+          "description": "The inquiry the event belongs to."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "logged | contact_checked | qualified | declined | corrected | reopened | voided | summary_superseded."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant the event was recorded."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Fixed operator label 'Intake Coordinator'."
+        },
+        {
+          "name": "detail",
+          "type": "object",
+          "description": "Type-specific payload: corrections carry {reason, changes:[{field, prior, new}]}; declines/voids carry reason codes and notes; qualified carries summary_version."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceData",
+      "role": "The closed catalogs that make project type, budget band, source channel, decline/void reasons and status values discoverable before the coordinator writes anything.",
+      "visibility": "indirect",
+      "lifecycle": "Fixed, read-only catalog shipped with the environment and returned by get_reference_data; never mutated by any tool.",
+      "fields": [
+        {
+          "name": "project_types",
+          "type": "array",
+          "description": "Objects {code, label}: brand_identity/Brand identity, website/Website design & build, packaging/Packaging, campaign/Marketing campaign, print_collateral/Print collateral, motion/Motion & video."
+        },
+        {
+          "name": "budget_bands",
+          "type": "array",
+          "description": "Objects {code, label, min_amount_usd, max_amount_usd}: b1 0-4999, b2 5000-9999, b3 10000-24999, b4 25000-49999, b5 50000-null. All USD."
+        },
+        {
+          "name": "source_channels",
+          "type": "array",
+          "description": "Strings: Web, Phone Inquiry, Partner Referral, Social, Walk-in, Repeat Client."
+        },
+        {
+          "name": "decline_reasons",
+          "type": "array",
+          "description": "Strings: budget_below_minimum, out_of_scope, timeline_infeasible, no_response, not_a_fit, client_withdrew, duplicate_inquiry."
+        },
+        {
+          "name": "void_reasons",
+          "type": "array",
+          "description": "Strings: duplicate, spam, created_in_error."
+        },
+        {
+          "name": "inquiry_statuses",
+          "type": "array",
+          "description": "Strings: new, qualified, declined, voided."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_inquiry",
+      "goal": "Repair mistaken business, contact, project, budget, launch-date or arrival facts on a genuine logged inquiry while preserving the prior values, and re-issue the qualified summary when the inquiry is already qualified.",
+      "behavior": "Allowed from status new or qualified; refuses with INVALID_FIELD for declined or voided (reopen first). Requires a reason and at least one changed field (else INVALID_FIELD, field reason or fields). Catalog codes are validated (INVALID_OR_NULL_FOR_RESTRICTED_PICKLIST); a supplied desired_launch_date may not precede the current America/New_York date; a supplied received_at may not exceed current_time. Appends a corrected event whose detail holds {reason, changes:[{field, prior, new}]}. If the contact first name, last name, email or phone changed, earlier reached checks become stale (retained, but last_reached_check_is_current turns false) and qualification is blocked until a fresh reached check is recorded. If status is qualified, the current summary is superseded and a new QualifiedSummary with the next summary_version is issued as current. Returns the updated inquiry and the current summary_version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inquiry to repair, e.g. INQ-2026-0001.",
+          "name": "inquiry_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the correction is being made; stored in the corrected event.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected business name.",
+          "nullable": true,
+          "name": "business_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected contact given name; stales prior reached checks.",
+          "nullable": true,
+          "name": "contact_first_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected contact family name; stales prior reached checks.",
+          "nullable": true,
+          "name": "contact_last_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected email, stored trimmed and lowercase; stales prior checks.",
+          "nullable": true,
+          "name": "contact_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected phone, stored as +1 plus 10 digits; stales prior checks.",
+          "nullable": true,
+          "name": "contact_phone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected business website.",
+          "nullable": true,
+          "name": "website",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected channel: Web, Phone Inquiry, Partner Referral, Social, Walk-in, Repeat Client.",
+          "nullable": true,
+          "name": "source_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected project type code.",
+          "nullable": true,
+          "name": "project_type_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected budget band code (a USD range, never a quoted fee).",
+          "nullable": true,
+          "name": "budget_band_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected date-only studio-local launch date; not before the current local date.",
+          "nullable": true,
+          "name": "desired_launch_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected arrival instant, ISO 8601 with offset; not after current_time.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement intake notes.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inquiry_reference": "INQ-2026-0001",
+            "status": "qualified",
+            "business_name": "Point Street Coffee Roasters",
+            "contact": {
+              "first_name": "Marisol",
+              "last_name": "Vega",
+              "email": "marisol.vega@pointstreetcoffee.example",
+              "phone": "+14015550142"
+            },
+            "project_type_code": "brand_identity",
+            "budget_band_code": "b4",
+            "desired_launch_date": "2026-10-05",
+            "summary_version": 2,
+            "last_reached_check_is_current": false,
+            "last_reached_check_reason": "contact_changed_since_check",
+            "updated_at": "2026-07-20T10:00:00-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "decline_inquiry",
+      "goal": "Close out a new or qualified inquiry that will not become a proposal, with a coded reason, so the lead leaves the working list and no summary stays current.",
+      "behavior": "Requires a decline_reason_code from the catalog (else INVALID_OR_NULL_FOR_RESTRICTED_PICKLIST) and accepts an optional note. Allowed from status new or qualified; refuses with INVALID_FIELD from declined or voided. Sets status declined, decline_reason_code and decline_note, supersedes the current QualifiedSummary so get_qualified_summary refuses for this inquiry, and appends declined and summary_superseded events. summary_version is retained so a later reopen and re-qualification issues the next integer. Returns the inquiry in status declined.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inquiry to decline, e.g. INQ-2026-0001.",
+          "name": "inquiry_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "budget_below_minimum, out_of_scope, timeline_infeasible, no_response, not_a_fit, client_withdrew or duplicate_inquiry.",
+          "name": "decline_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short explanation stored with the decline.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inquiry_reference": "INQ-2026-0001",
+            "status": "declined",
+            "decline_reason_code": "budget_below_minimum",
+            "decline_note": "Client budget capped at $3,000; below the smallest band.",
+            "summary_version": 0,
+            "updated_at": "2026-07-20T10:00:00-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_inquiry_draft",
+      "goal": "Throw away an unsent draft when the inquiry was mistyped or abandoned, before any inquiry reference has been issued.",
+      "behavior": "Deletes the draft permanently; because nothing was issued, no event is recorded and no reference is consumed. Returns the discarded draft_id and the discard instant. Refuses with INVALID_FIELD when draft_id does not exist. Logged inquiries cannot be discarded this way - use void_inquiry.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to remove, from save_inquiry_draft or list_inquiry_drafts, e.g. DFT-0001.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-0001",
+            "discarded": true,
+            "discarded_at": "2026-07-20T10:05:00-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_inquiry",
+      "goal": "Read one inquiry by reference with its contact block, self-reported facts, current status, summary version, contact-check evidence and whether that evidence still covers the current contact values - the check the coordinator runs before qualifying.",
+      "behavior": "Pure read. Returns the inquiry record plus contact_checks (newest first) and last_reached_check_is_current, computed as true only when a check with outcome reached exists whose contact_snapshot equals the current first_name, last_name, email and phone; otherwise false with a reason of no_reached_check, contact_changed_since_check or check_predates_last_correction. A voided inquiry is still readable and reports status voided. Refuses with INVALID_FIELD when the reference does not exist.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference from log_inquiry or list_inquiries, e.g. INQ-2026-0001.",
+          "name": "inquiry_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inquiry_reference": "INQ-2026-0001",
+            "business_name": "Point Street Coffee Roasters",
+            "contact": {
+              "first_name": "Marisol",
+              "last_name": "Vega",
+              "email": "marisol@pointstreetcoffee.example",
+              "phone": "+14015550142"
+            },
+            "source_channel": "Web",
+            "project_type_code": "brand_identity",
+            "budget_band_code": "b3",
+            "desired_launch_date": "2026-10-05",
+            "received_at": "2026-07-20T09:12:00-04:00",
+            "logged_at": "2026-07-20T09:15:00-04:00",
+            "status": "new",
+            "summary_version": 0,
+            "qualified_at": null,
+            "qualified_by": null,
+            "decline_reason_code": null,
+            "void_reason_code": null,
+            "notes": null,
+            "updated_at": "2026-07-20T10:00:00-04:00",
+            "contact_checks": [
+              {
+                "check_id": "CC-0001",
+                "method": "phone",
+                "outcome": "reached",
+                "checked_at": "2026-07-20T09:40:00-04:00",
+                "contact_snapshot": {
+                  "first_name": "Marisol",
+                  "last_name": "Vega",
+                  "email": "marisol@pointstreetcoffee.example",
+                  "phone": "+14015550142"
+                },
+                "note": "Confirmed brand refresh scope",
+                "recorded_by": "Intake Coordinator"
+              }
+            ],
+            "last_reached_check_is_current": true,
+            "last_reached_check_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_qualified_summary",
+      "goal": "The downstream handoff readback: return the current qualified summary for an inquiry reference so the account manager can open a proposal against the right business, contact, project type, budget band range and launch date.",
+      "behavior": "Pure read returning only the current (state current) QualifiedSummary. Refuses with SUMMARY_NOT_CURRENT when the inquiry is not qualified (status new, declined or voided) or when its latest summary is superseded, and the error carries the inquiry status and latest summary_version so the caller knows which version is stale. Includes the resolved min_amount_usd/max_amount_usd from the band (max null for b5) and renders qualified_at in America/New_York with its offset while qualified_at_utc keeps the stored instant. Refuses with INVALID_FIELD when the reference does not exist.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference whose current qualified summary is wanted, e.g. INQ-2026-0001.",
+          "name": "inquiry_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inquiry_reference": "INQ-2026-0001",
+            "summary_version": 1,
+            "state": "current",
+            "business_name": "Point Street Coffee Roasters",
+            "contact": {
+              "first_name": "Marisol",
+              "last_name": "Vega",
+              "email": "marisol@pointstreetcoffee.example",
+              "phone": "+14015550142"
+            },
+            "project_type_code": "brand_identity",
+            "budget_band_code": "b3",
+            "min_amount_usd": 10000,
+            "max_amount_usd": 24999,
+            "desired_launch_date": "2026-10-05",
+            "qualification_basis": "Brand refresh plus packaging for two SKUs; budget fits band b3; October launch feasible.",
+            "qualified_at": "2026-07-20T10:00:00-04:00",
+            "qualified_at_utc": "2026-07-20T14:00:00Z",
+            "qualified_by": "Intake Coordinator",
+            "supersedes_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SUMMARY_NOT_CURRENT",
+              "message": "No current qualified summary for INQ-2026-0001",
+              "field": "inquiry_reference",
+              "inquiry_status": "declined",
+              "latest_summary_version": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Return the closed catalogs the coordinator must pick from - project types, USD budget bands with their ranges, source channels, decline and void reasons and inquiry statuses - before logging, qualifying or declining.",
+      "behavior": "Pure read of the fixed catalog set shipped with the environment; never mutated. Returns project_types with code and label, budget_bands with code, label, min_amount_usd and max_amount_usd (b5 max is null, meaning open-ended), source_channels, decline_reasons, void_reasons and inquiry_statuses. Accepts no parameters and never refuses.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "project_types": [
+              {
+                "code": "brand_identity",
+                "label": "Brand identity"
+              },
+              {
+                "code": "website",
+                "label": "Website design & build"
+              },
+              {
+                "code": "packaging",
+                "label": "Packaging"
+              },
+              {
+                "code": "campaign",
+                "label": "Marketing campaign"
+              },
+              {
+                "code": "print_collateral",
+                "label": "Print collateral"
+              },
+              {
+                "code": "motion",
+                "label": "Motion & video"
+              }
+            ],
+            "budget_bands": [
+              {
+                "code": "b1",
+                "label": "Under $5,000",
+                "min_amount_usd": 0,
+                "max_amount_usd": 4999
+              },
+              {
+                "code": "b2",
+                "label": "$5,000 - $9,999",
+                "min_amount_usd": 5000,
+                "max_amount_usd": 9999
+              },
+              {
+                "code": "b3",
+                "label": "$10,000 - $24,999",
+                "min_amount_usd": 10000,
+                "max_amount_usd": 24999
+              },
+              {
+                "code": "b4",
+                "label": "$25,000 - $49,999",
+                "min_amount_usd": 25000,
+                "max_amount_usd": 49999
+              },
+              {
+                "code": "b5",
+                "label": "$50,000+",
+                "min_amount_usd": 50000,
+                "max_amount_usd": null
+              }
+            ],
+            "source_channels": [
+              "Web",
+              "Phone Inquiry",
+              "Partner Referral",
+              "Social",
+              "Walk-in",
+              "Repeat Client"
+            ],
+            "decline_reasons": [
+              "budget_below_minimum",
+              "out_of_scope",
+              "timeline_infeasible",
+              "no_response",
+              "not_a_fit",
+              "client_withdrew",
+              "duplicate_inquiry"
+            ],
+            "void_reasons": [
+              "duplicate",
+              "spam",
+              "created_in_error"
+            ],
+            "inquiry_statuses": [
+              "new",
+              "qualified",
+              "declined",
+              "voided"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inquiries",
+      "goal": "Find the inquiry the coordinator or account manager wants to work: filter by status, project type, source channel and received-date window, and quote the INQ reference downstream.",
+      "behavior": "Pure read over logged inquiries only; drafts are never returned. Filters combine with AND. Voided inquiries are excluded unless status is explicitly voided. Ordered by received_at descending, then inquiry_reference. page_size defaults to 20 (1-100) and page starts at 1; the envelope reports totalSize, done and next_page (null when done). Invalid catalog values in filters refuse with INVALID_OR_NULL_FOR_RESTRICTED_PICKLIST.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "new, qualified, declined or voided. Omit to include every non-voided status.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "brand_identity, website, packaging, campaign, print_collateral or motion.",
+          "nullable": true,
+          "name": "project_type_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Web, Phone Inquiry, Partner Referral, Social, Walk-in or Repeat Client.",
+          "nullable": true,
+          "name": "source_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on received_at, ISO 8601 with offset.",
+          "nullable": true,
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on received_at, ISO 8601 with offset.",
+          "nullable": true,
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-100. Defaults to 20.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number. Defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 1,
+            "done": true,
+            "page": 1,
+            "next_page": null,
+            "records": [
+              {
+                "inquiry_reference": "INQ-2026-0001",
+                "business_name": "Point Street Coffee Roasters",
+                "contact": {
+                  "first_name": "Marisol",
+                  "last_name": "Vega",
+                  "email": "marisol@pointstreetcoffee.example",
+                  "phone": "+14015550142"
+                },
+                "source_channel": "Web",
+                "project_type_code": "brand_identity",
+                "budget_band_code": "b3",
+                "desired_launch_date": "2026-10-05",
+                "received_at": "2026-07-20T09:12:00-04:00",
+                "status": "new",
+                "summary_version": 0,
+                "updated_at": "2026-07-20T10:00:00-04:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inquiry_drafts",
+      "goal": "Show the intake coordinator the staged, unlogged inquiries that can still be revised, discarded or promoted to a logged inquiry.",
+      "behavior": "Pure read returning every Draft ordered by updated_at descending. Drafts are never included in list_inquiries and never carry an inquiry reference. Accepts no filters; the draft list is small and operator-scoped.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 1,
+            "done": true,
+            "drafts": [
+              {
+                "draft_id": "DFT-0001",
+                "business_name": "Point Street Coffee Roasters",
+                "contact": {
+                  "first_name": "Marisol",
+                  "last_name": "Vega",
+                  "email": "marisol@pointstreetcoffee.example",
+                  "phone": "+14015550142"
+                },
+                "source_channel": "Web",
+                "project_type_code": "brand_identity",
+                "budget_band_code": "b3",
+                "desired_launch_date": "2026-10-05",
+                "updated_at": "2026-07-20T10:00:00-04:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inquiry_events",
+      "goal": "Read the chronological audit trail for one inquiry, showing the prior and new values behind every correction, the reason codes behind declines and voids, and which summary version superseded which.",
+      "behavior": "Pure read returning events for one inquiry ordered by event_id ascending (oldest first), including events for declined and voided inquiries. page_size defaults to 50 (1-200) and page starts at 1; the envelope reports totalSize, done and next_page. Refuses with INVALID_FIELD when the reference does not exist.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inquiry whose audit trail is wanted, e.g. INQ-2026-0001.",
+          "name": "inquiry_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Events per page, 1-200. Defaults to 50.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number. Defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "totalSize": 3,
+            "done": true,
+            "page": 1,
+            "next_page": null,
+            "events": [
+              {
+                "event_id": "EV-00001",
+                "inquiry_reference": "INQ-2026-0001",
+                "event_type": "logged",
+                "occurred_at": "2026-07-20T09:15:00-04:00",
+                "actor": "Intake Coordinator",
+                "detail": {
+                  "status": "new"
+                }
+              },
+              {
+                "event_id": "EV-00002",
+                "inquiry_reference": "INQ-2026-0001",
+                "event_type": "contact_checked",
+                "occurred_at": "2026-07-20T09:40:00-04:00",
+                "actor": "Intake Coordinator",
+                "detail": {
+                  "check_id": "CC-0001",
+                  "method": "phone",
+                  "outcome": "reached"
+                }
+              },
+              {
+                "event_id": "EV-00003",
+                "inquiry_reference": "INQ-2026-0001",
+                "event_type": "corrected",
+                "occurred_at": "2026-07-20T10:00:00-04:00",
+                "actor": "Intake Coordinator",
+                "detail": {
+                  "reason": "Contact gave a different email at kickoff call",
+                  "changes": [
+                    {
+                      "field": "contact_email",
+                      "prior": "marisol@pointstreetcoffee.example",
+                      "new": "marisol.vega@pointstreetcoffee.example"
+                    },
+                    {
+                      "field": "budget_band_code",
+                      "prior": "b3",
+                      "new": "b4"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "log_inquiry",
+      "goal": "Record an incoming local-business inquiry as the durable lead the account manager will key a proposal to; returns the allocated INQ reference and the inquiry in status new. Takes either raw fields or a staged draft_id from save_inquiry_draft.",
+      "behavior": "Validates in order: business_name and contact_last_name present (else REQUIRED_FIELD_MISSING naming both missing fields), source_channel and any supplied project_type_code/budget_band_code in catalog (else INVALID_OR_NULL_FOR_RESTRICTED_PICKLIST), received_at not after current_time (else INVALID_FIELD, field received_at; a past instant outside 09:00-17:30 studio hours is accepted). Normalizes email to trimmed lowercase and phone to +1 digits. Allocates the next sequential INQ-<studio-local year>-<4 digits>, sets status new, logged_at and created_at to current_time, records a logged event, and deletes the source draft if draft_id was supplied. Duplicate rule: if the normalized email or phone matches a non-voided inquiry, nothing is stored and the call refuses with DUPLICATE_RULE_VIOLATION returning the candidate inquiry_references; the coordinator re-calls with confirm_separate_inquiry=true to log the deliberate separate inquiry, which then succeeds normally. Returns the full inquiry record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Staged draft to promote; its fields fill omitted parameters and it is deleted on success.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Business the inquiry came from (required, source Lead.Company).",
+          "nullable": true,
+          "name": "business_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Contact given name.",
+          "nullable": true,
+          "name": "contact_first_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Contact family name (required, source Lead.LastName).",
+          "nullable": true,
+          "name": "contact_last_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Contact email; stored trimmed and lowercase.",
+          "nullable": true,
+          "name": "contact_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Contact phone; stored as +1 plus 10 digits for US numbers.",
+          "nullable": true,
+          "name": "contact_phone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Business website.",
+          "nullable": true,
+          "name": "website",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Web, Phone Inquiry, Partner Referral, Social, Walk-in or Repeat Client (required).",
+          "nullable": true,
+          "name": "source_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "brand_identity, website, packaging, campaign, print_collateral or motion.",
+          "nullable": true,
+          "name": "project_type_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "b1, b2, b3, b4 or b5; a USD range only, never a quoted fee.",
+          "nullable": true,
+          "name": "budget_band_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Date-only studio-local target launch, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "desired_launch_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant the inquiry arrived, ISO 8601 with offset; not in the future. Defaults to current_time.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Intake notes.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Set true only to log a second, genuinely separate inquiry sharing an email or phone with a non-voided inquiry. Defaults to false.",
+          "nullable": true,
+          "name": "confirm_separate_inquiry",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inquiry_reference": "INQ-2026-0002",
+            "business_name": "Point Street Coffee Roasters",
+            "contact": {
+              "first_name": "Marisol",
+              "last_name": "Vega",
+              "email": "marisol@pointstreetcoffee.example",
+              "phone": "+14015550142"
+            },
+            "website": null,
+            "source_channel": "Web",
+            "project_type_code": "brand_identity",
+            "budget_band_code": "b3",
+            "desired_launch_date": "2026-10-05",
+            "received_at": "2026-07-20T09:12:00-04:00",
+            "logged_at": "2026-07-20T10:00:00-04:00",
+            "status": "new",
+            "summary_version": 0,
+            "notes": null,
+            "created_at": "2026-07-20T10:00:00-04:00",
+            "updated_at": "2026-07-20T10:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_RULE_VIOLATION",
+              "message": "Contact email or phone already appears on a non-voided inquiry",
+              "field": "contact_email",
+              "candidate_inquiry_references": [
+                "INQ-2026-0001"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "qualify_inquiry",
+      "goal": "Move a logged inquiry from new to qualified and issue the versioned qualified summary that the account manager carries into ProposalDesk.",
+      "behavior": "Preconditions, all checked before any write: status is new (else INVALID_FIELD, field status); business_name and contact_last_name present and at least one of email/phone present (else REQUIRED_FIELD_MISSING naming the fields); project_type_code and budget_band_code present and in catalog (else INVALID_OR_NULL_FOR_RESTRICTED_PICKLIST), or REQUIRED_FIELD_MISSING when absent; desired_launch_date present (else REQUIRED_FIELD_MISSING) and not before the current America/New_York date (else INVALID_FIELD, field desired_launch_date); a reached ContactCheck whose contact_snapshot equals the current contact values and which was recorded after the last correction (else CONTACT_EVIDENCE_REQUIRED with reason no_reached_check, contact_changed_since_check or check_predates_last_correction). On success sets status qualified, qualified_at to current_time, qualified_by 'Intake Coordinator', increments summary_version, creates a QualifiedSummary with state current and supersedes_version set to the prior version (null on the first), flips any earlier summary to superseded, and appends qualified and summary_superseded events. Returns the inquiry plus the issued summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inquiry to qualify, e.g. INQ-2026-0001.",
+          "name": "inquiry_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required free text on why the lead qualifies - confirmed deliverables, budget fit and launch feasibility. Copied into the summary.",
+          "name": "qualification_basis",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inquiry_reference": "INQ-2026-0001",
+            "status": "qualified",
+            "qualified_at": "2026-07-20T10:00:00-04:00",
+            "qualified_by": "Intake Coordinator",
+            "summary_version": 1,
+            "summary": {
+              "inquiry_reference": "INQ-2026-0001",
+              "summary_version": 1,
+              "state": "current",
+              "business_name": "Point Street Coffee Roasters",
+              "contact": {
+                "first_name": "Marisol",
+                "last_name": "Vega",
+                "email": "marisol@pointstreetcoffee.example",
+                "phone": "+14015550142"
+              },
+              "project_type_code": "brand_identity",
+              "budget_band_code": "b3",
+              "min_amount_usd": 10000,
+              "max_amount_usd": 24999,
+              "desired_launch_date": "2026-10-05",
+              "qualification_basis": "Brand refresh plus packaging for two SKUs; budget fits band b3; October launch feasible.",
+              "qualified_at": "2026-07-20T10:00:00-04:00",
+              "qualified_by": "Intake Coordinator",
+              "supersedes_version": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CONTACT_EVIDENCE_REQUIRED",
+              "message": "A reached contact check against the current contact values is required before qualification",
+              "field": "contact_checks",
+              "reason": "contact_changed_since_check"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_contact_check",
+      "goal": "Record one immutable contact attempt against the current contact values, which is the evidence qualify_inquiry requires before it will qualify an inquiry.",
+      "behavior": "Appends a ContactCheck with check_id CC-<4 digits>, freezes the inquiry's current {first_name, last_name, email, phone} into contact_snapshot, and appends a contact_checked event. checked_at is supplied by the coordinator but may not precede the inquiry's logged_at nor exceed current_time (else INVALID_FIELD, field checked_at). A no_answer, left_message or bounced outcome is stored successfully but does not satisfy the qualification gate. Refuses with INVALID_FIELD when the inquiry is voided, and with INVALID_OR_NULL_FOR_RESTRICTED_PICKLIST for an unknown method or outcome. Returns the check and the recomputed last_reached_check_is_current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inquiry the attempt belongs to, e.g. INQ-2026-0001.",
+          "name": "inquiry_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "phone, email or in_person.",
+          "name": "method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "reached, no_answer, left_message or bounced. Only reached authorizes qualification.",
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant of the attempt, ISO 8601 with offset; not before logged_at and not after current_time. Defaults to current_time.",
+          "nullable": true,
+          "name": "checked_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short note about the attempt.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "check_id": "CC-0001",
+            "inquiry_reference": "INQ-2026-0001",
+            "method": "phone",
+            "outcome": "reached",
+            "checked_at": "2026-07-20T09:40:00-04:00",
+            "contact_snapshot": {
+              "first_name": "Marisol",
+              "last_name": "Vega",
+              "email": "marisol@pointstreetcoffee.example",
+              "phone": "+14015550142"
+            },
+            "note": "Confirmed brand refresh scope",
+            "recorded_by": "Intake Coordinator",
+            "last_reached_check_is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "reopen_inquiry",
+      "goal": "Return a declined inquiry to the working list when the client comes back or a decline was premature, keeping the decline history readable.",
+      "behavior": "Allowed only from status declined; refuses with INVALID_FIELD otherwise. Requires a reason, stored in a reopened event together with the prior decline_reason_code. Sets status new, clears decline_reason_code and decline_note, leaves every summary superseded and summary_version untouched so the next qualify_inquiry issues the next integer. Returns the inquiry in status new.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Declined inquiry to reopen, e.g. INQ-2026-0001.",
+          "name": "inquiry_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the inquiry is being reopened, stored in the reopened event with the prior decline code.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inquiry_reference": "INQ-2026-0001",
+            "status": "new",
+            "decline_reason_code": null,
+            "decline_note": null,
+            "summary_version": 1,
+            "updated_at": "2026-07-20T10:00:00-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_inquiry_draft",
+      "goal": "Stage a half-taken web or phone inquiry before logging it, so no inquiry reference is consumed and nothing appears to the account manager until the facts are confirmed. The returned draft_id is passed to save_inquiry_draft again to revise, to discard_inquiry_draft to drop, or to log_inquiry to promote.",
+      "behavior": "With no draft_id, creates a Draft (allocating DFT-<4 digits>) from the supplied fields; with a draft_id, replaces only the supplied fields on that draft and keeps the rest. Contact email is normalized to trimmed lowercase and phone to +1 digits. No validation of required business/contact fields, no duplicate check and no event is recorded at draft stage. Returns the draft object. Refuses with INVALID_FIELD when draft_id does not exist or when a supplied code is not in the ProjectType, BudgetBand or SourceChannel catalog.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing draft such as DFT-0001; omit to start a new draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Business the inquiry came from, as reported.",
+          "nullable": true,
+          "name": "business_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Contact given name.",
+          "nullable": true,
+          "name": "contact_first_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Contact family name.",
+          "nullable": true,
+          "name": "contact_last_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Contact email; stored trimmed and lowercase.",
+          "nullable": true,
+          "name": "contact_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Contact phone; stored as +1 plus 10 digits for US numbers.",
+          "nullable": true,
+          "name": "contact_phone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Business website.",
+          "nullable": true,
+          "name": "website",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Web, Phone Inquiry, Partner Referral, Social, Walk-in or Repeat Client.",
+          "nullable": true,
+          "name": "source_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "brand_identity, website, packaging, campaign, print_collateral or motion.",
+          "nullable": true,
+          "name": "project_type_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "b1, b2, b3, b4 or b5 (USD ranges from get_reference_data).",
+          "nullable": true,
+          "name": "budget_band_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Date-only studio-local target launch, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "desired_launch_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant the inquiry arrived, ISO 8601 with offset; may fall outside studio hours.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Intake notes.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-0001",
+            "business_name": "Point Street Coffee Roasters",
+            "contact": {
+              "first_name": "Marisol",
+              "last_name": "Vega",
+              "email": "marisol@pointstreetcoffee.example",
+              "phone": "+14015550142"
+            },
+            "website": null,
+            "source_channel": "Web",
+            "project_type_code": "brand_identity",
+            "budget_band_code": "b3",
+            "desired_launch_date": "2026-10-05",
+            "received_at": "2026-07-20T09:12:00-04:00",
+            "notes": null,
+            "created_at": "2026-07-20T10:00:00-04:00",
+            "updated_at": "2026-07-20T10:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_OR_NULL_FOR_RESTRICTED_PICKLIST",
+              "message": "budget_band_code 'b9' is not a valid budget band",
+              "field": "budget_band_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_inquiry",
+      "goal": "Retire a duplicate, spam or wrongly created inquiry so it stops appearing in working lists and can never be qualified, while keeping the record and its audit trail readable.",
+      "behavior": "Allowed from status new or declined; refuses with INVALID_FIELD from qualified (decline it first) and from voided. Requires a void_reason_code from the catalog (else INVALID_OR_NULL_FOR_RESTRICTED_PICKLIST) and a non-empty note. Sets status voided with void_reason_code and void_note, supersedes any current summary, appends a voided event, and excludes the record from list_inquiries unless status voided is requested. The inquiry_reference is never reused, and the contact values no longer count as duplicates for later logging. Refuses with INVALID_FIELD if business or contact facts are wrong rather than duplicated - correct_inquiry is the path for a genuine inquiry.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inquiry to retire, e.g. INQ-2026-0002.",
+          "name": "inquiry_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "duplicate, spam or created_in_error.",
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required explanation, e.g. 'Same business and contact as INQ-2026-0001'.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inquiry_reference": "INQ-2026-0002",
+            "status": "voided",
+            "void_reason_code": "duplicate",
+            "void_note": "Same business and contact as INQ-2026-0001.",
+            "summary_version": 0,
+            "updated_at": "2026-07-20T10:00:00-04:00"
+          }
+        }
+      ]
+    }
+  ]
+}

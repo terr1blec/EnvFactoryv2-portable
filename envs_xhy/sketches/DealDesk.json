@@ -1,0 +1,2261 @@
+{
+  "name": "DealDesk",
+  "description": "Marlow Equipment's inside-sales terms-and-close desk: mirrors AccountBook opportunity versions and DemoCalendar attendance, binds numbered USD terms versions to a current opportunity version, records manager discount approvals or refusals within policy bands, records closed-won against an approved version and an attended demo, and issues the handoff package a fulfillment desk verifies.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "OpportunityStanding",
+      "role": "Local mirror of AccountBook's standing read for one opportunity version; the only authority DealDesk trusts for which opportunity version is current and whether the deal is still open.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_opportunity_standing, read by get_opportunity_standing, and consumed by submit_terms, revise_terms, decide_terms and record_close_won. The highest recorded opportunity_version_number for an opportunity is current; every lower read is retired by superseded_by_version_number and its citing terms versions lapse.",
+      "fields": [
+        {
+          "name": "opportunity_standing_reference",
+          "type": "string",
+          "description": "Desk reference for this mirrored read, e.g. OST-0003."
+        },
+        {
+          "name": "opportunity_reference",
+          "type": "string",
+          "description": "AccountBook opportunity reference this read belongs to, e.g. OPP-1042."
+        },
+        {
+          "name": "opportunity_version_number",
+          "type": "integer",
+          "description": "Monotonic version number reported by AccountBook; the highest recorded per opportunity is current and every lower one is superseded."
+        },
+        {
+          "name": "organization_reference",
+          "type": "string",
+          "description": "AccountBook organization reference copied from the upstream read; carried onto the handoff package."
+        },
+        {
+          "name": "contact_reference",
+          "type": "string",
+          "description": "AccountBook contact reference copied from the upstream read; a cited demo must be for this same contact."
+        },
+        {
+          "name": "owner_user_reference",
+          "type": "string",
+          "description": "Opportunity owner reported upstream, e.g. USR-REP-1."
+        },
+        {
+          "name": "stage_code",
+          "type": "string",
+          "description": "Opaque AccountBook stage value, stored as reported."
+        },
+        {
+          "name": "deal_state",
+          "type": "string",
+          "description": "open | closed | stale, as reported by AccountBook; only open permits a terms submission, a decision or a close."
+        },
+        {
+          "name": "estimated_value_usd",
+          "type": "number",
+          "description": "USD opportunity estimate reported upstream, 2dp; informational reference for the rep."
+        },
+        {
+          "name": "expected_close_date",
+          "type": "string",
+          "description": "Date the upstream opportunity is expected to close (YYYY-MM-DD)."
+        },
+        {
+          "name": "source_read_at",
+          "type": "string",
+          "description": "Instant the upstream standing read was taken (UTC, ISO 8601); never later than the desk clock."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Desk clock instant this mirror row was written."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Version number of the later standing that retired this read, or null while it is the current read."
+        }
+      ]
+    },
+    {
+      "name": "AppointmentEvidence",
+      "role": "Local mirror of DemoCalendar's appointment standing read; supplies the attended-demo proof a terms version cites and a close depends on.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_appointment_evidence, read by get_appointment_evidence, cited by submit_terms/revise_terms and verified by record_close_won. Each new read for an appointment supersedes the prior read (prior read standing=false, this read's supersedes_read_reference set); an attended-to-no-show/not-held correction lapses citing terms versions and withdraws any standing close and issued package.",
+      "fields": [
+        {
+          "name": "appointment_evidence_reference",
+          "type": "string",
+          "description": "Desk reference for this mirrored read, e.g. APTE-0007."
+        },
+        {
+          "name": "appointment_reference",
+          "type": "string",
+          "description": "DemoCalendar appointment reference, e.g. APT-0031."
+        },
+        {
+          "name": "opportunity_reference",
+          "type": "string",
+          "description": "Opportunity the appointment was booked against."
+        },
+        {
+          "name": "contact_reference",
+          "type": "string",
+          "description": "Contact the appointment was booked for; must match the opportunity's contact to be citable."
+        },
+        {
+          "name": "appointment_type_code",
+          "type": "string",
+          "description": "DemoCalendar appointment type code, e.g. SHOWROOM_60."
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "Appointment start instant in UTC; the read may not predate it."
+        },
+        {
+          "name": "attendance_code",
+          "type": "string",
+          "description": "attended | no_show | not_held; only attended may be cited as deal evidence."
+        },
+        {
+          "name": "appointment_status",
+          "type": "string",
+          "description": "scheduled | rescheduled | cancelled | completed as reported by DemoCalendar."
+        },
+        {
+          "name": "standing",
+          "type": "boolean",
+          "description": "True only for the latest read of this appointment; set false when a newer read arrives."
+        },
+        {
+          "name": "source_read_at",
+          "type": "string",
+          "description": "Instant the upstream standing read was taken; must be at or after start_time and never later than the desk clock."
+        },
+        {
+          "name": "supersedes_read_reference",
+          "type": "string",
+          "description": "appointment_evidence_reference of the read this one replaced, or null for the first read."
+        }
+      ]
+    },
+    {
+      "name": "TermsVersion",
+      "role": "The numbered requested-terms record for one opportunity: what the manager decides, what a close cites, and the source of every USD total on the handoff package.",
+      "visibility": "direct",
+      "lifecycle": "submit_terms creates version 1; revise_terms supersedes a SUBMITTED/REFUSED/WITHDRAWN/APPROVAL_WITHDRAWN version with the next number; decide_terms approves, approves at a revised figure (superseding the request with a new numbered APPROVED version) or refuses; withdraw_terms retires an undecided or refused version; withdraw_approval turns an approved version APPROVAL_WITHDRAWN. Versions are never edited in place. record_opportunity_standing and record_appointment_evidence lapse citing versions via binding_state.",
+      "fields": [
+        {
+          "name": "terms_version_reference",
+          "type": "string",
+          "description": "Stable desk reference, e.g. TV-0002."
+        },
+        {
+          "name": "opportunity_reference",
+          "type": "string",
+          "description": "Opportunity these terms bind."
+        },
+        {
+          "name": "opportunity_version_cited",
+          "type": "integer",
+          "description": "AccountBook opportunity version this version was validated against; must still be the current standing version to stay closeable."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1..n within the opportunity, increasing by one for each revise or revised-figure approval."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED | APPROVED | REFUSED | WITHDRAWN | SUPERSEDED | APPROVAL_WITHDRAWN."
+        },
+        {
+          "name": "binding_state",
+          "type": "string",
+          "description": "current | lapsed_opportunity_version | lapsed_appointment_evidence | withdrawn; only current versions can be decided or closed against."
+        },
+        {
+          "name": "equipment_category_code",
+          "type": "string",
+          "description": "KITCHEN | LAUNDRY | MIXED; resolves discount_band_code."
+        },
+        {
+          "name": "discount_band_code",
+          "type": "string",
+          "description": "BAND-KITCHEN-SM | BAND-LAUNDRY-SM | BAND-MIXED-SM, resolved from equipment_category_code at submission and never caller-supplied."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Ordered TermsLine objects; discount distributes pro-rata to net_line_usd so the lines sum to net_equipment_usd."
+        },
+        {
+          "name": "equipment_list_total_usd",
+          "type": "number",
+          "description": "Sum of quantity x list_unit_price_usd across lines, 2dp."
+        },
+        {
+          "name": "requested_discount_percent",
+          "type": "number",
+          "description": "Version-level discount percent, 0-100, 2dp; for a revised-figure approval version this holds the approved figure."
+        },
+        {
+          "name": "requested_discount_usd",
+          "type": "number",
+          "description": "round(equipment_list_total_usd x percent / 100, 2); never applied to freight or installation."
+        },
+        {
+          "name": "net_equipment_usd",
+          "type": "number",
+          "description": "equipment_list_total_usd minus requested_discount_usd, 2dp."
+        },
+        {
+          "name": "freight_basis",
+          "type": "string",
+          "description": "INCLUDED | SEPARATE_CHARGE."
+        },
+        {
+          "name": "freight_usd",
+          "type": "number",
+          "description": "Freight amount in USD, 0.00 when INCLUDED."
+        },
+        {
+          "name": "installation_basis",
+          "type": "string",
+          "description": "INCLUDED | SEPARATE_CHARGE."
+        },
+        {
+          "name": "installation_usd",
+          "type": "number",
+          "description": "Installation amount in USD, 0.00 when INCLUDED."
+        },
+        {
+          "name": "total_contract_value_usd",
+          "type": "number",
+          "description": "net_equipment_usd + freight_usd + installation_usd, 2dp; the figure the package carries."
+        },
+        {
+          "name": "payment_terms_code",
+          "type": "string",
+          "description": "NET30 is the only supported value."
+        },
+        {
+          "name": "appointment_reference",
+          "type": "string",
+          "description": "The attended demo cited as the justification; verified as standing attended for the same opportunity and contact."
+        },
+        {
+          "name": "requested_install_date",
+          "type": "string",
+          "description": "Optional future date (YYYY-MM-DD) requested for installation; carried to the package, or null."
+        },
+        {
+          "name": "submitted_by_user_reference",
+          "type": "string",
+          "description": "Rep who submitted; a decision by this same user is refused as self-approval."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Desk clock instant of submission, or the decision instant for a desk-issued revised-figure approval version."
+        },
+        {
+          "name": "supersedes_terms_version_reference",
+          "type": "string",
+          "description": "The version this one replaced, or null for version 1."
+        },
+        {
+          "name": "superseded_by_terms_version_reference",
+          "type": "string",
+          "description": "The version that replaced this one, or null while it stands."
+        },
+        {
+          "name": "approval_decision_reference",
+          "type": "string",
+          "description": "The ApprovalDecision that approved this version, or null."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always USD."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional free-text note supplied at submission or revision, or null."
+        }
+      ]
+    },
+    {
+      "name": "TermsLine",
+      "role": "Ordered equipment line on a terms version; carries list and discounted amounts used to build every USD total.",
+      "visibility": "indirect",
+      "lifecycle": "Created inside submit_terms/revise_terms, copied unchanged into a revised-figure approval version, and read back nested in TermsVersion. Never edited after creation.",
+      "fields": [
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "1-based order within the version."
+        },
+        {
+          "name": "item_code",
+          "type": "string",
+          "description": "Equipment item code, e.g. WASH-40."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Line description as supplied by the rep."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Units ordered, integer >= 1."
+        },
+        {
+          "name": "list_unit_price_usd",
+          "type": "number",
+          "description": "USD list price per unit, greater than 0, 2dp."
+        },
+        {
+          "name": "line_extension_usd",
+          "type": "number",
+          "description": "quantity x list_unit_price_usd, 2dp."
+        },
+        {
+          "name": "net_line_usd",
+          "type": "number",
+          "description": "Line extension after the version discount is distributed pro-rata, rounded so the lines sum exactly to net_equipment_usd."
+        }
+      ]
+    },
+    {
+      "name": "ApprovalDecision",
+      "role": "Immutable manager decision on one submitted terms version, with band check and approved USD figures; the approval basis a close and handoff package rest on.",
+      "visibility": "direct",
+      "lifecycle": "Created only by decide_terms; withdraw_approval sets decision_code WITHDRAWN with a withdrawal reason and time. Read by get_terms_version and list_terms_versions. Never deleted.",
+      "fields": [
+        {
+          "name": "decision_reference",
+          "type": "string",
+          "description": "Desk reference, e.g. DEC-0004."
+        },
+        {
+          "name": "terms_version_reference",
+          "type": "string",
+          "description": "The submitted version that was decided."
+        },
+        {
+          "name": "decision_code",
+          "type": "string",
+          "description": "APPROVED_AS_REQUESTED, APPROVED_AT_REVISED_FIGURE, REFUSED or WITHDRAWN."
+        },
+        {
+          "name": "approved_terms_version_reference",
+          "type": "string",
+          "description": "The approved version left standing, or null for a refusal."
+        },
+        {
+          "name": "approved_discount_percent",
+          "type": "number",
+          "description": "Discount percent approved, 2dp; null for a refusal."
+        },
+        {
+          "name": "approved_discount_usd",
+          "type": "number",
+          "description": "USD discount approved, 2dp; null for a refusal."
+        },
+        {
+          "name": "approved_total_contract_value_usd",
+          "type": "number",
+          "description": "Total contract value at the approved figure, 2dp; null for a refusal."
+        },
+        {
+          "name": "discount_band_code",
+          "type": "string",
+          "description": "Band the version resolved to at submission."
+        },
+        {
+          "name": "band_check",
+          "type": "string",
+          "description": "within_band, exceeds_percent_ceiling or exceeds_usd_ceiling against both band ceilings."
+        },
+        {
+          "name": "refusal_reason_code",
+          "type": "string",
+          "description": "MARGIN_TOO_LOW, DISCOUNT_OUT_OF_BAND, TERMS_NOT_ACCEPTABLE, COMPETITIVE_REVIEW_REQUIRED, EVIDENCE_INSUFFICIENT or OTHER_WITH_NOTE, or null."
+        },
+        {
+          "name": "decision_note",
+          "type": "string",
+          "description": "Manager note; required when the refusal reason is OTHER_WITH_NOTE."
+        },
+        {
+          "name": "decided_by_user_reference",
+          "type": "string",
+          "description": "Manager who decided (USR-MGR-1 from reference data)."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Desk clock instant of the decision."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "APPROVAL_WITHDRAWN or TERMS_CORRECTED when the approval was retired, else null."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Desk clock instant of the withdrawal, or null."
+        }
+      ]
+    },
+    {
+      "name": "CloseRecord",
+      "role": "Closed-won standing for one opportunity, naming the approved terms version and the attended demo; issues the handoff package.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_close_won together with its HandoffPackage; retired by withdraw_close or automatically when its approval, opportunity version or demo evidence lapses. A withdrawn close stays readable and a fresh close may then be recorded.",
+      "fields": [
+        {
+          "name": "close_reference",
+          "type": "string",
+          "description": "Desk reference, e.g. CLS-0002."
+        },
+        {
+          "name": "opportunity_reference",
+          "type": "string",
+          "description": "Opportunity closed."
+        },
+        {
+          "name": "opportunity_version_cited",
+          "type": "integer",
+          "description": "Opportunity version cited at close; must equal the current standing version to stand."
+        },
+        {
+          "name": "terms_version_reference",
+          "type": "string",
+          "description": "The approved, current, band-approved terms version cited."
+        },
+        {
+          "name": "appointment_reference",
+          "type": "string",
+          "description": "Attended demo cited as the justification."
+        },
+        {
+          "name": "close_outcome",
+          "type": "string",
+          "description": "CLOSED_WON is the only value; this desk does not record lost deals."
+        },
+        {
+          "name": "total_contract_value_usd",
+          "type": "number",
+          "description": "Total contract value copied from the cited terms version, 2dp; must equal the package total."
+        },
+        {
+          "name": "selling_period",
+          "type": "string",
+          "description": "Derived reporting attribute Q3-2026 when closed_at falls on or before 2026-09-30, else null."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "Desk clock instant of the close."
+        },
+        {
+          "name": "recorded_by_user_reference",
+          "type": "string",
+          "description": "Rep who recorded the close (USR-REP-1 from reference data)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "STANDING or WITHDRAWN."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "WRONG_REFERENCE, DUPLICATE_CLOSE, OPPORTUNITY_VERSION_SUPERSEDED, DEMO_EVIDENCE_LAPSED or APPROVAL_WITHDRAWN, or null."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Desk clock instant of withdrawal, or null."
+        }
+      ]
+    },
+    {
+      "name": "HandoffPackage",
+      "role": "The artifact a fulfillment desk receives by reference and verifies independently: identifiers, approval basis and USD totals of one standing close.",
+      "visibility": "direct",
+      "lifecycle": "Issued atomically by record_close_won and read by get_handoff_package; set WITHDRAWN with a reason whenever its close is withdrawn or lapses. DealDesk never records acceptance, rejection or a fulfillment case.",
+      "fields": [
+        {
+          "name": "package_reference",
+          "type": "string",
+          "description": "Desk reference, e.g. HOP-0002."
+        },
+        {
+          "name": "close_reference",
+          "type": "string",
+          "description": "The close that issued this package."
+        },
+        {
+          "name": "organization_reference",
+          "type": "string",
+          "description": "AccountBook organization copied from the cited opportunity standing."
+        },
+        {
+          "name": "opportunity_reference",
+          "type": "string",
+          "description": "AccountBook opportunity."
+        },
+        {
+          "name": "opportunity_version_number",
+          "type": "integer",
+          "description": "Opportunity version cited at close."
+        },
+        {
+          "name": "terms_version_reference",
+          "type": "string",
+          "description": "Approved terms version cited by the close."
+        },
+        {
+          "name": "approval_decision_reference",
+          "type": "string",
+          "description": "ApprovalDecision that approved the cited terms version."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always USD."
+        },
+        {
+          "name": "equipment_list_total_usd",
+          "type": "number",
+          "description": "List total copied from the terms version, 2dp."
+        },
+        {
+          "name": "discount_usd",
+          "type": "number",
+          "description": "Approved discount in USD, 2dp."
+        },
+        {
+          "name": "net_equipment_usd",
+          "type": "number",
+          "description": "Equipment total after discount, 2dp."
+        },
+        {
+          "name": "freight_usd",
+          "type": "number",
+          "description": "Freight in USD, 0.00 when included."
+        },
+        {
+          "name": "installation_usd",
+          "type": "number",
+          "description": "Installation in USD, 0.00 when included."
+        },
+        {
+          "name": "total_contract_value_usd",
+          "type": "number",
+          "description": "Grand total, 2dp; equals the close and terms-version total."
+        },
+        {
+          "name": "payment_terms_code",
+          "type": "string",
+          "description": "NET30."
+        },
+        {
+          "name": "requested_install_date",
+          "type": "string",
+          "description": "Install date the rep requested on the terms version, or null."
+        },
+        {
+          "name": "approved_at",
+          "type": "string",
+          "description": "Instant the governing approval decision was made."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Desk clock instant the package was issued."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED or WITHDRAWN."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "Reason the package no longer stands, or null."
+        }
+      ]
+    },
+    {
+      "name": "DeskEvent",
+      "role": "Append-only trail of standings, appointment evidence, terms versions, decisions, closes and packages so lapses, withdrawals and re-issues are inspectable.",
+      "visibility": "direct",
+      "lifecycle": "Appended by every mutating tool; read by list_terms_events. Never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Desk reference, e.g. EVT-0009."
+        },
+        {
+          "name": "entity_kind",
+          "type": "string",
+          "description": "OPPORTUNITY_STANDING, APPOINTMENT_EVIDENCE, TERMS_VERSION, APPROVAL_DECISION, CLOSE or HANDOFF_PACKAGE."
+        },
+        {
+          "name": "entity_reference",
+          "type": "string",
+          "description": "Reference of the affected record."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "e.g. STANDING_RECORDED, EVIDENCE_RECORDED, TERMS_SUBMITTED, TERMS_REVISED, TERMS_WITHDRAWN, DECISION_RECORDED, APPROVAL_WITHDRAWN, TERMS_LAPSED, CLOSE_RECORDED, CLOSE_WITHDRAWN, PACKAGE_ISSUED, PACKAGE_WITHDRAWN."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Desk clock instant, UTC."
+        },
+        {
+          "name": "occurred_at_local",
+          "type": "string",
+          "description": "Same instant projected to America/Los_Angeles with offset."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Reason or status code attached to the event, or null."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Short event note, or null."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Names of fields the event changed."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "decide_terms",
+      "goal": "The sales manager's decision on one submitted version: approve as requested, approve at a lower figure inside the band, or refuse with a reason, leaving a decision record and a standing approved version or a refusal.",
+      "behavior": "Preconditions: the version is SUBMITTED and binding_state current (a lapsed version is refused), and the deal's opportunity version is still current and open. The decision is recorded under USR-MGR-1. For approve, the effective percent defaults to the requested percent; it must not exceed the requested percent, and both effective_discount_percent <= band max_discount_percent and the resulting discount_usd <= band max_discount_usd, otherwise the approval attempt is refused with EXCEEDS_APPROVAL_BAND and nothing is written. Approve at the requested figure sets the version APPROVED and records decision APPROVED_AS_REQUESTED. Approve at a lower figure sets the requested version SUPERSEDED, creates the next numbered APPROVED version carrying the approved percent and recomputed totals (same lines, freight, installation, appointment and install date), records APPROVED_AT_REVISED_FIGURE with approved_terms_version_reference naming the new version. Refuse sets the version REFUSED and records decision REFUSED with the reason code; OTHER_WITH_NOTE requires a note. Appends a DECISION_RECORDED event and returns the decision plus the standing approved version when one exists.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The SUBMITTED version being decided.",
+          "name": "terms_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "approve or refuse.",
+          "enum": [
+            "approve",
+            "refuse"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "For approve only; effective percent, 2dp, not above the requested percent and inside the band. Omit to approve as requested.",
+          "nullable": true,
+          "name": "approved_discount_percent",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For refuse only; required, and OTHER_WITH_NOTE also requires decision_note. A supplied value outside the reference catalog is refused whatever the decision.",
+          "enum": [
+            "MARGIN_TOO_LOW",
+            "DISCOUNT_OUT_OF_BAND",
+            "TERMS_NOT_ACCEPTABLE",
+            "COMPETITIVE_REVIEW_REQUIRED",
+            "EVIDENCE_INSUFFICIENT",
+            "OTHER_WITH_NOTE",
+            null
+          ],
+          "nullable": true,
+          "name": "refusal_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional manager note.",
+          "nullable": true,
+          "name": "decision_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_reference": "DEC-0004",
+            "terms_version_reference": "TV-0002",
+            "decision_code": "APPROVED_AT_REVISED_FIGURE",
+            "band_check": "exceeds_percent_ceiling",
+            "discount_band_code": "BAND-LAUNDRY-SM",
+            "approved_discount_percent": 12.0,
+            "approved_discount_usd": 17640.0,
+            "approved_total_contract_value_usd": 129360.0,
+            "approved_terms_version_reference": "TV-0003",
+            "decided_by_user_reference": "USR-MGR-1",
+            "decided_at": "2026-07-22T19:00:00+00:00",
+            "requested_version_status": "SUPERSEDED",
+            "approved_version": {
+              "terms_version_reference": "TV-0003",
+              "version_number": 3,
+              "status": "APPROVED",
+              "binding_state": "current",
+              "requested_discount_percent": 12.0,
+              "requested_discount_usd": 17640.0,
+              "net_equipment_usd": 129360.0,
+              "freight_usd": 0.0,
+              "installation_usd": 0.0,
+              "total_contract_value_usd": 129360.0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EXCEEDS_APPROVAL_BAND",
+              "message": "12.5% exceeds the 12.0% ceiling for BAND-LAUNDRY-SM; approve a lower figure or refuse.",
+              "field": "approved_discount_percent"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_appointment_evidence",
+      "goal": "Reads the current and superseded DemoCalendar evidence for one appointment so a rep can confirm the cited demo is standing attended before submitting terms or closing.",
+      "behavior": "Pure read. Returns every evidence read for the appointment newest first, flags the standing one, and lists the terms versions citing it with their binding_state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DemoCalendar appointment reference to inspect.",
+          "name": "appointment_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "APT-0031",
+            "standing_evidence": {
+              "appointment_evidence_reference": "APTE-0007",
+              "attendance_code": "attended",
+              "appointment_status": "completed",
+              "start_time": "2026-07-21T17:00:00+00:00",
+              "source_read_at": "2026-07-21T18:05:00+00:00",
+              "citable": true
+            },
+            "superseded_reads": [],
+            "citing_terms_versions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "APPOINTMENT_NOT_FOUND",
+              "message": "No appointment evidence recorded for APT-9999.",
+              "field": "appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_close",
+      "goal": "Reads one close with its handoff package, approval basis and withdrawal state so a rep can confirm what stands for an opportunity.",
+      "behavior": "Pure read. Returns the close, the package issued from it, the cited terms version status and binding state, and the withdrawal details when it no longer stands. Refuses an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Close reference, e.g. CLS-0002.",
+          "name": "close_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "close_reference": "CLS-0002",
+            "opportunity_reference": "OPP-1042",
+            "opportunity_version_cited": 3,
+            "terms_version_reference": "TV-0003",
+            "appointment_reference": "APT-0031",
+            "close_outcome": "CLOSED_WON",
+            "status": "STANDING",
+            "total_contract_value_usd": 129360.0,
+            "selling_period": "Q3-2026",
+            "closed_at": "2026-07-24T17:45:00+00:00",
+            "withdrawal_reason_code": null,
+            "withdrawn_at": null,
+            "terms_version_status": "APPROVED",
+            "terms_version_binding_state": "current",
+            "handoff_package": {
+              "package_reference": "HOP-0002",
+              "status": "ISSUED",
+              "total_contract_value_usd": 129360.0,
+              "issued_at": "2026-07-24T17:45:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLOSE_NOT_FOUND",
+              "message": "No close CLS-9999.",
+              "field": "close_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_handoff_package",
+      "goal": "The downstream read a fulfillment desk performs by package reference to verify the named account, opportunity, opportunity version, approved terms version and USD totals independently.",
+      "behavior": "Pure read. Returns the package with every identifier and USD total, the governing approval decision, the close it came from, and a verification block stating whether the cited terms version is still APPROVED and current, the opportunity version still current, and the package still ISSUED. A withdrawn package still returns with status WITHDRAWN and its reason so verification can fail with a reason. Refuses an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Package reference, e.g. HOP-0002.",
+          "name": "package_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "package_reference": "HOP-0002",
+            "status": "ISSUED",
+            "close_reference": "CLS-0002",
+            "organization_reference": "ORG-2211",
+            "opportunity_reference": "OPP-1042",
+            "opportunity_version_number": 3,
+            "terms_version_reference": "TV-0003",
+            "approval_decision_reference": "DEC-0004",
+            "currency": "USD",
+            "equipment_list_total_usd": 147000.0,
+            "discount_usd": 17640.0,
+            "net_equipment_usd": 129360.0,
+            "freight_usd": 0.0,
+            "installation_usd": 0.0,
+            "total_contract_value_usd": 129360.0,
+            "payment_terms_code": "NET30",
+            "requested_install_date": "2026-11-02",
+            "approved_at": "2026-07-22T19:00:00+00:00",
+            "issued_at": "2026-07-24T17:45:00+00:00",
+            "withdrawal_reason_code": null,
+            "verification": {
+              "terms_version_approved_and_current": true,
+              "opportunity_version_current": true,
+              "close_standing": true,
+              "totals_consistent": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PACKAGE_NOT_FOUND",
+              "message": "No handoff package HOP-9999.",
+              "field": "package_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_opportunity_standing",
+      "goal": "Answers whether a cited opportunity version is still current and whether the deal is open, and which terms versions lapsed because of a newer standing.",
+      "behavior": "Pure read. Returns the current standing row for the opportunity, its retired predecessors, and every terms version whose binding_state is lapsed_opportunity_version, plus any withdrawn close and package references for that opportunity. Refuses an unknown opportunity reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "AccountBook opportunity reference to inspect.",
+          "name": "opportunity_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "opportunity_reference": "OPP-1042",
+            "current": {
+              "opportunity_standing_reference": "OST-0003",
+              "opportunity_version_number": 3,
+              "deal_state": "open",
+              "organization_reference": "ORG-2211",
+              "contact_reference": "CON-3311",
+              "estimated_value_usd": 147000.0,
+              "expected_close_date": "2026-09-15",
+              "source_read_at": "2026-07-20T16:00:00+00:00"
+            },
+            "superseded": [
+              {
+                "opportunity_standing_reference": "OST-0001",
+                "opportunity_version_number": 2,
+                "superseded_by_version_number": 3
+              }
+            ],
+            "lapsed_terms_version_references": [],
+            "withdrawn_close_references": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OPPORTUNITY_NOT_FOUND",
+              "message": "No opportunity standing recorded for OPP-9999.",
+              "field": "opportunity_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supplies the desk identity, clock projection and the closed catalogs (bands, statuses, refusal and withdrawal reasons, payment terms, bases) a caller needs before any write.",
+      "behavior": "Pure read; no state change. Returns the desk clock instant (UTC) with its America/Los_Angeles projection, office hours 08:00-17:30 Mon-Fri, currency USD, operator identities USR-REP-1 (submitter) and USR-MGR-1 (decider), the three discount bands with their percent and USD ceilings, and every closed code set used by other tools.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "desk_name": "DealDesk",
+            "current_time": "2026-07-20T16:00:00+00:00",
+            "current_time_local": "2026-07-20T09:00:00-07:00",
+            "office_hours": "08:00-17:30 America/Los_Angeles, Mon-Fri",
+            "currency": "USD",
+            "operator": {
+              "submitter_user_reference": "USR-REP-1",
+              "decider_user_reference": "USR-MGR-1"
+            },
+            "discount_bands": [
+              {
+                "discount_band_code": "BAND-KITCHEN-SM",
+                "equipment_category_code": "KITCHEN",
+                "max_discount_percent": 15.0,
+                "max_discount_usd": 25000.0
+              },
+              {
+                "discount_band_code": "BAND-LAUNDRY-SM",
+                "equipment_category_code": "LAUNDRY",
+                "max_discount_percent": 12.0,
+                "max_discount_usd": 18000.0
+              },
+              {
+                "discount_band_code": "BAND-MIXED-SM",
+                "equipment_category_code": "MIXED",
+                "max_discount_percent": 12.0,
+                "max_discount_usd": 20000.0
+              }
+            ],
+            "payment_terms_codes": [
+              "NET30"
+            ],
+            "terms_version_statuses": [
+              "SUBMITTED",
+              "APPROVED",
+              "REFUSED",
+              "WITHDRAWN",
+              "SUPERSEDED",
+              "APPROVAL_WITHDRAWN"
+            ],
+            "binding_states": [
+              "current",
+              "lapsed_opportunity_version",
+              "lapsed_appointment_evidence",
+              "withdrawn"
+            ],
+            "decision_codes": [
+              "APPROVED_AS_REQUESTED",
+              "APPROVED_AT_REVISED_FIGURE",
+              "REFUSED",
+              "WITHDRAWN"
+            ],
+            "refusal_reason_codes": [
+              "MARGIN_TOO_LOW",
+              "DISCOUNT_OUT_OF_BAND",
+              "TERMS_NOT_ACCEPTABLE",
+              "COMPETITIVE_REVIEW_REQUIRED",
+              "EVIDENCE_INSUFFICIENT",
+              "OTHER_WITH_NOTE"
+            ],
+            "withdrawal_reason_codes": [
+              "OPPORTUNITY_VERSION_SUPERSEDED",
+              "DEMO_EVIDENCE_LAPSED",
+              "APPROVAL_WITHDRAWN",
+              "TERMS_CORRECTED",
+              "WRONG_REFERENCE",
+              "DUPLICATE_CLOSE"
+            ],
+            "freight_and_installation_bases": [
+              "INCLUDED",
+              "SEPARATE_CHARGE"
+            ],
+            "selling_period_end": "2026-09-30"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REFERENCE_DATA_UNAVAILABLE",
+              "message": "Reference catalogs could not be read.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_terms_version",
+      "goal": "Reads one terms version in full: lines, band, every USD total, binding state, approval decision and supersession chain, so a rep or manager can act on or audit it.",
+      "behavior": "Pure read. Returns the version, its nested lines, its approval decision if any, the supersedes/superseded-by references, and the standing state of the cited opportunity version and appointment. Refuses an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Version reference, e.g. TV-0003.",
+          "name": "terms_version_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "terms_version_reference": "TV-0003",
+            "opportunity_reference": "OPP-1042",
+            "opportunity_version_cited": 3,
+            "version_number": 3,
+            "status": "APPROVED",
+            "binding_state": "current",
+            "equipment_category_code": "LAUNDRY",
+            "discount_band_code": "BAND-LAUNDRY-SM",
+            "lines": [
+              {
+                "line_number": 1,
+                "item_code": "WASH-40",
+                "description": "40 lb washer",
+                "quantity": 6,
+                "list_unit_price_usd": 24500.0,
+                "line_extension_usd": 147000.0,
+                "net_line_usd": 129360.0
+              }
+            ],
+            "equipment_list_total_usd": 147000.0,
+            "requested_discount_percent": 12.0,
+            "requested_discount_usd": 17640.0,
+            "net_equipment_usd": 129360.0,
+            "freight_basis": "INCLUDED",
+            "freight_usd": 0.0,
+            "installation_basis": "INCLUDED",
+            "installation_usd": 0.0,
+            "total_contract_value_usd": 129360.0,
+            "payment_terms_code": "NET30",
+            "appointment_reference": "APT-0031",
+            "requested_install_date": "2026-11-02",
+            "currency": "USD",
+            "submitted_at": "2026-07-22T19:00:00+00:00",
+            "supersedes_terms_version_reference": "TV-0002",
+            "superseded_by_terms_version_reference": null,
+            "decision": {
+              "decision_reference": "DEC-0004",
+              "decision_code": "APPROVED_AT_REVISED_FIGURE",
+              "band_check": "exceeds_percent_ceiling",
+              "decided_at": "2026-07-22T19:00:00+00:00",
+              "withdrawn_at": null
+            },
+            "opportunity_version_current": true,
+            "appointment_standing_attended": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TERMS_VERSION_NOT_FOUND",
+              "message": "No terms version TV-9999.",
+              "field": "terms_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_closes",
+      "goal": "Discovery for a rep or manager: finds closes by opportunity, standing status or closed-date window, including Q3 2026 selling-period reporting rows.",
+      "behavior": "Pure read; filters combine with AND, ordered by closed_at descending and paged with limit and offset. Returns a compact row per close with its package reference and status. An unknown filter value returns an empty page.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one opportunity.",
+          "nullable": true,
+          "name": "opportunity_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "STANDING or WITHDRAWN.",
+          "enum": [
+            "STANDING",
+            "WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO 8601 lower bound on closed_at.",
+          "nullable": true,
+          "name": "closed_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO 8601 upper bound on closed_at.",
+          "nullable": true,
+          "name": "closed_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Q3-2026 to restrict to closes on or before 2026-09-30.",
+          "enum": [
+            "Q3-2026",
+            null
+          ],
+          "nullable": true,
+          "name": "selling_period",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-100; defaults to 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 25,
+            "offset": 0,
+            "items": [
+              {
+                "close_reference": "CLS-0002",
+                "opportunity_reference": "OPP-1042",
+                "terms_version_reference": "TV-0003",
+                "status": "STANDING",
+                "total_contract_value_usd": 129360.0,
+                "selling_period": "Q3-2026",
+                "closed_at": "2026-07-24T17:45:00+00:00",
+                "package_reference": "HOP-0002",
+                "package_status": "ISSUED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PAGE",
+              "message": "offset must be zero or greater.",
+              "field": "offset"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_terms_events",
+      "goal": "The inspectable trail across standings, appointment evidence, terms versions, decisions, closes and packages, so lapses, withdrawals and re-issues can be audited.",
+      "behavior": "Pure read over the append-only DeskEvent log; filters combine with AND, ordered by occurred_at descending and paged with limit and offset. Each event carries its UTC instant and America/Los_Angeles projection.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "OPPORTUNITY_STANDING, APPOINTMENT_EVIDENCE, TERMS_VERSION, APPROVAL_DECISION, CLOSE or HANDOFF_PACKAGE.",
+          "enum": [
+            "OPPORTUNITY_STANDING",
+            "APPOINTMENT_EVIDENCE",
+            "TERMS_VERSION",
+            "APPROVAL_DECISION",
+            "CLOSE",
+            "HANDOFF_PACKAGE",
+            null
+          ],
+          "nullable": true,
+          "name": "entity_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one record reference.",
+          "nullable": true,
+          "name": "entity_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Event type such as TERMS_LAPSED, CLOSE_WITHDRAWN or PACKAGE_ISSUED.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO 8601 lower bound on occurred_at.",
+          "nullable": true,
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO 8601 upper bound on occurred_at.",
+          "nullable": true,
+          "name": "occurred_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-100; defaults to 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 12,
+            "limit": 25,
+            "offset": 0,
+            "items": [
+              {
+                "event_reference": "EVT-0009",
+                "entity_kind": "HANDOFF_PACKAGE",
+                "entity_reference": "HOP-0002",
+                "event_type": "PACKAGE_ISSUED",
+                "occurred_at": "2026-07-24T17:45:00+00:00",
+                "occurred_at_local": "2026-07-24T10:45:00-07:00",
+                "reason_code": "ISSUED",
+                "note": "Issued from close CLS-0002",
+                "changed_fields": [
+                  "status"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PAGE",
+              "message": "limit must be between 1 and 100.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_terms_versions",
+      "goal": "Discovery for a rep or manager: finds terms versions by opportunity, status, binding state, decision code or submission window, returning stable references to read with get_terms_version.",
+      "behavior": "Pure read; filters combine with AND, results are ordered by submitted_at descending and paged with limit and offset. Returns a compact row per version plus a total count. An unknown filter value returns an empty page rather than an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one opportunity.",
+          "nullable": true,
+          "name": "opportunity_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SUBMITTED, APPROVED, REFUSED, WITHDRAWN, SUPERSEDED or APPROVAL_WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "APPROVED",
+            "REFUSED",
+            "WITHDRAWN",
+            "SUPERSEDED",
+            "APPROVAL_WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "current, lapsed_opportunity_version, lapsed_appointment_evidence or withdrawn.",
+          "enum": [
+            "current",
+            "lapsed_opportunity_version",
+            "lapsed_appointment_evidence",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "binding_state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "APPROVED_AS_REQUESTED, APPROVED_AT_REVISED_FIGURE, REFUSED or WITHDRAWN.",
+          "enum": [
+            "APPROVED_AS_REQUESTED",
+            "APPROVED_AT_REVISED_FIGURE",
+            "REFUSED",
+            "WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "decision_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO 8601 lower bound on submitted_at.",
+          "nullable": true,
+          "name": "submitted_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive ISO 8601 upper bound on submitted_at.",
+          "nullable": true,
+          "name": "submitted_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-100; defaults to 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 3,
+            "limit": 25,
+            "offset": 0,
+            "items": [
+              {
+                "terms_version_reference": "TV-0003",
+                "opportunity_reference": "OPP-1042",
+                "version_number": 3,
+                "status": "APPROVED",
+                "binding_state": "current",
+                "discount_band_code": "BAND-LAUNDRY-SM",
+                "requested_discount_percent": 12.0,
+                "total_contract_value_usd": 129360.0,
+                "submitted_at": "2026-07-22T19:00:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PAGE",
+              "message": "limit must be between 1 and 100.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_appointment_evidence",
+      "goal": "Mirrors DemoCalendar's appointment standing read so a terms version can cite an attended demo and a close can verify that attendance still stands.",
+      "behavior": "Creates an AppointmentEvidence row and marks the prior read for the same appointment standing=false with supersedes_read_reference set. When a previously attended appointment is corrected to no_show or not_held, every SUBMITTED or APPROVED version citing it becomes binding_state lapsed_appointment_evidence and any STANDING close plus its ISSUED package is WITHDRAWN with DEMO_EVIDENCE_LAPSED. Appends EVIDENCE_RECORDED plus lapse/withdrawal events. Refuses a source_read_at before the appointment start_time or later than the desk clock, an attended code on a cancelled appointment status without a prior read for that appointment, and an attendance code or status outside the catalogs.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DemoCalendar appointment reference, e.g. APT-0031.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opportunity the appointment was booked against.",
+          "name": "opportunity_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact the appointment was booked for.",
+          "name": "contact_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DemoCalendar type code, e.g. SHOWROOM_60.",
+          "name": "appointment_type_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Appointment start instant, ISO 8601 with offset.",
+          "name": "start_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "attended, no_show or not_held; only attended is citable.",
+          "enum": [
+            "attended",
+            "no_show",
+            "not_held"
+          ],
+          "name": "attendance_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "scheduled, rescheduled, cancelled or completed.",
+          "enum": [
+            "scheduled",
+            "rescheduled",
+            "cancelled",
+            "completed"
+          ],
+          "name": "appointment_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant of the upstream read; at or after start_time and not later than the desk clock.",
+          "name": "source_read_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_evidence_reference": "APTE-0007",
+            "appointment_reference": "APT-0031",
+            "opportunity_reference": "OPP-1042",
+            "contact_reference": "CON-3311",
+            "attendance_code": "attended",
+            "appointment_status": "completed",
+            "start_time": "2026-07-21T17:00:00+00:00",
+            "standing": true,
+            "supersedes_read_reference": null,
+            "lapsed_terms_version_references": [],
+            "withdrawn_close_references": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "READ_PRECEDES_APPOINTMENT",
+              "message": "The standing read must not predate the appointment start_time.",
+              "field": "source_read_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_close_won",
+      "goal": "Records closed-won against the approved terms version and the current opportunity version, citing the attended demo, and atomically issues the handoff package FulfillmentDesk receives.",
+      "behavior": "All checks run before any write: the cited terms version is APPROVED and binding_state current; the cited opportunity_version_cited equals the current standing version and the deal_state is open; the appointment cited has standing attended evidence for the same opportunity and contact; no STANDING close already exists for the opportunity. On success creates a CloseRecord (CLOSED_WON, STANDING, selling_period Q3-2026 when closed_at <= 2026-09-30) and a HandoffPackage with status ISSUED copying organization, opportunity, opportunity version, terms version, approval decision, and every USD total and NET30 from the terms version, asserting the package total equals the terms and close total. Appends CLOSE_RECORDED and PACKAGE_ISSUED events and returns both references. Refuses with no close and no package when any check fails.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opportunity being closed.",
+          "name": "opportunity_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The APPROVED current version to close against.",
+          "name": "terms_version_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Opportunity version being closed; must equal the current standing version.",
+          "name": "opportunity_version_cited",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The attended DemoCalendar appointment justifying the close.",
+          "name": "appointment_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "close_reference": "CLS-0002",
+            "opportunity_reference": "OPP-1042",
+            "opportunity_version_cited": 3,
+            "terms_version_reference": "TV-0003",
+            "appointment_reference": "APT-0031",
+            "close_outcome": "CLOSED_WON",
+            "status": "STANDING",
+            "total_contract_value_usd": 129360.0,
+            "selling_period": "Q3-2026",
+            "closed_at": "2026-07-24T17:45:00+00:00",
+            "handoff_package": {
+              "package_reference": "HOP-0002",
+              "status": "ISSUED",
+              "organization_reference": "ORG-2211",
+              "opportunity_reference": "OPP-1042",
+              "opportunity_version_number": 3,
+              "terms_version_reference": "TV-0003",
+              "approval_decision_reference": "DEC-0004",
+              "currency": "USD",
+              "equipment_list_total_usd": 147000.0,
+              "discount_usd": 17640.0,
+              "net_equipment_usd": 129360.0,
+              "freight_usd": 0.0,
+              "installation_usd": 0.0,
+              "total_contract_value_usd": 129360.0,
+              "payment_terms_code": "NET30",
+              "requested_install_date": "2026-11-02",
+              "approved_at": "2026-07-22T19:00:00+00:00",
+              "issued_at": "2026-07-24T17:45:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TERMS_NOT_APPROVED",
+              "message": "TV-0002 is REFUSED and cannot carry a close.",
+              "field": "terms_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_opportunity_standing",
+      "goal": "Mirrors AccountBook's standing read for one opportunity version so DealDesk can validate terms, decisions and closes against the exact version the account master currently reports.",
+      "behavior": "Creates an OpportunityStanding row. The highest opportunity_version_number recorded for the opportunity becomes current; every lower row gets superseded_by_version_number set. Any SUBMITTED or APPROVED version citing a now-superseded opportunity version becomes binding_state lapsed_opportunity_version, and any STANDING close plus its ISSUED package for that opportunity is set WITHDRAWN with OPPORTUNITY_VERSION_SUPERSEDED. Appends a STANDING_RECORDED event plus a TERMS_LAPSED/CLOSE_WITHDRAWN event per affected record. Refuses (no state change) a version number not greater than the recorded current one, an unknown deal_state, a non-USD or negative estimate, or a source_read_at later than the desk clock.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "AccountBook opportunity reference, e.g. OPP-1042.",
+          "name": "opportunity_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version reported upstream; must exceed the highest already recorded for this opportunity.",
+          "name": "opportunity_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AccountBook organization reference.",
+          "name": "organization_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AccountBook contact reference for this opportunity.",
+          "name": "contact_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opportunity owner as reported upstream.",
+          "name": "owner_user_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque AccountBook stage value, stored as reported.",
+          "name": "stage_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "open, closed or stale; only open permits terms and closes.",
+          "enum": [
+            "open",
+            "closed",
+            "stale"
+          ],
+          "name": "deal_state",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD estimate, 2dp.",
+          "name": "estimated_value_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream expected close date, YYYY-MM-DD.",
+          "name": "expected_close_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant the upstream read was taken; must not be later than the desk clock.",
+          "name": "source_read_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "opportunity_standing_reference": "OST-0003",
+            "opportunity_reference": "OPP-1042",
+            "opportunity_version_number": 3,
+            "is_current": true,
+            "superseded_version_numbers": [
+              2
+            ],
+            "lapsed_terms_version_references": [
+              "TV-0002"
+            ],
+            "withdrawn_close_references": [],
+            "recorded_at": "2026-07-20T16:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_NEWER",
+              "message": "Version 2 is not newer than the recorded current version 3 for OPP-1042.",
+              "field": "opportunity_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_terms",
+      "goal": "The correction path for a version built with wrong lines, discount, freight, installation, appointment citation or opportunity binding, or for one whose approval was withdrawn.",
+      "behavior": "Accepts a version in status SUBMITTED, REFUSED, WITHDRAWN or APPROVAL_WITHDRAWN (never APPROVED or SUPERSEDED) and requires every submit_terms precondition plus a live opportunity with no other SUBMITTED or APPROVED current version. Creates the next version_number in SUBMITTED with binding_state current, recomputes all totals and the band, sets the prior version SUPERSEDED with superseded_by_terms_version_reference and the new version's supersedes_terms_version_reference, and appends a TERMS_REVISED event. Refuses with a named existing reference when another live version already stands.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The version being corrected, e.g. TV-0002.",
+          "name": "terms_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected AccountBook opportunity reference.",
+          "name": "opportunity_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current opportunity version at revision time.",
+          "name": "opportunity_version_cited",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "KITCHEN, LAUNDRY or MIXED; re-resolves the band.",
+          "enum": [
+            "KITCHEN",
+            "LAUNDRY",
+            "MIXED"
+          ],
+          "name": "equipment_category_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Corrected lines with item_code, description, quantity and list_unit_price_usd.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected discount percent, 0-100, 2dp.",
+          "name": "requested_discount_percent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INCLUDED or SEPARATE_CHARGE.",
+          "enum": [
+            "INCLUDED",
+            "SEPARATE_CHARGE"
+          ],
+          "name": "freight_basis",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Freight in USD; 0.00 when INCLUDED.",
+          "name": "freight_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INCLUDED or SEPARATE_CHARGE.",
+          "enum": [
+            "INCLUDED",
+            "SEPARATE_CHARGE"
+          ],
+          "name": "installation_basis",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Installation in USD; 0.00 when INCLUDED.",
+          "name": "installation_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NET30, the only supported terms.",
+          "enum": [
+            "NET30"
+          ],
+          "name": "payment_terms_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected attended appointment reference.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional future install date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "requested_install_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note recorded on the new version.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "terms_version_reference": "TV-0003",
+            "version_number": 3,
+            "status": "SUBMITTED",
+            "binding_state": "current",
+            "supersedes_terms_version_reference": "TV-0002",
+            "previous_version_status": "SUPERSEDED",
+            "equipment_list_total_usd": 147000.0,
+            "requested_discount_percent": 12.0,
+            "requested_discount_usd": 17640.0,
+            "net_equipment_usd": 129360.0,
+            "total_contract_value_usd": 129360.0,
+            "discount_band_code": "BAND-LAUNDRY-SM",
+            "submitted_at": "2026-07-22T18:20:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TERMS_NOT_REVISABLE",
+              "message": "TV-0002 is APPROVED; withdraw the approval before revising.",
+              "field": "terms_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_terms",
+      "goal": "The rep's write that binds requested USD deal terms to one current opportunity version, computing all totals and resolving the discount band so the manager can decide.",
+      "behavior": "Preconditions, all checked before any write: the cited opportunity version is the current standing version and its deal_state is open; a standing appointment read exists for the cited appointment with attendance_code attended, the same opportunity and contact as the standing, and source_read_at before now. If a SUBMITTED or APPROVED current version already exists for the opportunity, returns that existing version unchanged instead of creating a duplicate. Otherwise creates version_number 1 in status SUBMITTED, binding_state current, resolving discount_band_code from equipment_category_code, and computes equipment_list_total_usd = sum(quantity x list_unit_price_usd), requested_discount_usd = round(equipment_list_total_usd x requested_discount_percent / 100, 2), net_equipment_usd, line net_line_usd distributed pro-rata with a remainder on the last line, freight_usd and installation_usd 0.00 when the basis is INCLUDED, and total_contract_value_usd = net_equipment_usd + freight_usd + installation_usd. Discount never applies to freight or installation. Appends a TERMS_SUBMITTED event. Refuses an empty or malformed line list, quantity below 1, a non-positive list price, a discount outside 0-100 or beyond 2dp, a payment_terms_code other than NET30, a requested_install_date that is not a future date, or a band-exceeding discount is NOT refused at submission.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "AccountBook opportunity reference the terms bind.",
+          "name": "opportunity_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current opportunity version from get_opportunity_standing.",
+          "name": "opportunity_version_cited",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "KITCHEN, LAUNDRY or MIXED; selects the band.",
+          "enum": [
+            "KITCHEN",
+            "LAUNDRY",
+            "MIXED"
+          ],
+          "name": "equipment_category_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list of objects with item_code, description, quantity (integer >= 1) and list_unit_price_usd (> 0, 2dp).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Version-level discount percent, 0-100, 2dp.",
+          "name": "requested_discount_percent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INCLUDED or SEPARATE_CHARGE.",
+          "enum": [
+            "INCLUDED",
+            "SEPARATE_CHARGE"
+          ],
+          "name": "freight_basis",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Freight in USD; must be 0.00 when INCLUDED.",
+          "name": "freight_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INCLUDED or SEPARATE_CHARGE.",
+          "enum": [
+            "INCLUDED",
+            "SEPARATE_CHARGE"
+          ],
+          "name": "installation_basis",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Installation in USD; must be 0.00 when INCLUDED.",
+          "name": "installation_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NET30, the only supported terms.",
+          "enum": [
+            "NET30"
+          ],
+          "name": "payment_terms_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Attended DemoCalendar appointment justifying the deal.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional future install date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "requested_install_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "terms_version_reference": "TV-0002",
+            "opportunity_reference": "OPP-1042",
+            "opportunity_version_cited": 3,
+            "version_number": 2,
+            "status": "SUBMITTED",
+            "binding_state": "current",
+            "equipment_category_code": "LAUNDRY",
+            "discount_band_code": "BAND-LAUNDRY-SM",
+            "lines": [
+              {
+                "line_number": 1,
+                "item_code": "WASH-40",
+                "quantity": 6,
+                "list_unit_price_usd": 24500.0,
+                "line_extension_usd": 147000.0,
+                "net_line_usd": 129360.0
+              }
+            ],
+            "equipment_list_total_usd": 147000.0,
+            "requested_discount_percent": 18.0,
+            "requested_discount_usd": 26460.0,
+            "net_equipment_usd": 120540.0,
+            "freight_basis": "INCLUDED",
+            "freight_usd": 0.0,
+            "installation_basis": "INCLUDED",
+            "installation_usd": 0.0,
+            "total_contract_value_usd": 120540.0,
+            "payment_terms_code": "NET30",
+            "appointment_reference": "APT-0031",
+            "requested_install_date": "2026-11-02",
+            "submitted_by_user_reference": "USR-REP-1",
+            "submitted_at": "2026-07-22T17:10:00+00:00",
+            "currency": "USD"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OPPORTUNITY_VERSION_NOT_CURRENT",
+              "message": "Opportunity version 2 is superseded; cite current version 3.",
+              "field": "opportunity_version_cited"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_approval",
+      "goal": "Lets the manager retire an approval recorded in error or after renegotiation, which also retires any close and package resting on it.",
+      "behavior": "Allowed only for an APPROVED version with a live approval decision. Sets the decision to WITHDRAWN with the reason and time, sets the version APPROVAL_WITHDRAWN with binding_state withdrawn, withdraws any STANDING close for the opportunity and its ISSUED package with APPROVAL_WITHDRAWN, and appends APPROVAL_WITHDRAWN, CLOSE_WITHDRAWN and PACKAGE_WITHDRAWN events. Refuses a version that is not APPROVED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The APPROVED version whose approval is retired.",
+          "name": "terms_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVAL_WITHDRAWN or TERMS_CORRECTED.",
+          "enum": [
+            "APPROVAL_WITHDRAWN",
+            "TERMS_CORRECTED"
+          ],
+          "name": "withdrawal_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "terms_version_reference": "TV-0003",
+            "status": "APPROVAL_WITHDRAWN",
+            "binding_state": "withdrawn",
+            "decision_reference": "DEC-0004",
+            "decision_code": "WITHDRAWN",
+            "withdrawal_reason_code": "APPROVAL_WITHDRAWN",
+            "withdrawn_at": "2026-07-23T16:30:00+00:00",
+            "withdrawn_close_reference": null,
+            "withdrawn_package_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_APPROVAL_TO_WITHDRAW",
+              "message": "TV-0003 is SUBMITTED, not APPROVED.",
+              "field": "terms_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_close",
+      "goal": "The correction path for a close recorded against the wrong opportunity, wrong terms version or duplicated close, so the rep can re-close once a current approved version exists.",
+      "behavior": "Sets the close status WITHDRAWN with the reason and time and sets its handoff package WITHDRAWN with the same reason, leaving both readable, and appends CLOSE_WITHDRAWN and PACKAGE_WITHDRAWN events. The opportunity then has no standing close and can be re-closed. Refuses a close that is already WITHDRAWN.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The STANDING close to retire, e.g. CLS-0002.",
+          "name": "close_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_REFERENCE or DUPLICATE_CLOSE.",
+          "enum": [
+            "WRONG_REFERENCE",
+            "DUPLICATE_CLOSE"
+          ],
+          "name": "withdrawal_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "close_reference": "CLS-0002",
+            "status": "WITHDRAWN",
+            "withdrawal_reason_code": "WRONG_REFERENCE",
+            "withdrawn_at": "2026-07-24T18:30:00+00:00",
+            "package_reference": "HOP-0002",
+            "package_status": "WITHDRAWN"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLOSE_NOT_STANDING",
+              "message": "CLS-0002 is already WITHDRAWN.",
+              "field": "close_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_terms",
+      "goal": "Retires a version built in error so it can never be approved or closed against, while keeping the chain readable.",
+      "behavior": "Allowed for SUBMITTED or REFUSED versions only. Sets status WITHDRAWN and binding_state withdrawn, appends a TERMS_WITHDRAWN event. Does not touch a live approved version; an approved version is retired with withdraw_approval. Refuses any other status and an unknown withdrawal reason.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Version to retire, e.g. TV-0002.",
+          "name": "terms_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TERMS_CORRECTED or WRONG_REFERENCE.",
+          "enum": [
+            "TERMS_CORRECTED",
+            "WRONG_REFERENCE"
+          ],
+          "name": "withdrawal_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "terms_version_reference": "TV-0002",
+            "status": "WITHDRAWN",
+            "binding_state": "withdrawn",
+            "withdrawal_reason_code": "WRONG_REFERENCE",
+            "withdrawn_at": "2026-07-22T18:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TERMS_NOT_WITHDRAWABLE",
+              "message": "Only SUBMITTED or REFUSED versions can be withdrawn; TV-0002 is APPROVED.",
+              "field": "terms_version_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

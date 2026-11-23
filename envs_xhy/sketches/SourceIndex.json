@@ -1,0 +1,1750 @@
+{
+  "name": "SourceIndex",
+  "description": "The Arden Falls newsroom librarian's research library for the Eastside lead-service-line story: search an indexed corpus of agency documents, public records, meeting transcripts and prior coverage, open a specific result at a page/line or timecode anchor, record verbatim quote checks that StoryDesk can cite, and supersede a reissued source so checks built on the old revision become uncitable.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "SourceDocument",
+      "role": "Library catalogue record for one held work (utility notice, agency report, public record, meeting transcript or prior coverage). It is the unit that search and browse return and the anchor for an ordered revision chain; downstream members reach it only through quote checks.",
+      "visibility": "direct",
+      "lifecycle": "Created by index_source_document with revision 1 current. record_source_revision advances current_revision_id and revision_count; retire_source_document sets status retired and clears the current revision. Read by search_library, list_source_documents, get_source_document and open_source_result. The library opens on 20 July 2026 with the Eastside corpus already indexed (the Arden Falls Water Works notice at revision 1, the state environmental agency report, the 14 July 2026 public works committee transcript and prior coverage) and no quote checks recorded. Documents are never deleted.",
+      "fields": [
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "Stable library reference such as SRC-0001, minted once at indexing. This is the result reference search and browse hand back and the value open_source_result and every check tool take."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title of the work as indexed; searchable and shown in result rows."
+        },
+        {
+          "name": "document_kind",
+          "type": "string",
+          "description": "Closed catalog: utility_notice, agency_report, public_record, meeting_transcript, prior_coverage, press_release. Selects the anchor type: meeting_transcript uses timecode cue passages, every other kind uses page/line passages."
+        },
+        {
+          "name": "originator",
+          "type": "string",
+          "description": "Issuing body, e.g. Arden Falls Water Works or the state environmental agency; a search and browse filter."
+        },
+        {
+          "name": "published_date",
+          "type": "string",
+          "description": "Calendar date the issuer published the work, YYYY-MM-DD with no time component; search and browse filter."
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "description": "Source language of the work: en or es. This is the document's language, not a FrontPage edition label."
+        },
+        {
+          "name": "topic_codes",
+          "type": "array",
+          "description": "Array of closed topic codes such as eastside_water, lead_service_lines, public_health, city_council; a search and browse filter."
+        },
+        {
+          "name": "external_url",
+          "type": "string",
+          "description": "Nullable public URL of the original work, carried as provenance only; nothing fetches it."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or retired. A retired document has no current revision, accepts no new revisions or checks, and stays readable."
+        },
+        {
+          "name": "current_revision_id",
+          "type": "string",
+          "description": "Revision id of the document's current revision, null once retired; the value record_quote_check compares against."
+        },
+        {
+          "name": "revision_count",
+          "type": "integer",
+          "description": "Number of revisions indexed for this document, incremented by record_source_revision."
+        },
+        {
+          "name": "indexed_at",
+          "type": "string",
+          "description": "Server-assigned instant the document was first indexed, in Arden Falls local time (America/New_York)."
+        }
+      ]
+    },
+    {
+      "name": "SourceRevision",
+      "role": "One immutable indexed version of a document. It is the unit a quote check binds to, so supersession invalidates checks by revision identity rather than by guessing whether wording still holds.",
+      "visibility": "direct",
+      "lifecycle": "Revision 1 is created by index_source_document and revision N by record_source_revision, which in the same call marks the previous current revision superseded with superseded_at, superseded_by_revision_id and supersession_reason_code. retire_source_document retires the current revision. Superseded and retired revisions are immutable and remain readable through open_source_result for audit and comparison.",
+      "fields": [
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "Per-document sequential identifier such as SRC-0001-R2; immutable and the value a quote check stores."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "Owning document reference."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "1-based sequence number matching the suffix of revision_id."
+        },
+        {
+          "name": "source_published_date",
+          "type": "string",
+          "description": "Calendar date the issuer published this version, YYYY-MM-DD. Cannot be later than the library's current local date nor earlier than the previous revision's date."
+        },
+        {
+          "name": "indexed_at",
+          "type": "string",
+          "description": "Server-assigned instant this revision was indexed."
+        },
+        {
+          "name": "file_hash",
+          "type": "string",
+          "description": "Nullable SHA-256 hex of the indexed file; used to refuse duplicate content on the same originator and kind."
+        },
+        {
+          "name": "page_count",
+          "type": "integer",
+          "description": "Highest page number among the revision's passages, derived at indexing; null for meeting_transcript revisions."
+        },
+        {
+          "name": "duration_seconds",
+          "type": "integer",
+          "description": "Whole-second extent of the recording, derived from the last cue's timecode_end; null for page-based revisions."
+        },
+        {
+          "name": "passage_count",
+          "type": "integer",
+          "description": "Number of passages produced at indexing, derived from the supplied passage array."
+        },
+        {
+          "name": "change_summary",
+          "type": "string",
+          "description": "Librarian-authored statement of what changed in this revision, e.g. that the utility reissued the notice and restated the service-line count; shown in the revision header."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current, superseded or retired. Exactly one current revision exists while the document is active."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "Server-assigned instant the revision was superseded; null while current."
+        },
+        {
+          "name": "superseded_by_revision_id",
+          "type": "string",
+          "description": "Revision that replaced this one; null while current."
+        },
+        {
+          "name": "supersession_reason_code",
+          "type": "string",
+          "description": "Closed catalog: source_reissued, source_corrected, source_withdrawn_by_issuer, wrong_file_indexed."
+        }
+      ]
+    },
+    {
+      "name": "Passage",
+      "role": "The openable text unit produced by extraction at indexing time; it supplies the page/line or cue text that anchors and verbatim wording are validated against, and is only reachable by opening a revision.",
+      "visibility": "indirect",
+      "lifecycle": "Created with its revision by index_source_document or record_source_revision and immutable afterwards. Returned only inside open_source_result, ordered and paginated; it has no standalone identifier or getter, which keeps searching and opening separate operations.",
+      "fields": [
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "Owning revision; passages never move between revisions."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "Owning document reference."
+        },
+        {
+          "name": "page",
+          "type": "integer",
+          "description": "Page-based kinds only: page number, 1-based and unique within the revision."
+        },
+        {
+          "name": "line_start",
+          "type": "integer",
+          "description": "Page-based kinds only: first line number of the passage on its page, always 1 because one passage covers one page."
+        },
+        {
+          "name": "line_end",
+          "type": "integer",
+          "description": "Page-based kinds only: last line number on the page, derived from the number of supplied lines."
+        },
+        {
+          "name": "line_count",
+          "type": "integer",
+          "description": "Page-based kinds only: line_end minus line_start plus 1; the bound a page_anchor's line range must respect."
+        },
+        {
+          "name": "cue_index",
+          "type": "integer",
+          "description": "Transcript kind only: 1-based order assigned from the supplied passage array."
+        },
+        {
+          "name": "timecode_start",
+          "type": "string",
+          "description": "Transcript kind only: cue start offset in HH:MM:SS.mmm, WebVTT cue-timestamp format."
+        },
+        {
+          "name": "timecode_end",
+          "type": "string",
+          "description": "Transcript kind only: cue end offset in HH:MM:SS.mmm; cues are non-overlapping and increasing."
+        },
+        {
+          "name": "speaker",
+          "type": "string",
+          "description": "Transcript kind only: nullable speaker label for the cue."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Page-based kinds: the page's lines joined by a newline, without line numbers. Transcript kind: the cue text. This is the stored evidence checked_wording must match verbatim after normalization."
+        }
+      ]
+    },
+    {
+      "name": "QuoteCheck",
+      "role": "The librarian's verification record: one claim verified verbatim against one passage of one source revision at one page/line or timecode anchor. It is the only citable artifact this library issues; StoryDesk revisions cite quote_check_reference values and CopyDesk reads their citable status.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_quote_check as current/citable after the revision was opened covering the anchor. record_source_revision flips every current check on the superseded revision to stale with reason source_revision_superseded; retire_source_document flips current checks of that document to retired. correct_quote_check appends before/after entries; recheck_quote_check mints a replacement and sets the stale check to replaced; withdraw_quote_check sets a current or stale check to withdrawn. Read by get_quote_check and list_quote_checks. Checks are never deleted and no status is silently repaired.",
+      "fields": [
+        {
+          "name": "quote_check_reference",
+          "type": "string",
+          "description": "Minted once, e.g. QC-0001; immutable and the value StoryDesk cites and CopyDesk reads."
+        },
+        {
+          "name": "assignment_reference",
+          "type": "string",
+          "description": "Opaque TipLine assignment key carried through unchanged, e.g. eastside-lead-lines; never resolved or validated against another system."
+        },
+        {
+          "name": "story_reference",
+          "type": "string",
+          "description": "Nullable opaque StoryDesk story key; accepted as supplied and correctable only through the audited correction path."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "Document the check was recorded against."
+        },
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "The exact revision checked; the sole input to staleness derivation. Never edited after recording."
+        },
+        {
+          "name": "anchor_type",
+          "type": "string",
+          "description": "page_anchor for page-based documents, timecode_range for meeting_transcript."
+        },
+        {
+          "name": "page_anchor",
+          "type": "object",
+          "description": "page_anchor only: {page, line_start, line_end}, all integers within the opened page's bounds; null for transcript checks."
+        },
+        {
+          "name": "timecode_range",
+          "type": "object",
+          "description": "timecode_range only: {start, end} as HH:MM:SS.mmm offsets inside one cue; null for page checks."
+        },
+        {
+          "name": "checked_wording",
+          "type": "string",
+          "description": "The exact source-language wording verified contiguously at that anchor; the value a translated edition must render faithfully. Kept unchanged when a check goes stale."
+        },
+        {
+          "name": "document_language",
+          "type": "string",
+          "description": "en or es, copied from the document at recording time."
+        },
+        {
+          "name": "claim_summary",
+          "type": "string",
+          "description": "Short statement of what the story revision attributes to this source at this anchor, e.g. that the notice states the Eastside total in service lines."
+        },
+        {
+          "name": "checked_at",
+          "type": "string",
+          "description": "Server-assigned instant the check was recorded in Arden Falls local time; never caller-supplied and never back-dated."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "Instant of the open event that satisfied the opened-before-checked precondition, from the matching SourceOpenEvent."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current, stale, replaced, withdrawn or retired; changed only by the listed tools, each stamping status_changed_at and status_reason_code."
+        },
+        {
+          "name": "citable",
+          "type": "boolean",
+          "description": "Derived: true only when status is current; false for stale, replaced, withdrawn and retired."
+        },
+        {
+          "name": "status_reason_code",
+          "type": "string",
+          "description": "Why the current status was reached, e.g. source_revision_superseded, or the withdrawal/correction reason; null while first recorded."
+        },
+        {
+          "name": "status_changed_at",
+          "type": "string",
+          "description": "Server-assigned instant of the last status change; null while first recorded."
+        },
+        {
+          "name": "replaces_check_reference",
+          "type": "string",
+          "description": "The stale check this check was minted to replace; null for an original check."
+        },
+        {
+          "name": "replaced_by_check_reference",
+          "type": "string",
+          "description": "The single later check that replaced this one; null unless status is replaced."
+        },
+        {
+          "name": "corrections",
+          "type": "array",
+          "description": "Append-only before/after entries, each {corrected_at, reason_code, note, before:{...}, after:{...}}; the pre-correction values stay readable."
+        },
+        {
+          "name": "events",
+          "type": "array",
+          "description": "Append-only trail of {event, at} entries: recorded, opened, corrected, marked_stale, replaced, withdrawn, retired."
+        }
+      ]
+    },
+    {
+      "name": "SourceOpenEvent",
+      "role": "Records that a specific revision was opened at a specific covering range, so the rule that a quotation is citable only through a check recorded against an opened passage is checkable rather than asserted by the caller.",
+      "visibility": "internal",
+      "lifecycle": "Written by open_source_result for every open, including opens of superseded or retired revisions. record_quote_check reads the latest event for the check's revision whose covered range contains the anchor and copies its instant into opened_at; an open that does not cover the anchor does not satisfy the precondition. Never edited or deleted.",
+      "fields": [
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "Revision that was opened."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "Owning document reference."
+        },
+        {
+          "name": "page_from",
+          "type": "integer",
+          "description": "First page covered by the open; 1 when the caller gave no page narrowing on a page-based revision."
+        },
+        {
+          "name": "page_to",
+          "type": "integer",
+          "description": "Last page covered by the open; the revision's page_count when not narrowed."
+        },
+        {
+          "name": "timecode_from",
+          "type": "string",
+          "description": "Start of the covered timecode window for transcript opens; 00:00:00.000 when not narrowed."
+        },
+        {
+          "name": "timecode_to",
+          "type": "string",
+          "description": "End of the covered timecode window for transcript opens; the revision's duration when not narrowed."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "Server-assigned instant of the open, in Arden Falls local time."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_quote_check",
+      "goal": "Repair a mis-keyed anchor, mis-transcribed wording, unclear claim summary or wrong peer key on an existing check, keeping the original values readable so the editor can see what was changed and why.",
+      "behavior": "Applies to checks in status current or stale; when page_anchor, timecode_range or checked_wording changes, the new values are re-validated against the same stored revision exactly as at recording (anchor inside the revision, wording verbatim after normalization) and revision_id itself can never be changed. Appends one before/after entry to corrections with the correction_reason_code, note and timestamp, and appends a corrected event; status, citable and status_changed_at are unchanged, so correcting a stale check does not make it citable again. Refuses on withdrawn, replaced or retired checks (record a fresh check instead), on a changed anchor or wording that fails re-validation, on an attempt to change revision_id or source_reference, and on a reason code outside the catalog.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Check to repair, from record_quote_check or list_quote_checks.",
+          "name": "quote_check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "mis_keyed_anchor, mis_keyed_wording, wrong_peer_key or claim_summary_clarified.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What was wrong and what the corrected value is.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Corrected {page, line_start, line_end}; omit to leave the anchor unchanged.",
+          "nullable": true,
+          "name": "page_anchor",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Corrected {start, end} timecodes; omit to leave the anchor unchanged.",
+          "nullable": true,
+          "name": "timecode_range",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected exact wording, verbatim at the anchor of the same revision.",
+          "nullable": true,
+          "name": "checked_wording",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected statement of what the story attributes to this source.",
+          "nullable": true,
+          "name": "claim_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected opaque TipLine assignment key.",
+          "nullable": true,
+          "name": "assignment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected opaque StoryDesk story key.",
+          "nullable": true,
+          "name": "story_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quote_check_reference": "QC-0003",
+            "status": "current",
+            "citable": true,
+            "revision_id": "SRC-0003-R1",
+            "anchor_type": "timecode_range",
+            "page_anchor": null,
+            "timecode_range": {
+              "start": "00:12:04.000",
+              "end": "00:12:11.500"
+            },
+            "checked_wording": "We will publish the sampling schedule before the committee meets again.",
+            "correction": {
+              "corrected_at": "2026-07-20T11:02:00-04:00",
+              "reason_code": "mis_keyed_anchor",
+              "note": "cue keyed at 00:12:14 was the chair's next remark; corrected to 00:12:04",
+              "before": {
+                "timecode_range": {
+                  "start": "00:12:14.000",
+                  "end": "00:12:20.000"
+                }
+              },
+              "after": {
+                "timecode_range": {
+                  "start": "00:12:04.000",
+                  "end": "00:12:11.500"
+                }
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "check_not_correctable",
+              "message": "Quote check QC-0001 is replaced and cannot be corrected",
+              "field": "quote_check_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_quote_check",
+      "goal": "Read one full quote check — revision identity, anchor, exact wording, status and citable flag, replacement links, correction and event trail — the readback the editor uses when a citation looks stale.",
+      "behavior": "Pure read; records no open event and changes nothing. Returns the complete record including corrections and events arrays plus the referenced revision's number and status, so a reader can see both that the check is stale and which revision superseded it. Refuses when the reference is unknown.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Check reference such as QC-0001, from list_quote_checks or a story revision's citations.",
+          "name": "quote_check_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quote_check_reference": "QC-0001",
+            "assignment_reference": "eastside-lead-lines",
+            "story_reference": "STY-0001",
+            "source_reference": "SRC-0001",
+            "revision_id": "SRC-0001-R1",
+            "revision_number": 1,
+            "revision_status": "superseded",
+            "anchor_type": "page_anchor",
+            "page_anchor": {
+              "page": 1,
+              "line_start": 3,
+              "line_end": 3
+            },
+            "timecode_range": null,
+            "checked_wording": "Lead service lines serve approximately 1,200 Eastside service lines.",
+            "document_language": "en",
+            "claim_summary": "notice states the Eastside total in service lines",
+            "checked_at": "2026-07-20T10:21:00-04:00",
+            "opened_at": "2026-07-20T10:18:00-04:00",
+            "status": "stale",
+            "citable": false,
+            "status_reason_code": "source_revision_superseded",
+            "status_changed_at": "2026-07-22T11:05:00-04:00",
+            "replaces_check_reference": null,
+            "replaced_by_check_reference": null,
+            "corrections": [],
+            "events": [
+              {
+                "event": "opened",
+                "at": "2026-07-20T10:18:00-04:00"
+              },
+              {
+                "event": "recorded",
+                "at": "2026-07-20T10:21:00-04:00"
+              },
+              {
+                "event": "marked_stale",
+                "at": "2026-07-22T11:05:00-04:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "check_not_found",
+              "message": "No quote check QC-0099 in the library",
+              "field": "quote_check_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "goal": "Return every closed catalogue used by the library.",
+      "name": "get_reference_data",
+      "parameters": []
+    },
+    {
+      "name": "get_source_document",
+      "goal": "Read one document record: metadata, current revision, the full revision chain with its supersession trail and per-revision check counts, so the librarian and CopyDesk can see which revision the document now stands on.",
+      "behavior": "Pure read; returns no passage text and records no open event. Includes every revision ordered by revision_number with supersession fields and counts of checks by status for that revision, plus a document-level summary of citable versus uncitable checks. Refuses when source_reference is unknown.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document reference from search_library or list_source_documents.",
+          "name": "source_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_reference": "SRC-0001",
+            "title": "Notice to Eastside residents: lead service lines",
+            "document_kind": "utility_notice",
+            "originator": "Arden Falls Water Works",
+            "published_date": "2026-07-10",
+            "language": "en",
+            "topic_codes": [
+              "eastside_water",
+              "lead_service_lines"
+            ],
+            "external_url": null,
+            "status": "active",
+            "current_revision_id": "SRC-0001-R2",
+            "revision_count": 2,
+            "indexed_at": "2026-07-20T09:40:00-04:00",
+            "revisions": [
+              {
+                "revision_id": "SRC-0001-R1",
+                "revision_number": 1,
+                "source_published_date": "2026-07-10",
+                "status": "superseded",
+                "change_summary": "initial indexing",
+                "indexed_at": "2026-07-20T09:40:00-04:00",
+                "superseded_at": "2026-07-22T11:05:00-04:00",
+                "superseded_by_revision_id": "SRC-0001-R2",
+                "supersession_reason_code": "source_reissued",
+                "check_counts": {
+                  "current": 0,
+                  "stale": 1,
+                  "replaced": 0,
+                  "withdrawn": 0,
+                  "retired": 0
+                }
+              },
+              {
+                "revision_id": "SRC-0001-R2",
+                "revision_number": 2,
+                "source_published_date": "2026-07-22",
+                "status": "current",
+                "change_summary": "utility reissued notice; service-line count restated as 1,450",
+                "indexed_at": "2026-07-22T11:05:00-04:00",
+                "superseded_at": null,
+                "superseded_by_revision_id": null,
+                "supersession_reason_code": null,
+                "check_counts": {
+                  "current": 0,
+                  "stale": 0,
+                  "replaced": 0,
+                  "withdrawn": 0,
+                  "retired": 0
+                }
+              }
+            ],
+            "check_summary": {
+              "citable": 0,
+              "uncitable": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "source_not_found",
+              "message": "No document SRC-0099 in the library",
+              "field": "source_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "index_source_document",
+      "goal": "Register a previously unheld work (a records response, a newly public report, a prior-coverage item) with its extracted passages, minting source_reference and revision 1 as current so it can be searched, opened and checked.",
+      "behavior": "Passages must be supplied as an ordered array and are stored immutable with revision 1. Page-based kinds take one entry per page with a page number and text; lines split on newline and line numbers are derived 1..n. meeting_transcript takes cues with timecode_start, timecode_end, optional speaker and text, non-overlapping and strictly increasing. Derives page_count or duration_seconds and passage_count and stamps indexed_at from the library clock. Refuses when source_published_date is later than the library's current local date, when file_hash duplicates an existing revision with the same originator and document_kind, when passages are missing or empty, when a page is out of sequence, when a cue timecode is malformed, out of order or overlapping, when a kind or language code is not in the catalog, or when a page kind is given transcript cues (or vice versa).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Title of the work as it should appear in search results.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "utility_notice, agency_report, public_record, meeting_transcript, prior_coverage or press_release; meeting_transcript takes timecode cues, all others take pages.",
+          "name": "document_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Issuing body, e.g. Arden Falls Water Works.",
+          "name": "originator",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date the issuer published the work, YYYY-MM-DD; not later than today in Arden Falls local time.",
+          "name": "source_published_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source language, en or es.",
+          "name": "language",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Topic codes from get_reference_data, e.g. [eastside_water].",
+          "items": {
+            "type": "string"
+          },
+          "name": "topic_codes",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered passage objects. Page kinds: {page, text} with pages 1..n;",
+          "items": {
+            "type": "object"
+          },
+          "name": "passages",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional public URL of the original work; provenance only.",
+          "nullable": true,
+          "name": "external_url",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional SHA-256 hex of the indexed file, used for duplicate detection.",
+          "nullable": true,
+          "name": "file_hash",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What this first indexed version is; defaults to initial indexing.",
+          "nullable": true,
+          "name": "change_summary",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_reference": "SRC-0005",
+            "title": "Public works committee agenda, July 2026",
+            "document_kind": "public_record",
+            "originator": "Arden Falls City Council",
+            "published_date": "2026-07-17",
+            "language": "en",
+            "topic_codes": [
+              "city_council"
+            ],
+            "external_url": null,
+            "status": "active",
+            "current_revision_id": "SRC-0005-R1",
+            "revision_count": 1,
+            "indexed_at": "2026-07-20T10:22:00-04:00",
+            "revision": {
+              "revision_id": "SRC-0005-R1",
+              "revision_number": 1,
+              "source_published_date": "2026-07-17",
+              "status": "current",
+              "page_count": 1,
+              "duration_seconds": null,
+              "passage_count": 1,
+              "change_summary": "initial indexing",
+              "file_hash": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "future_dated_source",
+              "message": "source_published_date 2026-07-25 is later than the library date 2026-07-20",
+              "field": "source_published_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_quote_checks",
+      "goal": "List checks by assignment, story, source or status — the single call CopyDesk makes to see whether every cited quotation is still citable, and the librarian's stale-work queue.",
+      "behavior": "Filters combine with AND; check_references accepts an explicit batch so a caller holding a story revision's citations can read them in one call. Each row carries status and citable plus revision identity, anchor and wording, so a stale citation is visible without a second read. Pure read; no open event. Ordered by checked_at descending then quote_check_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional opaque TipLine assignment key filter.",
+          "nullable": true,
+          "name": "assignment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional opaque StoryDesk story key filter.",
+          "nullable": true,
+          "name": "story_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional document reference filter, e.g. SRC-0001.",
+          "nullable": true,
+          "name": "source_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional status filter: current, stale, replaced, withdrawn or retired.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional explicit batch of quote_check_reference values to read.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "check_references",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based result page; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-50; defaults to 20.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "quote_check_reference": "QC-0001",
+                "assignment_reference": "eastside-lead-lines",
+                "story_reference": "STY-0001",
+                "source_reference": "SRC-0001",
+                "revision_id": "SRC-0001-R1",
+                "anchor_type": "page_anchor",
+                "page_anchor": {
+                  "page": 1,
+                  "line_start": 3,
+                  "line_end": 3
+                },
+                "timecode_range": null,
+                "checked_wording": "Lead service lines serve approximately 1,200 Eastside service lines.",
+                "claim_summary": "notice states the Eastside total in service lines",
+                "checked_at": "2026-07-20T10:21:00-04:00",
+                "status": "stale",
+                "citable": false,
+                "replaced_by_check_reference": null
+              }
+            ],
+            "meta": {
+              "page": 1,
+              "per_page": 20,
+              "total": 1,
+              "total_pages": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_source_documents",
+      "goal": "Browse the catalogue by kind, originator, topic, status or date, with revision and dependent-check counts, so the librarian can find the notice to reissue and see which documents carry stale checks.",
+      "behavior": "Returns document rows only, never passage text. All filters combine with AND; status defaults to active. Each row carries check_counts by check status, so a document whose current revision was superseded shows its stale count. Pure read; no open event is recorded. Ordered by published_date descending then source_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional kinds to include; any of utility_notice, agency_report, public_record, meeting_transcript, prior_coverage, press_release.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "document_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact issuing-body filter.",
+          "nullable": true,
+          "name": "originator",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional topic filter from get_reference_data.",
+          "nullable": true,
+          "name": "topic_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "active or retired; defaults to active.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on published_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "published_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound on published_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "published_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based result page; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-50; defaults to 20.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "source_reference": "SRC-0001",
+                "title": "Notice to Eastside residents: lead service lines",
+                "document_kind": "utility_notice",
+                "originator": "Arden Falls Water Works",
+                "published_date": "2026-07-10",
+                "language": "en",
+                "topic_codes": [
+                  "eastside_water",
+                  "lead_service_lines"
+                ],
+                "status": "active",
+                "current_revision_id": "SRC-0001-R1",
+                "revision_count": 1,
+                "check_counts": {
+                  "current": 1,
+                  "stale": 0,
+                  "replaced": 0,
+                  "withdrawn": 0,
+                  "retired": 0
+                }
+              }
+            ],
+            "meta": {
+              "page": 1,
+              "per_page": 20,
+              "total": 4,
+              "total_pages": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_source_result",
+      "goal": "Read the underlying text of one search or browse result at a specific revision and range. Opening is the precondition for citing: only an open that covers the anchor lets record_quote_check succeed.",
+      "behavior": "Requires a source_reference from search_library or list_source_documents. revision_id defaults to the document's current revision and may name any superseded or retired revision for audit and comparison; opening never changes a revision's or a check's citable state. Records a SourceOpenEvent for the covered range: page_from/page_to default to the whole document on page-based revisions, timecode_from/timecode_to to the whole recording on transcripts. Returns the revision header plus the ordered passages inside the covered range, paginated by passage. Refuses when the reference is unknown, when the document is retired and no revision_id is given, when the requested range lies outside the revision's page_count or duration, or when page narrowing is used on a meeting_transcript (or timecode narrowing on a page-based revision).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document reference from search_library or list_source_documents.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Revision to open, e.g. SRC-0001-R1; defaults to the current revision.",
+          "nullable": true,
+          "name": "revision_id",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional first page of the range on a page-based revision; defaults to 1.",
+          "nullable": true,
+          "name": "page_from",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional last page of the range; defaults to page_count.",
+          "nullable": true,
+          "name": "page_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional start of a transcript range, HH:MM:SS.mmm.",
+          "nullable": true,
+          "name": "timecode_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional end of a transcript range, HH:MM:SS.mmm.",
+          "nullable": true,
+          "name": "timecode_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based passage page; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Passages per page, 1-50; defaults to 20.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_reference": "SRC-0001",
+            "title": "Notice to Eastside residents: lead service lines",
+            "document_kind": "utility_notice",
+            "originator": "Arden Falls Water Works",
+            "document_status": "active",
+            "revision": {
+              "revision_id": "SRC-0001-R1",
+              "revision_number": 1,
+              "source_published_date": "2026-07-10",
+              "status": "current",
+              "page_count": 2,
+              "duration_seconds": null,
+              "passage_count": 2,
+              "change_summary": "initial indexing",
+              "superseded_at": null,
+              "superseded_by_revision_id": null,
+              "supersession_reason_code": null
+            },
+            "passages": [
+              {
+                "page": 1,
+                "line_start": 1,
+                "line_end": 6,
+                "line_count": 6,
+                "cue_index": null,
+                "timecode_start": null,
+                "timecode_end": null,
+                "speaker": null,
+                "text": "Arden Falls Water Works — Notice to Eastside residents\nJuly 10, 2026\nLead service lines serve approximately 1,200 Eastside service lines.\n..."
+              }
+            ],
+            "opened_at": "2026-07-20T10:18:00-04:00",
+            "meta": {
+              "page": 1,
+              "per_page": 20,
+              "total": 2,
+              "total_pages": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "revision_not_found",
+              "message": "No revision SRC-0001-R9 exists for document SRC-0001",
+              "field": "revision_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "recheck_quote_check",
+      "goal": "Recover a citation after the issuer reissued a source: verify the same claim against the current revision and mint a replacement check, retiring the stale one from citable use without erasing what was originally verified.",
+      "behavior": "Requires a check in status stale and a revision_id that is the document's current revision for the same source_reference. Validates the new anchor and new checked_wording against that revision exactly as record_quote_check does, including the opened-before-checked precondition on the replacement revision. On success mints a new quote_check_reference with replaces_check_reference set to the stale check, copies assignment_reference and claim_summary (and story_reference) from it unless new values are supplied, records the replacement's own checked_at and opened_at, and sets the old check to replaced with replaced_by_check_reference, status_reason_code source_revision_superseded, status_changed_at and a replaced event; the old wording and anchor stay readable. Refuses when the check is not stale, when the replacement revision is not the document's current revision, when the wording is absent from the replacement text (the librarian must then withdraw the old check with source_no_longer_supports_claim), or when the anchor is out of range.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The stale check to recover, from list_quote_checks status stale.",
+          "name": "quote_check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement revision; must be the document's current revision.",
+          "name": "revision_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "page_anchor or timecode_range, matching the document kind.",
+          "name": "anchor_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The wording as it now appears in the replacement revision.",
+          "name": "checked_wording",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Required for page_anchor: {page, line_start, line_end}.",
+          "nullable": true,
+          "name": "page_anchor",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Required for timecode_range: {start, end} inside one cue.",
+          "nullable": true,
+          "name": "timecode_range",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional updated claim summary; defaults to the stale check's summary.",
+          "nullable": true,
+          "name": "claim_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional updated StoryDesk story key; defaults to the stale value.",
+          "nullable": true,
+          "name": "story_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quote_check_reference": "QC-0007",
+            "replaces_check_reference": "QC-0001",
+            "source_reference": "SRC-0001",
+            "revision_id": "SRC-0001-R2",
+            "anchor_type": "page_anchor",
+            "page_anchor": {
+              "page": 1,
+              "line_start": 3,
+              "line_end": 3
+            },
+            "checked_wording": "Lead service lines serve approximately 1,450 Eastside service lines.",
+            "document_language": "en",
+            "claim_summary": "notice states the Eastside total in service lines",
+            "checked_at": "2026-07-22T11:20:00-04:00",
+            "opened_at": "2026-07-22T11:12:00-04:00",
+            "status": "current",
+            "citable": true,
+            "replaced_check": {
+              "quote_check_reference": "QC-0001",
+              "status": "replaced",
+              "citable": false,
+              "replaced_by_check_reference": "QC-0007",
+              "status_reason_code": "source_revision_superseded",
+              "status_changed_at": "2026-07-22T11:20:00-04:00",
+              "checked_wording": "Lead service lines serve approximately 1,200 Eastside service lines."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "wording_mismatch",
+              "message": "checked_wording was not found contiguously in page 1 lines 3-3 of SRC-0001-R2",
+              "field": "checked_wording"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_quote_check",
+      "goal": "Record the verification of one attributed claim: the exact wording read verbatim at a page/line or timecode anchor of the document's current revision, producing the citable reference a StoryDesk revision cites.",
+      "behavior": "Preconditions: the document is active and revision_id is its current revision; the caller already opened that revision at a range covering the anchor (the latest matching SourceOpenEvent supplies opened_at); the anchor exists in the revision (page and line range within the page's line_count, or a timecode range inside one cue); checked_wording occurs verbatim and contiguously inside the passage text at that anchor after normalization that collapses whitespace runs and trims, treats straight and curly apostrophes and quotes as equivalent, and treats hyphen, en dash and em dash as equivalent, with numerals, capitalization, punctuation and ellipses otherwise exact. On success mints quote_check_reference with status current, citable true, document_language copied from the document, and checked_at from the library clock. Refuses when the revision is superseded or retired, when no covering open exists, when the anchor is outside the revision or mixes page and timecode fields, when the kind's anchor type is wrong (timecode_range only for meeting_transcript), when the wording does not match, or when the reference data code is not in the catalog; a mismatch echoes the anchor and the normalized extent checked but never the passage text.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque TipLine assignment key, e.g. eastside-lead-lines; stored as supplied and never resolved.",
+          "name": "assignment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Document the claim is attributed to, from search_library.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The exact revision checked; must be the document's current revision.",
+          "name": "revision_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "page_anchor for page-based documents, timecode_range for meeting_transcript.",
+          "name": "anchor_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The exact source-language wording verified at the anchor.",
+          "name": "checked_wording",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What the story attributes to this source at this anchor.",
+          "name": "claim_summary",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Required for page_anchor: {page, line_start, line_end} integers within the opened page's line count.",
+          "nullable": true,
+          "name": "page_anchor",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Required for timecode_range: {start, end} as HH:MM:SS.mmm offsets inside one cue.",
+          "nullable": true,
+          "name": "timecode_range",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional opaque StoryDesk story key; stored as supplied.",
+          "nullable": true,
+          "name": "story_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quote_check_reference": "QC-0001",
+            "assignment_reference": "eastside-lead-lines",
+            "story_reference": null,
+            "source_reference": "SRC-0001",
+            "revision_id": "SRC-0001-R1",
+            "anchor_type": "page_anchor",
+            "page_anchor": {
+              "page": 1,
+              "line_start": 3,
+              "line_end": 3
+            },
+            "timecode_range": null,
+            "checked_wording": "Lead service lines serve approximately 1,200 Eastside service lines.",
+            "document_language": "en",
+            "claim_summary": "notice states the Eastside total in service lines",
+            "checked_at": "2026-07-20T10:21:00-04:00",
+            "opened_at": "2026-07-20T10:18:00-04:00",
+            "status": "current",
+            "citable": true,
+            "status_reason_code": null,
+            "status_changed_at": null,
+            "replaces_check_reference": null,
+            "replaced_by_check_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "wording_mismatch",
+              "message": "checked_wording was not found contiguously in page 1 lines 3-3",
+              "field": "checked_wording"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_source_revision",
+      "goal": "Index a reissued or corrected version of an existing document, superseding the prior revision and marking every still-current quote check bound to it as stale so the editor can see which citations no longer hold.",
+      "behavior": "Appends revision N+1 with its own published date, optional file hash, derived counts, change_summary and a supersession_reason_code. In the same operation the previous current revision becomes superseded with superseded_at, superseded_by_revision_id and the reason, and every quote check with status current whose revision_id is the superseded revision becomes stale with status_reason_code source_revision_superseded and status_changed_at set. Checks on other revisions, and checks already replaced, withdrawn or retired, are untouched. Returns the new revision and the references of newly stale checks so the caller can recheck or withdraw them. Refuses when the document is retired (index a replacement document instead), when source_published_date is later than the library's current local date or earlier than the current revision's source_published_date, when file_hash equals the current revision's hash, when the reason code is not in the catalog, or when passages are missing or malformed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document to revise, from list_source_documents or search_library.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date this version was published, YYYY-MM-DD; not earlier than the current revision's date and not later than today local.",
+          "name": "source_published_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What changed, e.g. utility reissued notice; count restated as 1,450.",
+          "name": "change_summary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "source_reissued, source_corrected, source_withdrawn_by_issuer or wrong_file_indexed.",
+          "name": "supersession_reason_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered passages for the new revision in the shape this document's kind uses.",
+          "items": {
+            "type": "object"
+          },
+          "name": "passages",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional SHA-256 hex of the reissued file; must differ from the current hash.",
+          "nullable": true,
+          "name": "file_hash",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_reference": "SRC-0001",
+            "current_revision_id": "SRC-0001-R2",
+            "revision_count": 2,
+            "revision": {
+              "revision_id": "SRC-0001-R2",
+              "revision_number": 2,
+              "source_published_date": "2026-07-22",
+              "status": "current",
+              "page_count": 2,
+              "duration_seconds": null,
+              "passage_count": 2,
+              "change_summary": "utility reissued notice; service-line count restated as 1,450",
+              "indexed_at": "2026-07-22T11:05:00-04:00"
+            },
+            "superseded_revision": {
+              "revision_id": "SRC-0001-R1",
+              "status": "superseded",
+              "superseded_at": "2026-07-22T11:05:00-04:00",
+              "superseded_by_revision_id": "SRC-0001-R2",
+              "supersession_reason_code": "source_reissued"
+            },
+            "newly_stale_check_references": [
+              "QC-0001"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "revision_out_of_order",
+              "message": "source_published_date 2026-07-09 is earlier than current revision date 2026-07-10",
+              "field": "source_published_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_source_document",
+      "goal": "Terminally withdraw a document that should never be cited (wrong file indexed, issuer retracted it, not a public record), so nothing new is checked against it while the record stays readable; recovery is to index the correct document and record fresh checks.",
+      "behavior": "Sets document status retired and current_revision_id null, sets the current revision retired, and sets every quote check still current on that revision to retired with status_reason_code document_retired and status_changed_at. Checks already stale, replaced or withdrawn keep their status. Nothing is deleted: passages, revisions, checks and open events remain readable through open_source_result and get_quote_check, and retired documents appear in search only with include_retired true. Refuses when the document is already retired or the reference is unknown.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document to retire, from get_source_document or list_source_documents.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_file_indexed, withdrawn_by_issuer or not_a_public_record.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Librarian note explaining the retirement, stored on the document.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_reference": "SRC-0005",
+            "status": "retired",
+            "current_revision_id": null,
+            "retired_at": "2026-07-21T09:15:00-04:00",
+            "reason_code": "wrong_file_indexed",
+            "retired_revision_id": "SRC-0005-R1",
+            "retired_check_references": [
+              "QC-0006"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "document_retired",
+              "message": "Document SRC-0005 is already retired",
+              "field": "source_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_library",
+      "goal": "Find candidate sources for a developing story without reading them. Returns result references and metadata only, so the reporter must call open_source_result next; the librarian uses it to locate the notice before reissuing it.",
+      "behavior": "Case-insensitive substring match of the query against document titles and indexed passage text; returns matching documents only, never passage text, snippets or highlighted matches. Retired documents are excluded unless include_retired is true. All filters combine with AND; document_kind accepts multiple values. Pure read: records no open event and changes no state. Empty result sets return an empty results array with total 0, not an error. Results are ordered by published_date descending then source_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case-insensitive text matched against titles and indexed passage text.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional kinds to include; any of utility_notice, agency_report, public_record, meeting_transcript, prior_coverage, press_release.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "document_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact issuing-body filter, e.g. \"Arden Falls Water Works\".",
+          "nullable": true,
+          "name": "originator",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on published_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "published_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound on published_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "published_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional source-language filter, en or es.",
+          "nullable": true,
+          "name": "language",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional topic filter from get_reference_data.",
+          "nullable": true,
+          "name": "topic_code",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Include retired documents; defaults to false.",
+          "nullable": true,
+          "name": "include_retired",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based result page; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Results per page, 1-50; defaults to 20.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "source_reference": "SRC-0001",
+                "title": "Notice to Eastside residents: lead service lines",
+                "document_kind": "utility_notice",
+                "originator": "Arden Falls Water Works",
+                "published_date": "2026-07-10",
+                "language": "en",
+                "page_count": 2,
+                "duration_seconds": null,
+                "passage_count": 2,
+                "current_revision_id": "SRC-0001-R1",
+                "current_revision_number": 1,
+                "status": "active"
+              }
+            ],
+            "meta": {
+              "page": 1,
+              "per_page": 20,
+              "total": 4,
+              "total_pages": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "per_page must be between 1 and 50",
+              "field": "per_page"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_quote_check",
+      "goal": "Terminally retract a check that is wrong or that the reissued source no longer supports, so it stops being citable while its wording, anchor and reason stay readable for the editor.",
+      "behavior": "Applies to checks in status current or stale. Sets status withdrawn, citable false, status_reason_code to the supplied withdrawal_reason_code, status_changed_at from the library clock, and appends a withdrawn event; the original wording, anchor, revision and correction trail stay readable. Refuses when the check is already withdrawn, replaced or retired, when the reason code is not in the catalog, or when the reference is unknown.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Check to withdraw, from list_quote_checks or get_quote_check.",
+          "name": "quote_check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wording_mismatch, wrong_anchor, wrong_document, duplicate_check or source_no_longer_supports_claim.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation stored with the withdrawal.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quote_check_reference": "QC-0001",
+            "status": "withdrawn",
+            "citable": false,
+            "status_reason_code": "source_no_longer_supports_claim",
+            "status_changed_at": "2026-07-22T11:30:00-04:00",
+            "revision_id": "SRC-0001-R1",
+            "checked_wording": "Lead service lines serve approximately 1,200 Eastside service lines.",
+            "note": "reissued notice restates the total as service lines only"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "check_not_withdrawable",
+              "message": "Quote check QC-0007 is already replaced",
+              "field": "quote_check_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
