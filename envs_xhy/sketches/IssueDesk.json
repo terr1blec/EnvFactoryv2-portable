@@ -1,0 +1,2065 @@
+{
+  "name": "IssueDesk",
+  "description": "Triage coordinator's defect tracker for the Trellis volunteer shift-scheduling application: files numbered issues with reproduction steps and affected Trellis versions, accepts them, records pull-request cross-references and revision SHAs, and marks an issue fixed in a published release or reopens it when the fix no longer stands.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "Issue",
+      "role": "The durable numbered defect record for a reported Trellis problem; its `number` (e.g. 412) is the reference the maintainer cites on the pull request and the release notes resolve.",
+      "visibility": "direct",
+      "lifecycle": "Created only by file_issue (directly or by promoting an IssueDraft) with state=open, triage_status=new, state_reason=null; never renumbered and never deleted. accept_issue moves new->accepted, decline_issue moves new|accepted->declined, record_fix moves accepted->fixed, reopen_issue moves fixed|declined->accepted|new, and update_issue repairs fields only while triage_status is new or accepted. Read by get_issue and list_issues. Every change appends an IssueEvent and bumps updated_at; only a current FixRecord makes triage_status=fixed. Opening fixture: #412 filed 2026-07-20T13:58:11Z, title about the month-end roster export returning an empty CSV, affected_version 2.3.1, label `bug`, no comments, no milestone, no severity/component, no pull-request reference, no fix record; next allocatable number is 413.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Internal numeric record id assigned at filing and stable for the life of the issue."
+        },
+        {
+          "name": "node_id",
+          "type": "string",
+          "description": "Opaque stable string identifier for the issue, assigned at filing."
+        },
+        {
+          "name": "number",
+          "type": "integer",
+          "description": "Repository-scoped sequential issue number allocated only by file_issue; never reused, never renumbered, and the value other members cite as `#412`."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "One-line defect summary; required at filing, correctable through update_issue with a reason."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Reporter description of the defect; the coordinator may replace or extend it with reproduction steps through update_issue."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "GitHub issue state: `open` or `closed`. Set to closed by decline_issue (not_planned) and record_fix (completed); returned to open by reopen_issue."
+        },
+        {
+          "name": "state_reason",
+          "type": "string",
+          "description": "`completed`, `not_planned`, `reopened`, or null. null while the issue has never been closed."
+        },
+        {
+          "name": "labels",
+          "type": "array",
+          "description": "Array of label objects {id, name, color, description, default} drawn from the Label catalog; replaced wholesale by accept_issue or update_issue."
+        },
+        {
+          "name": "milestone",
+          "type": "object",
+          "description": "Milestone summary {number, title, state, due_on} of the target fix version, or null. record_fix requires this to be set and its title to equal release_version."
+        },
+        {
+          "name": "comments",
+          "type": "integer",
+          "description": "Count of IssueComment records attached to the issue; incremented by add_issue_comment."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of filing; the fixture #412 was filed at 2026-07-20T13:58:11Z."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of the most recent mutation of the issue record."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of the closing transition, or null while open."
+        },
+        {
+          "name": "closed_by",
+          "type": "object",
+          "description": "The operator who closed the issue as {\"login\": \"triage-arborline\"}, or null while open."
+        },
+        {
+          "name": "reporter",
+          "type": "object",
+          "description": "Free-text reporter contact {name, email} captured at filing; correctable through update_issue."
+        },
+        {
+          "name": "environment",
+          "type": "string",
+          "description": "Free-text browser/OS context supplied by the reporter, or null."
+        },
+        {
+          "name": "affected_version",
+          "type": "string",
+          "description": "The Trellis version the defect was observed in, drawn from the ReferenceCatalog affected_versions picklist; required for acceptance and correctable with a reason."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "Bugzilla-style severity from the closed catalog (blocker, critical, major, normal, minor, trivial); null until set by accept_issue or update_issue."
+        },
+        {
+          "name": "component",
+          "type": "string",
+          "description": "Trellis component from the closed catalog (Roster Export, Shift Scheduling, Client Library, Notifications); null until set by accept_issue or update_issue."
+        },
+        {
+          "name": "triage_status",
+          "type": "string",
+          "description": "Local triage lifecycle: `new`, `accepted`, `fixed`, `declined`. Exactly one value at a time; every change is mirrored by an IssueEvent."
+        },
+        {
+          "name": "accepted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of acceptance, or null; every later released_at must be at or after it."
+        },
+        {
+          "name": "accepted_by",
+          "type": "object",
+          "description": "The operator who accepted the issue as {\"login\": \"triage-arborline\"}, or null."
+        },
+        {
+          "name": "acceptance_note",
+          "type": "string",
+          "description": "The reproduction_confirmed statement supplied to accept_issue, retained as the recorded basis for acceptance."
+        },
+        {
+          "name": "resolution",
+          "type": "string",
+          "description": "`fixed`, `invalid`, `duplicate`, `wontfix`, `works_as_designed`, `not_reproducible`, or null; set by decline_issue or record_fix and cleared by reopen_issue."
+        },
+        {
+          "name": "duplicate_of",
+          "type": "integer",
+          "description": "Number of the earlier issue this one duplicates; set only when resolution is `duplicate`, cleared on reopen."
+        },
+        {
+          "name": "fix_version",
+          "type": "string",
+          "description": "Release version in which the issue was marked fixed (e.g. 2.4.0); set by record_fix from release_version and cleared by reopen_issue."
+        }
+      ]
+    },
+    {
+      "name": "IssueDraft",
+      "role": "An unsent report captured before filing, so a mis-typed or abandoned report never consumes an issue number and never becomes visible to downstream members.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_issue_draft, revised by update_issue_draft, deleted by discard_issue_draft, or consumed (deleted) by a successful file_issue. Listed by list_issue_drafts only; it is absent from list_issues and get_issue and holds no issue number.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Opaque draft identifier (e.g. `draft_7c1a2b`) allocated by create_issue_draft and used by update_issue_draft, discard_issue_draft and file_issue."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Provisional defect summary; required to file."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Provisional description carried into the issue body on filing, or null."
+        },
+        {
+          "name": "affected_version",
+          "type": "string",
+          "description": "Provisional Trellis version from the catalog, or null; required to file."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "Provisional severity from the closed catalog, or null."
+        },
+        {
+          "name": "component",
+          "type": "string",
+          "description": "Provisional component from the closed catalog, or null."
+        },
+        {
+          "name": "environment",
+          "type": "string",
+          "description": "Provisional browser/OS context, or null."
+        },
+        {
+          "name": "reporter",
+          "type": "object",
+          "description": "Provisional reporter contact {name, email}, or null."
+        },
+        {
+          "name": "labels",
+          "type": "array",
+          "description": "Provisional array of label names drawn from the Label catalog."
+        },
+        {
+          "name": "milestone",
+          "type": "string",
+          "description": "Provisional milestone title (fix version) such as `2.4.0`, or null."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp the draft was first staged."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of the most recent revision of the draft."
+        }
+      ]
+    },
+    {
+      "name": "IssueComment",
+      "role": "A dated triage note bound to one issue; the reproduction confirmation recorded here is what makes an issue acceptable.",
+      "visibility": "direct",
+      "lifecycle": "Appended only by add_issue_comment. Immutable and never edited or deleted; later notes are new comments. Returned in get_issue's `comments` array and counted in Issue.comments.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque comment identifier (e.g. `IC_kwDOA412_1`) allocated on append."
+        },
+        {
+          "name": "issue_number",
+          "type": "integer",
+          "description": "The issue this note belongs to."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Comment text, typically the reproduction steps or a triage note; required and non-empty."
+        },
+        {
+          "name": "author",
+          "type": "object",
+          "description": "The operator who wrote the note as {\"login\": \"triage-arborline\"}."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of the append."
+        }
+      ]
+    },
+    {
+      "name": "IssueEvent",
+      "role": "Append-only timeline for one issue, recording who changed what and when so accepted, cross-referenced, closed and reopened claims are auditable rather than asserted.",
+      "visibility": "direct",
+      "lifecycle": "Appended by every mutating issue tool (filed, draft_promoted, commented, accepted, corrected, cross_referenced, closed, reopened, fix_recorded, fix_withdrawn). Never edited or deleted; read through list_issue_events.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque event identifier (e.g. `evt_412_0003`) allocated on append."
+        },
+        {
+          "name": "issue_number",
+          "type": "integer",
+          "description": "The issue this event belongs to."
+        },
+        {
+          "name": "event",
+          "type": "string",
+          "description": "One of filed, draft_promoted, commented, accepted, corrected, cross_referenced, closed, reopened, fix_recorded, fix_withdrawn."
+        },
+        {
+          "name": "actor",
+          "type": "object",
+          "description": "The operator responsible as {\"login\": \"triage-arborline\"}."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp the event occurred."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "Human-readable description of what happened, e.g. the acceptance note, the decline reason, the cross-referenced pull request and head revision, or the reopen reason."
+        },
+        {
+          "name": "previous_values",
+          "type": "object",
+          "description": "For `corrected` events, a map of field name to the value before the correction; null otherwise."
+        },
+        {
+          "name": "new_values",
+          "type": "object",
+          "description": "For `corrected` events, a map of field name to the value after the correction; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "PullRequestReference",
+      "role": "The maintainer's pull-request cross-reference recorded against an issue, binding one pull request and one head/base revision pair to the case so a fix stays traceable to a commit.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_pull_request_reference only while the issue is `accepted`. A newer head revision (or a reasoned correction of the same head) sets the previous current row to `superseded` with superseded_by pointing at the replacement; superseded rows stay readable in get_issue. Never deleted and never rewritten in place.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque reference identifier (e.g. `prr_412_1`) allocated on recording."
+        },
+        {
+          "name": "issue_number",
+          "type": "integer",
+          "description": "The issue this cross-reference belongs to."
+        },
+        {
+          "name": "pull_request_number",
+          "type": "integer",
+          "description": "Pull-request number observed in RepoBench, e.g. 431."
+        },
+        {
+          "name": "head_revision",
+          "type": "string",
+          "description": "40-character lowercase hex commit SHA of the pull request head; the revision the fix is bound to."
+        },
+        {
+          "name": "base_revision",
+          "type": "string",
+          "description": "40-character lowercase hex commit SHA of the pull request base; must differ from head_revision."
+        },
+        {
+          "name": "documentation_version",
+          "type": "string",
+          "description": "The trellis-client documentation version the change was written against, e.g. `trellis-client 2.4`."
+        },
+        {
+          "name": "citation",
+          "type": "string",
+          "description": "How the pull request cites the issue: `body_keyword`, `commit_message`, or `manual`."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason supplied when replacing the current reference for the same head revision (a correction); null for an ordinary new-head recording."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp the reference was recorded."
+        },
+        {
+          "name": "recorded_by",
+          "type": "object",
+          "description": "The operator who recorded the reference as {\"login\": \"triage-arborline\"}."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "`current` while it is the issue's live reference; `superseded` once a later reference replaces it."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Id of the reference that replaced this one, or null while current."
+        }
+      ]
+    },
+    {
+      "name": "FixRecord",
+      "role": "The evidence that an issue is fixed in a specific published release; a current FixRecord is the only thing that makes triage_status `fixed`.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_fix citing a published release reference and version that matches the issue milestone. Withdrawn (never deleted) by reopen_issue, which sets status `withdrawn`, withdrawn_at and withdrawn_by_reopen_reason and clears the issue's fix_version; both the withdrawn and any later record stay readable in get_issue.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque fix-record identifier (e.g. `fix_412_1`) allocated on recording."
+        },
+        {
+          "name": "issue_number",
+          "type": "integer",
+          "description": "The issue this fix evidence belongs to."
+        },
+        {
+          "name": "release_reference",
+          "type": "string",
+          "description": "Opaque identifier of the published release record supplied by the release coordinator."
+        },
+        {
+          "name": "release_version",
+          "type": "string",
+          "description": "Version carried by that published release, e.g. `2.4.0`; must equal the issue's milestone title."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "ISO 8601 UTC publication timestamp supplied by the coordinator; must be at or before current_time and at or after accepted_at."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp the fix was recorded."
+        },
+        {
+          "name": "recorded_by",
+          "type": "object",
+          "description": "The operator who recorded the fix as {\"login\": \"triage-arborline\"}."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "`current` while it supports triage_status `fixed`; `withdrawn` after reopen_issue."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of withdrawal, or null while current."
+        },
+        {
+          "name": "withdrawn_by_reopen_reason",
+          "type": "string",
+          "description": "The reopen reason that retired this fix record, or null while current."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceCatalog",
+      "role": "The closed picklists every write validates against (affected Trellis versions, fix versions/milestones with due dates, components, severities, close reasons, triage statuses), so a caller never invents a version or reason.",
+      "visibility": "indirect",
+      "lifecycle": "Fixed at environment start and read through get_reference_data; never mutated by any tool. file_issue, update_issue, accept_issue and record_fix reject values outside these sets; decline_issue rejects close reasons outside close_reasons.",
+      "fields": [
+        {
+          "name": "affected_versions",
+          "type": "array",
+          "description": "Closed picklist of Trellis versions a defect may be observed in: 2.3.1 (current production), 2.3.0, 2.2.4."
+        },
+        {
+          "name": "fix_versions",
+          "type": "array",
+          "description": "Milestone objects usable as the target fix version: {number, title, state, description, open_issues, closed_issues, due_on, closed_at}. Includes 2.4.0 (state open, due_on 2026-07-24T23:59:59Z) and the closed 2.3.1 (due 2026-06-26)."
+        },
+        {
+          "name": "components",
+          "type": "array",
+          "description": "Closed component list: Roster Export, Shift Scheduling, Client Library, Notifications."
+        },
+        {
+          "name": "severities",
+          "type": "array",
+          "description": "Closed Bugzilla-style severity list: blocker, critical, major, normal, minor, trivial."
+        },
+        {
+          "name": "close_reasons",
+          "type": "array",
+          "description": "Closed decline-reason list: invalid, duplicate, wontfix, works_as_designed, not_reproducible."
+        },
+        {
+          "name": "triage_statuses",
+          "type": "array",
+          "description": "Local triage lifecycle values: new, accepted, fixed, declined."
+        }
+      ]
+    },
+    {
+      "name": "Label",
+      "role": "A seeded repository label attachable to issues, drawn from the closed label catalog so acceptance and correction cannot invent new labels.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded at environment start and read through get_reference_data. Attached or replaced on an Issue by file_issue, accept_issue and update_issue, which reject names outside the catalog (matched case-insensitively). No tool creates or edits labels.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "integer",
+          "description": "Numeric label id, stable across the environment's life."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Label name, unique case-insensitively; seeded set includes bug, regression, export, needs-repro, client-library."
+        },
+        {
+          "name": "color",
+          "type": "string",
+          "description": "Six hex digits without a leading #, e.g. d97706 for bug."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Short human description of what the label marks."
+        },
+        {
+          "name": "default",
+          "type": "boolean",
+          "description": "Whether the label is a repository default label."
+        }
+      ]
+    },
+    {
+      "name": "IssueDesk",
+      "description": "Triage coordinator's defect tracker for the Trellis volunteer shift-scheduling application: files numbered issues with reproduction steps and affected Trellis versions, accepts them, records pull-request cross-references and revision SHAs, and marks an issue fixed in a published release or reopens it when the fix no longer stands.",
+      "domain": "code"
+    }
+  ],
+  "tools": [
+    {
+      "name": "accept_issue",
+      "goal": "Move a newly reported issue to accepted once the report is confirmed, authorizing the maintainer to cross-reference a pull request and fixing the severity, component and target fix version for the case.",
+      "behavior": "Preconditions, all enforced against the stored record: the issue exists and state=open with triage_status=new (an accepted, fixed or declined issue refuses); the issue has a non-empty body or at least one comment carrying reproduction evidence; affected_version is set and in affected_versions; `reproduction_confirmed` is a non-empty statement of how it was reproduced. `severity` and `component` are required and must be in their catalogs; `labels` and `milestone` are optional and validated when supplied. Effects: triage_status=accepted, accepted_at=current_time, accepted_by the signed-in operator, acceptance_note=reproduction_confirmed, severity/component set, labels and milestone replaced when supplied, updated_at bumped, and an `accepted` IssueEvent appended. Refuses with the shared envelope and changes nothing when a precondition fails, naming the blocking field (e.g. affected_version missing, triage_status already accepted). Returns the updated issue object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "the issue to accept, e.g. 412.",
+          "name": "issue_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "statement of how the defect was reproduced; retained as acceptance_note.",
+          "name": "reproduction_confirmed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "severity from severities, e.g. major.",
+          "name": "severity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "component from components, e.g. Roster Export.",
+          "name": "component",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "replacement label names from the seeded catalog.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "labels",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "target fix-version milestone title from fix_versions, e.g. 2.4.0.",
+          "nullable": true,
+          "name": "milestone",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "issue": {
+              "number": 412,
+              "state": "open",
+              "state_reason": null,
+              "triage_status": "accepted",
+              "severity": "major",
+              "component": "Roster Export",
+              "affected_version": "2.3.1",
+              "milestone": {
+                "number": 7,
+                "title": "2.4.0",
+                "state": "open",
+                "due_on": "2026-07-24T23:59:59Z"
+              },
+              "labels": [
+                {
+                  "name": "bug",
+                  "color": "d97706"
+                },
+                {
+                  "name": "regression",
+                  "color": "b91c1c"
+                }
+              ],
+              "accepted_at": "2026-07-20T14:22:00Z",
+              "accepted_by": {
+                "login": "triage-arborline"
+              },
+              "acceptance_note": "Reproduced on 2.3.1 with a 31-day month; 30-day months export correctly.",
+              "comments": 1,
+              "updated_at": "2026-07-20T14:22:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Unprocessable issue state",
+            "status": "422",
+            "errors": [
+              {
+                "resource": "Issue",
+                "field": "affected_version",
+                "code": "missing"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_issue_comment",
+      "goal": "Append a dated triage note to an issue; this is where the reproduction steps are recorded so the issue can later be accepted.",
+      "behavior": "Appends an immutable IssueComment to the issue, increments the issue's comments count, bumps updated_at, and appends a `commented` IssueEvent. `body` must be non-empty; the comment is never editable or deletable afterwards. An unknown issue_number refuses with status 404 and an empty body refuses with status 422; neither changes state. Returns the comment object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "the issue to comment on, e.g. 412.",
+          "name": "issue_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "comment text, typically the reproduction steps; required and non-empty.",
+          "name": "body",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "IC_kwDOA412_1",
+            "issue_number": 412,
+            "body": "Reproduced on 2.3.1: export 31 July 2026 roster as CSV -> 0-byte file. 30-day months export correctly.",
+            "author": {
+              "login": "triage-arborline"
+            },
+            "created_at": "2026-07-20T14:18:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Validation Failed",
+            "status": "422",
+            "errors": [
+              {
+                "resource": "IssueComment",
+                "field": "body",
+                "code": "missing_field"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_issue_draft",
+      "goal": "Stage a reported defect before filing so a mis-typed report can be revised or thrown away without consuming an issue number or becoming visible to the maintainer.",
+      "behavior": "Creates an IssueDraft with a new draft_id and no issue number; nothing appears in list_issues or get_issue. `title` must be non-empty. `affected_version`, `severity`, `component`, `milestone` and `labels` are validated against get_reference_data catalogs when supplied (milestone by title); an unknown value refuses with the shared envelope and creates nothing. Returns the draft record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "provisional one-line defect summary; required and non-empty.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "provisional description of the defect.",
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "provisional Trellis version from affected_versions, e.g. 2.3.1.",
+          "nullable": true,
+          "name": "affected_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "provisional severity from severities.",
+          "nullable": true,
+          "name": "severity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "provisional component from components.",
+          "nullable": true,
+          "name": "component",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "provisional browser/OS context.",
+          "nullable": true,
+          "name": "environment",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "provisional reporter contact with keys name and email.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "reporter",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "provisional label names from the seeded label catalog, e.g. [\"bug\"].",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "labels",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "provisional fix-version milestone title from fix_versions, e.g. 2.4.0.",
+          "nullable": true,
+          "name": "milestone",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_7c1a2b",
+            "title": "Month-end shift roster export returns an empty CSV on Trellis 2.3.1",
+            "body": "Exporting the month-end roster produces a 0-byte CSV.",
+            "affected_version": "2.3.1",
+            "severity": null,
+            "component": "Roster Export",
+            "environment": "Chrome 126 on macOS 14",
+            "reporter": {
+              "name": "Priya Raman",
+              "email": "priya.raman@example.org"
+            },
+            "labels": [
+              "bug"
+            ],
+            "milestone": null,
+            "created_at": "2026-07-20T14:05:00Z",
+            "updated_at": "2026-07-20T14:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Validation Failed",
+            "status": "422",
+            "errors": [
+              {
+                "resource": "IssueDraft",
+                "field": "affected_version",
+                "code": "invalid"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "decline_issue",
+      "goal": "Close a new or accepted issue as not planned with a coded reason, so a wrongly filed or non-actionable report leaves the open queue without being deleted.",
+      "behavior": "Preconditions: the issue exists and triage_status is new or accepted; a fixed or already declined issue refuses with status 422 (reopen it first to change the outcome). `reason` must be one of close_reasons (invalid, duplicate, wontfix, works_as_designed, not_reproducible); `duplicate_of` is required when reason=duplicate and must name a different existing issue number, and is refused when supplied with any other reason. Effects: state=closed, state_reason=not_planned, closed_at=current_time, closed_by the signed-in operator, triage_status=declined, resolution=reason, duplicate_of set or cleared, updated_at bumped, and a `closed` IssueEvent appended. The issue, its comments and its events stay readable afterwards. Refuses with the shared envelope and changes nothing on an invalid reason or missing duplicate target. Returns the closed issue object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "the issue to decline, e.g. 412.",
+          "name": "issue_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "one of invalid, duplicate, wontfix, works_as_designed, not_reproducible.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "existing issue number this one duplicates; required when reason is duplicate and refused with any other reason.",
+          "nullable": true,
+          "name": "duplicate_of",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "issue": {
+              "number": 412,
+              "state": "closed",
+              "state_reason": "not_planned",
+              "triage_status": "declined",
+              "resolution": "duplicate",
+              "duplicate_of": 408,
+              "affected_version": "2.3.1",
+              "closed_at": "2026-07-20T14:40:00Z",
+              "closed_by": {
+                "login": "triage-arborline"
+              },
+              "updated_at": "2026-07-20T14:40:00Z",
+              "fix_version": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Validation Failed",
+            "status": "422",
+            "errors": [
+              {
+                "resource": "Issue",
+                "field": "duplicate_of",
+                "code": "missing_field"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_issue_draft",
+      "goal": "Throw away a mistyped or abandoned draft so it never becomes a numbered issue.",
+      "behavior": "Deletes the draft identified by draft_id; no issue number was consumed and no issue, event or downstream record exists to clean up. Returns {draft_id, deleted: true}. An unknown draft_id returns the shared refusal envelope with status 404.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "draft identifier from create_issue_draft or list_issue_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_7c1a2b",
+            "deleted": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Not Found",
+            "status": "404",
+            "errors": [
+              {
+                "resource": "IssueDraft",
+                "field": "draft_id",
+                "code": "missing"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_issue",
+      "goal": "File a reported defect as the next numbered issue in the repository, either by promoting an existing draft or from raw fields, producing the reference (e.g. #413) that the maintainer later cites.",
+      "behavior": "Exactly one source must be supplied: either draft_id (promoted, then deleted) or title with the other raw fields. The next number is allocated sequentially from the repository counter (413 in the opening world) and is never reused. The new issue starts state=open, state_reason=null, triage_status=new, resolution=null, fix_version=null, accepted_at=null, comments=0, with labels resolved from the seeded catalog and milestone resolved from fix_versions by title. `title` must be non-empty; affected_version, severity, component, milestone and labels must come from the catalogs. Refuses with the shared envelope and allocates no number when title is empty or a catalog value is invalid. Returns the created issue object with HTTP 201 semantics.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "draft to promote; its fields become the issue and the draft is deleted. Do not combine with title.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "defect summary; required when draft_id is not supplied and must be non-empty.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "reporter description of the defect.",
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Trellis version observed, from affected_versions, e.g. 2.3.1.",
+          "nullable": true,
+          "name": "affected_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "severity from severities: blocker, critical, major, normal, minor, trivial.",
+          "nullable": true,
+          "name": "severity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "component from components, e.g. Roster Export.",
+          "nullable": true,
+          "name": "component",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "browser/OS context supplied by the reporter.",
+          "nullable": true,
+          "name": "environment",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "reporter contact with keys name and email.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "reporter",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "label names from the seeded label catalog, e.g. [\"bug\"].",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "labels",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "target fix-version milestone title from fix_versions, e.g. 2.4.0.",
+          "nullable": true,
+          "name": "milestone",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": 2,
+            "node_id": "MDU6SXNzdWUy",
+            "number": 413,
+            "title": "Shift swap request drops the second volunteer",
+            "body": "Approving a swap removes only the first volunteer from the shift.",
+            "state": "open",
+            "state_reason": null,
+            "labels": [
+              {
+                "id": 208045946,
+                "name": "bug",
+                "color": "d97706",
+                "description": "Something isn't working",
+                "default": true
+              }
+            ],
+            "milestone": {
+              "number": 7,
+              "title": "2.4.0",
+              "state": "open",
+              "due_on": "2026-07-24T23:59:59Z"
+            },
+            "comments": 0,
+            "created_at": "2026-07-20T14:31:00Z",
+            "updated_at": "2026-07-20T14:31:00Z",
+            "closed_at": null,
+            "closed_by": null,
+            "reporter": {
+              "name": "Dana Whitfield",
+              "email": "dana.whitfield@example.org"
+            },
+            "environment": "Firefox 128 on Windows 11",
+            "affected_version": "2.3.1",
+            "severity": null,
+            "component": "Shift Scheduling",
+            "triage_status": "new",
+            "accepted_at": null,
+            "accepted_by": null,
+            "acceptance_note": null,
+            "resolution": null,
+            "duplicate_of": null,
+            "fix_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Validation Failed",
+            "status": "422",
+            "errors": [
+              {
+                "resource": "Issue",
+                "field": "title",
+                "code": "missing_field"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_issue",
+      "goal": "Read one issue in full — the record, its comments, every pull-request cross-reference and every fix record — which is the accepted-issue readback the maintainer uses to carry #412 forward.",
+      "behavior": "Pure read. Returns {issue, comments, pull_request_references, fix_records}: `issue` is the full issue object with GitHub field names and casing (id, node_id, number, title, body, state, state_reason, labels, milestone, comments count, created_at, updated_at, closed_at, closed_by, reporter, environment, affected_version, severity, component, triage_status, accepted_at, accepted_by, acceptance_note, resolution, duplicate_of, fix_version); `comments` is the append-only comment list in chronological order; `pull_request_references` lists current and superseded references newest first; `fix_records` lists current and withdrawn fix records newest first. An unknown number returns the shared refusal envelope with status 404.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "repository issue number, e.g. 412.",
+          "name": "issue_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "issue": {
+              "id": 1,
+              "node_id": "MDU6SXNzdWUx",
+              "number": 412,
+              "title": "Month-end shift roster export returns an empty CSV on Trellis 2.3.1",
+              "body": "Exporting the month-end roster produces a 0-byte CSV.",
+              "state": "open",
+              "state_reason": null,
+              "labels": [
+                {
+                  "id": 208045946,
+                  "name": "bug",
+                  "color": "d97706",
+                  "description": "Something isn't working",
+                  "default": true
+                }
+              ],
+              "milestone": null,
+              "comments": 0,
+              "created_at": "2026-07-20T13:58:11Z",
+              "updated_at": "2026-07-20T13:58:11Z",
+              "closed_at": null,
+              "closed_by": null,
+              "reporter": {
+                "name": "Priya Raman",
+                "email": "priya.raman@example.org"
+              },
+              "environment": "Chrome 126 on macOS 14",
+              "affected_version": "2.3.1",
+              "severity": null,
+              "component": null,
+              "triage_status": "new",
+              "accepted_at": null,
+              "accepted_by": null,
+              "acceptance_note": null,
+              "resolution": null,
+              "duplicate_of": null,
+              "fix_version": null
+            },
+            "comments": [],
+            "pull_request_references": [],
+            "fix_records": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Not Found",
+            "status": "404",
+            "errors": [
+              {
+                "resource": "Issue",
+                "field": "issue_number",
+                "code": "missing"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Read the closed catalogs (affected Trellis versions, fix-version milestones with due dates, components, severities, close reasons, triage statuses) and the seeded label catalog before any write, since file_issue, accept_issue, update_issue, decline_issue and record_fix all reject values outside them.",
+      "behavior": "Pure read of static reference data; no state change and never refused. Returns the full catalog object. Every value in affected_versions, components, severities and close_reasons is accepted by the validating writes; every name in labels may be attached to an issue; every title in fix_versions may be used as an issue milestone.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "affected_versions": [
+              "2.3.1",
+              "2.3.0",
+              "2.2.4"
+            ],
+            "fix_versions": [
+              {
+                "number": 7,
+                "title": "2.4.0",
+                "state": "open",
+                "description": "Target release 2026-07-24",
+                "open_issues": 0,
+                "closed_issues": 0,
+                "due_on": "2026-07-24T23:59:59Z",
+                "closed_at": null
+              }
+            ],
+            "components": [
+              "Roster Export",
+              "Shift Scheduling",
+              "Client Library",
+              "Notifications"
+            ],
+            "severities": [
+              "blocker",
+              "critical",
+              "major",
+              "normal",
+              "minor",
+              "trivial"
+            ],
+            "close_reasons": [
+              "invalid",
+              "duplicate",
+              "wontfix",
+              "works_as_designed",
+              "not_reproducible"
+            ],
+            "triage_statuses": [
+              "new",
+              "accepted",
+              "fixed",
+              "declined"
+            ],
+            "labels": [
+              {
+                "id": 208045946,
+                "name": "bug",
+                "color": "d97706",
+                "description": "Something isn't working",
+                "default": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_issue_drafts",
+      "goal": "List unsent drafts so the coordinator can find a staged report to revise, discard or file.",
+      "behavior": "Pure read over drafts only, newest first. Returns {total_count, items} where each item is a full draft record. Never includes filed issues. page/page_size default to 1/30 with the 100 cap.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "rows per page, default 30, capped at 100.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total_count": 1,
+            "page": 1,
+            "page_size": 30,
+            "items": [
+              {
+                "draft_id": "draft_7c1a2b",
+                "title": "Month-end shift roster export returns an empty CSV on Trellis 2.3.1",
+                "affected_version": "2.3.1",
+                "component": "Roster Export",
+                "labels": [
+                  "bug"
+                ],
+                "milestone": null,
+                "created_at": "2026-07-20T14:05:00Z",
+                "updated_at": "2026-07-20T14:05:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_issue_events",
+      "goal": "Read the append-only timeline for one issue so the coordinator can see who accepted it, which revision was cross-referenced, what was corrected, and when it was closed, fixed or reopened.",
+      "behavior": "Pure read. Returns {total_count, page, page_size, items} with events in ascending occurrence order; each item carries id, issue_number, event (filed|draft_promoted|commented|accepted|corrected|cross_referenced|closed|reopened|fix_recorded|fix_withdrawn), actor {login}, created_at, detail, and for corrected events previous_values and new_values maps (null otherwise). page defaults to 1; page_size defaults to 30 and values above 100 are treated as 100. An unknown issue number returns the shared refusal envelope with status 404.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "the issue whose timeline to read, e.g. 412.",
+          "name": "issue_number",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "rows per page, default 30, capped at 100.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total_count": 2,
+            "page": 1,
+            "page_size": 30,
+            "items": [
+              {
+                "id": "evt_412_0001",
+                "issue_number": 412,
+                "event": "filed",
+                "actor": {
+                  "login": "triage-arborline"
+                },
+                "created_at": "2026-07-20T13:58:11Z",
+                "detail": "Issue #412 filed against Trellis 2.3.1",
+                "previous_values": null,
+                "new_values": null
+              },
+              {
+                "id": "evt_412_0002",
+                "issue_number": 412,
+                "event": "accepted",
+                "actor": {
+                  "login": "triage-arborline"
+                },
+                "created_at": "2026-07-20T14:22:00Z",
+                "detail": "Reproduced on 2.3.1 with a 31-day month; accepted as major in Roster Export",
+                "previous_values": null,
+                "new_values": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Not Found",
+            "status": "404",
+            "errors": [
+              {
+                "resource": "Issue",
+                "field": "issue_number",
+                "code": "missing"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_issues",
+      "goal": "Find issues by state, triage status, affected version, label, fix version, free text or whether a pull request has been cross-referenced, so the coordinator can locate #412 after acceptance and watch it through to fixed.",
+      "behavior": "Pure read over filed issues only (drafts are never listed). All supplied filters combine with AND: `state` (open|closed|all, default all), `triage_status` (new|accepted|fixed|declined), `affected_version`, `label` (case-insensitive name match), `milestone` (fix-version title such as 2.4.0), `q` (case-insensitive substring of title or body), `has_pull_request_reference` (true keeps only issues with a current PullRequestReference; false keeps only those without; omit for both). Returns {total_count, page, page_size, items} where items are issue summaries in ascending issue number, each carrying id, number, title, state, state_reason, triage_status, affected_version, severity, component, labels, milestone, fix_version, resolution, comments, created_at, updated_at, closed_at, has_pull_request_reference. page defaults to 1; page_size defaults to 30 and values above 100 are treated as 100 (the source's per_page cap).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "open, closed or all; defaults to all.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "new, accepted, fixed or declined.",
+          "nullable": true,
+          "name": "triage_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "a value from affected_versions, e.g. 2.3.1.",
+          "nullable": true,
+          "name": "affected_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "label name matched case-insensitively.",
+          "nullable": true,
+          "name": "label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "fix-version milestone title, e.g. 2.4.0.",
+          "nullable": true,
+          "name": "milestone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "case-insensitive substring of title or body.",
+          "nullable": true,
+          "name": "q",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true keeps issues with a current pull-request cross-reference, false those without.",
+          "nullable": true,
+          "name": "has_pull_request_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "rows per page, default 30, capped at 100.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total_count": 1,
+            "page": 1,
+            "page_size": 30,
+            "items": [
+              {
+                "number": 412,
+                "title": "Month-end shift roster export returns an empty CSV on Trellis 2.3.1",
+                "state": "open",
+                "state_reason": null,
+                "triage_status": "new",
+                "affected_version": "2.3.1",
+                "severity": null,
+                "component": null,
+                "labels": [
+                  {
+                    "name": "bug",
+                    "color": "d97706"
+                  }
+                ],
+                "milestone": null,
+                "fix_version": null,
+                "resolution": null,
+                "comments": 0,
+                "created_at": "2026-07-20T13:58:11Z",
+                "updated_at": "2026-07-20T13:58:11Z",
+                "closed_at": null,
+                "has_pull_request_reference": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Validation Failed",
+            "status": "422",
+            "errors": [
+              {
+                "resource": "Issue",
+                "field": "triage_status",
+                "code": "invalid"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_fix",
+      "goal": "The terminal write that makes an issue fixed in a published release version, after the release coordinator publishes 2.4.0 and the notes resolve this issue.",
+      "behavior": "Preconditions, all enforced against stored state: the issue exists with triage_status=accepted; a current PullRequestReference exists (otherwise the refusal names that blocker); the issue's milestone is set and its title equals release_version (a missing or different milestone refuses and is cleared by update_issue or accept_issue); release_version is a title in fix_versions whose milestone state is open; released_at is an ISO 8601 timestamp not later than current_time and not earlier than the issue's accepted_at; and no current FixRecord already exists (reopen first to supersede one). Effects: a FixRecord is created with status=current and recorded_at=current_time; the issue gets state=closed, state_reason=completed, resolution=fixed, fix_version=release_version, closed_at=released_at, closed_by the signed-in operator, triage_status=fixed, updated_at bumped; a `fix_recorded` IssueEvent is appended. Refuses with the shared envelope and changes nothing when a precondition fails, naming the blocking field (e.g. pull_request_reference missing, milestone does not match release_version, released_at before accepted_at). Returns {issue, fix_record}.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "the accepted issue being marked fixed, e.g. 412.",
+          "name": "issue_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "opaque identifier of the published release record supplied by the release coordinator.",
+          "name": "release_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "version carried by that published release, e.g. 2.4.0; must equal the issue milestone title.",
+          "name": "release_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 publication timestamp of the release, e.g. 2026-07-24T17:05:00Z.",
+          "name": "released_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "issue": {
+              "number": 412,
+              "state": "closed",
+              "state_reason": "completed",
+              "triage_status": "fixed",
+              "resolution": "fixed",
+              "fix_version": "2.4.0",
+              "milestone": {
+                "number": 7,
+                "title": "2.4.0",
+                "state": "open",
+                "due_on": "2026-07-24T23:59:59Z"
+              },
+              "closed_at": "2026-07-24T17:05:00Z",
+              "closed_by": {
+                "login": "triage-arborline"
+              },
+              "updated_at": "2026-07-24T17:09:00Z"
+            },
+            "fix_record": {
+              "id": "fix_412_1",
+              "issue_number": 412,
+              "release_reference": "REL-TRELLIS-240",
+              "release_version": "2.4.0",
+              "released_at": "2026-07-24T17:05:00Z",
+              "recorded_at": "2026-07-24T17:09:00Z",
+              "recorded_by": {
+                "login": "triage-arborline"
+              },
+              "status": "current",
+              "withdrawn_at": null,
+              "withdrawn_by_reopen_reason": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Unprocessable issue state",
+            "status": "422",
+            "errors": [
+              {
+                "resource": "FixRecord",
+                "field": "pull_request_reference",
+                "code": "missing"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_pull_request_reference",
+      "goal": "Record the maintainer's pull request, head/base revisions and cited documentation version against an accepted issue, so the fix is traceable to one exact commit.",
+      "behavior": "Preconditions: the issue exists with triage_status=accepted (new, fixed or declined refuses with status 422); pull_request_number is a positive integer; head_revision and base_revision are 40-character lowercase hex commit SHAs and differ; documentation_version is non-empty; citation is one of body_keyword, commit_message, manual. If the issue already has a current reference for the same head_revision (whether or not the pull-request number matches, e.g. a mistyped number or a re-recorded revision), a non-empty `reason` is required and the existing row is replaced. Otherwise any existing current reference is marked status=superseded with superseded_by pointing at the new row. Superseded rows are retained and never rewritten in place. Effects: a PullRequestReference is created with status=current and recorded_at=current_time, updated_at is bumped, and a `cross_referenced` IssueEvent is appended naming the pull request and head revision. Refuses with the shared envelope and changes nothing on a bad SHA, equal head and base, a non-accepted issue, or a same-head replacement without a reason. Returns {reference, superseded_reference} where superseded_reference is the replaced row or null.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "the accepted issue the pull request cites, e.g. 412.",
+          "name": "issue_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "positive pull-request number read from RepoBench, e.g. 431.",
+          "name": "pull_request_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "40-character lowercase hex commit SHA of the pull request head.",
+          "name": "head_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "40-character lowercase hex commit SHA of the pull request base; must differ from head.",
+          "name": "base_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "the trellis-client documentation version followed, e.g. \"trellis-client 2.4\".",
+          "name": "documentation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "how the pull request cites the issue: body_keyword, commit_message or manual.",
+          "name": "citation",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "why the current reference for this head revision is being replaced; required only when re-recording the same head_revision.",
+          "nullable": true,
+          "name": "reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reference": {
+              "id": "prr_412_1",
+              "issue_number": 412,
+              "pull_request_number": 431,
+              "head_revision": "9f2c1ab4d7e05c63f81b0d4a2e6c7b95a03f1d28",
+              "base_revision": "4d81e0c7a95b3f26d104e8b7c25a96f0e3b7d614",
+              "documentation_version": "trellis-client 2.4",
+              "citation": "body_keyword",
+              "reason": null,
+              "recorded_at": "2026-07-20T15:12:04Z",
+              "recorded_by": {
+                "login": "triage-arborline"
+              },
+              "status": "current",
+              "superseded_by": null
+            },
+            "superseded_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Unprocessable issue state",
+            "status": "422",
+            "errors": [
+              {
+                "resource": "PullRequestReference",
+                "field": "head_revision",
+                "code": "invalid"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "reopen_issue",
+      "goal": "Return a fixed or declined issue to the open queue with a reason — used when the release is deferred or withdrawn, or when a later commit means the fix no longer covers the shipped revision — retiring any fix evidence.",
+      "behavior": "Preconditions: the issue exists and triage_status is fixed or declined (new or accepted refuses with status 422); `reason` is non-empty. `to_status` selects the reopened state: `accepted` (default) keeps the triage decision and severity/component/acceptance_note, while `new` is allowed only when the decline itself was wrong and clears accepted_at, accepted_by and acceptance_note. Effects: any current FixRecord becomes status=withdrawn with withdrawn_at=current_time and withdrawn_by_reopen_reason=reason; the issue gets state=open, state_reason=reopened, closed_at=null, closed_by=null, resolution=null, duplicate_of=null, fix_version=null, updated_at bumped, and a `reopened` IssueEvent is appended (plus a `fix_withdrawn` event when a current fix record was retired). Withdrawn fix records and superseded pull-request references stay readable in get_issue. Refuses with the shared envelope and changes nothing on a missing reason or a new/accepted issue. Returns {issue, withdrawn_fix_record} where withdrawn_fix_record is the retired record or null.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "the fixed or declined issue to reopen, e.g. 412.",
+          "name": "issue_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "why the issue is being reopened, e.g. the release was deferred; required and recorded on the event.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "accepted (default) keeps the triage decision and acceptance note, but is honoured only when the issue carries a recorded acceptance (accepted_at); otherwise the issue returns to new. new is allowed only for a declined issue and clears accepted_at, accepted_by and acceptance_note.",
+          "nullable": true,
+          "name": "to_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "issue": {
+              "number": 412,
+              "state": "open",
+              "state_reason": "reopened",
+              "triage_status": "accepted",
+              "resolution": null,
+              "duplicate_of": null,
+              "fix_version": null,
+              "closed_at": null,
+              "closed_by": null,
+              "accepted_at": "2026-07-20T14:22:00Z",
+              "updated_at": "2026-07-24T18:02:00Z"
+            },
+            "withdrawn_fix_record": {
+              "id": "fix_412_1",
+              "release_version": "2.4.0",
+              "release_reference": "REL-TRELLIS-240",
+              "status": "withdrawn",
+              "withdrawn_at": "2026-07-24T18:02:00Z",
+              "withdrawn_by_reopen_reason": "Release 2.4.0 deferred; notes withdrawn"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Unprocessable issue state",
+            "status": "422",
+            "errors": [
+              {
+                "resource": "Issue",
+                "field": "reason",
+                "code": "missing_field"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_issue",
+      "goal": "Correct a filed issue's descriptive or triage facts (title, reproduction body, mis-keyed affected version, severity, component, environment, reporter contact, labels, milestone) with a reason, preserving the prior values in the timeline.",
+      "behavior": "Only allowed while triage_status is new or accepted; a fixed or declined issue refuses with status 422 and must be reopened first. `reason` is mandatory and non-empty, and at least one field must be supplied. Supplied values are validated against the catalogs (affected_version, severity, component, labels, milestone). `affected_version` may not be cleared once set while the issue is accepted, since acceptance rests on it. Effects: fields replaced, updated_at bumped, one `corrected` IssueEvent appended whose previous_values and new_values maps name every changed field with its before/after value; number, created_at and accepted_at never change. Refuses with the shared envelope and changes nothing on an invalid value, a missing reason, or a disallowed status. Returns the updated issue object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "the issue to correct, e.g. 412.",
+          "name": "issue_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "why the correction is being made; required and recorded on the corrected event.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected summary; must be non-empty.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected description or reproduction steps.",
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected version from affected_versions, e.g. 2.3.1.",
+          "nullable": true,
+          "name": "affected_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected severity from severities.",
+          "nullable": true,
+          "name": "severity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected component from components.",
+          "nullable": true,
+          "name": "component",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected browser/OS context.",
+          "nullable": true,
+          "name": "environment",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "corrected reporter contact with keys name and email.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "reporter",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "replacement label names from the seeded catalog.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "labels",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "replacement fix-version milestone title from fix_versions, e.g. 2.4.0.",
+          "nullable": true,
+          "name": "milestone",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "issue": {
+              "number": 412,
+              "title": "Month-end shift roster export returns an empty CSV on Trellis 2.3.1",
+              "body": "Exporting the month-end roster produces a 0-byte CSV.",
+              "state": "open",
+              "state_reason": null,
+              "triage_status": "accepted",
+              "affected_version": "2.3.1",
+              "severity": "major",
+              "component": "Roster Export",
+              "environment": "Chrome 126 on macOS 14",
+              "labels": [
+                {
+                  "name": "bug",
+                  "color": "d97706"
+                }
+              ],
+              "milestone": {
+                "number": 7,
+                "title": "2.4.0",
+                "state": "open",
+                "due_on": "2026-07-24T23:59:59Z"
+              },
+              "comments": 1,
+              "created_at": "2026-07-20T13:58:11Z",
+              "updated_at": "2026-07-20T14:26:00Z",
+              "closed_at": null,
+              "accepted_at": "2026-07-20T14:22:00Z",
+              "resolution": null,
+              "fix_version": null
+            },
+            "corrected_fields": {
+              "affected_version": {
+                "previous": "2.3.0",
+                "new": "2.3.1"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Unprocessable issue state",
+            "status": "422",
+            "errors": [
+              {
+                "resource": "Issue",
+                "field": "reason",
+                "code": "missing_field"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_issue_draft",
+      "goal": "Revise a staged draft before filing, e.g. to correct a mis-keyed affected version, without touching any filed issue.",
+      "behavior": "Patches only the supplied fields on the draft identified by draft_id and bumps updated_at. Catalog validation matches create_issue_draft. An unknown draft_id returns the shared refusal envelope with status 404 and changes nothing; supplying no fields refuses with status 422. Returns the updated draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "draft identifier from create_issue_draft or list_issue_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "replacement summary; must be non-empty.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "replacement description.",
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "replacement version from affected_versions.",
+          "nullable": true,
+          "name": "affected_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "replacement severity from severities.",
+          "nullable": true,
+          "name": "severity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "replacement component from components.",
+          "nullable": true,
+          "name": "component",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "replacement browser/OS context.",
+          "nullable": true,
+          "name": "environment",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "replacement reporter contact with keys name and email.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "reporter",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "replacement label names from the seeded catalog.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "labels",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "replacement fix-version milestone title from fix_versions.",
+          "nullable": true,
+          "name": "milestone",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_7c1a2b",
+            "title": "Month-end shift roster export returns an empty CSV on Trellis 2.3.1",
+            "affected_version": "2.3.1",
+            "component": "Roster Export",
+            "labels": [
+              "bug"
+            ],
+            "milestone": "2.4.0",
+            "created_at": "2026-07-20T14:05:00Z",
+            "updated_at": "2026-07-20T14:12:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "message": "Not Found",
+            "status": "404",
+            "errors": [
+              {
+                "resource": "IssueDraft",
+                "field": "draft_id",
+                "code": "missing"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

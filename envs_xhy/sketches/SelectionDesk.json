@@ -1,0 +1,3056 @@
+{
+  "name": "SelectionDesk",
+  "description": "Working Water curator's selection-and-approval console for CityMuseum: mirrors object, library, citation-check and loan references read from the peer consoles, gates them per item, mints numbered selection versions, and releases the single approval the exhibition editor may cite.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ExhibitionCase",
+      "role": "Fixed anchor for the Working Water case: exhibition dates, gallery, guide freeze and the monotonic counters that number drafts, selection versions and releases. Every draft and version belongs to this one case.",
+      "visibility": "indirect",
+      "lifecycle": "Created with the environment and read through get_reference_data; next_draft_number advances on start_selection_draft, next_version_number on approve_selection_version and next_release_number on release_selection_version. No tool edits its dates or references.",
+      "fields": [
+        {
+          "name": "exhibition_reference",
+          "type": "string",
+          "description": "EXH-WW-2026; the exhibition reference every selection version cites."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Working Water: Port Agnes Harbor Trades."
+        },
+        {
+          "name": "gallery_name",
+          "type": "string",
+          "description": "River Gallery, the museum gallery the exhibition occupies."
+        },
+        {
+          "name": "opens_on",
+          "type": "string",
+          "description": "Date 2026-10-03; loan period coverage is measured against it."
+        },
+        {
+          "name": "closes_on",
+          "type": "string",
+          "description": "Date 2027-01-10; loan period coverage is measured against it."
+        },
+        {
+          "name": "guide_freeze_on",
+          "type": "string",
+          "description": "Date 2026-09-18 (America/Chicago); a first approval is refused after the end of this day (2026-09-19T05:00:00Z), while a superseding approval stays permitted."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "America/Chicago (CDT, UTC-5); all stamps are stored in UTC and displayed local."
+        },
+        {
+          "name": "selection_reference",
+          "type": "string",
+          "description": "SEL-WW-2026, the case-level selection reference carried by every version."
+        },
+        {
+          "name": "next_draft_number",
+          "type": "integer",
+          "description": "Next draft sequence, starting at 1, rendered as SELD-0001."
+        },
+        {
+          "name": "next_version_number",
+          "type": "integer",
+          "description": "Next selection version number, starting at 1; allocated only by approve_selection_version."
+        },
+        {
+          "name": "next_release_number",
+          "type": "integer",
+          "description": "Next release sequence, starting at 1, rendered as SELREL-0001."
+        }
+      ]
+    },
+    {
+      "name": "ObjectReference",
+      "role": "The curator's recorded read of one CollectionIndex object at one attribution version: the object identity, attribution and label facts that a selection item freezes. It is the desk's evidence snapshot, not authority over the collection record.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by record_object_reference, keyed by object_number + attribution_version; each call stores a new read_number and the highest read_number for that pair is the current read, while older reads stay readable through list_evidence_references with include_history. Reported attribution_status and object_status are stored exactly as the peer reported them; the desk separately derives, per object, current_attribution_version = the attribution_version of the most recent read (highest read_number) that reported attribution_status current, and derived object_status = the object_status of that object's most recent read. The gate compares an item against those derived values. Every new read recomputes the evidence-stale flag of approved and released versions citing the object.",
+      "fields": [
+        {
+          "name": "object_number",
+          "type": "string",
+          "description": "CollectionIndex object identifier exactly as reported (e.g. 2004.12.1); items and frozen versions cite it."
+        },
+        {
+          "name": "attribution_version",
+          "type": "integer",
+          "description": "CollectionIndex attribution version number the read was taken at; an item cites one object_number + attribution_version pair."
+        },
+        {
+          "name": "read_number",
+          "type": "integer",
+          "description": "1-based read sequence for this object_number + attribution_version; the highest is the current read of that pair."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "Instant the peer fact was read, supplied by the curator or defaulted to the desk clock; never later than current_time."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Desk clock instant at which the read was stored."
+        },
+        {
+          "name": "object_name",
+          "type": "string",
+          "description": "Object name from the collection record, frozen into the label facts."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Object title when the peer record has one; null otherwise."
+        },
+        {
+          "name": "production",
+          "type": "string",
+          "description": "Production statement as reported; null when absent."
+        },
+        {
+          "name": "materials_and_technique",
+          "type": "string",
+          "description": "Materials and technique statement; null when absent."
+        },
+        {
+          "name": "dimensions",
+          "type": "string",
+          "description": "Dimensions statement as reported; null when absent."
+        },
+        {
+          "name": "date_display",
+          "type": "string",
+          "description": "Display date string from the peer record."
+        },
+        {
+          "name": "maker",
+          "type": "string",
+          "description": "Current attribution maker as reported; the fact a corrected attribution changes."
+        },
+        {
+          "name": "attribution_qualifier",
+          "type": "string",
+          "description": "Qualifier attached to the attribution (e.g. attributed to, workshop of); null when none."
+        },
+        {
+          "name": "place_name",
+          "type": "string",
+          "description": "Place of production or use; null when absent."
+        },
+        {
+          "name": "culture_or_period",
+          "type": "string",
+          "description": "Culture or period statement; null when absent."
+        },
+        {
+          "name": "credit_line",
+          "type": "string",
+          "description": "Credit line carried into the frozen item; null when absent."
+        },
+        {
+          "name": "rights_statement_uri",
+          "type": "string",
+          "description": "Rights statement URI reported by CollectionIndex (RightsStatements.org vocabulary); null when absent."
+        },
+        {
+          "name": "ownership_basis",
+          "type": "string",
+          "description": "Peer-reported ownership basis string carried into the frozen item; the gate does not read it."
+        },
+        {
+          "name": "loan_reference",
+          "type": "string",
+          "description": "LoanDesk reference carried on the object record when the object is encumbered; its presence in the object's most recent read makes a matching approved loan reference mandatory for any item citing the object."
+        },
+        {
+          "name": "department_code",
+          "type": "string",
+          "description": "CollectionIndex department code the object belongs to."
+        },
+        {
+          "name": "object_status",
+          "type": "string",
+          "description": "current or retired as the peer reported; the object's most recent read governs and retired blocks every item citing the object."
+        },
+        {
+          "name": "attribution_status",
+          "type": "string",
+          "description": "current, superseded or voided as reported for this attribution version; only the most recent current read sets the object's derived current_attribution_version, and a voided read of the cited version blocks the item."
+        }
+      ]
+    },
+    {
+      "name": "LibraryReference",
+      "role": "The curator's recorded read of a Port Agnes Library work, author authority and printing, giving the label's printed-source line and the work/author/edition identifiers an item cites.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by record_library_reference, keyed by work_id + person_id + edition_id; the highest read_number is current and older reads stay readable. Library reads never flag staleness; a changed printing is picked up by a new selection version whose item cites the new reference.",
+      "fields": [
+        {
+          "name": "work_id",
+          "type": "string",
+          "description": "LibraryCatalog stable work identifier the item cites."
+        },
+        {
+          "name": "person_id",
+          "type": "string",
+          "description": "LibraryCatalog author/maker authority identifier the item cites."
+        },
+        {
+          "name": "edition_id",
+          "type": "string",
+          "description": "LibraryCatalog edition identifier distinguishing the printing actually checked; null when the reference is work-level only."
+        },
+        {
+          "name": "read_number",
+          "type": "integer",
+          "description": "1-based read sequence for this work_id + person_id + edition_id key; the highest is current."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "Instant the peer record was read; never later than current_time."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Desk clock instant at which the read was stored."
+        },
+        {
+          "name": "preferred_title",
+          "type": "string",
+          "description": "Preferred title of the work, used in the label source line."
+        },
+        {
+          "name": "authorized_form",
+          "type": "string",
+          "description": "Authorized form of the author or maker name."
+        },
+        {
+          "name": "publication_date",
+          "type": "string",
+          "description": "Publication date of the edition as reported (YYYY or YYYY-MM-DD)."
+        },
+        {
+          "name": "publisher",
+          "type": "string",
+          "description": "Publisher statement; null when absent."
+        },
+        {
+          "name": "edition_statement",
+          "type": "string",
+          "description": "Edition statement such as Second edition, revised; null when absent."
+        }
+      ]
+    },
+    {
+      "name": "CitationCheckReference",
+      "role": "The curator's recorded read of one SourceArchive citation check: the finding, citable flag, anchor and checked wording that decides whether an object/attribution pair may enter an approved selection.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by record_citation_check keyed by citation_check_reference; the highest read_number is the current read, so a reissued or withdrawn check is a new read of the same reference and older reads stay readable. A new read that makes an approved or released version's cited check non-citable, replaced or re-finding appends an evidence_stale_detected event and makes that version evidence-stale.",
+      "fields": [
+        {
+          "name": "citation_check_reference",
+          "type": "string",
+          "description": "SourceArchive citation check reference (e.g. CHK-2026-0041); items cite it and frozen versions store it."
+        },
+        {
+          "name": "read_number",
+          "type": "integer",
+          "description": "1-based read sequence for this citation_check_reference; the highest is current."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "Instant the check was read from SourceArchive; never later than current_time."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Desk clock instant at which the read was stored."
+        },
+        {
+          "name": "object_number",
+          "type": "string",
+          "description": "Object the check was made against; must equal the citing item's object_number."
+        },
+        {
+          "name": "attribution_version",
+          "type": "integer",
+          "description": "Attribution version the check tested; must equal the citing item's attribution_version."
+        },
+        {
+          "name": "claim_element",
+          "type": "string",
+          "description": "Element tested, e.g. maker, date, place, materials."
+        },
+        {
+          "name": "claim_summary",
+          "type": "string",
+          "description": "The claim as tested, in the archivist's wording."
+        },
+        {
+          "name": "finding",
+          "type": "string",
+          "description": "supports, challenges or inconclusive; only supports with citable true passes the eligibility gate."
+        },
+        {
+          "name": "citable",
+          "type": "boolean",
+          "description": "Whether the archivist allows the check to be cited in exhibition documentation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "recorded, withdrawn or replaced; only recorded passes the gate."
+        },
+        {
+          "name": "status_reason_code",
+          "type": "string",
+          "description": "source_reissued, check_superseded, archivist_correction or curator_request when status is not recorded; null otherwise."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "SourceArchive document reference the check was made against."
+        },
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "Revision of that source document; a reissue means a new revision and a new check."
+        },
+        {
+          "name": "anchor_type",
+          "type": "string",
+          "description": "page or image."
+        },
+        {
+          "name": "page_anchor",
+          "type": "string",
+          "description": "Page anchor such as p. 42; null when anchor_type is image."
+        },
+        {
+          "name": "image_anchor",
+          "type": "string",
+          "description": "Image or plate anchor; null when anchor_type is page."
+        },
+        {
+          "name": "checked_wording",
+          "type": "string",
+          "description": "The passage read, copied verbatim from the source and frozen into the approved item."
+        },
+        {
+          "name": "checked_at",
+          "type": "string",
+          "description": "Instant the archivist made the check; must not be later than read_at."
+        },
+        {
+          "name": "replaces_check_reference",
+          "type": "string",
+          "description": "Earlier check this one re-checks; null when none."
+        },
+        {
+          "name": "replaced_by_check_reference",
+          "type": "string",
+          "description": "Later check that replaced this one; when set the citing item is blocked and approved versions citing it become stale."
+        },
+        {
+          "name": "library_work_id",
+          "type": "string",
+          "description": "Work identifier the check cites; when present the citing item must cite the same work."
+        },
+        {
+          "name": "library_author_id",
+          "type": "string",
+          "description": "Author identifier the check cites; when present the citing item must cite the same author."
+        },
+        {
+          "name": "library_edition_id",
+          "type": "string",
+          "description": "Printing the check used; when present the citing item must cite the same edition."
+        }
+      ]
+    },
+    {
+      "name": "LoanReference",
+      "role": "The curator's recorded read of one LoanDesk loan: standing, approved terms version, period covering the exhibition, valuation and insurance basis that an encumbered object needs before it can be approved into a selection.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by record_loan_reference keyed by loan_reference; the highest read_number is the current read, so a withdrawal or revised terms version arrives as a new read and earlier reads stay readable. A new read that drops standing below approved or changes the terms version makes any approved or released version citing that loan evidence-stale.",
+      "fields": [
+        {
+          "name": "loan_reference",
+          "type": "string",
+          "description": "LoanDesk loan reference (e.g. LOAN-2026-0007); items and frozen versions cite it."
+        },
+        {
+          "name": "read_number",
+          "type": "integer",
+          "description": "1-based read sequence for this loan_reference; the highest is current."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "Instant the loan standing was read from LoanDesk; never later than current_time."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Desk clock instant at which the read was stored."
+        },
+        {
+          "name": "object_number",
+          "type": "string",
+          "description": "Borrowed object; must match the citing item's object_number."
+        },
+        {
+          "name": "attribution_version_cited",
+          "type": "integer",
+          "description": "Attribution version the loan was agreed against, as LoanDesk reports it."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "pending, approved, refused or withdrawn; only approved passes the gate."
+        },
+        {
+          "name": "approved_terms_version",
+          "type": "integer",
+          "description": "Terms version the registrar approved; null while no approval exists and required for the gate."
+        },
+        {
+          "name": "current_terms_version",
+          "type": "integer",
+          "description": "Terms version now in force at LoanDesk; a mismatch with approved_terms_version makes citing versions stale and blocks the item."
+        },
+        {
+          "name": "loan_period_start",
+          "type": "string",
+          "description": "Loan start date (YYYY-MM-DD); must be on or before 2026-10-03."
+        },
+        {
+          "name": "loan_period_end",
+          "type": "string",
+          "description": "Loan end date (YYYY-MM-DD); must be on or after 2027-01-10."
+        },
+        {
+          "name": "valuation_usd",
+          "type": "number",
+          "description": "Loan valuation in USD, copied into the frozen item."
+        },
+        {
+          "name": "insurance_basis_code",
+          "type": "string",
+          "description": "Insurance basis as LoanDesk reports it (e.g. museum_borrowers_policy, lender_certificate)."
+        },
+        {
+          "name": "credit_line_required",
+          "type": "boolean",
+          "description": "Whether the lender requires a credit line in exhibition text; copied into the frozen item."
+        },
+        {
+          "name": "display_location_code",
+          "type": "string",
+          "description": "Approved display location code from LoanDesk; copied into the frozen item."
+        }
+      ]
+    },
+    {
+      "name": "SelectionDraft",
+      "role": "The curator's unsent working selection: header, ordered items and an optional supersedes link. It carries no version number, is invisible to ExhibitionDesk and GuidePress, and is freely correctable or discardable.",
+      "visibility": "direct",
+      "lifecycle": "Created by start_selection_draft (allocating SELD-#### and optionally copying items from an approved or released version as a superseding draft), read by list_selection_drafts and check_selection_readiness, header replaced by update_selection_draft, items edited only through add/update/remove_selection_item, discarded by discard_selection_draft, and consumed by approve_selection_version, which sets status approved and stops all further header and item edits.",
+      "fields": [
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "SELD-0001 style identifier allocated from the case counter; the key for every item and every draft-scoped tool."
+        },
+        {
+          "name": "exhibition_reference",
+          "type": "string",
+          "description": "EXH-WW-2026; fixed from the case."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Draft title supplied by the curator."
+        },
+        {
+          "name": "rationale",
+          "type": "string",
+          "description": "Curatorial rationale supplied by the curator; null when omitted."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Version number this draft would replace; null for a first selection. Drives the post-freeze approval allowance and the superseded marker on approval."
+        },
+        {
+          "name": "supersession_reason_code",
+          "type": "string",
+          "description": "attribution_revised, citation_rechecked, loan_terms_revised, loan_withdrawn, object_retired, library_reference_corrected, selection_scope_change or order_correction; required when supersedes_version is set and null otherwise."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, approved or discarded; only open drafts accept header or item edits."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Desk clock instant the draft was opened."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Desk clock instant of the last header, item or status change."
+        }
+      ]
+    },
+    {
+      "name": "SelectionItem",
+      "role": "One object inside a draft or a frozen version: the object_number + attribution_version cited, the mirror reads it relies on, its placement, and the eligibility result computed when the item was last gated.",
+      "visibility": "direct",
+      "lifecycle": "Added by add_selection_item against an open draft, corrected by update_selection_item, dropped by remove_selection_item, and frozen into SelectionVersion.items by approve_selection_version. On a draft the eligibility result is recomputed on every read by check_selection_readiness; in a version it is the frozen gate result stored at approval and never recomputed, so later peer changes appear as the version's evidence-stale flag instead.",
+      "fields": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "ITM-#### identifier unique within the draft or version; returned by add_selection_item and required by update_selection_item and remove_selection_item."
+        },
+        {
+          "name": "object_number",
+          "type": "string",
+          "description": "CollectionIndex object identifier; unique within one draft or version."
+        },
+        {
+          "name": "attribution_version",
+          "type": "integer",
+          "description": "Attribution version cited; must match the object mirror read and, for a draft, be the object's current non-voided version."
+        },
+        {
+          "name": "object_read_number",
+          "type": "integer",
+          "description": "Read number of the ObjectReference this item relies on; frozen into versions so the read instant is auditable."
+        },
+        {
+          "name": "display_order",
+          "type": "integer",
+          "description": "Position within the selection, unique per draft or version."
+        },
+        {
+          "name": "gallery_section_code",
+          "type": "string",
+          "description": "RG-ENTRY, RG-NORTH, RG-CENTRAL, RG-SOUTH or RG-VITRINE."
+        },
+        {
+          "name": "selection_role_code",
+          "type": "string",
+          "description": "core_object, supporting_context, comparative or documentary."
+        },
+        {
+          "name": "label_note",
+          "type": "string",
+          "description": "Curatorial note for the exhibition editor; not published wording. Null when omitted."
+        },
+        {
+          "name": "citation_check_reference",
+          "type": "string",
+          "description": "SourceArchive check cited for this object and attribution version."
+        },
+        {
+          "name": "library_work_id",
+          "type": "string",
+          "description": "Work identifier cited for the label's source line."
+        },
+        {
+          "name": "library_author_id",
+          "type": "string",
+          "description": "Author authority identifier cited with the work."
+        },
+        {
+          "name": "library_edition_id",
+          "type": "string",
+          "description": "Printing cited; null when the citation check names no edition and the work-level reference is used."
+        },
+        {
+          "name": "loan_reference",
+          "type": "string",
+          "description": "LoanDesk reference for an encumbered object; null for museum-owned objects."
+        },
+        {
+          "name": "eligibility",
+          "type": "object",
+          "description": "Gate result: {eligible: boolean, blocker_codes: [eligibility_blocker_code], blocked_reasons: [{code, detail}]}; on a draft it reflects the latest check_selection_readiness run, on a version the frozen approval-time result."
+        }
+      ]
+    },
+    {
+      "name": "SelectionVersion",
+      "role": "The immutable numbered selection version that is the single curatorial approval ExhibitionDesk may cite: frozen item snapshots, approval stamps, supersession and withdrawal chain, evidence-stale flag and the release block.",
+      "visibility": "direct",
+      "lifecycle": "Minted only by approve_selection_version from an open draft (allocating the next version_number and freezing every item's peer facts); marked superseded by a later approved version that names it in supersedes_version, which also turns its release block to superseded so the editor must stop citing it; terminally withdrawn by withdraw_selection_version; released by release_selection_version and release-retracted by withdraw_selection_release; flagged evidence-stale by record_* reads when a cited peer fact is no longer current. No tool edits a frozen field, and a superseded or withdrawn version never becomes citable again.",
+      "fields": [
+        {
+          "name": "selection_reference",
+          "type": "string",
+          "description": "SEL-WW-2026, the case-level selection reference cited with version_number."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Monotonic per case, starting at 1; the identity the editor cites."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "approved, released, superseded or withdrawn; superseded takes precedence over released in this field once a later version is approved. Only an approved or released version can be released or superseded; superseded and withdrawn are terminal."
+        },
+        {
+          "name": "exhibition_reference",
+          "type": "string",
+          "description": "EXH-WW-2026."
+        },
+        {
+          "name": "source_draft_reference",
+          "type": "string",
+          "description": "The draft that produced this version, for audit."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Frozen from the draft header."
+        },
+        {
+          "name": "rationale",
+          "type": "string",
+          "description": "Frozen from the draft header; null when none."
+        },
+        {
+          "name": "approved_at",
+          "type": "string",
+          "description": "Desk clock instant of approval; never backdated."
+        },
+        {
+          "name": "approved_by",
+          "type": "string",
+          "description": "Curator of Working Water, the single operator this console serves."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Version this one replaces; null for the first approval."
+        },
+        {
+          "name": "supersession_reason_code",
+          "type": "string",
+          "description": "Reason frozen from the draft; null when supersedes_version is null."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Version that replaced this one; null while it is the newest."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "curator_error, object_unavailable, scope_change, evidence_unresolved, duplicate_version or released_in_error; null until withdrawn."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Desk clock instant of terminal withdrawal; null until withdrawn."
+        },
+        {
+          "name": "evidence_stale",
+          "type": "boolean",
+          "description": "Local flag set when a peer read after approval shows a cited object, attribution, citation check or loan no longer current; it blocks release and is only left behind by superseding the version."
+        },
+        {
+          "name": "stale_causes",
+          "type": "array",
+          "description": "Coded causes, each {item_id, object_number, code, detail} using the eligibility_blocker_code vocabulary; empty when not stale."
+        },
+        {
+          "name": "items",
+          "type": "array",
+          "description": "Frozen item snapshots: item_id, object_number, attribution_version, display_order, gallery_section_code, selection_role_code, label_note, object (object_name, title, production, materials_and_technique, dimensions, date_display, maker, attribution_qualifier, place_name, culture_or_period, credit_line, rights_statement_uri, ownership_basis, department_code), object_read_at, citation_check (citation_check_reference, finding, citable, status, source_reference, revision_id, anchor_type, page_anchor, image_anchor, checked_wording, checked_at, read_at), library (work_id, person_id, edition_id, preferred_title, authorized_form, publication_date, publisher, edition_statement, read_at), loan (loan_reference, standing, approved_terms_version, loan_period_start, loan_period_end, valuation_usd, insurance_basis_code, credit_line_required, display_location_code, read_at) or null for a museum-owned object, and eligibility."
+        },
+        {
+          "name": "item_count",
+          "type": "integer",
+          "description": "Number of frozen items; a draft with zero items cannot be approved."
+        },
+        {
+          "name": "release",
+          "type": "object",
+          "description": "Null until released, then {release_reference, released_at, released_to: ExhibitionDesk, release_status: active | superseded | withdrawn, release_withdrawn_at, release_withdrawal_reason_code}; release_status becomes superseded when a later version supersedes this one and withdrawn when withdraw_selection_release or withdraw_selection_version is called."
+        }
+      ]
+    },
+    {
+      "name": "SelectionEvent",
+      "role": "Append-only audit trail for the case and its drafts and versions, so the curator and the editor can see why a version was flagged, superseded, released or withdrawn.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every mutating tool and by the staleness re-evaluation that follows record_* reads; read only through list_selection_events. Events are never edited or deleted, and the readiness check is a pure read that appends nothing.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "EVT-00001 style identifier in append order."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Desk clock instant the event was recorded."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "draft_created, draft_updated, draft_discarded, item_added, item_updated, item_removed, evidence_recorded, version_approved, version_withdrawn, release_issued, release_withdrawn or evidence_stale_detected."
+        },
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "Draft the event concerns; null for version-level events."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Version the event concerns; null before approval."
+        },
+        {
+          "name": "object_number",
+          "type": "string",
+          "description": "Object concerned when the event is item- or evidence-scoped; null otherwise."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "Short human-readable summary naming the peer reference and coded reason involved."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_selection_item",
+      "goal": "Put one object into an open draft at a cited attribution version with its placement, role and the citation-check, library and loan references it relies on, so the gate can test that exact evidence set.",
+      "behavior": "Requires an open draft. Refuses a duplicate object_number in the same draft, a display_order already used in the draft, a gallery_section_code or selection_role_code outside the closed sets, a citation_check_reference that is not recorded, one recorded against a different object_number or attribution_version, and a loan_reference that is not recorded or was recorded for a different object. A library triple or object reference that has not been recorded yet is accepted here and reported by check_selection_readiness as library_reference_missing or object_reference_missing. Stores the item with a new ITM-#### and appends an item_added event. Returns the stored item.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft receiving the item, e.g. SELD-0001.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CollectionIndex object identifier, unique within the draft.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Attribution version cited, >= 1.",
+          "name": "attribution_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Position within the selection, unique in the draft.",
+          "name": "display_order",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RG-ENTRY, RG-NORTH, RG-CENTRAL, RG-SOUTH or RG-VITRINE.",
+          "enum": [
+            "RG-ENTRY",
+            "RG-NORTH",
+            "RG-CENTRAL",
+            "RG-SOUTH",
+            "RG-VITRINE"
+          ],
+          "name": "gallery_section_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "core_object, supporting_context, comparative or documentary.",
+          "enum": [
+            "core_object",
+            "supporting_context",
+            "comparative",
+            "documentary"
+          ],
+          "name": "selection_role_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SourceArchive check cited for this object and version.",
+          "name": "citation_check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LibraryCatalog work identifier for the label source line.",
+          "name": "library_work_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LibraryCatalog author authority identifier.",
+          "name": "library_author_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Printing cited; omit when the check names no edition.",
+          "nullable": true,
+          "name": "library_edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LoanDesk reference for an encumbered object; omit when museum-owned.",
+          "nullable": true,
+          "name": "loan_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Curatorial note for the editor, not published wording; omit when none.",
+          "nullable": true,
+          "name": "label_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "item": {
+              "item_id": "ITM-0001",
+              "object_number": "2004.12.1",
+              "attribution_version": 2,
+              "object_read_number": 1,
+              "display_order": 1,
+              "gallery_section_code": "RG-CENTRAL",
+              "selection_role_code": "core_object",
+              "label_note": "Anchor object for the harbor trades section.",
+              "citation_check_reference": "CHK-2026-0041",
+              "library_work_id": "W-000412",
+              "library_author_id": "P-00231",
+              "library_edition_id": "E-000987",
+              "loan_reference": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "citation_check_object_mismatch",
+              "message": "citation check CHK-2026-0041 was recorded for object 1998.4.2, not 2004.12.1",
+              "field": "citation_check_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "approve_selection_version",
+      "goal": "Run the eligibility gate for real and, if every item passes, mint the next numbered selection version with frozen item snapshots, which is the single approval the exhibition editor may cite.",
+      "behavior": "Requires an open draft. Refuses with the same coded blockers as check_selection_readiness when any item is ineligible or a case-level blocker applies, naming the item and the peer reference that failed; nothing is stored on refusal. On success it allocates the next version_number from the case counter, freezes each item's object, citation-check, library and loan facts with their read instants and eligibility result, sets status approved with approved_at from the desk clock and approved_by Curator of Working Water, marks the draft approved, and appends version_approved. If the draft names supersedes_version, that version's status becomes superseded with superseded_by_version set and an event is appended; its release block is preserved and its release status is marked withdrawn so the editor must stop citing it. A first approval after 2026-09-18 local is refused with approval_after_freeze; a superseding approval remains allowed. Returns the created version header and item count.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open, gated draft to approve, e.g. SELD-0001.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "selection_reference": "SEL-WW-2026",
+            "version_number": 1,
+            "status": "approved",
+            "exhibition_reference": "EXH-WW-2026",
+            "source_draft_reference": "SELD-0001",
+            "title": "Working Water approved object selection",
+            "approved_at": "2026-07-20T14:05:00+00:00",
+            "approved_by": "Curator of Working Water",
+            "supersedes_version": null,
+            "supersession_reason_code": null,
+            "superseded_by_version": null,
+            "evidence_stale": false,
+            "stale_causes": [],
+            "item_count": 1,
+            "items": [
+              {
+                "item_id": "ITM-0001",
+                "object_number": "2004.12.1",
+                "attribution_version": 2,
+                "display_order": 1,
+                "gallery_section_code": "RG-CENTRAL",
+                "selection_role_code": "core_object",
+                "label_note": "Anchor object for the harbor trades section.",
+                "object": {
+                  "object_name": "Harbor tug wheel",
+                  "maker": "Anderson Brothers Boat Works",
+                  "attribution_qualifier": null,
+                  "date_display": "c. 1890",
+                  "credit_line": "Gift of the Halvorsen family",
+                  "rights_statement_uri": "In Copyright"
+                },
+                "object_read_at": "2026-07-20T14:00:00+00:00",
+                "citation_check": {
+                  "citation_check_reference": "CHK-2026-0041",
+                  "finding": "supports",
+                  "citable": true,
+                  "status": "recorded",
+                  "source_reference": "SRC-LH-118",
+                  "revision_id": "REV-2",
+                  "anchor_type": "page",
+                  "page_anchor": "p. 42",
+                  "checked_wording": "The wheel was turned at the Anderson yard in 1890.",
+                  "checked_at": "2026-07-15T17:30:00+00:00",
+                  "read_at": "2026-07-20T14:00:00+00:00"
+                },
+                "library": {
+                  "work_id": "W-000412",
+                  "person_id": "P-00231",
+                  "edition_id": "E-000987",
+                  "preferred_title": "Harbor Craft of Lake Superior",
+                  "authorized_form": "Lindqvist, Marta",
+                  "publication_date": "1998",
+                  "publisher": "Port Agnes Historical Society",
+                  "edition_statement": "Second edition, revised",
+                  "read_at": "2026-07-20T14:00:00+00:00"
+                },
+                "loan": null,
+                "eligibility": {
+                  "eligible": true,
+                  "blocker_codes": []
+                }
+              }
+            ],
+            "release": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "item_blocked",
+              "message": "item ITM-0004 (object 1998.4.2) is blocked: loan LOAN-2026-0009 read at 2026-07-20T14:00:00+00:00 has standing withdrawn",
+              "field": "draft_reference",
+              "blockers": [
+                {
+                  "item_id": "ITM-0004",
+                  "object_number": "1998.4.2",
+                  "code": "loan_standing_not_approved",
+                  "peer_reference": "LOAN-2026-0009"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_selection_readiness",
+      "goal": "Dry-run the eligibility gate over an open draft so the curator can see per item which objects would pass and which coded blockers must be cleared before approval, without changing any state.",
+      "behavior": "Pure read over the named open draft. For each item it resolves the current object read, citation check read and loan read and returns a boolean eligible verdict with a coded blocker_codes list drawn from object_reference_missing, attribution_not_current, attribution_voided, object_retired, citation_check_missing, citation_check_not_citable, citation_check_replaced, citation_challenges_attribution, citation_inconclusive, library_reference_missing, library_reference_mismatch, loan_reference_missing, loan_reference_object_mismatch, loan_standing_not_approved, loan_terms_missing, loan_terms_superseded and loan_period_not_covering_exhibition, each with a detail naming the peer reference that failed. Also returns case-level blockers: empty_selection when the draft has no items, approval_after_freeze when the desk clock is past 2026-09-19T05:00:00Z and the draft does not supersede a version, and supersedes_version_not_supersedable when the named version is already superseded. The library comparison applies only when the cited check names library identifiers, and a loan is mandatory only when the object's most recent read carries a loan_reference. Appends no event and stores nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft to test, e.g. SELD-0002.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "SELD-0002",
+            "supersedes_version": 1,
+            "evaluated_at": "2026-07-20T14:00:00+00:00",
+            "ready_for_approval": false,
+            "case_blocker_codes": [],
+            "items": [
+              {
+                "item_id": "ITM-0001",
+                "object_number": "2004.12.1",
+                "attribution_version": 2,
+                "eligible": true,
+                "blocker_codes": [],
+                "blocked_reasons": [],
+                "evidence": {
+                  "object_read_number": 1,
+                  "object_read_at": "2026-07-20T14:00:00+00:00",
+                  "derived_current_attribution_version": 2,
+                  "citation_check_read_number": 1,
+                  "citation_finding": "supports",
+                  "citation_citable": true,
+                  "loan_standing": null
+                }
+              },
+              {
+                "item_id": "ITM-0004",
+                "object_number": "1998.4.2",
+                "attribution_version": 1,
+                "eligible": false,
+                "blocker_codes": [
+                  "loan_standing_not_approved"
+                ],
+                "blocked_reasons": [
+                  {
+                    "code": "loan_standing_not_approved",
+                    "detail": "loan LOAN-2026-0009 read at 2026-07-20T14:00:00+00:00 has standing withdrawn"
+                  }
+                ],
+                "evidence": {
+                  "object_read_number": 1,
+                  "object_read_at": "2026-07-20T14:00:00+00:00",
+                  "derived_current_attribution_version": 1,
+                  "citation_check_read_number": 1,
+                  "citation_finding": "supports",
+                  "citation_citable": true,
+                  "loan_standing": "withdrawn"
+                }
+              }
+            ],
+            "eligible_item_count": 1,
+            "blocked_item_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_selection_draft",
+      "goal": "Clear an unsent draft, including one holding a mis-keyed object number or a supersedes link the curator no longer wants, so nothing unsent can reach the exhibition editor.",
+      "behavior": "Requires an open draft; an approved draft is refused because an approved version must be withdrawn or superseded instead. Sets status discarded, keeps the draft and its items readable through list_selection_drafts (status discarded) and its history in the event trail, and does not reuse the draft number. Appends a draft_discarded event. Returns the discarded draft reference and status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft to discard, e.g. SELD-0003.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "SELD-0003",
+            "status": "discarded",
+            "discarded_at": "2026-07-22T16:05:00+00:00",
+            "item_count": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_open",
+              "message": "draft SELD-0003 is approved; withdraw or supersede the version instead",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Read the Working Water case context, the desk clock and every closed vocabulary the desk validates against, so the curator can supply valid codes and dates before any write and can tell which values the gate and the refusal codes come from.",
+      "behavior": "Pure read, never refuses. Returns the case context (exhibition and selection references, gallery, opening 2026-10-03, closing 2027-01-10, guide freeze 2026-09-18 with its cutoff instant, museum hours), the desk clock in UTC and America/Chicago, the current draft/version/release counters, and the full closed sets for version status, eligibility blocker codes (item-level and case-level), selection roles, gallery sections, supersession reasons, withdrawal reasons and the mirrored peer vocabularies (citation finding, citation status, loan standing, object status, attribution status, rights statement).",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "desk_clock": {
+              "current_time": "2026-07-20T14:00:00+00:00",
+              "local_time": "2026-07-20T09:00:00-05:00",
+              "timezone": "America/Chicago"
+            },
+            "exhibition": {
+              "exhibition_reference": "EXH-WW-2026",
+              "selection_reference": "SEL-WW-2026",
+              "title": "Working Water: Port Agnes Harbor Trades",
+              "gallery_name": "River Gallery",
+              "opens_on": "2026-10-03",
+              "closes_on": "2027-01-10",
+              "guide_freeze_on": "2026-09-18",
+              "first_approval_cutoff": "2026-09-19T05:00:00Z",
+              "museum_hours": "Tue-Sun 10:00-17:00 America/Chicago"
+            },
+            "vocabularies": {
+              "version_status": [
+                "approved",
+                "released",
+                "superseded",
+                "withdrawn"
+              ],
+              "eligibility_blocker_code": {
+                "item": [
+                  "object_reference_missing",
+                  "attribution_not_current",
+                  "attribution_voided",
+                  "object_retired",
+                  "citation_check_missing",
+                  "citation_check_not_citable",
+                  "citation_check_replaced",
+                  "citation_challenges_attribution",
+                  "citation_inconclusive",
+                  "library_reference_missing",
+                  "library_reference_mismatch",
+                  "loan_reference_missing",
+                  "loan_reference_object_mismatch",
+                  "loan_standing_not_approved",
+                  "loan_terms_missing",
+                  "loan_terms_superseded",
+                  "loan_period_not_covering_exhibition"
+                ],
+                "case": [
+                  "empty_selection",
+                  "approval_after_freeze",
+                  "supersedes_version_not_supersedable"
+                ]
+              },
+              "selection_role_code": [
+                "core_object",
+                "supporting_context",
+                "comparative",
+                "documentary"
+              ],
+              "gallery_section_code": [
+                "RG-ENTRY",
+                "RG-NORTH",
+                "RG-CENTRAL",
+                "RG-SOUTH",
+                "RG-VITRINE"
+              ],
+              "supersession_reason_code": [
+                "attribution_revised",
+                "citation_rechecked",
+                "loan_terms_revised",
+                "loan_withdrawn",
+                "object_retired",
+                "library_reference_corrected",
+                "selection_scope_change",
+                "order_correction"
+              ],
+              "withdrawal_reason_code": [
+                "curator_error",
+                "object_unavailable",
+                "scope_change",
+                "evidence_unresolved",
+                "duplicate_version",
+                "released_in_error"
+              ],
+              "citation_finding": [
+                "supports",
+                "challenges",
+                "inconclusive"
+              ],
+              "citation_status": [
+                "recorded",
+                "withdrawn",
+                "replaced"
+              ],
+              "loan_standing": [
+                "pending",
+                "approved",
+                "refused",
+                "withdrawn"
+              ],
+              "object_status": [
+                "current",
+                "retired"
+              ],
+              "attribution_status": [
+                "current",
+                "superseded",
+                "voided"
+              ],
+              "rights_statement": [
+                "In Copyright",
+                "No Copyright – United States",
+                "Copyright Undetermined",
+                "Rights Statements Undetermined"
+              ]
+            },
+            "counters": {
+              "next_draft_number": 1,
+              "next_version_number": 1,
+              "next_release_number": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_selection_version",
+      "goal": "Read one numbered selection version in full — frozen items, approval stamps, supersession and withdrawal chain, evidence-stale flag and release block — so the curator can confirm what the editor is citing and the editor can verify the approval.",
+      "behavior": "Pure read by selection reference and version number; unknown versions are refused. Returns status, exhibition reference, source draft, title, rationale, approved_at, approved_by, supersedes_version and supersession_reason_code, superseded_by_version, withdrawal_reason_code and withdrawn_at (null when absent), evidence_stale with its coded stale_causes, item_count and items, each with the frozen object facts (object_name, title, production, materials_and_technique, dimensions, date_display, maker, attribution_qualifier, place_name, culture_or_period, credit_line, rights_statement_uri, ownership_basis, department_code), object_read_at, the citation_check block, the library block, the loan block, and the frozen eligibility result. release is null until a release exists, and an item's loan is null for a museum-owned object and its library.edition_id null when the check names no printing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case-level selection reference, SEL-WW-2026.",
+          "name": "selection_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to read, e.g. 1.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "selection_reference": "SEL-WW-2026",
+            "version_number": 1,
+            "status": "released",
+            "exhibition_reference": "EXH-WW-2026",
+            "source_draft_reference": "SELD-0001",
+            "title": "Working Water approved object selection",
+            "rationale": "Harbor trades, 1880-1930.",
+            "approved_at": "2026-07-20T14:05:00+00:00",
+            "approved_by": "Curator of Working Water",
+            "supersedes_version": null,
+            "supersession_reason_code": null,
+            "superseded_by_version": null,
+            "withdrawal_reason_code": null,
+            "withdrawn_at": null,
+            "evidence_stale": false,
+            "stale_causes": [],
+            "item_count": 1,
+            "items": [
+              {
+                "item_id": "ITM-0001",
+                "object_number": "2004.12.1",
+                "attribution_version": 2,
+                "display_order": 1,
+                "gallery_section_code": "RG-CENTRAL",
+                "selection_role_code": "core_object",
+                "label_note": "Anchor object for the harbor trades section.",
+                "object": {
+                  "object_name": "Harbor tug wheel",
+                  "title": null,
+                  "production": "Port Agnes, Minnesota",
+                  "materials_and_technique": "Oak and iron",
+                  "dimensions": "120 cm diameter",
+                  "date_display": "c. 1890",
+                  "maker": "Anderson Brothers Boat Works",
+                  "attribution_qualifier": null,
+                  "place_name": "Port Agnes, Minnesota",
+                  "culture_or_period": null,
+                  "credit_line": "Gift of the Halvorsen family",
+                  "rights_statement_uri": "In Copyright",
+                  "ownership_basis": "museum_owned",
+                  "department_code": "MARITIME"
+                },
+                "object_read_at": "2026-07-20T14:00:00+00:00",
+                "citation_check": {
+                  "citation_check_reference": "CHK-2026-0041",
+                  "finding": "supports",
+                  "citable": true,
+                  "status": "recorded",
+                  "source_reference": "SRC-LH-118",
+                  "revision_id": "REV-2",
+                  "anchor_type": "page",
+                  "page_anchor": "p. 42",
+                  "image_anchor": null,
+                  "checked_wording": "The wheel was turned at the Anderson yard in 1890.",
+                  "checked_at": "2026-07-15T17:30:00+00:00",
+                  "read_at": "2026-07-20T14:00:00+00:00"
+                },
+                "library": {
+                  "work_id": "W-000412",
+                  "person_id": "P-00231",
+                  "edition_id": "E-000987",
+                  "preferred_title": "Harbor Craft of Lake Superior",
+                  "authorized_form": "Lindqvist, Marta",
+                  "publication_date": "1998",
+                  "publisher": "Port Agnes Historical Society",
+                  "edition_statement": "Second edition, revised",
+                  "read_at": "2026-07-20T14:00:00+00:00"
+                },
+                "loan": null,
+                "eligibility": {
+                  "eligible": true,
+                  "blocker_codes": []
+                }
+              }
+            ],
+            "release": {
+              "release_reference": "SELREL-0001",
+              "released_at": "2026-07-20T14:10:00+00:00",
+              "released_to": "ExhibitionDesk",
+              "release_status": "active",
+              "release_withdrawn_at": null,
+              "release_withdrawal_reason_code": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_not_found",
+              "message": "SEL-WW-2026 has no version 4",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_evidence_references",
+      "goal": "List the peer reads already recorded so the curator can find the object, library, citation-check and loan references an item must cite, see which read is current, and show an earlier superseded read when a peer fact changed.",
+      "behavior": "Pure read over the four mirror kinds. Filters by reference_kind in {object, library, citation_check, loan}, by object_number, by reference_id (object_number, work_id, citation_check_reference or loan_reference), and by include_history (default false, which returns only each key's highest read_number). Returns entries newest first, each with its key, read_number, current flag, read_at, recorded_at and the stored peer facts, plus for object entries the derived current_attribution_version and object_status. Paginates with limit (default 20, max 100) and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "object, library, citation_check or loan; omit for all four.",
+          "enum": [
+            "object",
+            "library",
+            "citation_check",
+            "loan",
+            null
+          ],
+          "nullable": true,
+          "name": "reference_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to reads tied to this object number.",
+          "nullable": true,
+          "name": "object_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact key to match: object_number, work_id, citation_check_reference or loan_reference depending on reference_kind.",
+          "nullable": true,
+          "name": "reference_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include earlier superseded reads; default false.",
+          "name": "include_history",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 20, maximum 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of entries to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entries": [
+              {
+                "reference_kind": "citation_check",
+                "reference_id": "CHK-2026-0041",
+                "read_number": 1,
+                "is_current": true,
+                "read_at": "2026-07-20T14:00:00+00:00",
+                "recorded_at": "2026-07-20T14:00:00+00:00",
+                "object_number": "2004.12.1",
+                "attribution_version": 2,
+                "finding": "supports",
+                "citable": true,
+                "status": "recorded",
+                "source_reference": "SRC-LH-118",
+                "revision_id": "REV-2",
+                "anchor_type": "page",
+                "page_anchor": "p. 42",
+                "library_work_id": "W-000412",
+                "library_author_id": "P-00231",
+                "library_edition_id": "E-000987"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_selection_drafts",
+      "goal": "List drafts so the curator can resume an open selection, see which draft is staged as a superseding revision, and confirm that a discarded draft never became a version.",
+      "behavior": "Pure read over all drafts, newest first. Returns draft_reference, title, status (open, approved or discarded), supersedes_version, supersession_reason_code, created_at, updated_at, item_count and a per-item summary (item_id, object_number, attribution_version, display_order). Filters by status and by supersedes_version, and paginates with limit (default 20, max 100) and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "open, approved or discarded; omit to list every status.",
+          "enum": [
+            "open",
+            "approved",
+            "discarded",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Return only drafts staged as a supersession of this version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 20, maximum 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of drafts to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_reference": "SELD-0002",
+                "title": "Working Water corrected attribution selection",
+                "status": "open",
+                "supersedes_version": 1,
+                "supersession_reason_code": "attribution_revised",
+                "created_at": "2026-08-03T16:40:00+00:00",
+                "updated_at": "2026-08-04T14:55:00+00:00",
+                "item_count": 2,
+                "items": [
+                  {
+                    "item_id": "ITM-0001",
+                    "object_number": "2004.12.1",
+                    "attribution_version": 3,
+                    "display_order": 1
+                  }
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_selection_events",
+      "goal": "Read the ordered audit trail for the case or one version, so the curator can show the editor exactly when evidence was recorded, when a version went stale, and why a version was superseded or withdrawn.",
+      "behavior": "Pure read, newest first unless oldest_first is set. Filters by version_number, draft_reference and event_type in {draft_created, draft_updated, draft_discarded, item_added, item_updated, item_removed, evidence_recorded, version_approved, version_withdrawn, release_issued, release_withdrawn, evidence_stale_detected}. Returns event_id, occurred_at, event_type, draft_reference, version_number, object_number and detail, paginated with limit (default 50, max 200) and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Return only events about this version.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return only events about this draft, e.g. SELD-0002.",
+          "nullable": true,
+          "name": "draft_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one event type from the closed set.",
+          "enum": [
+            "draft_created",
+            "draft_updated",
+            "draft_discarded",
+            "item_added",
+            "item_updated",
+            "item_removed",
+            "evidence_recorded",
+            "version_approved",
+            "version_withdrawn",
+            "release_issued",
+            "release_withdrawn",
+            "evidence_stale_detected",
+            null
+          ],
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Return in append order instead of newest first; default false.",
+          "name": "oldest_first",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of events to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_id": "EVT-00012",
+                "occurred_at": "2026-08-03T16:35:00+00:00",
+                "event_type": "evidence_stale_detected",
+                "draft_reference": null,
+                "version_number": 1,
+                "object_number": "2004.12.1",
+                "detail": "object 2004.12.1 read 2 reports attribution version 3 current; version 1 froze version 2"
+              }
+            ],
+            "total": 12,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_selection_versions",
+      "goal": "List the case's numbered versions newest first, filterable by status, so the curator can show which version is current, which was superseded by which, and why an earlier version is no longer citable.",
+      "behavior": "Pure read. Returns versions of EXH-WW-2026 ordered by version_number descending, each with status, approved_at, supersedes_version, superseded_by_version, withdrawal_reason_code, evidence_stale, item_count and the release block, plus a summary of its items (item_id, object_number, attribution_version, maker, eligible). Filters by status in {approved, released, superseded, withdrawn}, by evidence_stale_only, and paginates with limit (default 20, max 100) and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "approved, released, superseded or withdrawn; omit to list every status.",
+          "enum": [
+            "approved",
+            "released",
+            "superseded",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Return only versions flagged evidence-stale; default false.",
+          "name": "evidence_stale_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 20, maximum 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of versions to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "versions": [
+              {
+                "selection_reference": "SEL-WW-2026",
+                "version_number": 2,
+                "status": "released",
+                "approved_at": "2026-08-04T15:00:00+00:00",
+                "supersedes_version": 1,
+                "supersession_reason_code": "attribution_revised",
+                "superseded_by_version": null,
+                "withdrawal_reason_code": null,
+                "evidence_stale": false,
+                "item_count": 2,
+                "release": {
+                  "release_reference": "SELREL-0002",
+                  "released_at": "2026-08-04T15:20:00+00:00",
+                  "released_to": "ExhibitionDesk",
+                  "release_status": "active",
+                  "release_withdrawn_at": null,
+                  "release_withdrawal_reason_code": null
+                },
+                "items": [
+                  {
+                    "item_id": "ITM-0001",
+                    "object_number": "2004.12.1",
+                    "attribution_version": 3,
+                    "maker": "Anderson Boat Yard (attributed to)",
+                    "eligible": true
+                  }
+                ]
+              }
+            ],
+            "total": 2,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_citation_check",
+      "goal": "Record the curator's read of one SourceArchive citation check against an object and attribution version, producing the evidence that add_selection_item cites and that the eligibility gate tests for a supports finding on a citable, recorded check.",
+      "behavior": "Validates citation_check_reference (non-empty), object_number, attribution_version >= 1, finding in {supports, challenges, inconclusive}, status in {recorded, withdrawn, replaced}, anchor_type in {page, image} with the matching anchor supplied, checked_at not later than read_at, and read_at not later than the desk clock (read_at defaults to the clock). Requires replaced_by_check_reference exactly when status is replaced, and forbids it when status is recorded. A withdrawn, replaced or non-citable check is still recorded because it is a real peer fact; the gate blocks any item citing it. Stores a new read with read_number = previous + 1 for that citation_check_reference, appends an evidence_recorded event, then re-evaluates approved and released versions citing that reference and appends evidence_stale_detected for each version that newly becomes stale. Returns the stored read and the affected version numbers.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SourceArchive check reference, e.g. CHK-2026-0041.",
+          "name": "citation_check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Object the check was made against.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Attribution version the check tested, >= 1.",
+          "name": "attribution_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "supports, challenges or inconclusive.",
+          "enum": [
+            "supports",
+            "challenges",
+            "inconclusive"
+          ],
+          "name": "finding",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the archivist permits citing the check in exhibition documentation.",
+          "name": "citable",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "recorded, withdrawn or replaced; only recorded passes the gate.",
+          "enum": [
+            "recorded",
+            "withdrawn",
+            "replaced"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SourceArchive document reference, e.g. SRC-LH-118.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Revision of that document the check used.",
+          "name": "revision_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "page or image.",
+          "enum": [
+            "page",
+            "image"
+          ],
+          "name": "anchor_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The passage read, copied verbatim from the source.",
+          "name": "checked_wording",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant the archivist made the check; not later than read_at.",
+          "format": "date-time",
+          "name": "checked_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Element tested, e.g. maker, date, place, materials.",
+          "nullable": true,
+          "name": "claim_element",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The claim as tested, in the archivist's wording.",
+          "nullable": true,
+          "name": "claim_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "source_reissued, check_superseded, archivist_correction or curator_request; only when status is not recorded.",
+          "enum": [
+            "source_reissued",
+            "check_superseded",
+            "archivist_correction",
+            "curator_request",
+            null
+          ],
+          "nullable": true,
+          "name": "status_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Page anchor such as p. 42; required when anchor_type is page.",
+          "nullable": true,
+          "name": "page_anchor",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Image or plate anchor; required when anchor_type is image.",
+          "nullable": true,
+          "name": "image_anchor",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earlier check this one re-checks; omit when none.",
+          "nullable": true,
+          "name": "replaces_check_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Later check that replaced this one; required when status is replaced and refused when status is recorded.",
+          "nullable": true,
+          "name": "replaced_by_check_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Work identifier the check cites; when present the item must match it.",
+          "nullable": true,
+          "name": "library_work_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Author identifier the check cites; when present the item must match it.",
+          "nullable": true,
+          "name": "library_author_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Printing the check used; when present the item must match it.",
+          "nullable": true,
+          "name": "library_edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 8601 instant the check was read; defaults to the desk clock and is refused when later than it.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "read_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_check_reference": {
+              "citation_check_reference": "CHK-2026-0041",
+              "read_number": 1,
+              "read_at": "2026-07-20T14:00:00+00:00",
+              "recorded_at": "2026-07-20T14:00:00+00:00",
+              "object_number": "2004.12.1",
+              "attribution_version": 2,
+              "claim_element": "maker",
+              "claim_summary": "Wheel built by Anderson Brothers Boat Works",
+              "finding": "supports",
+              "citable": true,
+              "status": "recorded",
+              "status_reason_code": null,
+              "source_reference": "SRC-LH-118",
+              "revision_id": "REV-2",
+              "anchor_type": "page",
+              "page_anchor": "p. 42",
+              "image_anchor": null,
+              "checked_wording": "The wheel was turned at the Anderson yard in 1890.",
+              "checked_at": "2026-07-15T17:30:00+00:00",
+              "replaces_check_reference": null,
+              "replaced_by_check_reference": null,
+              "library_work_id": "W-000412",
+              "library_author_id": "P-00231",
+              "library_edition_id": "E-000987"
+            },
+            "affected_versions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "replaced_by_required",
+              "message": "replaced_by_check_reference is required when status is replaced",
+              "field": "replaced_by_check_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_library_reference",
+      "goal": "Record the curator's read of a Port Agnes Library work, author authority and printing so selection items can cite the printed source that the citation check tested and the label can name the exact printing checked.",
+      "behavior": "Validates work_id and person_id (non-empty), edition_id when supplied, publication_date shape (YYYY or YYYY-MM-DD) and read_at (defaults to the desk clock, refused if later). Stores a new read keyed by work_id + person_id + edition_id with read_number = previous + 1 and appends an evidence_recorded event; earlier reads remain readable through list_evidence_references. Library reads never flag a version stale; a changed printing is picked up only by a new selection version citing the new reference. Returns the stored read.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "LibraryCatalog stable work identifier, e.g. W-000412.",
+          "name": "work_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LibraryCatalog author or maker authority identifier, e.g. P-00231.",
+          "name": "person_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Preferred title of the work.",
+          "name": "preferred_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Authorized form of the author or maker name.",
+          "name": "authorized_form",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Publication date as reported, YYYY or YYYY-MM-DD.",
+          "name": "publication_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Edition identifier distinguishing the printing checked; omit for a work-level reference.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Publisher statement; omit when absent.",
+          "nullable": true,
+          "name": "publisher",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Edition statement such as Second edition, revised; omit when absent.",
+          "nullable": true,
+          "name": "edition_statement",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 8601 instant the record was read; defaults to the desk clock and is refused when later than it.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "read_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "library_reference": {
+              "work_id": "W-000412",
+              "person_id": "P-00231",
+              "edition_id": "E-000987",
+              "read_number": 1,
+              "read_at": "2026-07-20T14:00:00+00:00",
+              "recorded_at": "2026-07-20T14:00:00+00:00",
+              "preferred_title": "Harbor Craft of Lake Superior",
+              "authorized_form": "Lindqvist, Marta",
+              "publication_date": "1998",
+              "publisher": "Port Agnes Historical Society",
+              "edition_statement": "Second edition, revised"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_publication_date",
+              "message": "publication_date must be YYYY or YYYY-MM-DD",
+              "field": "publication_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_loan_reference",
+      "goal": "Record the curator's read of one LoanDesk loan standing and approved terms so an encumbered object can be gated on a current approval whose loan period covers the exhibition, and so a withdrawal or revised terms version can flag citing versions stale.",
+      "behavior": "Validates loan_reference and object_number (non-empty), standing in {pending, approved, refused, withdrawn}, read_at not later than the desk clock (defaults to the clock), and, when standing is approved, that approved_terms_version, loan_period_start, loan_period_end, valuation_usd >= 0, insurance_basis_code and display_location_code are supplied with loan_period_start <= loan_period_end. Stores a new read with read_number = previous + 1 for that loan_reference, appends an evidence_recorded event, then re-evaluates approved and released versions citing the loan and appends evidence_stale_detected where the read shows standing not approved, a current_terms_version different from the frozen approved_terms_version, or a period no longer covering 2026-10-03 to 2027-01-10. Returns the stored read and affected version numbers.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "LoanDesk loan reference, e.g. LOAN-2026-0007.",
+          "name": "loan_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Borrowed object identifier the loan covers.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "pending, approved, refused or withdrawn as LoanDesk reports it.",
+          "enum": [
+            "pending",
+            "approved",
+            "refused",
+            "withdrawn"
+          ],
+          "name": "standing",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Attribution version the loan was agreed against, >= 1.",
+          "name": "attribution_version_cited",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Terms version the registrar approved; required when approved.",
+          "nullable": true,
+          "name": "approved_terms_version",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Terms version now in force; defaults to approved_terms_version.",
+          "nullable": true,
+          "name": "current_terms_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Loan start date YYYY-MM-DD; required when approved.",
+          "nullable": true,
+          "name": "loan_period_start",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Loan end date YYYY-MM-DD; required when approved.",
+          "nullable": true,
+          "name": "loan_period_end",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Loan valuation in USD, >= 0; required when approved.",
+          "nullable": true,
+          "name": "valuation_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Insurance basis as LoanDesk reports it; required when approved.",
+          "nullable": true,
+          "name": "insurance_basis_code",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the lender requires a credit line; defaults to false.",
+          "nullable": true,
+          "name": "credit_line_required",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Approved display location code; required when approved.",
+          "nullable": true,
+          "name": "display_location_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 8601 instant the standing was read; defaults to the desk clock and is refused when later than it.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "read_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_reference": {
+              "loan_reference": "LOAN-2026-0007",
+              "read_number": 1,
+              "read_at": "2026-07-20T14:00:00+00:00",
+              "recorded_at": "2026-07-20T14:00:00+00:00",
+              "object_number": "1998.4.2",
+              "attribution_version_cited": 1,
+              "standing": "approved",
+              "approved_terms_version": 1,
+              "current_terms_version": 1,
+              "loan_period_start": "2026-09-01",
+              "loan_period_end": "2027-02-15",
+              "valuation_usd": 18000,
+              "insurance_basis_code": "museum_borrowers_policy",
+              "credit_line_required": true,
+              "display_location_code": "RG-NORTH"
+            },
+            "affected_versions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "loan_terms_required",
+              "message": "approved_terms_version, loan_period_start, loan_period_end, valuation_usd and display_location_code are required when standing is approved",
+              "field": "approved_terms_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_object_reference",
+      "goal": "Record the curator's read of one CollectionIndex object at one attribution version, producing the evidence snapshot that add_selection_item and update_selection_item can cite and that the eligibility gate compares against the object's current attribution.",
+      "behavior": "Validates object_number (non-empty, no surrounding whitespace), attribution_version (integer >= 1), object_status in {current, retired}, attribution_status in {current, superseded, voided}, and rights_statement_uri when supplied in the four-value mirrored set; read_at defaults to the desk clock and is refused if later than it. Stores a new read (read_number = previous + 1 for that object_number + attribution_version) and appends an evidence_recorded event; earlier reads are never overwritten and stay readable through list_evidence_references. Derives, per object, current_attribution_version from the most recent read reporting attribution_status current and object_status from the object's most recent read. Then re-evaluates evidence_stale on every approved or released version citing the object and appends an evidence_stale_detected event for each version that newly becomes stale. Returns the stored read, the derived object view and the versions affected.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CollectionIndex object identifier, e.g. 2004.12.1.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Attribution version read, >= 1.",
+          "name": "attribution_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Object name from the collection record.",
+          "name": "object_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "current or retired as CollectionIndex reports it.",
+          "enum": [
+            "current",
+            "retired"
+          ],
+          "name": "object_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "current, superseded or voided for this attribution version.",
+          "enum": [
+            "current",
+            "superseded",
+            "voided"
+          ],
+          "name": "attribution_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Current attribution maker; omit when the peer record names none.",
+          "nullable": true,
+          "name": "maker",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Qualifier such as attributed to; omit when none.",
+          "nullable": true,
+          "name": "attribution_qualifier",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Object title; omit when none.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Production statement; omit when absent.",
+          "nullable": true,
+          "name": "production",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Materials and technique; omit when absent.",
+          "nullable": true,
+          "name": "materials_and_technique",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Dimensions statement; omit when absent.",
+          "nullable": true,
+          "name": "dimensions",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Display date string such as c. 1890; a YYYY-MM-DD value must be a real calendar date; omit when absent.",
+          "nullable": true,
+          "name": "date_display",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Place of production or use; omit when absent.",
+          "nullable": true,
+          "name": "place_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Culture or period statement; omit when absent.",
+          "nullable": true,
+          "name": "culture_or_period",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Credit line for the label; omit when absent.",
+          "nullable": true,
+          "name": "credit_line",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "In Copyright, No Copyright – United States, Copyright Undetermined or Rights Statements Undetermined; omit when absent.",
+          "nullable": true,
+          "name": "rights_statement_uri",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Ownership basis exactly as the peer reported it.",
+          "nullable": true,
+          "name": "ownership_basis",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LoanDesk reference carried on the object record when encumbered; omit for museum-owned objects. When present the item needs a matching approved loan read.",
+          "nullable": true,
+          "name": "loan_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CollectionIndex department code.",
+          "nullable": true,
+          "name": "department_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 8601 instant the fact was read; defaults to the desk clock and is refused when later than it.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "read_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object_reference": {
+              "object_number": "2004.12.1",
+              "attribution_version": 2,
+              "read_number": 1,
+              "read_at": "2026-07-20T14:00:00+00:00",
+              "recorded_at": "2026-07-20T14:00:00+00:00",
+              "object_name": "Harbor tug wheel",
+              "title": null,
+              "production": "Port Agnes, Minnesota",
+              "materials_and_technique": "Oak and iron",
+              "dimensions": "120 cm diameter",
+              "date_display": "c. 1890",
+              "maker": "Anderson Brothers Boat Works",
+              "attribution_qualifier": null,
+              "place_name": "Port Agnes, Minnesota",
+              "culture_or_period": null,
+              "credit_line": "Gift of the Halvorsen family",
+              "rights_statement_uri": "In Copyright",
+              "ownership_basis": "museum_owned",
+              "loan_reference": null,
+              "department_code": "MARITIME",
+              "object_status": "current",
+              "attribution_status": "current"
+            },
+            "derived_object": {
+              "object_number": "2004.12.1",
+              "current_attribution_version": 2,
+              "object_status": "current",
+              "loan_reference": null
+            },
+            "affected_versions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_attribution_status",
+              "message": "attribution_status must be one of current, superseded, voided",
+              "field": "attribution_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_selection_version",
+      "goal": "Hand the approved selection version to the exhibition editor, minting the release reference the editor cites alongside the selection reference and version number, after re-checking that every cited peer fact is still current.",
+      "behavior": "Requires an approved version (not superseded, not withdrawn, not already released). Re-runs the eligibility gate against current stored evidence; if any frozen citation is no longer current it sets evidence_stale with coded stale_causes, appends an evidence_stale_detected event and refuses, naming the item and peer reference. On success it allocates the next release number as SELREL-####, sets status released, stores release {release_reference, released_at, released_to: ExhibitionDesk, release_status: active}, and appends a release_issued event. Never backdates released_at. Returns the version header with its release block.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Approved version to release, e.g. 1.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "selection_reference": "SEL-WW-2026",
+            "version_number": 1,
+            "status": "released",
+            "approved_at": "2026-07-20T14:05:00+00:00",
+            "evidence_stale": false,
+            "stale_causes": [],
+            "item_count": 1,
+            "release": {
+              "release_reference": "SELREL-0001",
+              "released_at": "2026-07-20T14:10:00+00:00",
+              "released_to": "ExhibitionDesk",
+              "release_status": "active",
+              "release_withdrawn_at": null,
+              "release_withdrawal_reason_code": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_evidence_stale",
+              "message": "version 1 cites evidence that is no longer current",
+              "field": "version_number",
+              "stale_causes": [
+                {
+                  "item_id": "ITM-0001",
+                  "object_number": "2004.12.1",
+                  "code": "attribution_not_current",
+                  "detail": "object 2004.12.1 current attribution version is now 3; version 1 froze version 2"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_selection_item",
+      "goal": "Drop an object from an open draft, so an object whose attribution is unresolved or whose loan has failed leaves the selection before approval instead of appearing in a label.",
+      "behavior": "Requires an open draft and an item_id in it. Deletes the item from the draft, leaves the item_id unused, and appends an item_removed event. Returns the removed item_id and the draft's remaining item count. Refuses an unknown item_id or an item in an approved draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft holding the item.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Item to remove, e.g. ITM-0004.",
+          "name": "item_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "SELD-0002",
+            "removed_item_id": "ITM-0004",
+            "object_number": "1998.4.2",
+            "remaining_item_count": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "item_not_found",
+              "message": "item ITM-0004 is not in draft SELD-0002",
+              "field": "item_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "start_selection_draft",
+      "goal": "Open the curator's next unsent selection draft, optionally as a superseding draft that pre-populates every item of the version being replaced so a traceable revision starts from that version's cited evidence.",
+      "behavior": "Allocates the next draft number as SELD-#### from the case counter and appends a draft_created event. Without supersedes_version the draft starts empty with status open. With supersedes_version the named version must exist, must not already have a superseded_by_version, and must be approved, released or withdrawn; a version that is already superseded is refused with supersedes_version_not_supersedable, and supersession_reason_code is then required. Superseding a withdrawn version is how a wrongly withdrawn or wrongly released approval is reissued after the guide freeze. In that case every frozen item of that version is copied as an editable draft item with its cited object_number, attribution_version, citation_check_reference, library identifiers, loan_reference, display_order, gallery_section_code, selection_role_code and label_note, so the curator can re-record changed peer evidence and correct the affected items; copied items are re-gated on read, so an item whose attribution has since moved is reported blocked until corrected. Returns the draft header and its items.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Title of this selection draft.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Curatorial rationale; omit when none.",
+          "nullable": true,
+          "name": "rationale",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version number this draft would replace; omit for a first selection.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required when supersedes_version is set; one of attribution_revised, citation_rechecked, loan_terms_revised, loan_withdrawn, object_retired, library_reference_corrected, selection_scope_change or order_correction.",
+          "enum": [
+            "attribution_revised",
+            "citation_rechecked",
+            "loan_terms_revised",
+            "loan_withdrawn",
+            "object_retired",
+            "library_reference_corrected",
+            "selection_scope_change",
+            "order_correction",
+            null
+          ],
+          "nullable": true,
+          "name": "supersession_reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_reference": "SELD-0002",
+              "exhibition_reference": "EXH-WW-2026",
+              "title": "Working Water corrected attribution selection",
+              "rationale": null,
+              "supersedes_version": 1,
+              "supersession_reason_code": "attribution_revised",
+              "status": "open",
+              "created_at": "2026-07-20T14:00:00+00:00",
+              "updated_at": "2026-07-20T14:00:00+00:00",
+              "items": [
+                {
+                  "item_id": "ITM-0001",
+                  "object_number": "2004.12.1",
+                  "attribution_version": 2,
+                  "display_order": 1,
+                  "gallery_section_code": "RG-CENTRAL",
+                  "selection_role_code": "core_object",
+                  "label_note": "Anchor object for the harbor trades section.",
+                  "citation_check_reference": "CHK-2026-0041",
+                  "library_work_id": "W-000412",
+                  "library_author_id": "P-00231",
+                  "library_edition_id": "E-000987",
+                  "loan_reference": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "supersedes_version_not_supersedable",
+              "message": "version 1 is already superseded by version 2 and cannot be superseded again",
+              "field": "supersedes_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_selection_draft",
+      "goal": "Correct an open draft's title, rationale or supersedes link before approval, so a wrong header never has to be sent or approved to be fixed.",
+      "behavior": "Requires an open draft; an approved or discarded draft is refused. Any supplied field replaces the stored value and omitted fields keep their current value. Setting supersedes_version requires a supersession_reason_code and a version that exists, has no superseded_by_version, and is approved, released or withdrawn; passing supersedes_version as 0 clears the supersedes link and its reason. Appends a draft_updated event. Returns the updated draft header.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft, e.g. SELD-0001.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement title; omit to keep the current title.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement rationale; omit to keep the current rationale.",
+          "nullable": true,
+          "name": "rationale",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version this draft should replace; pass 0 to clear the link, omit to keep it unchanged.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required when supersedes_version names a version.",
+          "enum": [
+            "attribution_revised",
+            "citation_rechecked",
+            "loan_terms_revised",
+            "loan_withdrawn",
+            "object_retired",
+            "library_reference_corrected",
+            "selection_scope_change",
+            "order_correction",
+            null
+          ],
+          "nullable": true,
+          "name": "supersession_reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_reference": "SELD-0001",
+              "exhibition_reference": "EXH-WW-2026",
+              "title": "Working Water approved object selection",
+              "rationale": "Harbor trades, 1880-1930.",
+              "supersedes_version": null,
+              "supersession_reason_code": null,
+              "status": "open",
+              "created_at": "2026-07-20T14:00:00+00:00",
+              "updated_at": "2026-07-21T15:10:00+00:00",
+              "item_count": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_open",
+              "message": "draft SELD-0001 is approved and can no longer be edited",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_selection_item",
+      "goal": "Correct a draft item's placement, role, note, or replace a mis-keyed object, attribution version, citation check, library reference or loan reference before the selection is approved.",
+      "behavior": "Requires an open draft and an item_id in that draft. Any supplied field replaces the stored value; omitted fields are unchanged. The corrected combination is validated like add_selection_item: a changed object_number must not duplicate another item in the draft, display_order must stay unique, attribution_version must be an integer >= 1, codes must come from the closed sets, and a citation check or loan reference must be recorded and match the resulting object_number and attribution_version. Replacing object_number or attribution_version clears the previously cited citation_check_reference unless a new one is supplied in the same call, so the item cannot keep evidence belonging to the old pair. Appends an item_updated event. Returns the updated item.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft holding the item.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Item to correct, e.g. ITM-0001.",
+          "name": "item_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement object identifier; omit to keep the current one.",
+          "nullable": true,
+          "name": "object_number",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement attribution version, >= 1; omit to keep it.",
+          "nullable": true,
+          "name": "attribution_version",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement position, unique in the draft; omit to keep it.",
+          "nullable": true,
+          "name": "display_order",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement section code from the closed set.",
+          "enum": [
+            "RG-ENTRY",
+            "RG-NORTH",
+            "RG-CENTRAL",
+            "RG-SOUTH",
+            "RG-VITRINE",
+            null
+          ],
+          "nullable": true,
+          "name": "gallery_section_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement role code from the closed set.",
+          "enum": [
+            "core_object",
+            "supporting_context",
+            "comparative",
+            "documentary",
+            null
+          ],
+          "nullable": true,
+          "name": "selection_role_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement check, which must be recorded for the item's resulting object and attribution version.",
+          "nullable": true,
+          "name": "citation_check_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement work identifier; omit to keep the current one.",
+          "nullable": true,
+          "name": "library_work_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement author identifier; omit to keep the current one.",
+          "nullable": true,
+          "name": "library_author_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement edition identifier; omit to keep the current one.",
+          "nullable": true,
+          "name": "library_edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement loan reference; pass an empty string to clear it.",
+          "nullable": true,
+          "name": "loan_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement curatorial note; pass an empty string to clear it.",
+          "nullable": true,
+          "name": "label_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "item": {
+              "item_id": "ITM-0001",
+              "object_number": "2004.12.1",
+              "attribution_version": 3,
+              "object_read_number": 2,
+              "display_order": 1,
+              "gallery_section_code": "RG-CENTRAL",
+              "selection_role_code": "core_object",
+              "label_note": "Anchor object for the harbor trades section.",
+              "citation_check_reference": "CHK-2026-0055",
+              "library_work_id": "W-000412",
+              "library_author_id": "P-00231",
+              "library_edition_id": "E-000987",
+              "loan_reference": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_object",
+              "message": "object 1998.4.2 is already item ITM-0004 in draft SELD-0002",
+              "field": "object_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_selection_release",
+      "goal": "Retract an active release so the exhibition editor stops citing that version, without erasing the approved version, its frozen items or its audit trail.",
+      "behavior": "Requires a released version whose release_status is active; an approved but unreleased version is refused (withdraw the version instead) and an already withdrawn release is refused. Sets release.release_status to withdrawn with release_withdrawn_at and release_withdrawal_reason_code, leaves the version status and frozen items untouched, and appends a release_withdrawn event. The curator then supersedes the version with a new one. Returns the version header with its updated release block.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Released version whose release should be retracted, e.g. 1.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "curator_error, object_unavailable, scope_change, evidence_unresolved, duplicate_version or released_in_error.",
+          "enum": [
+            "curator_error",
+            "object_unavailable",
+            "scope_change",
+            "evidence_unresolved",
+            "duplicate_version",
+            "released_in_error"
+          ],
+          "name": "release_withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short note stored on the release_withdrawn event; omit when none.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "selection_reference": "SEL-WW-2026",
+            "version_number": 1,
+            "status": "released",
+            "release": {
+              "release_reference": "SELREL-0001",
+              "released_at": "2026-07-20T14:10:00+00:00",
+              "released_to": "ExhibitionDesk",
+              "release_status": "withdrawn",
+              "release_withdrawn_at": "2026-08-03T16:20:00+00:00",
+              "release_withdrawal_reason_code": "evidence_unresolved"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "release_not_active",
+              "message": "version 1 has no active release to withdraw",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_selection_version",
+      "goal": "Terminally withdraw an approved version with a coded reason, keeping it readable, so a version approved with a mis-keyed object or wrong attribution can never be cited by the editor again.",
+      "behavior": "Requires an approved or released version; a superseded version is refused as already terminal and a withdrawn version is refused as already withdrawn. Sets status withdrawn with withdrawal_reason_code and withdrawn_at from the desk clock, and if a release exists sets its release_status to withdrawn with the same reason so the editor must stop citing it. The frozen items, approval stamps and event trail remain readable. Appends a version_withdrawn event. Returns the withdrawn version header.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Version to withdraw, e.g. 2.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "curator_error, object_unavailable, scope_change, evidence_unresolved, duplicate_version or released_in_error.",
+          "enum": [
+            "curator_error",
+            "object_unavailable",
+            "scope_change",
+            "evidence_unresolved",
+            "duplicate_version",
+            "released_in_error"
+          ],
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short note stored on the version_withdrawn event; omit when none.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "selection_reference": "SEL-WW-2026",
+            "version_number": 2,
+            "status": "withdrawn",
+            "withdrawal_reason_code": "curator_error",
+            "withdrawn_at": "2026-07-23T15:00:00+00:00",
+            "supersedes_version": 1,
+            "superseded_by_version": null,
+            "release": {
+              "release_reference": "SELREL-0002",
+              "released_at": "2026-07-23T14:30:00+00:00",
+              "released_to": "ExhibitionDesk",
+              "release_status": "withdrawn",
+              "release_withdrawn_at": "2026-07-23T15:00:00+00:00",
+              "release_withdrawal_reason_code": "curator_error"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_not_withdrawable",
+              "message": "version 1 is superseded by version 3 and is already terminal",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

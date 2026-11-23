@@ -1,0 +1,2276 @@
+{
+  "name": "AccountLedger",
+  "description": "The household treasurer's checking-account ledger for the Maplewood household: it mirrors PayQueue payment references, records cleared debits and credits that posted to checking ending 2210, matches each line to its payment reference with a visible variance, and owns match status plus statement-period reconciliation. It holds no card statements, disputes or pending payments.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "CheckingAccount",
+      "role": "The ledger's account of record: the single household checking account ending 2210 whose cleared lines, derived balances and completed statement reconciliations AccountLedger owns.",
+      "visibility": "direct",
+      "lifecycle": "Seeded open at environment start with last4 2210 and no cleared lines; read by get_ledger_summary; no tool edits it directly — cleared_balance, unmatched_line_count and the last-completed reconciliation fields are derived on every read from LedgerTransaction and Reconciliation state.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Local identifier of the single checking account of record (\"acct_2210\"); read from get_ledger_summary and required by record_transaction and open_reconciliation."
+        },
+        {
+          "name": "account_last4",
+          "type": "string",
+          "description": "Last four digits of the account number, fixed at \"2210\" by the shared household facts."
+        },
+        {
+          "name": "account_type",
+          "type": "string",
+          "description": "\"checking\"; the ledger holds no other account type."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "\"USD\" for every amount on this ledger."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "\"America/Chicago\"; every local date on this ledger is interpreted in this zone."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "\"open\" at start; no tool closes the account."
+        },
+        {
+          "name": "cleared_balance",
+          "type": "number",
+          "description": "Derived on every read: sum of status=cleared credit amounts minus sum of status=cleared debit amounts; void lines and reversed originals are excluded while reversal lines count; starts at 0.00 because no opening balance is seeded."
+        },
+        {
+          "name": "unmatched_line_count",
+          "type": "integer",
+          "description": "Derived count of status=cleared lines whose match_status is unmatched."
+        },
+        {
+          "name": "last_completed_reconciliation_id",
+          "type": "string",
+          "description": "reconciliation_id of the completed Reconciliation with the latest statement_period_end, or null before any completion."
+        },
+        {
+          "name": "last_statement_ending_balance",
+          "type": "number",
+          "description": "statement_ending_balance of that latest completed Reconciliation, or null."
+        }
+      ]
+    },
+    {
+      "name": "LedgerTransaction",
+      "role": "One cleared bank line that actually posted to checking 2210, plus the match, variance and reconciliation state the treasurer maintains for it.",
+      "visibility": "direct",
+      "lifecycle": "Created as cleared/unmatched by record_transaction, or as an offsetting line by record_reversal; read by list_transactions and get_transaction and included in reconciliation previews; match_payment_reference and unmatch_payment_reference set or clear the PayQueue match and variance; correct_transaction_details appends descriptive corrections; void_transaction sets void; record_reversal sets the original to reversed; complete_reconciliation writes reconciliation_id and reopen_reconciliation clears it.",
+      "fields": [
+        {
+          "name": "transaction_id",
+          "type": "string",
+          "description": "Local identifier such as \"txn_0001\", issued when the line is recorded; used by get_transaction and every match, correction, void and reversal tool."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "The CheckingAccount this line belongs to; always \"acct_2210\"."
+        },
+        {
+          "name": "bank_reference",
+          "type": "string",
+          "description": "The bank's own unique line identifier transcribed from the statement (OFX FITID / camt.053 AcctSvcrRef); unique per account and the duplicate-download key."
+        },
+        {
+          "name": "posted_date",
+          "type": "string",
+          "description": "Bank posting date as an ISO local date (YYYY-MM-DD, America/Chicago); never later than the current local date and never edited in place."
+        },
+        {
+          "name": "value_date",
+          "type": "string",
+          "description": "Optional bank value/availability date as an ISO local date; may differ from posted_date and is correctable."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "\"debit\" or \"credit\"; the amount itself is always stored positive."
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "description": "Positive USD amount with 2 decimals; bank evidence that is never rewritten — mis-keys are voided and re-recorded."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Bank narrative or counterparty name (OFX NAME)."
+        },
+        {
+          "name": "memo",
+          "type": "string",
+          "description": "Optional bank memo (OFX MEMO)."
+        },
+        {
+          "name": "check_number",
+          "type": "string",
+          "description": "Optional check number (OFX CHECKNUM) for check lines."
+        },
+        {
+          "name": "line_type",
+          "type": "string",
+          "description": "Local classification of OFX TRNTYPE: ach_debit, ach_credit, check, card_payment, bank_fee, interest, atm_withdrawal, transfer or other."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "\"cleared\" when posted and counted in balances; \"reversed\" when the bank took the money back through a linked offsetting line; \"void\" when the treasurer recorded a line that never existed at the bank."
+        },
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "The PayQueue payment reference this line is matched to, or null; copied from PaymentReference, never derived or re-issued here."
+        },
+        {
+          "name": "peer_amount",
+          "type": "number",
+          "description": "The mirrored PayQueue amount captured at match time, or null; cleared by unmatch."
+        },
+        {
+          "name": "peer_settlement_date",
+          "type": "string",
+          "description": "The mirrored PayQueue settlement date captured at match time, or null; cleared by unmatch."
+        },
+        {
+          "name": "variance_amount",
+          "type": "number",
+          "description": "amount minus peer_amount at match time, signed USD with 2 decimals, 0.00 when they agree, null when unmatched."
+        },
+        {
+          "name": "match_status",
+          "type": "string",
+          "description": "\"unmatched\", \"matched\" or \"matched_with_variance\"."
+        },
+        {
+          "name": "reconciliation_id",
+          "type": "string",
+          "description": "The completed Reconciliation that included this line, or null; written by complete_reconciliation and cleared by reopen_reconciliation."
+        },
+        {
+          "name": "reversal_of_transaction_id",
+          "type": "string",
+          "description": "On a reversal line, the original transaction_id; null otherwise."
+        },
+        {
+          "name": "reversal_reason_code",
+          "type": "string",
+          "description": "On a reversal line, the catalog reason code (ach_return_insufficient_funds, ach_return_account_closed, ach_return_unauthorized, bank_reversal, other); null otherwise."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the line was recorded."
+        }
+      ]
+    },
+    {
+      "name": "PaymentReference",
+      "role": "The local mirror of a PayQueue released payment, supplying the opaque payment reference, peer amount and peer settlement date that a cleared debit is matched against.",
+      "visibility": "direct",
+      "lifecycle": "Created or idempotently confirmed by record_payment_reference from a PayQueue release; facts corrected by correct_payment_reference while unmatched; standing set to withdrawn only while unmatched and then terminal; matched_transaction_id set and cleared by match/unmatch; read by list_payment_references; the ledger never invents or re-issues a PayQueue reference.",
+      "fields": [
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "Opaque PayQueue payment reference such as \"pq_pay_8841\"; the key of this mirror, unique on the ledger."
+        },
+        {
+          "name": "funding_account_last4",
+          "type": "string",
+          "description": "Last four digits of the PayQueue funding account; only \"2210\" is matchable on this ledger, other values are stored but never match."
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "description": "Peer-stated USD payment amount, positive with 2 decimals."
+        },
+        {
+          "name": "settlement_date",
+          "type": "string",
+          "description": "Peer-stated settlement date as an ISO local date; may differ from the bank posted_date because ACH effective and posting dates differ."
+        },
+        {
+          "name": "payee_name",
+          "type": "string",
+          "description": "Peer-stated payee name for readback by the treasurer."
+        },
+        {
+          "name": "instruction_reference",
+          "type": "string",
+          "description": "Optional PayQueue recurring-instruction reference that produced the payment."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "\"released\" (matchable) or \"withdrawn\" (terminal, never matchable)."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "UTC instant PayQueue released the payment; never later than the environment clock when recorded."
+        },
+        {
+          "name": "matched_transaction_id",
+          "type": "string",
+          "description": "The LedgerTransaction this reference is matched to, or null; set and cleared only by match_payment_reference and unmatch_payment_reference."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the mirror was first recorded."
+        },
+        {
+          "name": "last_correction_reason",
+          "type": "string",
+          "description": "Reason supplied to the most recent correct_payment_reference call, or null."
+        }
+      ]
+    },
+    {
+      "name": "Reconciliation",
+      "role": "One statement-period proof that the cleared checking lines agree with the bank statement, with operator-supplied statement balances, explanations and completion state.",
+      "visibility": "direct",
+      "lifecycle": "Opened by open_reconciliation, amended by correct_reconciliation while open or reopened, documented by record_reconciliation_explanation and void_reconciliation_explanation, completed by complete_reconciliation, and returned to reopened by reopen_reconciliation; get_reconciliation recomputes totals, difference, included lines and outstanding payment references on every read.",
+      "fields": [
+        {
+          "name": "reconciliation_id",
+          "type": "string",
+          "description": "Local identifier such as \"rec_0001\" returned by open_reconciliation and used by every reconciliation tool."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "The CheckingAccount being reconciled; always \"acct_2210\"."
+        },
+        {
+          "name": "statement_period_start",
+          "type": "string",
+          "description": "First ISO local date covered by the statement, supplied by the operator and preserved through completion."
+        },
+        {
+          "name": "statement_period_end",
+          "type": "string",
+          "description": "Last ISO local date covered by the statement; never earlier than the start or later than the current local date."
+        },
+        {
+          "name": "statement_date",
+          "type": "string",
+          "description": "Optional ISO local statement date printed on the bank statement."
+        },
+        {
+          "name": "statement_beginning_balance",
+          "type": "number",
+          "description": "Operator-supplied USD beginning balance from the bank statement with 2 decimals; never inferred by the ledger."
+        },
+        {
+          "name": "statement_ending_balance",
+          "type": "number",
+          "description": "Operator-supplied USD ending balance from the bank statement with 2 decimals; never inferred by the ledger."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "\"open\", \"completed\" or \"reopened\"; only completed locks its included lines."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional operator note describing the statement being reconciled."
+        },
+        {
+          "name": "last_correction_reason",
+          "type": "string",
+          "description": "Reason from the most recent correct_reconciliation call, or null."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "UTC instant of the most recent completion, or null."
+        },
+        {
+          "name": "reopened_at",
+          "type": "string",
+          "description": "UTC instant of the most recent reopen, or null."
+        },
+        {
+          "name": "reopen_reason",
+          "type": "string",
+          "description": "Reason supplied for the most recent reopen, or null."
+        },
+        {
+          "name": "cleared_debits_total",
+          "type": "number",
+          "description": "Derived sum of status=cleared debit lines posted inside the period."
+        },
+        {
+          "name": "cleared_credits_total",
+          "type": "number",
+          "description": "Derived sum of status=cleared credit lines posted inside the period."
+        },
+        {
+          "name": "computed_ending_balance",
+          "type": "number",
+          "description": "Derived statement_beginning_balance plus cleared_credits_total minus cleared_debits_total."
+        },
+        {
+          "name": "difference",
+          "type": "number",
+          "description": "Derived statement_ending_balance minus computed_ending_balance; must equal the active explanation total before completion."
+        },
+        {
+          "name": "explained_total",
+          "type": "number",
+          "description": "Derived sum of active ReconciliationExplanation amounts for this reconciliation."
+        },
+        {
+          "name": "included_transaction_count",
+          "type": "integer",
+          "description": "Derived count of cleared lines posted inside the period and included in this reconciliation."
+        },
+        {
+          "name": "unmatched_payment_reference_count",
+          "type": "integer",
+          "description": "Derived count of released payment references whose settlement_date falls inside the period and which have no matched cleared line."
+        },
+        {
+          "name": "difference_explained",
+          "type": "boolean",
+          "description": "Derived true when explained_total equals difference to the cent."
+        }
+      ]
+    },
+    {
+      "name": "ReconciliationExplanation",
+      "role": "One documented reconciling item that accounts for part or all of a statement-period difference, or that records a released payment reference inside the period which has no cleared line yet.",
+      "visibility": "direct",
+      "lifecycle": "Appended active by record_reconciliation_explanation while the reconciliation is open or reopened; deactivated by void_reconciliation_explanation; counted in explained_total only while active; stays readable with its code, amount, note and void reason after deactivation and after completion.",
+      "fields": [
+        {
+          "name": "explanation_id",
+          "type": "string",
+          "description": "Local identifier such as \"exp_0001\" used by void_reconciliation_explanation."
+        },
+        {
+          "name": "reconciliation_id",
+          "type": "string",
+          "description": "The Reconciliation this explanation belongs to."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "bank_fee_not_recorded, interest_not_recorded, outstanding_item, bank_error, local_keying_error or other."
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "description": "Signed USD amount with 2 decimals contributing to the difference; 0.00 for an outstanding item that is in neither the statement nor the ledger."
+        },
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "For an outstanding_item explanation, the released payment reference with no cleared line that this explanation covers; null otherwise."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Required operator explanation of the item."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "true while counted in explained_total; false after void_reconciliation_explanation."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason the explanation was deactivated, or null."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the explanation was recorded."
+        }
+      ]
+    },
+    {
+      "name": "LedgerEvent",
+      "role": "Append-only audit trail of every match, correction, reversal, void and reconciliation transition, read back on a line's detail so prior evidence stays visible after a correction.",
+      "visibility": "indirect",
+      "lifecycle": "Written only as a side effect of mutating tools; read through the events array of get_transaction and the history in get_reconciliation; never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Local identifier such as \"evt_0002\"."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "\"ledger_transaction\", \"payment_reference\" or \"reconciliation\"."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "transaction_id, payment_reference or reconciliation_id the event belongs to."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "transaction_recorded, matched, unmatched, details_corrected, reversed, voided, payment_reference_recorded, payment_reference_corrected, payment_reference_withdrawn, reconciliation_opened, reconciliation_corrected, reconciliation_completed or reconciliation_reopened."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant of the event, taken from the environment clock."
+        },
+        {
+          "name": "detail",
+          "type": "object",
+          "description": "Prior and new values or the reference involved, e.g. {payment_reference, variance_amount} for a match or {from, to, reason} for a correction."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "complete_reconciliation",
+      "goal": "Proves the period agrees with the bank: recomputes the difference, accepts it only when active explanations cover it to the cent and every released payment reference in the period is accounted for, then locks the included lines.",
+      "behavior": "Requires status open or reopened; refused with reconciliation_not_completed_state otherwise. Refused with reconciliation_difference_unexplained when explained_total does not equal difference to the cent. Refused with outstanding_payment_reference_unmatched when a released payment reference has settlement_date inside the period, no matched cleared line and no active outstanding_item explanation naming it. On success sets status completed, completed_at to the environment clock, writes reconciliation_id onto every cleared line posted inside the period (match_status untouched), and appends a reconciliation_completed event. Included lines then refuse unmatch, detail correction, void and reversal until reopen_reconciliation is called. Returns the completed reconciliation with recomputed totals.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The open or reopened reconciliation to complete.",
+          "name": "reconciliation_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciliation": {
+              "reconciliation_id": "rec_0001",
+              "account_id": "acct_2210",
+              "statement_period_start": "2026-07-01",
+              "statement_period_end": "2026-07-20",
+              "statement_date": "2026-07-20",
+              "statement_beginning_balance": 0.0,
+              "statement_ending_balance": -142.8,
+              "status": "completed",
+              "note": "July statement to date",
+              "last_correction_reason": null,
+              "cleared_debits_total": 142.8,
+              "cleared_credits_total": 0.0,
+              "computed_ending_balance": -142.8,
+              "difference": 0.0,
+              "explained_total": 0.0,
+              "included_transaction_count": 1,
+              "unmatched_payment_reference_count": 0,
+              "completed_at": "2026-07-20T14:50:00Z",
+              "reopened_at": null,
+              "reopen_reason": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "outstanding_payment_reference_unmatched",
+              "message": "pq_pay_9012 settles inside 2026-07-01 to 2026-07-20 but no cleared line is matched to it; match the line or record an outstanding_item explanation naming it.",
+              "field": "reconciliation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_payment_reference",
+      "goal": "Repairs a mis-transcribed mirrored PayQueue amount or settlement date (or payee name, instruction reference, funding account) while the reference is still unmatched, so a wrong mirror does not force a wrong match.",
+      "behavior": "Only an unmatched mirror can be corrected; if matched_transaction_id is set the call is refused with payment_reference_matched and the message says to unmatch first. Only supplied fields change; omitted fields keep their stored values. amount must be positive USD with at most 2 decimals; settlement_date must not be later than the current local date; payee_name and funding_account_last4 must be non-blank. Records the reason in last_correction_reason and appends a payment_reference_corrected event holding the prior and new values. Returns the updated mirror.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The mirrored reference to correct, from list_payment_references.",
+          "name": "payment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the mirrored facts are being corrected; stored and shown in readback.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected peer-stated USD amount, positive, at most 2 decimals.",
+          "nullable": true,
+          "name": "amount",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected peer settlement date, ISO local date YYYY-MM-DD, not after today.",
+          "nullable": true,
+          "name": "settlement_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected payee name.",
+          "nullable": true,
+          "name": "payee_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected PayQueue instruction reference.",
+          "nullable": true,
+          "name": "instruction_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected funding account last four digits.",
+          "nullable": true,
+          "name": "funding_account_last4",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_reference": "pq_pay_8841",
+            "funding_account_last4": "2210",
+            "amount": 151.2,
+            "settlement_date": "2026-07-20",
+            "payee_name": "NORTHLINE ELECTRIC",
+            "instruction_reference": "pq_ins_5521",
+            "standing": "released",
+            "released_at": "2026-07-20T14:02:00Z",
+            "matched_transaction_id": null,
+            "recorded_at": "2026-07-20T14:04:00Z",
+            "last_correction_reason": "mis-keyed PayQueue amount from the release notice"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "payment_reference_matched",
+              "message": "pq_pay_8841 is matched to txn_0001; unmatch it before correcting its facts.",
+              "field": "payment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_reconciliation",
+      "goal": "Repairs the operator-supplied statement facts of a reconciliation still in progress (period dates, statement date, beginning or ending balance, note) before it is completed.",
+      "behavior": "Allowed only while status is open or reopened; refused with reconciliation_completed when completed (reopen first). Only supplied fields change and at least one must be supplied. The resulting period must not end before its start, end after the current local date, or overlap a completed reconciliation. Balances must be USD with at most 2 decimals. Stores reason in last_correction_reason, appends a reconciliation_corrected event with prior and new values, and returns the reconciliation with recomputed difference and explained_total.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The reconciliation to correct, from get_ledger_summary.",
+          "name": "reconciliation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the statement facts are being corrected; stored and shown in readback.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected period start, ISO local date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "statement_period_start",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected period end, ISO local date YYYY-MM-DD; not before the start and not after today.",
+          "nullable": true,
+          "name": "statement_period_end",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected statement date, ISO local date.",
+          "nullable": true,
+          "name": "statement_date",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected beginning balance, USD with at most 2 decimals.",
+          "nullable": true,
+          "name": "statement_beginning_balance",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected ending balance, USD with at most 2 decimals.",
+          "nullable": true,
+          "name": "statement_ending_balance",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected note describing the statement.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciliation": {
+              "reconciliation_id": "rec_0001",
+              "account_id": "acct_2210",
+              "statement_period_start": "2026-07-01",
+              "statement_period_end": "2026-07-20",
+              "statement_date": "2026-07-20",
+              "statement_beginning_balance": 0.0,
+              "statement_ending_balance": -145.8,
+              "status": "open",
+              "note": "July statement to date",
+              "last_correction_reason": "mis-read ending balance off the statement",
+              "cleared_debits_total": 142.8,
+              "cleared_credits_total": 0.0,
+              "computed_ending_balance": -142.8,
+              "difference": -3.0,
+              "explained_total": 0.0,
+              "included_transaction_count": 1,
+              "unmatched_payment_reference_count": 0,
+              "completed_at": null,
+              "reopened_at": null,
+              "reopen_reason": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reconciliation_completed",
+              "message": "rec_0001 is completed; reopen it before changing its statement facts.",
+              "field": "reconciliation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_transaction_details",
+      "goal": "Append-only repair of descriptive facts the treasurer mis-transcribed (description, memo, check number, value date, line type) without touching the bank-sourced amount, direction, posting date or bank reference.",
+      "behavior": "Only the five descriptive fields may change and at least one must be supplied; supplying amount, direction, posted_date or bank_reference is refused with bank_evidence_immutable and nothing changes. A new value equal to the stored value is refused with no_change_requested. value_date must be an ISO local date not after the current local date. Refused with transaction_in_completed_reconciliation when the line sits inside a completed reconciliation (reopen first), and with transaction_not_cleared when the line is void or reversed (the original evidence stays as recorded). Appends a details_corrected event holding prior and new values and the reason. Returns the updated line.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The line to correct, from list_transactions.",
+          "name": "transaction_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the descriptive facts are being corrected; shown in the event history.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected bank narrative or counterparty name.",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected memo text.",
+          "nullable": true,
+          "name": "memo",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected check number.",
+          "nullable": true,
+          "name": "check_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected value date, ISO local date YYYY-MM-DD, not after today.",
+          "nullable": true,
+          "name": "value_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected line type: ach_debit, ach_credit, check, card_payment, bank_fee, interest, atm_withdrawal, transfer or other.",
+          "enum": [
+            "ach_debit",
+            "ach_credit",
+            "check",
+            "card_payment",
+            "bank_fee",
+            "interest",
+            "atm_withdrawal",
+            "transfer",
+            "other",
+            null
+          ],
+          "nullable": true,
+          "name": "line_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transaction": {
+              "transaction_id": "txn_0001",
+              "account_id": "acct_2210",
+              "bank_reference": "202607200001",
+              "posted_date": "2026-07-20",
+              "value_date": "2026-07-21",
+              "direction": "debit",
+              "amount": 142.8,
+              "description": "NORTHLINE ELECTRIC CO",
+              "memo": "ACH DEBIT",
+              "check_number": null,
+              "line_type": "ach_debit",
+              "status": "cleared",
+              "payment_reference": "pq_pay_8841",
+              "peer_amount": 142.8,
+              "peer_settlement_date": "2026-07-20",
+              "variance_amount": 0.0,
+              "match_status": "matched",
+              "reconciliation_id": null,
+              "reversal_of_transaction_id": null,
+              "reversal_reason_code": null,
+              "recorded_at": "2026-07-20T14:05:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "bank_evidence_immutable",
+              "message": "amount, direction, posted_date and bank_reference are bank evidence; void the line and record the true line instead.",
+              "field": "amount"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_ledger_summary",
+      "goal": "First call the treasurer makes: learns the single checking account of record, its derived cleared balance and unmatched count, the latest completed reconciliation, and the closed catalogs every write tool validates against.",
+      "behavior": "Pure read. Returns the one CheckingAccount (acct_2210) with cleared_balance, unmatched_line_count, last_completed_reconciliation_id and last_statement_ending_balance recomputed from current LedgerTransaction and Reconciliation state, plus the closed catalogs (line types, directions, match statuses, transaction statuses, payment-reference standings, reconciliation statuses, explanation codes, reversal reason codes) and variance_tolerance (0.00). Also returns reconciliation history newest-first with id, status, period, statement balances, difference and completed_at. Never mutates state; safe to repeat.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account": {
+              "account_id": "acct_2210",
+              "account_last4": "2210",
+              "account_type": "checking",
+              "currency": "USD",
+              "timezone": "America/Chicago",
+              "status": "open",
+              "cleared_balance": 0.0,
+              "unmatched_line_count": 0,
+              "last_completed_reconciliation_id": null,
+              "last_statement_ending_balance": null
+            },
+            "variance_tolerance": 0.0,
+            "catalogs": {
+              "directions": [
+                "debit",
+                "credit"
+              ],
+              "line_types": [
+                "ach_debit",
+                "ach_credit",
+                "check",
+                "card_payment",
+                "bank_fee",
+                "interest",
+                "atm_withdrawal",
+                "transfer",
+                "other"
+              ],
+              "match_statuses": [
+                "unmatched",
+                "matched",
+                "matched_with_variance"
+              ],
+              "transaction_statuses": [
+                "cleared",
+                "reversed",
+                "void"
+              ],
+              "payment_reference_standings": [
+                "released",
+                "withdrawn"
+              ],
+              "reconciliation_statuses": [
+                "open",
+                "completed",
+                "reopened"
+              ],
+              "explanation_codes": [
+                "bank_fee_not_recorded",
+                "interest_not_recorded",
+                "outstanding_item",
+                "bank_error",
+                "local_keying_error",
+                "other"
+              ],
+              "reversal_reason_codes": [
+                "ach_return_insufficient_funds",
+                "ach_return_account_closed",
+                "ach_return_unauthorized",
+                "bank_reversal",
+                "other"
+              ]
+            },
+            "reconciliations": [
+              {
+                "reconciliation_id": "rec_0001",
+                "status": "completed",
+                "statement_period_start": "2026-06-01",
+                "statement_period_end": "2026-06-30",
+                "statement_beginning_balance": 0.0,
+                "statement_ending_balance": 0.0,
+                "difference": 0.0,
+                "completed_at": "2026-07-02T13:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "internal_error",
+              "message": "The ledger summary could not be produced.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "goal": "Reads one mirrored PayQueue payment reference with its append-only event history.",
+      "name": "get_payment_reference",
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque PayQueue reference mirrored by record_payment_reference, from list_payment_references.",
+          "name": "payment_reference",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "get_reconciliation",
+      "goal": "Returns one reconciliation with its recomputed totals, difference, active explanations, the lines it includes, and any released payment reference inside the period that still has no cleared line.",
+      "behavior": "Pure read by reconciliation_id. Recomputes cleared_debits_total, cleared_credits_total, computed_ending_balance, difference, explained_total, included_transaction_count and unmatched_payment_reference_count from current state on every call, so figures never go stale after a late line is recorded or a match changes. Returns the reconciliation record, its explanations array (active and inactive, with void_reason), included_lines rows, and outstanding_payment_references for released references with settlement_date in the period and no matched cleared line. Unknown id is refused and nothing changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reconciliation identifier from open_reconciliation or get_ledger_summary.",
+          "name": "reconciliation_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciliation": {
+              "reconciliation_id": "rec_0001",
+              "account_id": "acct_2210",
+              "statement_period_start": "2026-07-01",
+              "statement_period_end": "2026-07-20",
+              "statement_date": "2026-07-20",
+              "statement_beginning_balance": 0.0,
+              "statement_ending_balance": -145.8,
+              "status": "open",
+              "note": "July statement to date",
+              "last_correction_reason": null,
+              "cleared_debits_total": 142.8,
+              "cleared_credits_total": 0.0,
+              "computed_ending_balance": -142.8,
+              "difference": -3.0,
+              "explained_total": 3.0,
+              "included_transaction_count": 1,
+              "unmatched_payment_reference_count": 1,
+              "completed_at": null,
+              "reopened_at": null,
+              "reopen_reason": null
+            },
+            "explanations": [
+              {
+                "explanation_id": "exp_0001",
+                "reconciliation_id": "rec_0001",
+                "code": "bank_fee_not_recorded",
+                "amount": 3.0,
+                "payment_reference": null,
+                "note": "monthly service fee on the statement, not yet on the ledger",
+                "active": true,
+                "void_reason": null,
+                "recorded_at": "2026-07-20T14:40:00Z"
+              }
+            ],
+            "included_lines": [
+              {
+                "transaction_id": "txn_0001",
+                "posted_date": "2026-07-20",
+                "direction": "debit",
+                "amount": 142.8,
+                "line_type": "ach_debit",
+                "match_status": "matched",
+                "payment_reference": "pq_pay_8841"
+              }
+            ],
+            "outstanding_payment_references": [
+              {
+                "payment_reference": "pq_pay_9012",
+                "amount": 151.2,
+                "settlement_date": "2026-07-20",
+                "payee_name": "NORTHLINE ELECTRIC"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reconciliation_not_found",
+              "message": "No reconciliation has that reconciliation_id.",
+              "field": "reconciliation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_transaction",
+      "goal": "Read one cleared line with its full match, variance and reconciliation facts plus its append-only event history, so the treasurer can confirm what a payment reference was matched to before and after a correction.",
+      "behavior": "Pure read by transaction_id. Returns the complete LedgerTransaction record and an events array in ascending occurred_at order covering transaction_recorded, matched, unmatched, details_corrected, reversed and voided, each with event_id, event_type, occurred_at and a detail object naming the changed fields or the prior payment_reference and reason. Unknown transaction_id is refused and nothing changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local identifier from record_transaction, record_reversal or list_transactions.",
+          "name": "transaction_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transaction": {
+              "transaction_id": "txn_0001",
+              "account_id": "acct_2210",
+              "bank_reference": "202607200001",
+              "posted_date": "2026-07-20",
+              "value_date": "2026-07-20",
+              "direction": "debit",
+              "amount": 142.8,
+              "description": "NORTHLINE ELECTRIC",
+              "memo": "ACH DEBIT",
+              "check_number": null,
+              "line_type": "ach_debit",
+              "status": "cleared",
+              "payment_reference": "pq_pay_8841",
+              "peer_amount": 142.8,
+              "peer_settlement_date": "2026-07-20",
+              "variance_amount": 0.0,
+              "match_status": "matched",
+              "reconciliation_id": null,
+              "reversal_of_transaction_id": null,
+              "reversal_reason_code": null,
+              "recorded_at": "2026-07-20T14:05:00Z"
+            },
+            "events": [
+              {
+                "event_id": "evt_0001",
+                "event_type": "transaction_recorded",
+                "occurred_at": "2026-07-20T14:05:00Z",
+                "detail": {
+                  "bank_reference": "202607200001"
+                }
+              },
+              {
+                "event_id": "evt_0002",
+                "event_type": "matched",
+                "occurred_at": "2026-07-20T14:09:00Z",
+                "detail": {
+                  "payment_reference": "pq_pay_8841",
+                  "variance_amount": 0.0
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "transaction_not_found",
+              "message": "No ledger transaction has that transaction_id.",
+              "field": "transaction_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payment_references",
+      "goal": "Lets the treasurer find which PayQueue releases are still awaiting a bank line, which are already matched, and which were withdrawn, so no released payment is silently omitted from a reconciliation.",
+      "behavior": "Pure read over PaymentReference, ordered by settlement_date then payment_reference ascending. Optional filters combine with AND: standing, matched (true returns only references with a matched_transaction_id, false only unmatched ones), from_settlement_date/to_settlement_date compare settlement_date inclusively, funding_account_last4 filters exactly, and payment_reference returns that one mirror. page defaults to 1, page_size defaults to 25 (1-100). Returns total and total_pages.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "\"released\" or \"withdrawn\".",
+          "enum": [
+            "released",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true only references already matched to a ledger line; false only those still awaiting one.",
+          "nullable": true,
+          "name": "matched",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest settlement_date to include, ISO local date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "from_settlement_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest settlement_date to include, ISO local date YYYY-MM-DD, inclusive.",
+          "nullable": true,
+          "name": "to_settlement_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by the funding account last four digits.",
+          "nullable": true,
+          "name": "funding_account_last4",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return only this payment reference's mirror.",
+          "nullable": true,
+          "name": "payment_reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; default 25.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_references": [
+              {
+                "payment_reference": "pq_pay_8841",
+                "funding_account_last4": "2210",
+                "amount": 142.8,
+                "settlement_date": "2026-07-20",
+                "payee_name": "NORTHLINE ELECTRIC",
+                "instruction_reference": "pq_ins_5521",
+                "standing": "released",
+                "released_at": "2026-07-20T14:02:00Z",
+                "matched_transaction_id": null,
+                "recorded_at": "2026-07-20T14:04:00Z",
+                "last_correction_reason": null
+              }
+            ],
+            "page": 1,
+            "page_size": 25,
+            "total": 1,
+            "total_pages": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "standing must be released or withdrawn.",
+              "field": "standing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_transactions",
+      "goal": "The treasurer's cleared-line worklist and search: find the cleared debit to match against a PayQueue payment reference, find unmatched lines, or read every line of a reconciled period by transaction_id.",
+      "behavior": "Pure read over LedgerTransaction, ordered by posted_date then transaction_id ascending. All filters are optional and combine with AND: from_date/to_date compare posted_date inclusively; direction, match_status, status, reconciliation_id, payment_reference and min_amount/max_amount (on the positive amount) filter exactly. Rows carry every field of the line including peer_amount, peer_settlement_date, variance_amount and match_status so a variance is always visible. page defaults to 1, page_size defaults to 25 (1-100). Returns total and total_pages; an empty filter set returns all lines paged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest posted_date to include, ISO local date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "from_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest posted_date to include, ISO local date YYYY-MM-DD, inclusive.",
+          "nullable": true,
+          "name": "to_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "\"debit\" or \"credit\".",
+          "enum": [
+            "debit",
+            "credit",
+            null
+          ],
+          "nullable": true,
+          "name": "direction",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "\"unmatched\", \"matched\" or \"matched_with_variance\".",
+          "enum": [
+            "unmatched",
+            "matched",
+            "matched_with_variance",
+            null
+          ],
+          "nullable": true,
+          "name": "match_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "\"cleared\", \"reversed\" or \"void\".",
+          "enum": [
+            "cleared",
+            "reversed",
+            "void",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only lines stamped by this completed reconciliation.",
+          "nullable": true,
+          "name": "reconciliation_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only the line matched to this PayQueue payment reference.",
+          "nullable": true,
+          "name": "payment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Minimum positive amount in USD.",
+          "nullable": true,
+          "name": "min_amount",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Maximum positive amount in USD.",
+          "nullable": true,
+          "name": "max_amount",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; default 25.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transactions": [
+              {
+                "transaction_id": "txn_0001",
+                "account_id": "acct_2210",
+                "bank_reference": "202607200001",
+                "posted_date": "2026-07-20",
+                "value_date": "2026-07-20",
+                "direction": "debit",
+                "amount": 142.8,
+                "description": "NORTHLINE ELECTRIC",
+                "memo": "ACH DEBIT",
+                "check_number": null,
+                "line_type": "ach_debit",
+                "status": "cleared",
+                "payment_reference": "pq_pay_8841",
+                "peer_amount": 142.8,
+                "peer_settlement_date": "2026-07-20",
+                "variance_amount": 0.0,
+                "match_status": "matched",
+                "reconciliation_id": null,
+                "reversal_of_transaction_id": null,
+                "reversal_reason_code": null,
+                "recorded_at": "2026-07-20T14:05:00Z"
+              }
+            ],
+            "page": 1,
+            "page_size": 25,
+            "total": 1,
+            "total_pages": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "page_size must be between 1 and 100.",
+              "field": "page_size"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "match_payment_reference",
+      "goal": "Matches one cleared checking debit to the PayQueue payment reference it settled, computing the variance the treasurer must see before reconciling the statement.",
+      "behavior": "Requires the line status cleared, direction debit, and not already matched (unmatch first); requires the mirror standing released, funding_account_last4 2210, and not already matched to a different line. peer_amount and peer_settlement_date may be supplied only when no mirror exists: if the mirror exists its stored values are authoritative and a supplied differing value is refused with peer_facts_conflict. When no mirror and no peer_amount supplied, the call is refused with payment_reference_not_recorded (record the mirror first). Sets payment_reference, peer_amount, peer_settlement_date, variance_amount = amount - peer_amount, match_status matched when variance is 0.00 else matched_with_variance, and matched_transaction_id on the mirror. A non-zero variance beyond variance_tolerance is stored and surfaced, never refused. A posted_date differing from the peer settlement_date is recorded, not refused. Appends a matched event. Returns the updated line.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The cleared debit to match, from list_transactions.",
+          "name": "transaction_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The PayQueue payment reference that settled it, from list_payment_references.",
+          "name": "payment_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Peer-stated USD amount, positive with 2 decimals; accepted only when no mirror exists yet, and then peer_settlement_date is also required.",
+          "nullable": true,
+          "name": "peer_amount",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer-stated settlement date, ISO local date; accepted only when creating the mirror inline.",
+          "nullable": true,
+          "name": "peer_settlement_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transaction": {
+              "transaction_id": "txn_0001",
+              "account_id": "acct_2210",
+              "bank_reference": "202607200001",
+              "posted_date": "2026-07-20",
+              "value_date": "2026-07-20",
+              "direction": "debit",
+              "amount": 142.8,
+              "description": "NORTHLINE ELECTRIC",
+              "memo": "ACH DEBIT",
+              "check_number": null,
+              "line_type": "ach_debit",
+              "status": "cleared",
+              "payment_reference": "pq_pay_8841",
+              "peer_amount": 142.8,
+              "peer_settlement_date": "2026-07-20",
+              "variance_amount": 0.0,
+              "match_status": "matched",
+              "reconciliation_id": null,
+              "reversal_of_transaction_id": null,
+              "reversal_reason_code": null,
+              "recorded_at": "2026-07-20T14:05:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "transaction_not_cleared",
+              "message": "txn_0007 has status reversed; only cleared debits can be matched to a payment reference.",
+              "field": "transaction_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_reconciliation",
+      "goal": "Starts a statement-period reconciliation for checking 2210 with the beginning and ending balances the treasurer reads off the bank statement, so cleared lines and payment references can be proved against it.",
+      "behavior": "statement_period_start and statement_period_end must be ISO local dates with end not before start and end not after the current local date; statement_beginning_balance and statement_ending_balance are required USD values with at most 2 decimals. Refused with reconciliation_already_open when another reconciliation on acct_2210 is open or reopened, and with reconciliation_period_overlap when the period overlaps a completed reconciliation. Creates status open, appends a reconciliation_opened event, and returns the reconciliation with figures derived immediately from the cleared lines already posted inside the period.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "First date covered by the statement, ISO local date YYYY-MM-DD.",
+          "name": "statement_period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last date covered by the statement, ISO local date YYYY-MM-DD; not before the start and not after today.",
+          "name": "statement_period_end",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Beginning balance printed on the statement, USD with at most 2 decimals.",
+          "name": "statement_beginning_balance",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Ending balance printed on the statement, USD with at most 2 decimals.",
+          "name": "statement_ending_balance",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional statement date printed on the statement, ISO local date.",
+          "nullable": true,
+          "name": "statement_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note describing the statement being reconciled.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciliation": {
+              "reconciliation_id": "rec_0001",
+              "account_id": "acct_2210",
+              "statement_period_start": "2026-07-01",
+              "statement_period_end": "2026-07-20",
+              "statement_date": "2026-07-20",
+              "statement_beginning_balance": 0.0,
+              "statement_ending_balance": -142.8,
+              "status": "open",
+              "note": "July statement to date",
+              "last_correction_reason": null,
+              "cleared_debits_total": 142.8,
+              "cleared_credits_total": 0.0,
+              "computed_ending_balance": -142.8,
+              "difference": 0.0,
+              "explained_total": 0.0,
+              "included_transaction_count": 1,
+              "unmatched_payment_reference_count": 0,
+              "completed_at": null,
+              "reopened_at": null,
+              "reopen_reason": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reconciliation_already_open",
+              "message": "rec_0001 is still open on acct_2210; complete it before opening another.",
+              "field": "statement_period_start"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_payment_reference",
+      "goal": "Mirrors a payment reference PayQueue returned when it released a payment, so the treasurer has the peer amount and settlement date locally and can match the cleared checking debit to it.",
+      "behavior": "Creates the PaymentReference mirror with standing released. payment_reference must be non-blank; amount must be positive USD with at most 2 decimals; settlement_date and released_at must not be later than the current local date and instant respectively. funding_account_last4 is stored as given but only 2210 is ever matchable here. Re-recording the same payment_reference with identical amount, settlement_date, funding_account_last4, payee_name and instruction_reference is idempotent and returns the existing mirror unchanged; any differing fact is refused with conflicting_payment_reference and nothing is written. A mirror whose standing is withdrawn is terminal and cannot be re-released. Appends a payment_reference_recorded event. Returns the mirror.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque PayQueue payment reference, e.g. pq_pay_8841.",
+          "name": "payment_reference",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Peer-stated USD payment amount, positive, at most 2 decimals.",
+          "name": "amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer-stated settlement date, ISO local date YYYY-MM-DD, not after today.",
+          "name": "settlement_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last four digits of the funding account PayQueue used; 2210 is the only matchable value, other values are stored but never matchable.",
+          "name": "funding_account_last4",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer-stated payee name, e.g. NORTHLINE ELECTRIC.",
+          "name": "payee_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional PayQueue instruction reference that produced the payment.",
+          "nullable": true,
+          "name": "instruction_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional UTC release instant ISO 8601; defaults to the ledger clock and may not be later than it.",
+          "nullable": true,
+          "name": "released_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_reference": "pq_pay_8841",
+            "funding_account_last4": "2210",
+            "amount": 142.8,
+            "settlement_date": "2026-07-20",
+            "payee_name": "NORTHLINE ELECTRIC",
+            "instruction_reference": "pq_ins_5521",
+            "standing": "released",
+            "released_at": "2026-07-20T14:02:00Z",
+            "matched_transaction_id": null,
+            "recorded_at": "2026-07-20T14:04:00Z",
+            "last_correction_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "conflicting_payment_reference",
+              "message": "pq_pay_8841 is already mirrored with amount 142.80 and settlement_date 2026-07-20; the supplied facts differ. Use correct_payment_reference while the reference is unmatched.",
+              "field": "amount"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_reconciliation_explanation",
+      "goal": "Documents a residual difference in an in-progress reconciliation, or records a released payment reference inside the period that still has no cleared line, so the difference is explained rather than hidden.",
+      "behavior": "Allowed only while status is open or reopened; refused with reconciliation_not_open otherwise. code must be in the catalog (bank_fee_not_recorded, interest_not_recorded, outstanding_item, bank_error, local_keying_error, other) and note must be non-blank. amount is a signed USD value with at most 2 decimals that adds to explained_total; for outstanding_item it may be omitted and defaults to 0.00 because the item is on neither side. An outstanding_item explanation must name payment_reference of a released reference with settlement_date inside the period that has no matched cleared line; that reference then stops blocking complete_reconciliation. Appends an active explanation and returns it with the reconciliation's recomputed difference, explained_total and difference_explained. Changes no ledger line and no statement balance.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The in-progress reconciliation, from get_ledger_summary.",
+          "name": "reconciliation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "bank_fee_not_recorded, interest_not_recorded, outstanding_item, bank_error, local_keying_error or other.",
+          "enum": [
+            "bank_fee_not_recorded",
+            "interest_not_recorded",
+            "outstanding_item",
+            "bank_error",
+            "local_keying_error",
+            "other"
+          ],
+          "name": "code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required explanation of the item, e.g. which fee is missing from the ledger.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Signed USD amount of the reconciling item, at most 2 decimals; defaults to 0.00 and is not used to block completion for an outstanding_item.",
+          "nullable": true,
+          "name": "amount",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required for code outstanding_item: the released reference inside the period with no cleared line, from get_reconciliation outstanding_payment_references.",
+          "nullable": true,
+          "name": "payment_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "explanation": {
+              "explanation_id": "exp_0001",
+              "reconciliation_id": "rec_0001",
+              "code": "bank_fee_not_recorded",
+              "amount": 3.0,
+              "payment_reference": null,
+              "note": "monthly service fee shown on the statement, not yet on the ledger",
+              "active": true,
+              "void_reason": null,
+              "recorded_at": "2026-07-20T14:40:00Z"
+            },
+            "difference": -3.0,
+            "explained_total": 3.0,
+            "difference_explained": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reconciliation_not_open",
+              "message": "rec_0001 is completed; reopen it before adding explanations.",
+              "field": "reconciliation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_reversal",
+      "goal": "Records that the bank took a posted payment back (NACHA return or bank reversal) by inserting the offsetting line and marking the original reversed, so balances stop counting the returned money.",
+      "behavior": "Requires the original line status cleared and not inside a completed reconciliation (reopen first). posted_date must be an ISO local date not before the original posted_date and not after the current local date. bank_reference is required and must be unique per account (duplicate_bank_reference otherwise, naming the existing line); when omitted it is refused with bank_reference_required because the offsetting line is itself a bank line. reason_code must be in the catalog (ach_return_insufficient_funds, ach_return_account_closed, ach_return_unauthorized, bank_reversal, other). Inserts a new cleared, unmatched line in the opposite direction with the same amount and description, sets reversal_of_transaction_id and reversal_reason_code, and sets the original status to reversed while keeping its amount, description, posted_date and any match facts readable. Both lines stay unmatched unless the treasurer matches them. Refused when the original is already reversed or void. Returns both records.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The original cleared line the bank reversed, from list_transactions.",
+          "name": "transaction_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Posting date of the reversal line, ISO local date YYYY-MM-DD; not before the original posted_date and not after today.",
+          "name": "posted_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ach_return_insufficient_funds (R01), ach_return_account_closed (R02), ach_return_unauthorized (R10), bank_reversal or other.",
+          "enum": [
+            "ach_return_insufficient_funds",
+            "ach_return_account_closed",
+            "ach_return_unauthorized",
+            "bank_reversal",
+            "other"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The bank's unique identifier for the reversal line; unique per account.",
+          "name": "bank_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional memo for the reversal line.",
+          "nullable": true,
+          "name": "memo",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "original": {
+              "transaction_id": "txn_0001",
+              "account_id": "acct_2210",
+              "bank_reference": "202607200001",
+              "posted_date": "2026-07-20",
+              "value_date": "2026-07-20",
+              "direction": "debit",
+              "amount": 142.8,
+              "description": "NORTHLINE ELECTRIC",
+              "memo": "ACH DEBIT",
+              "check_number": null,
+              "line_type": "ach_debit",
+              "status": "reversed",
+              "payment_reference": "pq_pay_8841",
+              "peer_amount": 142.8,
+              "peer_settlement_date": "2026-07-20",
+              "variance_amount": 0.0,
+              "match_status": "matched",
+              "reconciliation_id": null,
+              "reversal_of_transaction_id": null,
+              "reversal_reason_code": null,
+              "recorded_at": "2026-07-20T14:05:00Z"
+            },
+            "reversal": {
+              "transaction_id": "txn_0002",
+              "account_id": "acct_2210",
+              "bank_reference": "202607220009",
+              "posted_date": "2026-07-22",
+              "value_date": null,
+              "direction": "credit",
+              "amount": 142.8,
+              "description": "NORTHLINE ELECTRIC",
+              "memo": "ACH RETURN R01",
+              "check_number": null,
+              "line_type": "ach_debit",
+              "status": "cleared",
+              "payment_reference": null,
+              "peer_amount": null,
+              "peer_settlement_date": null,
+              "variance_amount": null,
+              "match_status": "unmatched",
+              "reconciliation_id": null,
+              "reversal_of_transaction_id": "txn_0001",
+              "reversal_reason_code": "ach_return_insufficient_funds",
+              "recorded_at": "2026-07-20T14:30:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "transaction_already_reversed",
+              "message": "txn_0001 is already reversed by txn_0002.",
+              "field": "transaction_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_transaction",
+      "goal": "Records one cleared line the treasurer transcribed from the checking 2210 statement so it can be matched to a PayQueue payment reference and included in a statement reconciliation.",
+      "behavior": "Validates bank_reference non-blank and unique per account (OFX FITID duplicate-download rule): a repeat is refused with duplicate_bank_reference and the message names the existing transaction_id, inserting nothing and leaving the balance unchanged. posted_date must be an ISO local date not after the current local date (2026-07-20 on the opening clock) and must not fall inside a completed reconciliation period (reopen that reconciliation first). value_date, when supplied, must also be an ISO local date not after today. amount must be positive USD with at most 2 decimals; direction must be debit or credit; line_type must be in the catalog; description must be non-blank. Creates a status=cleared, match_status=unmatched line with no payment_reference, appends a transaction_recorded event, and changes cleared_balance. Returns the full transaction record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The bank's unique line identifier (OFX FITID / camt.053 AcctSvcrRef).",
+          "name": "bank_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bank posting date, ISO local date YYYY-MM-DD, not after today.",
+          "name": "posted_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"debit\" or \"credit\"; the amount itself stays positive.",
+          "enum": [
+            "debit",
+            "credit"
+          ],
+          "name": "direction",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Positive USD amount with at most 2 decimals.",
+          "name": "amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bank narrative or counterparty name (OFX NAME).",
+          "name": "description",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ach_debit, ach_credit, check, card_payment, bank_fee, interest, atm_withdrawal, transfer or other.",
+          "enum": [
+            "ach_debit",
+            "ach_credit",
+            "check",
+            "card_payment",
+            "bank_fee",
+            "interest",
+            "atm_withdrawal",
+            "transfer",
+            "other"
+          ],
+          "name": "line_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Ledger account id; only acct_2210 is accepted.",
+          "name": "account_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional bank value date, ISO local date YYYY-MM-DD, not after today.",
+          "nullable": true,
+          "name": "value_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional bank memo text.",
+          "nullable": true,
+          "name": "memo",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional check number for check lines.",
+          "nullable": true,
+          "name": "check_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transaction": {
+              "transaction_id": "txn_0001",
+              "account_id": "acct_2210",
+              "bank_reference": "202607200001",
+              "posted_date": "2026-07-20",
+              "value_date": "2026-07-20",
+              "direction": "debit",
+              "amount": 142.8,
+              "description": "NORTHLINE ELECTRIC",
+              "memo": "ACH DEBIT",
+              "check_number": null,
+              "line_type": "ach_debit",
+              "status": "cleared",
+              "payment_reference": null,
+              "peer_amount": null,
+              "peer_settlement_date": null,
+              "variance_amount": null,
+              "match_status": "unmatched",
+              "reconciliation_id": null,
+              "reversal_of_transaction_id": null,
+              "reversal_reason_code": null,
+              "recorded_at": "2026-07-20T14:05:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_bank_reference",
+              "message": "bank_reference 202607200001 already exists on acct_2210 as transaction_id txn_0001; no line was inserted.",
+              "field": "bank_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reopen_reconciliation",
+      "goal": "Unlocks a completed period so a late, mis-keyed or returned line can be corrected or recorded, and requires a fresh complete afterwards.",
+      "behavior": "Requires status completed; refused with reconciliation_not_completed when open or reopened, and with reopen_reason_required when reason is blank. Sets status reopened, reopened_at to the environment clock, stores reopen_reason, clears reconciliation_id on every line previously included so those lines can be unmatched, corrected, reversed or voided again, and appends a reconciliation_reopened event. Statement balances and explanations stay readable and stay counted, so the fresh complete must satisfy the same difference rule. Reopening is allowed repeatedly. Returns the reopened reconciliation with recomputed totals.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The completed reconciliation to reopen.",
+          "name": "reconciliation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the completed period must be reopened, e.g. a late ACH debit arrived.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciliation": {
+              "reconciliation_id": "rec_0001",
+              "account_id": "acct_2210",
+              "statement_period_start": "2026-07-01",
+              "statement_period_end": "2026-07-20",
+              "statement_date": "2026-07-20",
+              "statement_beginning_balance": 0.0,
+              "statement_ending_balance": -142.8,
+              "status": "reopened",
+              "note": "July statement to date",
+              "last_correction_reason": null,
+              "cleared_debits_total": 145.8,
+              "cleared_credits_total": 0.0,
+              "computed_ending_balance": -145.8,
+              "difference": 3.0,
+              "explained_total": 3.0,
+              "included_transaction_count": 2,
+              "unmatched_payment_reference_count": 0,
+              "completed_at": "2026-07-20T14:50:00Z",
+              "reopened_at": "2026-07-20T15:10:00Z",
+              "reopen_reason": "late service fee line arrived after completion"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reconciliation_not_completed",
+              "message": "rec_0001 has status reopened; only a completed reconciliation can be reopened.",
+              "field": "reconciliation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "unmatch_payment_reference",
+      "goal": "Recovery path for a right-amount/wrong-reference match: returns the line to unmatched and frees the PayQueue reference so the treasurer can match the correct one.",
+      "behavior": "Requires the line to be matched and outside a completed reconciliation (reopen first, else refused with transaction_in_completed_reconciliation). Clears payment_reference, peer_amount, peer_settlement_date, variance_amount and sets match_status unmatched; clears matched_transaction_id on the mirror; the prior match stays in event history. The reason is stored on the appended unmatched event. Refused with transaction_not_matched when the line is already unmatched. Returns the updated line.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The matched line to unmatch, from list_transactions.",
+          "name": "transaction_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the match is being undone, e.g. wrong payment reference; shown in the line's event history.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transaction": {
+              "transaction_id": "txn_0001",
+              "account_id": "acct_2210",
+              "bank_reference": "202607200001",
+              "posted_date": "2026-07-20",
+              "value_date": "2026-07-20",
+              "direction": "debit",
+              "amount": 142.8,
+              "description": "NORTHLINE ELECTRIC",
+              "memo": "ACH DEBIT",
+              "check_number": null,
+              "line_type": "ach_debit",
+              "status": "cleared",
+              "payment_reference": null,
+              "peer_amount": null,
+              "peer_settlement_date": null,
+              "variance_amount": null,
+              "match_status": "unmatched",
+              "reconciliation_id": null,
+              "reversal_of_transaction_id": null,
+              "reversal_reason_code": null,
+              "recorded_at": "2026-07-20T14:05:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "transaction_not_matched",
+              "message": "txn_0001 is already unmatched; there is no match to undo.",
+              "field": "transaction_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_reconciliation_explanation",
+      "goal": "Deactivates a reconciling item that was wrong or that a late cleared line has since made unnecessary, so a reconciliation never counts an explanation twice.",
+      "behavior": "Allowed while the reconciliation is open or reopened; refused with reconciliation_not_open when completed (reopen first). Requires the explanation to belong to that reconciliation and to be active; refused with explanation_not_active otherwise. Sets active false, keeps the row readable with code, amount, note and void_reason, and returns the reconciliation's recomputed difference, explained_total and difference_explained. The reason is stored on the explanation and in the event history.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The in-progress reconciliation holding the explanation.",
+          "name": "reconciliation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The explanation to deactivate, from record_reconciliation_explanation or get_reconciliation.",
+          "name": "explanation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the explanation no longer applies; stored on the explanation.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "explanation": {
+              "explanation_id": "exp_0001",
+              "reconciliation_id": "rec_0001",
+              "code": "bank_fee_not_recorded",
+              "amount": 3.0,
+              "payment_reference": null,
+              "note": "monthly service fee shown on the statement, not yet on the ledger",
+              "active": false,
+              "void_reason": "fee line was recorded late under its own bank reference",
+              "recorded_at": "2026-07-20T14:40:00Z"
+            },
+            "difference": 0.0,
+            "explained_total": 0.0,
+            "difference_explained": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "explanation_not_active",
+              "message": "exp_0001 is already inactive.",
+              "field": "explanation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_transaction",
+      "goal": "Retires a line the treasurer mis-keyed or that never existed at the bank, removing it from balances while keeping it readable for the record.",
+      "behavior": "Requires status cleared and no completed-reconciliation membership (reopen first, else transaction_in_completed_reconciliation). Refused with transaction_matched when a payment reference is still matched: unmatch first so a voided line cannot stay matched. Sets status void, keeps every field readable, leaves the mirror untouched and changes cleared_balance. Refused with transaction_not_cleared when already void or reversed. A void is not a reversal: no offsetting line is created. Appends a voided event with the reason. Returns the updated line.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The line to retire, from list_transactions.",
+          "name": "transaction_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the line never existed at the bank, e.g. mis-keyed amount; shown in the event history.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transaction": {
+              "transaction_id": "txn_0005",
+              "account_id": "acct_2210",
+              "bank_reference": "202607190004",
+              "posted_date": "2026-07-19",
+              "value_date": null,
+              "direction": "debit",
+              "amount": 34.5,
+              "description": "MIS-KEYED LINE",
+              "memo": null,
+              "check_number": null,
+              "line_type": "other",
+              "status": "void",
+              "payment_reference": null,
+              "peer_amount": null,
+              "peer_settlement_date": null,
+              "variance_amount": null,
+              "match_status": "unmatched",
+              "reconciliation_id": null,
+              "reversal_of_transaction_id": null,
+              "reversal_reason_code": null,
+              "recorded_at": "2026-07-20T14:20:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "transaction_matched",
+              "message": "txn_0005 is matched to pq_pay_8841; unmatch it before voiding the line.",
+              "field": "transaction_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_payment_reference",
+      "goal": "Marks a mirrored payment as withdrawn by PayQueue (the payment was voided upstream and will never post), so the ledger stops expecting a bank line for it and cannot match a later debit to it.",
+      "behavior": "Terminal transition released to withdrawn. Refused with payment_reference_matched when the reference is matched to a ledger line: the treasurer must unmatch first, because a withdrawn payment cannot stay matched to a cleared debit. Refused with payment_reference_withdrawn when already withdrawn. Records the reason and appends a payment_reference_withdrawn event; the mirror stays readable in list_payment_references. Returns the updated mirror.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The mirrored reference PayQueue voided, from list_payment_references.",
+          "name": "payment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the payment was withdrawn, e.g. the instruction was cancelled upstream.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_reference": "pq_pay_8841",
+            "funding_account_last4": "2210",
+            "amount": 142.8,
+            "settlement_date": "2026-07-20",
+            "payee_name": "NORTHLINE ELECTRIC",
+            "instruction_reference": "pq_ins_5521",
+            "standing": "withdrawn",
+            "released_at": "2026-07-20T14:02:00Z",
+            "matched_transaction_id": null,
+            "recorded_at": "2026-07-20T14:04:00Z",
+            "last_correction_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "payment_reference_matched",
+              "message": "pq_pay_8841 is matched to txn_0001; unmatch it before withdrawing the reference.",
+              "field": "payment_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

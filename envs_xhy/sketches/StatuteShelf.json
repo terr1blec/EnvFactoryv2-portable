@@ -1,0 +1,1676 @@
+{
+  "name": "StatuteShelf",
+  "description": "The legal research librarian's source index for Clearwater Community Legal Clinic: searchable Florida and federal statutes, regulations, court rules and case digests with stable identifiers and version chains, section and paragraph anchors, version-scoped citation links, and dated per-matter source notes that stay readable when superseded or withdrawn.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "LegalSource",
+      "role": "One indexed work — statute, regulation, court rule or case digest — that search returns and that anchors a version chain; the corpus ships seeded with the clinic's ten Florida and federal sources (Fla. Stat. §§ 83.56, 83.57, 83.59, 83.60, 83.49, 683.01; Fla. R. Jud. Admin. 2.514; Fla. R. Civ. P. 1.090; 24 C.F.R. § 982.310; HUD v. Rucker, 535 U.S. 125 (2002)) and zero source notes.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_source together with its version 1 and anchor set; read by search_sources and get_source; changed only by record_source_version (current_version_number advances, predecessor becomes superseded) and retire_source (status retired, terminal). Retired sources keep every version, anchor, link and note readable, and a retired source accepts no new version or note.",
+      "fields": [
+        {
+          "name": "source_identifier",
+          "type": "string",
+          "description": "Stable opaque identifier minted by register_source as SRC-<FL|US>-<STAT|REG|RULE|CASE>-<citation slug>, e.g. SRC-FL-STAT-83.56 or SRC-US-CFR-982.310; carried to peers unchanged and never re-minted."
+        },
+        {
+          "name": "source_kind",
+          "type": "string",
+          "description": "statute | regulation | court_rule | case_digest."
+        },
+        {
+          "name": "jurisdiction",
+          "type": "string",
+          "description": "Florida | United States."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Short work title as published, e.g. \"Termination of rental agreement\"."
+        },
+        {
+          "name": "official_citation",
+          "type": "string",
+          "description": "Citation as printed under Fla. R. App. P. 9.800 conventions, e.g. \"Fla. Stat. § 83.56\", \"Fla. R. Jud. Admin. 2.514\", \"24 C.F.R. § 982.310\", \"535 U.S. 125 (2002)\"; unique within a jurisdiction."
+        },
+        {
+          "name": "issuing_body",
+          "type": "string",
+          "description": "Florida Legislature, an agency, the Florida Supreme Court, or a court."
+        },
+        {
+          "name": "structural_path",
+          "type": "string",
+          "description": "Official publication hierarchy as printed, e.g. \"Florida Statutes, Title VI, ch. 83, Part II, § 83.56\" or \"24 C.F.R. Part 982, § 982.310\"."
+        },
+        {
+          "name": "topic_terms",
+          "type": "array",
+          "description": "Search topic labels, e.g. [\"landlord-tenant\", \"termination\", \"notice\"]; matched by search_sources."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | retired; retired blocks new versions and new notes but leaves everything readable."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Version number of the newest indexed version; the only version save_source_note accepts."
+        },
+        {
+          "name": "indexed_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp with offset when the source was registered or last versioned."
+        },
+        {
+          "name": "retirement_reason_code",
+          "type": "string",
+          "description": "Null while active; wrong_source | duplicate | source_retracted | other after retire_source."
+        },
+        {
+          "name": "retirement_reason",
+          "type": "string",
+          "description": "Librarian's explanation retained on a retired source; null while active."
+        }
+      ]
+    },
+    {
+      "name": "SourceVersion",
+      "role": "One immutable indexed version of a source; the unit every note binds to, so supersession invalidates notes by version identity rather than by guessing whether the wording still holds.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 is created with the source by register_source; each later version is created by record_source_version, which in the same call marks the predecessor superseded with superseded_at, superseded_by_version_number and supersession_reason_code and advances the source's current_version_number. Never edited or deleted; read through get_source, get_source_version, open_source_anchor and get_source_note.",
+      "fields": [
+        {
+          "name": "source_identifier",
+          "type": "string",
+          "description": "Owning source."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Monotonic integer per source starting at 1, derived by the system and never reused. The pair (source_identifier, version_number) is the shared reference peers carry."
+        },
+        {
+          "name": "edition_label",
+          "type": "string",
+          "description": "Display label, e.g. \"2025 Florida Statutes\"; not an identity."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Calendar date the version takes effect; may be in the future, in which case in_effect reads false until the clinic business date reaches it."
+        },
+        {
+          "name": "published_date",
+          "type": "string",
+          "description": "Calendar date the edition or amendment was published."
+        },
+        {
+          "name": "amendment_citation",
+          "type": "string",
+          "description": "History-note citation as printed, e.g. \"s. 1, ch. 2013-136, Laws of Fla.\"; null for an original act with no amendment history."
+        },
+        {
+          "name": "change_summary",
+          "type": "string",
+          "description": "Short description of what changed relative to the predecessor; null on version 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current | superseded; set to superseded only by record_source_version."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of the call that superseded this version; null while current."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Version number that replaced this one; null while current."
+        },
+        {
+          "name": "supersession_reason_code",
+          "type": "string",
+          "description": "amended | repealed_and_reenacted | corrected_text | reissued; why this version was superseded, null while current."
+        },
+        {
+          "name": "indexed_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp the version was indexed."
+        }
+      ]
+    },
+    {
+      "name": "SourceAnchor",
+      "role": "The openable, citable text unit of one version (statute section or subsection, regulation paragraph, court-rule subdivision, case opinion paragraph or headnote), version-scoped because an amendment that renumbers or rewords makes an old anchor unusable in the new version.",
+      "visibility": "direct",
+      "lifecycle": "Created with its version by register_source or record_source_version as part of that version's complete anchor set; never edited or removed. Opened and text-returned by open_source_anchor, listed by path, type and heading in get_source_version, and previewed in get_source_note.",
+      "fields": [
+        {
+          "name": "source_identifier",
+          "type": "string",
+          "description": "Owning source."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Owning version; anchors are scoped to exactly one version."
+        },
+        {
+          "name": "anchor_path",
+          "type": "string",
+          "description": "Path as printed, e.g. \"83.56(3)\", \"982.310(e)\", \"2.514(a)(1)\", \"para. 12\"."
+        },
+        {
+          "name": "anchor_type",
+          "type": "string",
+          "description": "section | subsection | paragraph | subparagraph | headnote | opinion_paragraph."
+        },
+        {
+          "name": "heading",
+          "type": "string",
+          "description": "Catchline or heading of the unit, e.g. \"Notice for past-due rent\"."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Full text of the unit for this version; returned only by open_source_anchor and previewed by get_source_note."
+        },
+        {
+          "name": "order_index",
+          "type": "integer",
+          "description": "Position of the anchor within the version; defines the anchor_from..anchor_to open range and the neighbour list."
+        }
+      ]
+    },
+    {
+      "name": "SourceLink",
+      "role": "Version-scoped directed link that makes the article-and-citation follow step checkable: structural hierarchy, statutory cross-reference, statute-to-digest annotation, decision-to-authority, later history and amendment history.",
+      "visibility": "indirect",
+      "lifecycle": "Created with its from-version by register_source or record_source_version; read only through follow_source_links (outbound from the requested version, inbound to the requested source restricted to links whose from-version is still current). Never edited or deleted.",
+      "fields": [
+        {
+          "name": "from_source_identifier",
+          "type": "string",
+          "description": "Source the link leaves from."
+        },
+        {
+          "name": "from_version_number",
+          "type": "integer",
+          "description": "Version the link hangs off; a superseded version's links never answer for the current version."
+        },
+        {
+          "name": "from_anchor_path",
+          "type": "string",
+          "description": "Anchor the link leaves from, e.g. \"83.56(3)\"; null when the link applies to the whole version."
+        },
+        {
+          "name": "to_source_identifier",
+          "type": "string",
+          "description": "Target source, e.g. SRC-FL-STAT-683.01."
+        },
+        {
+          "name": "to_anchor_path",
+          "type": "string",
+          "description": "Target anchor path when the citation points at a specific subdivision; null for the whole target."
+        },
+        {
+          "name": "link_type",
+          "type": "string",
+          "description": "part_of | cross_reference | annotated_by_case | cites | subsequent_history | adopted_under | amended_by_law."
+        },
+        {
+          "name": "as_printed_citation",
+          "type": "string",
+          "description": "The citation exactly as printed at the link site, e.g. \"s. 683.01, Fla. Stat.\"."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "One-line statement of what the link asserts, e.g. \"§ 83.56(3) excludes legal holidays as defined in § 683.01\"."
+        }
+      ]
+    },
+    {
+      "name": "SourceNote",
+      "role": "The librarian's dated proposition record and the only artifact this member issues to peers: binds one clinic matter reference to one source version, anchor and proposition, together with the CiteWatch standing read for that exact version before saving.",
+      "visibility": "direct",
+      "lifecycle": "Created complete by save_source_note (note_date stamped from the clinic business date); matter key corrected append-only by correct_note_matter_reference; superseded by supersede_source_note or terminally withdrawn by withdraw_source_note. Never edited in any other way and never deleted; read by get_source_note and list_source_notes.",
+      "fields": [
+        {
+          "name": "note_reference",
+          "type": "string",
+          "description": "Minted by save_source_note as NOTE-0001 upward; the handoff key AuthorityDesk opens."
+        },
+        {
+          "name": "matter_reference",
+          "type": "string",
+          "description": "Opaque clinic matter reference carried from MatterDesk; treated as opaque, never validated against another member's store."
+        },
+        {
+          "name": "source_identifier",
+          "type": "string",
+          "description": "Source the proposition rests on; immutable after save."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Exact version noted; immutable after save, so a superseded version leaves the note readable but no longer current."
+        },
+        {
+          "name": "anchor_path",
+          "type": "string",
+          "description": "Anchor the proposition was read at; immutable after save."
+        },
+        {
+          "name": "proposition",
+          "type": "string",
+          "description": "The single proposition the librarian takes from that anchor; immutable after save."
+        },
+        {
+          "name": "note_date",
+          "type": "string",
+          "description": "Clinic business date in America/New_York stamped by the system at save; callers cannot backdate or forward-date it."
+        },
+        {
+          "name": "standing_observed",
+          "type": "string",
+          "description": "current | flagged — the CiteWatch standing the librarian read for this exact version immediately before saving; stored, never re-adjudicated by StatuteShelf."
+        },
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "Opaque CiteWatch notice reference; present only when standing_observed is flagged, otherwise null."
+        },
+        {
+          "name": "notice_effective_date",
+          "type": "string",
+          "description": "Calendar date the observed notice takes effect; present only when flagged, otherwise null."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current | superseded | withdrawn; changed only by supersede_source_note or withdraw_source_note."
+        },
+        {
+          "name": "superseded_by_note_reference",
+          "type": "string",
+          "description": "Replacement note reference once superseded; null otherwise."
+        },
+        {
+          "name": "replaces_note_reference",
+          "type": "string",
+          "description": "Note this one replaced, set on the replacement at supersession; null for an original note."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "mis_keyed_matter | wrong_source | wrong_version | wrong_anchor | proposition_not_supported | duplicate | source_retracted | other; null unless withdrawn."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Librarian's explanation retained with the withdrawn note; required when the reason is other."
+        },
+        {
+          "name": "matter_reference_history",
+          "type": "array",
+          "description": "Append-only list of {prior_matter_reference, corrected_at, reason} written by correct_note_matter_reference; empty until the matter key is corrected."
+        }
+      ]
+    },
+    {
+      "name": "SourceOpenEvent",
+      "role": "Internal record that a specific source version was opened at a specific anchor range by the librarian, making 'opened before noted' checkable rather than asserted and preventing notes on text the operator never read.",
+      "visibility": "internal",
+      "lifecycle": "Appended by open_source_anchor; consumed only by the save_source_note gate, which requires an event on the same source_identifier and version_number whose anchor_from..anchor_to order_index range contains the noted anchor's order_index.",
+      "fields": [
+        {
+          "name": "source_identifier",
+          "type": "string",
+          "description": "Source that was opened."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Exact version opened; an open of version 1 does not authorise noting version 2."
+        },
+        {
+          "name": "anchor_from",
+          "type": "string",
+          "description": "First anchor path in the opened range."
+        },
+        {
+          "name": "anchor_to",
+          "type": "string",
+          "description": "Last anchor path in the opened range; equal to anchor_from for a single-anchor open."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of the open call."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_note_matter_reference",
+      "goal": "Append-only correction of a note whose clinic matter reference was mis-keyed, so the note reaches the right matter without rewriting the proposition or the bound source text.",
+      "behavior": "Replaces the note's matter_reference with corrected_matter_reference and appends {prior_matter_reference, corrected_at, reason} to matter_reference_history; every earlier value stays readable. Allowed only on a status current note bound to a source that is still active — a superseded or withdrawn note is refused because recovery there is a fresh note, and source_identifier, version_number, anchor_path and proposition are never correctable here. Requires a non-blank corrected reference different from the current one and a non-blank reason. Refuses an unknown note_reference. Returns the note with its new key, its history and unchanged research fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Note whose matter key is wrong, e.g. NOTE-0003.",
+          "name": "note_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The correct opaque clinic matter reference, e.g. CLM-2026-0417.",
+          "name": "corrected_matter_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the original key was wrong.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_reference": "NOTE-0003",
+            "matter_reference": "CLM-2026-0417",
+            "matter_reference_history": [
+              {
+                "prior_matter_reference": "CLM-2026-0147",
+                "corrected_at": "2026-07-20T15:20:00+00:00",
+                "reason": "matter reference transcribed from the wrong intake sheet"
+              }
+            ],
+            "source_identifier": "SRC-FL-STAT-83.56",
+            "version_number": 1,
+            "anchor_path": "83.56(3)",
+            "proposition": "A past-due-rent notice must give 3 days excluding Saturday, Sunday and legal holidays before termination.",
+            "note_date": "2026-07-20",
+            "status": "current"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "note_not_correctable",
+              "message": "NOTE-0001 is superseded; a matter key on a superseded note is not correctable — save a fresh note instead.",
+              "field": "note_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "follow_source_links",
+      "goal": "Walk the article and citation links from a version — and optionally from one anchor — to the cross-referenced section, adopting rule or controlling decision, answered for the version actually being read.",
+      "behavior": "Outbound returns every link whose from_version_number equals the requested version (optionally restricted to from_anchor_path), each with link_type, as_printed_citation, description, to_source_identifier and to_anchor_path plus the target's title and official_citation. Inbound returns links whose to_source_identifier equals the requested source and whose from_version_number is that source's current version, so a superseded version's annotations never leak into the current answer; an explicit version_number that is superseded is refused for inbound because inbound is defined against the current version. link_type filters to one of the closed values. Refuses an unknown source, version or link_type. Pure read; changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Source the walk starts (outbound) or lands (inbound) at.",
+          "name": "source_identifier",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version whose links are read; inbound requires the source's current version.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict outbound results to links leaving this anchor, e.g. \"83.56(3)\".",
+          "nullable": true,
+          "name": "from_anchor_path",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "outbound (default) or inbound.",
+          "nullable": true,
+          "name": "direction",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "part_of, cross_reference, annotated_by_case, cites, subsequent_history, adopted_under or amended_by_law; omit for all types.",
+          "nullable": true,
+          "name": "link_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_identifier": "SRC-FL-STAT-83.56",
+            "version_number": 1,
+            "direction": "outbound",
+            "count": 1,
+            "results": [
+              {
+                "link_type": "cross_reference",
+                "from_anchor_path": "83.56(3)",
+                "to_source_identifier": "SRC-FL-STAT-683.01",
+                "to_anchor_path": null,
+                "to_title": "Legal holidays",
+                "to_official_citation": "Fla. Stat. § 683.01",
+                "as_printed_citation": "s. 683.01, Fla. Stat.",
+                "description": "§ 83.56(3) excludes legal holidays as defined in § 683.01."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_link_type",
+              "message": "link_type must be one of part_of, cross_reference, annotated_by_case, cites, subsequent_history, adopted_under, amended_by_law.",
+              "field": "link_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Read every closed vocabulary this member accepts plus the clinic clock, so the librarian can supply valid source_kind, anchor_type, link_type, status and reason-code values and know the business date a note will carry.",
+      "behavior": "Pure read of static catalogues and the clock. Returns source_kind, anchor_type, link_type, note_status, version_status, source_status, supersession_reason_code, note_withdrawal_reason_code, source_retirement_reason_code, standing_observed, jurisdiction, the clinic identity and timezone, current_time, and clinic_business_date computed as the America/New_York calendar date of current_time. Changes nothing.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clinic": "Clearwater Community Legal Clinic",
+            "time_zone": "America/New_York",
+            "current_time": "2026-07-20T14:00:00+00:00",
+            "clinic_business_date": "2026-07-20",
+            "source_kind": [
+              "statute",
+              "regulation",
+              "court_rule",
+              "case_digest"
+            ],
+            "anchor_type": [
+              "section",
+              "subsection",
+              "paragraph",
+              "subparagraph",
+              "headnote",
+              "opinion_paragraph"
+            ],
+            "link_type": [
+              "part_of",
+              "cross_reference",
+              "annotated_by_case",
+              "cites",
+              "subsequent_history",
+              "adopted_under",
+              "amended_by_law"
+            ],
+            "note_status": [
+              "current",
+              "superseded",
+              "withdrawn"
+            ],
+            "version_status": [
+              "current",
+              "superseded"
+            ],
+            "source_status": [
+              "active",
+              "retired"
+            ],
+            "supersession_reason_code": [
+              "amended",
+              "repealed_and_reenacted",
+              "corrected_text",
+              "reissued"
+            ],
+            "note_withdrawal_reason_code": [
+              "mis_keyed_matter",
+              "wrong_source",
+              "wrong_version",
+              "wrong_anchor",
+              "proposition_not_supported",
+              "duplicate",
+              "source_retracted",
+              "other"
+            ],
+            "source_retirement_reason_code": [
+              "wrong_source",
+              "duplicate",
+              "source_retracted",
+              "other"
+            ],
+            "standing_observed": [
+              "current",
+              "flagged"
+            ],
+            "jurisdiction": [
+              "Florida",
+              "United States"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_source",
+      "goal": "Read one source's identity and whole version chain so the librarian can see whether a section has been amended, which version is current, and how many notes depend on it before opening or noting.",
+      "behavior": "Reads by source_identifier from search_sources. Returns metadata, retirement reason, the full version chain oldest-first with per-version status, effective date, supersession link and reason code plus anchor_count, outbound and inbound link counts for the current version, and dependent note counts by status. Refuses an unknown source_identifier. Reads nothing else and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Identifier from search_sources or register_source, e.g. SRC-FL-STAT-83.56.",
+          "name": "source_identifier",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_identifier": "SRC-FL-STAT-83.56",
+            "source_kind": "statute",
+            "jurisdiction": "Florida",
+            "title": "Termination of rental agreement",
+            "official_citation": "Fla. Stat. § 83.56",
+            "issuing_body": "Florida Legislature",
+            "structural_path": "Florida Statutes, Title VI, ch. 83, Part II, § 83.56",
+            "topic_terms": [
+              "landlord-tenant",
+              "termination",
+              "notice"
+            ],
+            "status": "active",
+            "retirement_reason_code": null,
+            "current_version_number": 1,
+            "indexed_at": "2026-07-20T14:00:00+00:00",
+            "versions": [
+              {
+                "version_number": 1,
+                "edition_label": "2025 Florida Statutes",
+                "effective_date": "2025-07-01",
+                "published_date": "2025-05-30",
+                "amendment_citation": null,
+                "status": "current",
+                "superseded_at": null,
+                "superseded_by_version_number": null,
+                "supersession_reason_code": null,
+                "anchor_count": 4,
+                "indexed_at": "2026-07-20T14:00:00+00:00"
+              }
+            ],
+            "link_counts": {
+              "outbound_current_version": 1,
+              "inbound_current_version": 0
+            },
+            "note_counts": {
+              "current": 1,
+              "superseded": 0,
+              "withdrawn": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "source_not_found",
+              "message": "No indexed source with identifier SRC-FL-STAT-99.99.",
+              "field": "source_identifier"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_source_note",
+      "goal": "Read one note by its reference — the read AuthorityDesk performs — returning the anchor, proposition, bound version and its current status, note date, standing snapshot, supersession and withdrawal links, matter-key history and event trail.",
+      "behavior": "Reads by note_reference from list_source_notes or save_source_note. Returns the full note plus the bound version's status and effective date, in_effect as of the clinic business date, a bounded text preview of the noted anchor from that exact version, and an events trail of saved, opened, matter-key-corrected, superseded and withdrawn entries. Withdrawn and superseded notes stay fully readable. Refuses an unknown note_reference. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Note reference such as NOTE-0001, from list_source_notes or save_source_note.",
+          "name": "note_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_reference": "NOTE-0001",
+            "matter_reference": "CLM-2026-0417",
+            "source_identifier": "SRC-FL-STAT-83.56",
+            "version_number": 1,
+            "official_citation": "Fla. Stat. § 83.56",
+            "anchor_path": "83.56(3)",
+            "anchor_heading": "Notice for past-due rent",
+            "anchor_text_preview": "If the tenant fails to pay rent when due and the default continues for 3 days, excluding Saturday, Sunday, and legal holidays...",
+            "proposition": "A past-due-rent notice must give 3 days excluding Saturday, Sunday and legal holidays before termination.",
+            "note_date": "2026-07-20",
+            "standing_observed": "current",
+            "notice_reference": null,
+            "notice_effective_date": null,
+            "status": "current",
+            "superseded_by_note_reference": null,
+            "replaces_note_reference": null,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "matter_reference_history": [],
+            "bound_version": {
+              "version_number": 1,
+              "status": "current",
+              "effective_date": "2025-07-01",
+              "in_effect": true
+            },
+            "events": [
+              {
+                "event": "opened",
+                "at": "2026-07-20T14:05:00+00:00"
+              },
+              {
+                "event": "saved",
+                "at": "2026-07-20T14:06:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "note_not_found",
+              "message": "No source note with reference NOTE-0099.",
+              "field": "note_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_source_version",
+      "goal": "Read one version in detail — its anchor inventory by path, type and heading plus link and note counts — to plan an open range or confirm which anchors exist in that exact version after a renumbering.",
+      "behavior": "Reads by source_identifier and version_number from get_source. Returns version metadata (edition label, effective/published date, amendment citation, change summary, status, supersession fields) and the anchor inventory in order_index order with anchor_path, anchor_type and heading but no anchor text; anchor text is only returned by open_source_anchor. Refuses an unknown source or a version_number absent from the chain, naming the versions that exist.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Identifier from search_sources, e.g. SRC-FL-STAT-83.56.",
+          "name": "source_identifier",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number from the chain returned by get_source, starting at 1.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_identifier": "SRC-FL-STAT-83.56",
+            "version_number": 1,
+            "edition_label": "2025 Florida Statutes",
+            "effective_date": "2025-07-01",
+            "published_date": "2025-05-30",
+            "amendment_citation": null,
+            "change_summary": null,
+            "status": "current",
+            "superseded_at": null,
+            "superseded_by_version_number": null,
+            "supersession_reason_code": null,
+            "indexed_at": "2026-07-20T14:00:00+00:00",
+            "anchors": [
+              {
+                "anchor_path": "83.56(3)",
+                "anchor_type": "subsection",
+                "heading": "Notice for past-due rent",
+                "order_index": 3
+              }
+            ],
+            "link_counts": {
+              "outbound": 1,
+              "inbound": 0
+            },
+            "note_counts": {
+              "current": 0,
+              "superseded": 0,
+              "withdrawn": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "version_not_found",
+              "message": "SRC-FL-STAT-83.56 has versions 1 only; version 2 does not exist.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_source_notes",
+      "goal": "The per-matter handoff list and the librarian's stale-note queue: list notes by matter, source, version, status or note-date range so the operator can hand the note reference to AuthorityDesk or find notes still resting on a superseded version.",
+      "behavior": "All supplied filters must match (AND). Notes on superseded versions are not hidden when status is omitted. Ordered by note_date then note_reference, newest first; offset/limit paginate with limit default 20 and max 50. Each row carries note_reference, matter_reference, source_identifier, version_number, official_citation, anchor_path, proposition, note_date, standing_observed, status, bound_version_status and superseded_by_note_reference. Refuses an unknown status, an unparseable date, or a date_from after date_to. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact opaque clinic matter reference carried from MatterDesk.",
+          "nullable": true,
+          "name": "matter_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to notes on one source, e.g. SRC-FL-STAT-83.56.",
+          "nullable": true,
+          "name": "source_identifier",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Restrict to notes bound to one version; supply with source_identifier.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "current, superseded or withdrawn; omit for all statuses.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on note_date as YYYY-MM-DD.",
+          "nullable": true,
+          "name": "date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on note_date as YYYY-MM-DD.",
+          "nullable": true,
+          "name": "date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-50. Default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Zero-based row offset. Default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "limit": 20,
+            "offset": 0,
+            "results": [
+              {
+                "note_reference": "NOTE-0001",
+                "matter_reference": "CLM-2026-0417",
+                "source_identifier": "SRC-FL-STAT-83.56",
+                "version_number": 1,
+                "official_citation": "Fla. Stat. § 83.56",
+                "anchor_path": "83.56(3)",
+                "proposition": "A past-due-rent notice must give 3 days excluding Saturday, Sunday and legal holidays before termination.",
+                "note_date": "2026-07-20",
+                "standing_observed": "current",
+                "status": "current",
+                "bound_version_status": "current",
+                "superseded_by_note_reference": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_status",
+              "message": "status must be one of current, superseded, withdrawn.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_source_anchor",
+      "goal": "Open a source at a section or paragraph anchor of one exact version and read its text; the recorded open is what later authorises a note on that version and anchor.",
+      "behavior": "Requires an existing source_identifier and version_number from get_source. Returns the full text of every anchor in the inclusive range anchor_from..anchor_to (ordered by order_index), each with anchor_path, anchor_type, heading, text and order_index, plus the immediately preceding and following anchors as heading-only neighbours, the version's status and effective_date, in_effect as of the clinic business date, and the source's status. Appends one SourceOpenEvent for the opened range, timestamped at current_time. Superseded versions and retired sources stay openable for reading — their text must remain explainable — but a retired source still cannot be noted. Refuses an unknown source or version, an anchor path absent from that version (naming up to ten anchor paths that do exist, so a renumbered anchor can be re-targeted), and an anchor_to whose order_index precedes anchor_from.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Identifier from search_sources, e.g. SRC-FL-STAT-83.56.",
+          "name": "source_identifier",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact version to read, from the chain in get_source.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First anchor path as printed, e.g. \"83.56(3)\" or \"para. 12\".",
+          "name": "anchor_from",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Last anchor path of the inclusive range; omit to open anchor_from alone.",
+          "nullable": true,
+          "name": "anchor_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_identifier": "SRC-FL-STAT-83.56",
+            "source_status": "active",
+            "version_number": 1,
+            "official_citation": "Fla. Stat. § 83.56",
+            "edition_label": "2025 Florida Statutes",
+            "effective_date": "2025-07-01",
+            "in_effect": true,
+            "version_status": "current",
+            "anchors": [
+              {
+                "anchor_path": "83.56(3)",
+                "anchor_type": "subsection",
+                "heading": "Notice for past-due rent",
+                "text": "If the tenant fails to pay rent when due and the default continues for 3 days, excluding Saturday, Sunday, and legal holidays, after delivery of written notice...",
+                "order_index": 3
+              }
+            ],
+            "neighbouring_anchors": {
+              "previous": {
+                "anchor_path": "83.56(2)",
+                "heading": "Notice for cause"
+              },
+              "next": {
+                "anchor_path": "83.56(4)",
+                "heading": "Waiver of notice"
+              }
+            },
+            "opened_at": "2026-07-20T14:05:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "anchor_not_found",
+              "message": "Anchor 83.56(3) is not present in version 2 of SRC-FL-STAT-83.56. Existing anchors: 83.56(1), 83.56(2), 83.56(3)(a), 83.56(3)(b), 83.56(4).",
+              "field": "anchor_from"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_source_version",
+      "goal": "Index an amended, re-enacted, corrected or reissued version of an existing source so a fresh note can rest on the new text while the predecessor version and its notes stay readable.",
+      "behavior": "Creates the next version with version_number derived as current_version_number + 1 (callers cannot choose it) and the supplied complete anchor set; in the same call marks the predecessor status superseded with superseded_at, superseded_by_version_number and supersession_reason_code, and advances the source's current_version_number. Added, changed and removed anchors are allowed — the new anchor set is authoritative for the new version and the predecessor keeps its own. Refuses a retired source, an effective_date earlier than the predecessor's effective_date, an empty anchor set, an anchor_path duplicated in the set, an unknown supersession_reason_code or link target, and a successor link that would point back to a version being superseded. Prior notes are untouched and become non-current only through their bound version's status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Source being versioned, from search_sources or get_source.",
+          "name": "source_identifier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "amended, repealed_and_reenacted, corrected_text or reissued.",
+          "name": "supersession_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display label of the new version, e.g. \"2026 Florida Statutes\".",
+          "name": "edition_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date the new version takes effect, YYYY-MM-DD; not before the predecessor.",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date the new version was published, YYYY-MM-DD.",
+          "name": "published_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "History-note citation as printed, e.g. \"s. 4, ch. 2026-21, Laws of Fla.\".",
+          "name": "amendment_citation",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What changed relative to the predecessor.",
+          "name": "change_summary",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Complete anchor set for the new version, each {anchor_path, anchor_type, heading, text}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "anchors",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional links hanging off the new version, same shape as register_source links.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "links",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_identifier": "SRC-FL-STAT-83.56",
+            "current_version_number": 2,
+            "new_version": {
+              "version_number": 2,
+              "edition_label": "2026 Florida Statutes",
+              "effective_date": "2026-10-01",
+              "published_date": "2026-07-01",
+              "amendment_citation": "s. 4, ch. 2026-21, Laws of Fla.",
+              "change_summary": "(3) notice period restated and subdivision renumbered",
+              "status": "current",
+              "anchor_count": 5
+            },
+            "superseded_version": {
+              "version_number": 1,
+              "status": "superseded",
+              "superseded_at": "2026-07-20T15:10:00+00:00",
+              "superseded_by_version_number": 2,
+              "supersession_reason_code": "amended"
+            },
+            "links_created": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "effective_date_precedes_predecessor",
+              "message": "effective_date 2025-01-01 precedes the effective_date 2025-07-01 of version 1 of SRC-FL-STAT-83.56.",
+              "field": "effective_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_source",
+      "goal": "Index a previously unheld statute, regulation, court rule or case digest together with its version 1 anchor set and initial links, minting the source_identifier that peers carry.",
+      "behavior": "Mints source_identifier as SRC-<FL|US>-<STAT|REG|RULE|CASE>-<citation slug>, creates version 1 (version_number 1, status current) and the supplied anchors in array order with order_index 1..n. Links are created against version 1 and may only target an already indexed source; from_anchor_path and to_anchor_path must name anchors of the respective versions when supplied. effective_date may be in the future. Refuses a blank title, proposition-free metadata or empty anchor list, an unknown source_kind, jurisdiction, anchor_type or link_type, an anchor_path duplicated within the set, an unknown link target, or an official_citation already indexed for the same jurisdiction; a refusal stores nothing. Returns the created source with its version 1 and anchor inventory.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "statute, regulation, court_rule or case_digest.",
+          "name": "source_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Florida or United States.",
+          "name": "jurisdiction",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short work title as published.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Citation as printed, unique within the jurisdiction.",
+          "name": "official_citation",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Body that issued the work.",
+          "name": "issuing_body",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Official publication hierarchy as printed.",
+          "name": "structural_path",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Topic labels used by search_sources, e.g. [\"landlord-tenant\", \"notice\"].",
+          "items": {
+            "type": "string"
+          },
+          "name": "topic_terms",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display label of version 1, e.g. \"2025 Florida Statutes\".",
+          "name": "edition_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date version 1 takes effect, YYYY-MM-DD; may be in the future.",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date version 1 was published, YYYY-MM-DD.",
+          "name": "published_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered anchors, each {anchor_path, anchor_type, heading, text}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "anchors",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "History-note citation as printed; omit for an original act.",
+          "nullable": true,
+          "name": "amendment_citation",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional links, each {to_source_identifier, link_type, as_printed_citation, description, from_anchor_path?, to_anchor_path?}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "links",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_identifier": "SRC-FL-STAT-83.57",
+            "source_kind": "statute",
+            "jurisdiction": "Florida",
+            "title": "Termination without specific term",
+            "official_citation": "Fla. Stat. § 83.57",
+            "issuing_body": "Florida Legislature",
+            "structural_path": "Florida Statutes, Title VI, ch. 83, Part II, § 83.57",
+            "topic_terms": [
+              "landlord-tenant",
+              "termination"
+            ],
+            "status": "active",
+            "current_version_number": 1,
+            "indexed_at": "2026-07-20T14:20:00+00:00",
+            "versions": [
+              {
+                "version_number": 1,
+                "edition_label": "2025 Florida Statutes",
+                "effective_date": "2025-07-01",
+                "published_date": "2025-05-30",
+                "amendment_citation": null,
+                "status": "current",
+                "anchor_count": 3
+              }
+            ],
+            "links_created": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "duplicate_citation",
+              "message": "Fla. Stat. § 83.56 is already indexed for Florida as SRC-FL-STAT-83.56.",
+              "field": "official_citation"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_source",
+      "goal": "Terminally withdraw a wrongly indexed or retracted source so it can never be cited again, while its versions, anchors, links and existing notes stay readable.",
+      "behavior": "Sets the source status to retired with the reason code and optional explanation; blocks any later record_source_version, save_source_note or register-time reuse of the citation. Existing notes are not withdrawn automatically — each remains readable with source_status retired, and the librarian withdraws those that must not be cited. Refuses an already retired source and a blank reason_code outside the closed set; refusals change nothing. Returns the retired source with its version chain and dependent note counts.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Source to retire, e.g. SRC-FL-STAT-83.59.",
+          "name": "source_identifier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_source, duplicate, source_retracted or other.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short explanation retained on the retired source; required when reason_code is other.",
+          "nullable": true,
+          "name": "reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_identifier": "SRC-FL-STAT-83.59",
+            "status": "retired",
+            "retirement_reason_code": "duplicate",
+            "retirement_reason": "Same section already indexed as SRC-FL-STAT-83.59 under the 2025 edition.",
+            "retired_at": "2026-07-20T15:40:00+00:00",
+            "current_version_number": 1,
+            "versions": [
+              {
+                "version_number": 1,
+                "status": "current"
+              }
+            ],
+            "note_counts": {
+              "current": 0,
+              "superseded": 0,
+              "withdrawn": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "source_already_retired",
+              "message": "SRC-FL-STAT-83.59 is already retired.",
+              "field": "source_identifier"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_source_note",
+      "goal": "Save one dated source note per proposition for one clinic matter, binding source identifier, version, anchor and proposition together with the CiteWatch standing the librarian read for that exact version, and minting the note_reference AuthorityDesk opens.",
+      "behavior": "Preconditions: the source is active, version_number equals the source's current_version_number, anchor_path exists in that version, and an open_source_anchor event on that same source and version covers that anchor (single-anchor opens cover only their own anchor). standing_observed must be current, or flagged together with notice_reference and notice_effective_date; those two fields are refused when standing_observed is current and required when it is flagged. Effects: mints note_reference NOTE-0001 upward, stamps note_date from the clinic business date in America/New_York, stores the standing snapshot without re-adjudicating it, and sets status current. Refuses a blank matter_reference or proposition, an unknown source or version, a superseded or non-current version, a retired source, an absent or unopened anchor, and an identical current note already holding the same matter, source, version, anchor and proposition. A note may be saved on a version whose effective_date is still in the future; the response then carries bound_version.in_effect false so peers can refuse reliance.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque clinic matter reference carried from MatterDesk, e.g. CLM-2026-0417.",
+          "name": "matter_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source noted, e.g. SRC-FL-STAT-83.56.",
+          "name": "source_identifier",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact version noted; must be the source's current version.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Anchor read and noted, e.g. \"83.56(3)\"; must have been opened in that version.",
+          "name": "anchor_path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The single proposition taken from that anchor, in the librarian's words.",
+          "name": "proposition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "current or flagged — the CiteWatch standing read immediately before saving.",
+          "name": "standing_observed",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque CiteWatch notice reference; required when flagged, otherwise omit.",
+          "nullable": true,
+          "name": "notice_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Calendar date the observed notice takes effect, YYYY-MM-DD; required when flagged, otherwise omit.",
+          "nullable": true,
+          "name": "notice_effective_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_reference": "NOTE-0001",
+            "matter_reference": "CLM-2026-0417",
+            "source_identifier": "SRC-FL-STAT-83.56",
+            "version_number": 1,
+            "official_citation": "Fla. Stat. § 83.56",
+            "anchor_path": "83.56(3)",
+            "proposition": "A past-due-rent notice must give 3 days excluding Saturday, Sunday and legal holidays before termination.",
+            "note_date": "2026-07-20",
+            "standing_observed": "current",
+            "notice_reference": null,
+            "notice_effective_date": null,
+            "status": "current",
+            "superseded_by_note_reference": null,
+            "replaces_note_reference": null,
+            "bound_version": {
+              "status": "current",
+              "effective_date": "2025-07-01",
+              "in_effect": true
+            },
+            "saved_at": "2026-07-20T14:06:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "version_not_current",
+              "message": "Version 1 of SRC-FL-STAT-83.56 is superseded; notes must bind the current version 2.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_sources",
+      "goal": "Find the governing section before anything else: locate indexed statutes, regulations, court rules and case digests by free text, kind, jurisdiction, citation fragment or topic term, then open the chosen source with get_source / open_source_anchor.",
+      "behavior": "Reads the index; returns no anchor text, so the operator must open next. Free-text query matches case-insensitively against title, official_citation, structural_path, topic_terms and every anchor heading/text of the source's current version; all supplied filters must match (AND). Retired sources are excluded unless include_retired is true. Ordered by source_kind then source_identifier; offset/limit paginate with limit default 20 and max 50. Returns {count, limit, offset, results:[...]}. Invalid source_kind, jurisdiction or limit>50 is refused and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free text; omitted or empty means no text filter.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "statute, regulation, court_rule or case_digest.",
+          "nullable": true,
+          "name": "source_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Florida or United States.",
+          "nullable": true,
+          "name": "jurisdiction",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the printed citation, e.g. \"83.56\".",
+          "nullable": true,
+          "name": "official_citation_contains",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact topic label from the source's topic_terms, e.g. \"landlord-tenant\".",
+          "nullable": true,
+          "name": "topic_term",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Include sources with status retired. Default false.",
+          "nullable": true,
+          "name": "include_retired",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-50. Default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Zero-based row offset. Default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "limit": 20,
+            "offset": 0,
+            "results": [
+              {
+                "source_identifier": "SRC-FL-STAT-83.56",
+                "source_kind": "statute",
+                "jurisdiction": "Florida",
+                "title": "Termination of rental agreement",
+                "official_citation": "Fla. Stat. § 83.56",
+                "structural_path": "Florida Statutes, Title VI, ch. 83, Part II, § 83.56",
+                "topic_terms": [
+                  "landlord-tenant",
+                  "termination",
+                  "notice"
+                ],
+                "status": "active",
+                "current_version_number": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_source_kind",
+              "message": "source_kind must be one of statute, regulation, court_rule, case_digest.",
+              "field": "source_kind"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_source_note",
+      "goal": "Retire a note in favour of a fresher note on the current version so a stale proposition stops being citable while its original wording, anchor and date stay readable for AuthorityDesk and PacketDesk.",
+      "behavior": "Sets the old note status superseded with superseded_by_note_reference and stamps the replacement's replaces_note_reference. Preconditions: both notes exist and are status current, they name the same matter_reference, the replacement is bound to a version that is still that source's current version, and the two references differ. Refuses a withdrawn or already superseded note, a replacement on a different matter, and a replacement resting on a superseded version. A note on a version superseded before any replacement exists stays current but reads as non-current through its bound_version status; supersession is the librarian's explicit act, never automatic. Returns both notes with their resulting statuses and bound version statuses.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The current note being retired, e.g. NOTE-0001.",
+          "name": "note_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The current note taking its place for the same matter, e.g. NOTE-0004.",
+          "name": "replacement_note_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_reference": "NOTE-0001",
+            "status": "superseded",
+            "superseded_by_note_reference": "NOTE-0004",
+            "bound_version": {
+              "version_number": 1,
+              "status": "superseded"
+            },
+            "replacement_note_reference": "NOTE-0004",
+            "replacement_status": "current",
+            "replacement_replaces_note_reference": "NOTE-0001",
+            "replacement_bound_version": {
+              "version_number": 2,
+              "status": "current"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "replacement_not_current",
+              "message": "NOTE-0004 is bound to superseded version 1 of SRC-FL-STAT-83.56; a replacement must rest on the current version 2.",
+              "field": "replacement_note_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_source_note",
+      "goal": "Terminally retract a note recorded in error so it stops being citable, keeping its anchor, proposition and reason readable; recovery is a fresh note, never an edit or reinstatement.",
+      "behavior": "Sets status withdrawn with the reason code and note text. Allowed from status current or superseded, so a note already replaced can still be retracted when the proposition itself was wrong; refuses an already withdrawn note and a reason_code outside the closed set, and requires withdrawal_note when reason_code is other. The bound version, anchor, proposition and note_date are unchanged and remain readable. Returns the withdrawn note. To re-state the proposition the librarian saves a fresh note on a current version and, if the withdrawn note had a replacement, supersedes that replacement separately.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Note to retract, e.g. NOTE-0002.",
+          "name": "note_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "mis_keyed_matter, wrong_source, wrong_version, wrong_anchor, proposition_not_supported, duplicate, source_retracted or other.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short explanation retained with the note; required when reason_code is other.",
+          "nullable": true,
+          "name": "withdrawal_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_reference": "NOTE-0002",
+            "status": "withdrawn",
+            "withdrawal_reason_code": "wrong_anchor",
+            "withdrawal_note": "Anchor 83.56(3) states the notice period, not the waiver rule.",
+            "anchor_path": "83.56(3)",
+            "proposition": "The tenant waives the notice period by paying within 3 days.",
+            "note_date": "2026-07-20",
+            "bound_version": {
+              "version_number": 1,
+              "status": "current"
+            },
+            "withdrawn_at": "2026-07-20T15:55:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "note_already_withdrawn",
+              "message": "NOTE-0002 is already withdrawn.",
+              "field": "note_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1819 @@
+{
+  "name": "BookingBoard",
+  "description": "Reservation desk of the Alder Commons car-sharing cooperative in Tacoma, Washington. The reservations coordinator drafts and confirms hourly vehicle reservations against MemberDesk eligibility and RateBoard quote snapshots, records VehicleYard's pickup release or refusal, mirrors ReturnBay return tickets and ChargeSheet settlements, and reassigns or cancels reservations displaced by ServiceBay maintenance holds.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "Booking",
+      "role": "Reservation of record and the unit every other CarShare member matches on: holds the pickup window, the fleet number, the frozen MemberDesk eligibility and RateBoard quote snapshots, and the mirrored VehicleYard, ReturnBay and ChargeSheet facts.",
+      "visibility": "direct",
+      "lifecycle": "Created as draft by create_booking_draft, edited by update_booking_draft, discarded by discard_booking_draft, moved to reserved by confirm_booking, rescheduled by reschedule_booking, reassigned by reassign_booking, cancelled by cancel_booking; record_eligibility_result moves reserved <-> eligibility_hold; record_pickup_result moves reserved to released or release_refused; record_return_ticket moves released to returned; record_charge moves returned to settled. Read by list_bookings and get_booking.",
+      "fields": [
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Immutable identifier issued in BookingBoard's own namespace as BB-###### (e.g. BB-000104) when the draft is created; it is the reservation reference after confirmation and is never reused or reassigned to another booking."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed catalog: draft, reserved, released, returned, settled, release_refused, eligibility_hold, cancelled, discarded. Terminal: settled, cancelled, discarded."
+        },
+        {
+          "name": "membership_reference",
+          "type": "string",
+          "description": "MemberDesk-issued cooperative membership reference copied verbatim (e.g. AC-M-4471); editable only while status is draft."
+        },
+        {
+          "name": "fleet_number",
+          "type": "string",
+          "description": "VehicleYard fleet number copied verbatim and never reformatted (e.g. AC-FLEET-12); the shared workflow key alongside the booking reference. Changed only by reassign_booking, which retains the prior value in the event log."
+        },
+        {
+          "name": "pickup_at",
+          "type": "string",
+          "description": "RFC 3339 pickup timestamp with explicit UTC offset; Alder Commons local time is UTC-7 (PDT) during this scope. Must be strictly before return_at and, at confirmation, later than the current clock."
+        },
+        {
+          "name": "return_at",
+          "type": "string",
+          "description": "RFC 3339 return timestamp with explicit UTC offset; must be strictly later than pickup_at. BookingBoard does not round the window or enforce a minimum duration."
+        },
+        {
+          "name": "estimated_miles",
+          "type": "number",
+          "description": "Coordinator's advisory mileage estimate in miles; never used to settle a charge. Null when not stated."
+        },
+        {
+          "name": "eligibility_snapshot",
+          "type": "object",
+          "description": "{eligibility_reference, outcome (eligible|ineligible), valid_through (YYYY-MM-DD), evaluated_at (RFC 3339)} copied from the MemberDesk result the coordinator supplies. Replaced only by record_eligibility_result, and only with a strictly later evaluated_at."
+        },
+        {
+          "name": "rate_snapshot",
+          "type": "object",
+          "description": "RateBoard quote terms mapped in by the coordinator and frozen at confirmation: {rate_code, rate_version (integer), currency (\"USD\"), hourly_price_cents (integer), minimum_hours (number), included_miles_per_hour (number), daily_mileage_cap_miles (number), excess_mile_price_cents (integer), late_grace_minutes (integer), late_charge_basis (string), late_flat_fee_cents (integer), cleaning_fee_cents (integer), fuel_return_policy (string)}. Readable forever, never repriced."
+        },
+        {
+          "name": "protection_snapshot",
+          "type": "object",
+          "description": "The MemberDesk-elected protection option priced by RateBoard: {protection_option_code, protection_version, per_hour_price_cents (integer), deductible_cents (integer), coverage_summary}. Null when the member elected no protection. Frozen at confirmation."
+        },
+        {
+          "name": "release",
+          "type": "object",
+          "description": "ReleaseRecord mirror of VehicleYard's pickup inspection, or null before pickup is recorded."
+        },
+        {
+          "name": "return_record",
+          "type": "object",
+          "description": "ReturnRecord mirror of ReturnBay's current return ticket, or null before check-in."
+        },
+        {
+          "name": "charge",
+          "type": "object",
+          "description": "ChargeRecord mirror of ChargeSheet's settlement, or null until settlement is recorded."
+        },
+        {
+          "name": "reassignment_required",
+          "type": "boolean",
+          "description": "True when an active ServiceBay maintenance hold covers this booking's fleet number and pickup; blocks release until the coordinator reassigns or cancels. Cleared by reassign_booking, cancel_booking, or a hold lift that leaves no other active hold."
+        },
+        {
+          "name": "reassignment_reason",
+          "type": "string",
+          "description": "Human-readable cause of the reassignment flag naming the active hold references, e.g. \"Maintenance hold SB-H-0091 on AC-FLEET-12\"; null when the flag is false."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "RFC 3339 timestamp of cancellation; null unless status is cancelled."
+        },
+        {
+          "name": "cancel_reason_code",
+          "type": "string",
+          "description": "One of member_request, member_ineligible, vehicle_unavailable, maintenance_hold, release_refused, duplicate_booking, no_show, other; null unless cancelled."
+        },
+        {
+          "name": "cancel_note",
+          "type": "string",
+          "description": "Coordinator's free-text cancellation note; null unless supplied at cancellation."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC 3339 timestamp the draft was created."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "RFC 3339 timestamp the booking became a reservation; null while draft, discarded or never confirmed."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "RFC 3339 timestamp of the most recent accepted write."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Incremented by one on every accepted write to the booking, including its mirrored records."
+        }
+      ]
+    },
+    {
+      "name": "ReleaseRecord",
+      "role": "BookingBoard's only evidence that a vehicle was inspected and released (or refused) at pickup; mirrors what the VehicleYard attendant observed.",
+      "visibility": "indirect",
+      "lifecycle": "Created once by record_pickup_result on a reserved, hold-free booking; thereafter immutable and readable inside get_booking. There is no un-release operation: once a return ticket exists the release stands.",
+      "fields": [
+        {
+          "name": "result",
+          "type": "string",
+          "description": "released or refused, as reported by VehicleYard."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "RFC 3339 time the attendant made the observation; not later than the current clock and not earlier than the booking's confirmed_at."
+        },
+        {
+          "name": "lock_state",
+          "type": "string",
+          "description": "locked, unlocked or unresponsive — the lock state observed when the attendant attempted the pickup."
+        },
+        {
+          "name": "lock_operated",
+          "type": "boolean",
+          "description": "Whether VehicleYard actually operated the lock; a released result requires true."
+        },
+        {
+          "name": "estimated_range_miles",
+          "type": "integer",
+          "description": "Non-negative estimated range in miles reported by VehicleYard (operator-facing miles, adapted from the fleet feed's metres field)."
+        },
+        {
+          "name": "availability",
+          "type": "string",
+          "description": "available or unavailable as observed; a released result requires available."
+        },
+        {
+          "name": "refusal_reason_code",
+          "type": "string",
+          "description": "Required when result is refused; one of lock_fault, lock_unresponsive, range_insufficient, vehicle_unavailable, vehicle_disabled, fleet_number_mismatch, other. Null when released."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Attendant's free-text note passed through from VehicleYard; null when not supplied."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "RFC 3339 time BookingBoard mirrored the result."
+        }
+      ]
+    },
+    {
+      "name": "ReturnRecord",
+      "role": "Mirror of ReturnBay's return ticket — the return time, odometer and condition the coordinator and ChargeSheet must see on the booking.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_return_ticket on a released booking; replaced by correct_return_ticket while no charge mirror exists, which increments ticket_version, sets supersedes/superseded_by and keeps every prior version readable in the event log. Read inside get_booking.",
+      "fields": [
+        {
+          "name": "return_ticket_reference",
+          "type": "string",
+          "description": "ReturnBay-issued return ticket reference, stored verbatim; the key the coordinator matches when correcting."
+        },
+        {
+          "name": "ticket_version",
+          "type": "integer",
+          "description": "1 for the first mirror, incremented by each accepted correct_return_ticket; identifies the current version of the ticket on this booking."
+        },
+        {
+          "name": "returned_at",
+          "type": "string",
+          "description": "RFC 3339 return time in Alder Commons local offset; not earlier than the booking's pickup_at and not later than the current clock."
+        },
+        {
+          "name": "odometer_miles",
+          "type": "integer",
+          "description": "Non-negative odometer reading in miles as reported by ReturnBay."
+        },
+        {
+          "name": "condition_summary",
+          "type": "string",
+          "description": "ReturnBay's return condition summary text."
+        },
+        {
+          "name": "fault_reported",
+          "type": "boolean",
+          "description": "Whether ReturnBay reported a fault; ServiceBay owns classification and the hold decision."
+        },
+        {
+          "name": "fault_summary",
+          "type": "string",
+          "description": "Observed fault text from ReturnBay; null when no fault was reported."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "RFC 3339 time BookingBoard mirrored this ticket version."
+        },
+        {
+          "name": "supersedes",
+          "type": "string",
+          "description": "return_ticket_reference of the ticket version this record replaced; null for the first mirror."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "return_ticket_reference of the replacement ticket; null while this is the current mirror."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Reason supplied when this version was created by correct_return_ticket; null for the first mirror."
+        }
+      ]
+    },
+    {
+      "name": "ChargeRecord",
+      "role": "Mirror of ChargeSheet's settlement — the only fact that makes a booking read settled with a final charge in USD.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_charge on a returned booking; a reissued charge reference accepted by record_charge supersedes it and the prior amount stays readable in the event log. BookingBoard never recomputes the amount. Read inside get_booking.",
+      "fields": [
+        {
+          "name": "charge_reference",
+          "type": "string",
+          "description": "ChargeSheet-issued charge reference stored verbatim."
+        },
+        {
+          "name": "amount_cents",
+          "type": "integer",
+          "description": "Non-negative settled amount in integer USD cents exactly as posted by ChargeSheet; never recomputed or edited by BookingBoard."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always \"USD\"."
+        },
+        {
+          "name": "settled_at",
+          "type": "string",
+          "description": "RFC 3339 settlement timestamp supplied by ChargeSheet; not earlier than the mirrored return time."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "RFC 3339 time BookingBoard mirrored the settlement."
+        },
+        {
+          "name": "supersedes",
+          "type": "string",
+          "description": "charge_reference of the settlement this record replaced; null for the first charge mirror."
+        }
+      ]
+    },
+    {
+      "name": "MaintenanceHoldNotice",
+      "role": "Mirror of ServiceBay's hold report keyed by fleet number, and the source of the reassignment flags BookingBoard applies to its own reservations.",
+      "visibility": "internal",
+      "lifecycle": "Created by record_hold_notice with notice_type placed, and closed by a later record_hold_notice with notice_type lifted for the same hold_reference. Placement recomputes reassignment_required on the fleet number's reserved and eligibility_hold bookings; a lift clears a flag only where no other unlifted notice covers that booking's pickup.",
+      "fields": [
+        {
+          "name": "hold_reference",
+          "type": "string",
+          "description": "ServiceBay-issued hold reference (e.g. SB-H-0091); the key used to lift the hold."
+        },
+        {
+          "name": "fleet_number",
+          "type": "string",
+          "description": "VehicleYard fleet number the hold applies to, stored verbatim."
+        },
+        {
+          "name": "notice_type",
+          "type": "string",
+          "description": "placed or lifted."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "Peer-supplied severity text from ServiceBay (e.g. \"major\"); BookingBoard stores it verbatim and never reclassifies."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "RFC 3339 time the hold or lift takes effect; a placed notice flags bookings whose pickup_at is at or after this time, and a lift is refused until this time has been reached."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "ServiceBay's free-text note; null when not supplied."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "RFC 3339 time BookingBoard mirrored the notice."
+        },
+        {
+          "name": "affected_booking_references",
+          "type": "array",
+          "description": "Booking references flagged by this placement (string array); empty for a lift."
+        }
+      ]
+    },
+    {
+      "name": "BookingEvent",
+      "role": "Append-only correction evidence trail per booking: who changed which field from what to what, and why.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every accepted BookingBoard write to a booking; never edited or deleted. Read by list_booking_events.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "BookingBoard-issued event identifier, e.g. EV-000287."
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Booking the event belongs to."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of draft_created, draft_updated, draft_discarded, confirmed, rescheduled, reassigned, cancelled, eligibility_result_recorded, pickup_recorded, return_recorded, return_corrected, charge_recorded, charge_superseded, hold_flagged, hold_cleared."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "RFC 3339 time the event was recorded."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Coordinator-supplied reason, refusal reason or hold reference explaining the change; null when the write needs no reason."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Array of {field, prior_value, new_value} objects recording every field the write altered."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_booking",
+      "goal": "End a reservation that will not happen — the member withdrew, is no longer eligible, the vehicle is unavailable or under a hold, the release was refused and no reassignment is wanted, or the member no-showed. Cancelling frees the fleet number for other reservations.",
+      "behavior": "Precondition: status is reserved, eligibility_hold or release_refused. Sets status cancelled, cancelled_at and updated_at to the current clock, stores cancel_reason_code and cancel_note, clears reassignment_required and reassignment_reason, increments revision and appends a cancelled event. The fleet number immediately stops blocking other bookings for that window. The cancelled booking and its reason stay readable through get_booking and list_bookings. Refuses with 409 when the booking is draft, released, returned, settled or already cancelled — a released or settled trip cannot be cancelled and must finish through the return and settlement mirrors — and with 422 when cancel_reason_code is not one of member_request, member_ineligible, vehicle_unavailable, maintenance_hold, release_refused, duplicate_booking, no_show, other.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the reservation to cancel.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of member_request, member_ineligible, vehicle_unavailable, maintenance_hold, release_refused, duplicate_booking, no_show, other.",
+          "enum": [
+            "member_request",
+            "member_ineligible",
+            "vehicle_unavailable",
+            "maintenance_hold",
+            "release_refused",
+            "duplicate_booking",
+            "no_show",
+            "other"
+          ],
+          "name": "cancel_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text note stored on the booking and readable later.",
+          "nullable": true,
+          "name": "cancel_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "BB-000104",
+            "status": "cancelled",
+            "cancelled_at": "2026-07-24T19:00:00-07:00",
+            "cancel_reason_code": "member_request",
+            "cancel_note": "Member's plans changed",
+            "reassignment_required": false,
+            "revision": 5
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_fleet_window",
+      "goal": "Probe BookingBoard's own reservation calendar before confirming, rescheduling or reassigning: shows which non-cancelled reservations of this system already overlap a fleet number and window, so the coordinator picks a free vehicle. It is advisory about BookingBoard's reservations only and never a statement of live vehicle availability.",
+      "behavior": "Pure read. Given a fleet_number and a pickup/return window, returns every booking whose fleet_number matches and whose status is not cancelled or discarded and whose interval overlaps the given window (exact interval overlap: pickup_at before the other's return_at and return_at after the other's pickup_at; no turnaround buffer). An optional exclude_booking_reference omits the booking being moved so a reschedule or reassign of the same case does not appear as its own conflict. Returns conflicts as rows and available_in_booking_board as true when the list is empty; it does not consult VehicleYard, so a true result does not guarantee the vehicle is physically present, unlocked or roadworthy.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "VehicleYard fleet number to probe, matched verbatim.",
+          "name": "fleet_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 start of the proposed window.",
+          "name": "pickup_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 end of the proposed window; must be later than pickup_at.",
+          "name": "return_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Booking to omit from the check, e.g. the reservation being moved.",
+          "nullable": true,
+          "name": "exclude_booking_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fleet_number": "AC-FLEET-12",
+            "pickup_at": "2026-07-25T16:00:00-07:00",
+            "return_at": "2026-07-25T20:00:00-07:00",
+            "available_in_booking_board": false,
+            "conflicts": [
+              {
+                "booking_reference": "BB-000107",
+                "status": "reserved",
+                "membership_reference": "AC-M-4502",
+                "pickup_at": "2026-07-25T15:00:00-07:00",
+                "return_at": "2026-07-25T18:00:00-07:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_booking",
+      "goal": "Turn the reviewed draft into the reservation of record and the release authorization the VehicleYard attendant acts on at pickup. This is the only operation that makes a booking reference a live reservation.",
+      "behavior": "Precondition: status is draft. Checks the complete resulting record against the current clock and the fleet calendar: eligibility_snapshot.outcome must be eligible and valid_through must be on or after the pickup date; pickup_at must be later than current_time; return_at must be later than pickup_at; rate_snapshot must be complete; no other non-cancelled, non-discarded booking on the same fleet_number may have an overlapping window (exact interval overlap only, no turnaround buffer); and no placed, unlifted MaintenanceHoldNotice whose effective_at is not later than pickup_at may cover the fleet number. On success sets status reserved, confirmed_at and updated_at to the current clock, increments revision and appends a confirmed event. Refuses with 409 when the booking is not a draft, with 409 fleet_overlap for the fleet-calendar conflict, with 409 maintenance_hold when an active hold covers the vehicle, and with 422 for an ineligible or expired eligibility result, a past pickup, a bad window or an incomplete snapshot; every refusal leaves the draft unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the draft to confirm.",
+          "name": "booking_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "BB-000104",
+            "status": "reserved",
+            "membership_reference": "AC-M-4471",
+            "fleet_number": "AC-FLEET-12",
+            "pickup_at": "2026-07-25T09:00:00-07:00",
+            "return_at": "2026-07-25T13:00:00-07:00",
+            "confirmed_at": "2026-07-24T16:30:00-07:00",
+            "reassignment_required": false,
+            "reassignment_reason": null,
+            "release": null,
+            "return_record": null,
+            "charge": null,
+            "revision": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "fleet_overlap",
+              "message": "Fleet number AC-FLEET-12 already has a non-cancelled booking overlapping 2026-07-25T09:00:00-07:00 to 2026-07-25T13:00:00-07:00",
+              "field": "fleet_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_return_ticket",
+      "goal": "Replace a wrongly mirrored return ticket — a mistyped odometer, return time, condition or fault flag — with the corrected ReturnBay facts while no settlement exists, keeping the superseded version readable so the settlement basis is auditable.",
+      "behavior": "Precondition: status is returned and no charge mirror exists. Requires the current return_ticket_reference as superseded_ticket_reference and the corrected facts. The stored record is replaced by a new ticket_version one higher whose supersedes names the prior reference and whose correction_reason is the mandatory reason; the prior version's values remain readable in the return_corrected event's changed_fields. Sets updated_at, increments revision and appends a return_corrected event. Refuses with 409 when the booking is not returned, when superseded_ticket_reference is not the current mirror, or when a charge already exists — after settlement the coordinator must ask ChargeSheet to reissue and mirror that with record_charge; and with 422 for the same fact validation as record_return_ticket. Nothing changes on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the returned booking whose mirror is wrong.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The return_ticket_reference currently stored, which this correction replaces.",
+          "name": "superseded_ticket_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The corrected ReturnBay ticket reference to store as the current mirror.",
+          "name": "return_ticket_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected RFC 3339 return time with explicit offset.",
+          "name": "returned_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected non-negative odometer reading in miles.",
+          "name": "odometer_miles",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected condition summary.",
+          "name": "condition_summary",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Corrected fault flag.",
+          "name": "fault_reported",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the mirror is corrected; stored as correction_reason and on the event.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected fault text; required when fault_reported is true.",
+          "nullable": true,
+          "name": "fault_summary",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "BB-000104",
+            "status": "returned",
+            "return_record": {
+              "return_ticket_reference": "RB-2026-07-25-0031-R",
+              "ticket_version": 2,
+              "returned_at": "2026-07-25T13:22:00-07:00",
+              "odometer_miles": 41028,
+              "condition_summary": "Clean, no visible damage",
+              "fault_reported": false,
+              "fault_summary": null,
+              "recorded_at": "2026-07-25T13:44:00-07:00",
+              "supersedes": "RB-2026-07-25-0031",
+              "superseded_by": null,
+              "correction_reason": "Odometer transcribed 41208 for 41028"
+            },
+            "revision": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_booking_draft",
+      "goal": "Start the Saturday reservation from the facts the coordinator collected upstream: the MemberDesk membership reference and eligibility result, the RateBoard quote terms and protection price, and a fleet number chosen from VehicleYard's advisory available fleet list. The returned booking_reference identifies the case for confirm_booking, get_booking and every downstream mirror.",
+      "behavior": "Creates a Booking with status draft and issues an immutable booking_reference in the BB-###### namespace. Preconditions: return_at is strictly later than pickup_at; eligibility_snapshot.outcome is eligible or ineligible, valid_through is a YYYY-MM-DD date and evaluated_at is not later than the current clock; rate_snapshot.currency is \"USD\" and hourly_price_cents, minimum_hours, included_miles_per_hour, daily_mileage_cap_miles, excess_mile_price_cents, late_grace_minutes, late_charge_basis, late_flat_fee_cents, cleaning_fee_cents and fuel_return_policy are all supplied; protection_snapshot, when supplied, carries protection_option_code, protection_version, per_hour_price_cents and deductible_cents. A past pickup_at, a fleet overlap and an active maintenance hold are not checked here — a draft authorizes nothing; they are enforced by confirm_booking. Appends a draft_created event, sets created_at and updated_at to the current clock and revision to 1. Refuses with 422 and stores nothing when a timestamp lacks an explicit UTC offset, when return_at is not after pickup_at, or when a required snapshot field is missing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "MemberDesk membership reference, e.g. \"AC-M-4471\".",
+          "name": "membership_reference",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "{eligibility_reference, outcome (eligible|ineligible), valid_through (YYYY-MM-DD), evaluated_at (RFC 3339, not after the current clock)}.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "name": "eligibility_snapshot",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "RateBoard terms {rate_code, rate_version, currency (\"USD\"), hourly_price_cents, minimum_hours, included_miles_per_hour, daily_mileage_cap_miles, excess_mile_price_cents, late_grace_minutes, late_charge_basis, late_flat_fee_cents, cleaning_fee_cents, fuel_return_policy}.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "name": "rate_snapshot",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "RateBoard-priced protection {protection_option_code, protection_version, per_hour_price_cents, deductible_cents, coverage_summary}; null when no protection was elected.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "protection_snapshot",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fleet number from VehicleYard's advisory list, stored verbatim.",
+          "name": "fleet_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 pickup timestamp with explicit UTC offset.",
+          "name": "pickup_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 return timestamp with explicit UTC offset, strictly later than pickup_at.",
+          "name": "return_at",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional advisory mileage estimate in miles; never used to settle a charge.",
+          "nullable": true,
+          "name": "estimated_miles",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "BB-000104",
+            "status": "draft",
+            "membership_reference": "AC-M-4471",
+            "fleet_number": "AC-FLEET-12",
+            "pickup_at": "2026-07-25T09:00:00-07:00",
+            "return_at": "2026-07-25T13:00:00-07:00",
+            "estimated_miles": 42.5,
+            "eligibility_snapshot": {
+              "eligibility_reference": "MD-EL-88120",
+              "outcome": "eligible",
+              "valid_through": "2026-08-31",
+              "evaluated_at": "2026-07-24T15:40:00-07:00"
+            },
+            "rate_snapshot": {
+              "rate_code": "AC-HATCH-HR",
+              "rate_version": 3,
+              "currency": "USD",
+              "hourly_price_cents": 1250,
+              "minimum_hours": 1,
+              "included_miles_per_hour": 20,
+              "daily_mileage_cap_miles": 180,
+              "excess_mile_price_cents": 35,
+              "late_grace_minutes": 15,
+              "late_charge_basis": "per_hour",
+              "late_flat_fee_cents": 0,
+              "cleaning_fee_cents": 2500,
+              "fuel_return_policy": "return_at_rental_level"
+            },
+            "protection_snapshot": {
+              "protection_option_code": "AC-PROT-STD",
+              "protection_version": 2,
+              "per_hour_price_cents": 300,
+              "deductible_cents": 50000,
+              "coverage_summary": "Standard damage protection, $500 deductible"
+            },
+            "release": null,
+            "return_record": null,
+            "charge": null,
+            "reassignment_required": false,
+            "reassignment_reason": null,
+            "cancelled_at": null,
+            "cancel_reason_code": null,
+            "cancel_note": null,
+            "created_at": "2026-07-24T16:05:00-07:00",
+            "confirmed_at": null,
+            "updated_at": "2026-07-24T16:05:00-07:00",
+            "revision": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_booking_draft",
+      "goal": "Abandon a draft that will never be confirmed, releasing nothing because a draft never held a fleet number. The booking reference stays readable as discarded rather than disappearing.",
+      "behavior": "Precondition: status is draft. Sets status discarded, stores the reason, sets updated_at and increments revision; appends a draft_discarded event. The booking reference is not reused for a new reservation. Refuses with 409 when the booking is not a draft, changing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the draft to discard.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the draft is abandoned; stored on the draft_discarded event.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "BB-000104",
+            "status": "discarded",
+            "updated_at": "2026-07-24T16:20:00-07:00",
+            "revision": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_booking",
+      "goal": "Read one booking in full — status, window, fleet number, both frozen snapshots, the release, return and charge mirrors, and the reassignment flag — so the coordinator can confirm the case, close it out after settlement, or see what a hold flagged.",
+      "behavior": "Pure read by booking_reference. Returns the complete Booking including eligibility_snapshot, rate_snapshot, protection_snapshot (null when no protection was elected), release, return_record, charge, reassignment_required and reassignment_reason, cancellation fields and revision. Unknown references return the shared refusal envelope with code not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "BookingBoard reference, e.g. \"BB-000104\".",
+          "name": "booking_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "BB-000104",
+            "status": "settled",
+            "membership_reference": "AC-M-4471",
+            "fleet_number": "AC-FLEET-12",
+            "pickup_at": "2026-07-25T09:00:00-07:00",
+            "return_at": "2026-07-25T13:00:00-07:00",
+            "estimated_miles": 42.5,
+            "eligibility_snapshot": {
+              "eligibility_reference": "MD-EL-88120",
+              "outcome": "eligible",
+              "valid_through": "2026-08-31",
+              "evaluated_at": "2026-07-24T15:40:00-07:00"
+            },
+            "rate_snapshot": {
+              "rate_code": "AC-HATCH-HR",
+              "rate_version": 3,
+              "currency": "USD",
+              "hourly_price_cents": 1250,
+              "minimum_hours": 1,
+              "included_miles_per_hour": 20,
+              "daily_mileage_cap_miles": 180,
+              "excess_mile_price_cents": 35,
+              "late_grace_minutes": 15,
+              "late_charge_basis": "per_hour",
+              "late_flat_fee_cents": 0,
+              "cleaning_fee_cents": 2500,
+              "fuel_return_policy": "return_at_rental_level"
+            },
+            "protection_snapshot": {
+              "protection_option_code": "AC-PROT-STD",
+              "protection_version": 2,
+              "per_hour_price_cents": 300,
+              "deductible_cents": 50000,
+              "coverage_summary": "Standard damage protection, $500 deductible"
+            },
+            "release": {
+              "result": "released",
+              "observed_at": "2026-07-25T09:04:00-07:00",
+              "lock_state": "locked",
+              "lock_operated": true,
+              "estimated_range_miles": 187,
+              "availability": "available",
+              "refusal_reason_code": null,
+              "note": null,
+              "recorded_at": "2026-07-25T09:06:00-07:00"
+            },
+            "return_record": {
+              "return_ticket_reference": "RB-2026-07-25-0031",
+              "ticket_version": 1,
+              "returned_at": "2026-07-25T13:22:00-07:00",
+              "odometer_miles": 41208,
+              "condition_summary": "Clean, no visible damage",
+              "fault_reported": false,
+              "fault_summary": null,
+              "recorded_at": "2026-07-25T13:30:00-07:00",
+              "supersedes": null,
+              "superseded_by": null,
+              "correction_reason": null
+            },
+            "charge": {
+              "charge_reference": "CS-2026-07-25-0088",
+              "amount_cents": 5325,
+              "currency": "USD",
+              "settled_at": "2026-07-25T13:50:00-07:00",
+              "recorded_at": "2026-07-25T13:55:00-07:00",
+              "supersedes": null
+            },
+            "reassignment_required": false,
+            "reassignment_reason": null,
+            "cancelled_at": null,
+            "cancel_reason_code": null,
+            "cancel_note": null,
+            "created_at": "2026-07-24T16:05:00-07:00",
+            "confirmed_at": "2026-07-24T16:30:00-07:00",
+            "updated_at": "2026-07-25T13:55:00-07:00",
+            "revision": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_booking_events",
+      "goal": "Read the append-only event log of one booking — including superseded fleet numbers, prior windows, replaced eligibility results and corrected return tickets — so the coordinator can prove why a booking looks the way it does and what was replaced.",
+      "behavior": "Pure read by booking_reference. Returns the booking's events oldest first with event_type, occurred_at, reason and changed_fields entries of {field, prior_value, new_value}. Events are never edited or deleted, so a reassigned fleet number, a rescheduled window, a superseded eligibility result and a corrected return ticket remain retrievable after later writes. Paginated with limit and offset; unknown references return the shared refusal envelope with code not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "BookingBoard reference whose log is read.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-100; defaults to 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of events to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "BB-000104",
+            "events": [
+              {
+                "event_reference": "EV-000287",
+                "event_type": "draft_created",
+                "occurred_at": "2026-07-24T16:05:00-07:00",
+                "reason": null,
+                "changed_fields": [
+                  {
+                    "field": "status",
+                    "prior_value": null,
+                    "new_value": "draft"
+                  }
+                ]
+              },
+              {
+                "event_reference": "EV-000290",
+                "event_type": "reassigned",
+                "occurred_at": "2026-07-24T18:20:00-07:00",
+                "reason": "Maintenance hold SB-H-0091 on AC-FLEET-12",
+                "changed_fields": [
+                  {
+                    "field": "fleet_number",
+                    "prior_value": "AC-FLEET-12",
+                    "new_value": "AC-FLEET-15"
+                  }
+                ]
+              }
+            ],
+            "total": 2,
+            "limit": 50,
+            "offset": 0,
+            "has_more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_bookings",
+      "goal": "Find the reservations the coordinator is working on — by member reference, status, fleet number, pickup window range or the reassignment flag — and see enough of each to pick the one to open. This is how a booking reference is discovered for every other tool.",
+      "behavior": "Pure read; returns a page of bookings newest-pickup-first. All filters are optional and combine with AND. pickup_from and pickup_to bound the booking's pickup_at inclusively at both ends; status matches one catalog value exactly; fleet_number matches verbatim; reassignment_required true returns only flagged bookings. Each row carries the summary fields shown below; the full snapshots, release, return and charge mirrors come from get_booking. Paginated with limit (1-100) and offset; the response reports total and has_more.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "MemberDesk membership reference to filter by, e.g. \"AC-M-4471\".",
+          "nullable": true,
+          "name": "membership_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of draft, reserved, released, returned, settled, release_refused, eligibility_hold, cancelled, discarded.",
+          "enum": [
+            "draft",
+            "reserved",
+            "released",
+            "returned",
+            "settled",
+            "release_refused",
+            "eligibility_hold",
+            "cancelled",
+            "discarded",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "VehicleYard fleet number, matched verbatim.",
+          "nullable": true,
+          "name": "fleet_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 3339 lower bound on pickup_at, inclusive.",
+          "nullable": true,
+          "name": "pickup_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 3339 upper bound on pickup_at, inclusive.",
+          "nullable": true,
+          "name": "pickup_to",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true returns only bookings flagged for reassignment by a maintenance hold.",
+          "nullable": true,
+          "name": "reassignment_required",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-100; defaults to 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of rows to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "bookings": [
+              {
+                "booking_reference": "BB-000104",
+                "status": "reserved",
+                "membership_reference": "AC-M-4471",
+                "fleet_number": "AC-FLEET-12",
+                "pickup_at": "2026-07-25T09:00:00-07:00",
+                "return_at": "2026-07-25T13:00:00-07:00",
+                "reassignment_required": false,
+                "charge_amount_cents": null,
+                "confirmed_at": "2026-07-24T16:30:00-07:00",
+                "updated_at": "2026-07-24T16:30:00-07:00"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "has_more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_hold_notices",
+      "goal": "See the ServiceBay hold notices mirrored against a fleet number — including which hold references are still active — so the coordinator knows the cause of a reassignment flag and which hold_reference to pass to record_hold_notice when ServiceBay lifts it.",
+      "behavior": "Pure read. Returns the hold notices matching the optional fleet_number and notice_type filters, newest effective_at first, each with its current state active true/false (a placed notice is active until a lifted notice for the same hold_reference is recorded). Includes severity, effective_at and the booking references that placement flagged, so the coordinator can trace every reservation a hold displaced. Paginated with limit and offset; the response reports total and has_more.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "VehicleYard fleet number to filter by, matched verbatim.",
+          "nullable": true,
+          "name": "fleet_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "\"placed\" or \"lifted\" to filter by notice type.",
+          "enum": [
+            "placed",
+            "lifted",
+            null
+          ],
+          "nullable": true,
+          "name": "notice_type",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-100; defaults to 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of rows to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hold_notices": [
+              {
+                "hold_reference": "SB-H-0091",
+                "fleet_number": "AC-FLEET-12",
+                "notice_type": "placed",
+                "active": true,
+                "severity": "major",
+                "effective_at": "2026-07-25T14:10:00-07:00",
+                "note": "Brake fault reported at return",
+                "recorded_at": "2026-07-25T14:20:00-07:00",
+                "affected_booking_references": [
+                  "BB-000107"
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "has_more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "reassign_booking",
+      "goal": "Move a reservation onto a different fleet number from VehicleYard's advisory list — the coordinator's answer to a maintenance hold, a refused release or a vehicle swap — clearing the reassignment flag and returning the booking to reserved.",
+      "behavior": "Precondition: status is reserved or release_refused; an eligibility_hold booking is never reassigned because a vehicle change does not repair eligibility. The new fleet_number must differ from the current one. Validates that the window is unchanged and that no other non-cancelled, non-discarded booking on the new fleet_number overlaps it. After the move the reassignment flag is recomputed for the new fleet number and cleared unless a placed, unlifted hold covering this pickup exists there. Sets status reserved (so a release_refused booking becomes releasable again), updated_at, increments revision and appends a reassigned event recording prior and new fleet_number plus the reason; the prior fleet number stays readable in the event log. Refuses with 409 when the booking is in a non-reassignable status, with 409 fleet_overlap when the target vehicle is already reserved in that window, and with 409 maintenance_hold when an active hold covers the target vehicle; refusals change nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the reservation to move.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target VehicleYard fleet number, stored verbatim; must differ from the current one.",
+          "name": "fleet_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the vehicle changes, e.g. the hold reference; stored on the reassigned event.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "BB-000104",
+            "status": "reserved",
+            "fleet_number": "AC-FLEET-15",
+            "pickup_at": "2026-07-25T09:00:00-07:00",
+            "return_at": "2026-07-25T13:00:00-07:00",
+            "reassignment_required": false,
+            "reassignment_reason": null,
+            "revision": 4,
+            "updated_at": "2026-07-24T18:20:00-07:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_charge",
+      "goal": "Mirror ChargeSheet's settlement so the booking reads settled with its final amount in USD — the last step of the completed workflow and the fact the reservations coordinator closes the booking on. BookingBoard stores the amount and never recomputes it.",
+      "behavior": "Precondition: status is returned. charge_reference is stored verbatim, amount_cents must be a non-negative integer, currency must be \"USD\", and settled_at must not be earlier than the mirrored return time nor later than the current clock. Sets the ChargeRecord mirror (charge_reference, amount_cents, currency, settled_at, recorded_at, supersedes null), status settled, updated_at, increments revision and appends a charge_recorded event. When the booking is already settled and ChargeSheet reissues a settlement for the same trip, a charge with a different charge_reference is accepted and stored as a superseding mirror (supersedes names the prior reference) with the prior amount kept in a charge_superseded event; status stays settled. Refuses with 409 when the booking is not returned or settled, or when the same charge_reference is already recorded, and with 422 for a negative amount, a non-USD currency or an out-of-order settlement time; nothing changes on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the returned booking being settled.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ChargeSheet-issued charge reference, stored verbatim.",
+          "name": "charge_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Settled amount in integer USD cents as posted by ChargeSheet, e.g. 5325 for $53.25.",
+          "name": "amount_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be \"USD\".",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 settlement time from ChargeSheet; not before the mirrored return time and not after the current clock.",
+          "name": "settled_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "BB-000104",
+            "status": "settled",
+            "fleet_number": "AC-FLEET-12",
+            "return_record": {
+              "return_ticket_reference": "RB-2026-07-25-0031",
+              "ticket_version": 1,
+              "returned_at": "2026-07-25T13:22:00-07:00",
+              "odometer_miles": 41208,
+              "fault_reported": false
+            },
+            "charge": {
+              "charge_reference": "CS-2026-07-25-0088",
+              "amount_cents": 5325,
+              "currency": "USD",
+              "settled_at": "2026-07-25T13:50:00-07:00",
+              "recorded_at": "2026-07-25T13:55:00-07:00",
+              "supersedes": null
+            },
+            "revision": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_eligibility_result",
+      "goal": "Record a newer MemberDesk eligibility result against a confirmed, not-yet-released reservation — the coordinator's response when MemberDesk re-evaluates a member — restoring reserved or placing the booking on eligibility_hold so no vehicle is released to an ineligible member.",
+      "behavior": "Precondition: status is reserved or eligibility_hold and no release has been recorded. The supplied evaluated_at must be strictly later than the stored eligibility_snapshot.evaluated_at, so an older result delivered late cannot revive a superseded eligibility. The new snapshot replaces the stored one. If outcome is eligible and valid_through covers the booking's pickup date, status becomes reserved and the booking is releasable again; otherwise status becomes eligibility_hold, which blocks record_pickup_result until a later eligible result or cancellation. Sets updated_at, increments revision and appends an eligibility_result_recorded event with prior and new outcome. Refuses with 409 when the booking is not confirmed, already released, cancelled or terminal, and with 422 when evaluated_at is not later than the stored one; nothing changes on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the confirmed reservation.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Newer MemberDesk result {eligibility_reference, outcome (eligible|ineligible), valid_through (YYYY-MM-DD), evaluated_at (RFC 3339, strictly later than the stored result and not after the current clock)}.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "name": "eligibility_snapshot",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the result is being replaced; stored on the event.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "BB-000104",
+            "status": "eligibility_hold",
+            "eligibility_snapshot": {
+              "eligibility_reference": "MD-EL-88390",
+              "outcome": "ineligible",
+              "valid_through": "2026-07-31",
+              "evaluated_at": "2026-07-24T18:00:00-07:00"
+            },
+            "reassignment_required": false,
+            "revision": 3,
+            "updated_at": "2026-07-24T18:02:00-07:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_hold_notice",
+      "goal": "Mirror ServiceBay's maintenance-hold decision against a fleet number, and mirror the lift when ServiceBay clears it. Placement flags every later reservation on that vehicle so the reservations coordinator can reassign or cancel it; BookingBoard never cancels or reassigns on ServiceBay's behalf and never classifies severity.",
+      "behavior": "Precondition: notice_type is \"placed\" or \"lifted\" and hold_reference, fleet_number, severity and effective_at are supplied. For placed, effective_at must not be later than the current clock; BookingBoard stores the notice and then sets reassignment_required true with reassignment_reason naming hold_reference on every booking of its own whose fleet_number matches and whose status is reserved or eligibility_hold and whose pickup_at is at or after effective_at — those references are returned in affected_booking_references. Bookings already released, returned or settled are never flagged retroactively, and a booking on the same vehicle picking up before effective_at is not flagged. For lifted, effective_at must not be later than the current clock, the hold_reference must exist as a placed notice on the same fleet number that has not already been lifted, and the notice is closed; each flagged booking's flag is recomputed and cleared only when no other placed, unlifted notice covers that booking's pickup, in which case it appears in affected_booking_references as cleared. Sets updated_at and increments revision on every affected booking, appends a hold_flagged or hold_cleared event to each, and returns the notice with its affected references. Refuses with 409 for an unknown or already-lifted hold_reference and with 422 for a future effective_at or an invalid notice_type; nothing changes on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ServiceBay-issued hold reference, e.g. \"SB-H-0091\"; the key used later to lift it.",
+          "name": "hold_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "VehicleYard fleet number the hold applies to, stored verbatim.",
+          "name": "fleet_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"placed\" to place the hold or \"lifted\" to clear it.",
+          "enum": [
+            "placed",
+            "lifted"
+          ],
+          "name": "notice_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ServiceBay severity text, stored verbatim and never reclassified.",
+          "name": "severity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 time the notice takes effect, with explicit offset, not later than the current clock.",
+          "name": "effective_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ServiceBay note stored on the notice.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hold_reference": "SB-H-0091",
+            "fleet_number": "AC-FLEET-12",
+            "notice_type": "placed",
+            "severity": "major",
+            "effective_at": "2026-07-25T14:10:00-07:00",
+            "note": "Brake fault reported at return",
+            "recorded_at": "2026-07-25T14:20:00-07:00",
+            "affected_booking_references": [
+              "BB-000107"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_pickup_result",
+      "goal": "Mirror VehicleYard's pickup inspection: the attendant's release or refusal, the actual lock state, whether the lock was operated, the estimated range in miles and the availability observed. This is the only way a booking becomes released or release_refused, and a refusal leaves the reassignment or cancellation decision here.",
+      "behavior": "Precondition: status is reserved and reassignment_required is false. When result is released, availability must be available and lock_operated must be true, and the booking moves to released. When result is refused, refusal_reason_code is required (lock_fault, lock_unresponsive, range_insufficient, vehicle_unavailable, vehicle_disabled, fleet_number_mismatch, other) and the booking moves to release_refused with the coordinator expected to reassign or cancel. observed_at must not be later than the current clock and not earlier than the booking's confirmed_at. Stores the ReleaseRecord mirror (result, observed_at, lock_state, lock_operated, estimated_range_miles, availability, refusal_reason_code, note, recorded_at), sets updated_at, increments revision and appends a pickup_recorded event. A refused release is a completed negative business outcome, not an error: the call succeeds and returns the stored booking with status release_refused and release.result \"refused\", which get_booking and list_bookings then show. Invalid input, a booking that is not reserved, an eligibility_hold booking or an actively flagged booking is refused with the shared error envelope (code not_releasable, invalid_state or inconsistent_release_facts) and stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the reservation being collected.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fleet number the attendant inspected; must equal the booking's fleet number.",
+          "name": "fleet_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"released\" or \"refused\".",
+          "enum": [
+            "released",
+            "refused"
+          ],
+          "name": "result",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 inspection time with explicit offset; not after the current clock and not before the booking's confirmed_at.",
+          "name": "observed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"locked\", \"unlocked\" or \"unresponsive\" as observed.",
+          "enum": [
+            "locked",
+            "unlocked",
+            "unresponsive"
+          ],
+          "name": "lock_state",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the attendant operated the lock.",
+          "name": "lock_operated",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative estimated range in miles.",
+          "name": "estimated_range_miles",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"available\" or \"unavailable\" as observed.",
+          "enum": [
+            "available",
+            "unavailable"
+          ],
+          "name": "availability",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required when refused: lock_fault, lock_unresponsive, range_insufficient, vehicle_unavailable, vehicle_disabled, fleet_number_mismatch, other.",
+          "enum": [
+            "lock_fault",
+            "lock_unresponsive",
+            "range_insufficient",
+            "vehicle_unavailable",
+            "vehicle_disabled",
+            "fleet_number_mismatch",
+            "other",
+            null
+          ],
+          "nullable": true,
+          "name": "refusal_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional attendant note stored on the release mirror.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "BB-000104",
+            "status": "released",
+            "fleet_number": "AC-FLEET-12",
+            "reassignment_required": false,
+            "release": {
+              "result": "released",
+              "observed_at": "2026-07-25T09:04:00-07:00",
+              "lock_state": "locked",
+              "lock_operated": true,
+              "estimated_range_miles": 187,
+              "availability": "available",
+              "refusal_reason_code": null,
+              "note": "Member collected at curb",
+              "recorded_at": "2026-07-25T09:06:00-07:00"
+            },
+            "revision": 4,
+            "updated_at": "2026-07-25T09:06:00-07:00"
+          }
+        },
+        {
+          "label": "release_refused_recorded",
+          "writes": true,
+          "return": {
+            "booking_reference": "BB-000104",
+            "status": "release_refused",
+            "fleet_number": "AC-FLEET-12",
+            "reassignment_required": false,
+            "release": {
+              "result": "refused",
+              "observed_at": "2026-07-25T09:04:00-07:00",
+              "lock_state": "unresponsive",
+              "lock_operated": false,
+              "estimated_range_miles": 187,
+              "availability": "unavailable",
+              "refusal_reason_code": "lock_unresponsive",
+              "note": "Lock did not respond after two attempts",
+              "recorded_at": "2026-07-25T09:06:00-07:00"
+            },
+            "revision": 4,
+            "updated_at": "2026-07-25T09:06:00-07:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_return_ticket",
+      "goal": "Mirror ReturnBay's return ticket — return time in PDT, odometer miles and condition including any fault — so the booking moves to returned and the coordinator and ChargeSheet can see the same facts. BookingBoard keeps a mirror only; ReturnBay owns the original.",
+      "behavior": "Precondition: status is released and no return ticket mirror exists yet. returned_at must not be earlier than the booking's pickup_at and not later than the current clock; odometer_miles must be a non-negative integer; when fault_reported is true, fault_summary is required. Creates a ReturnRecord with ticket_version 1 and supersedes/superseded_by null, sets status returned, updated_at, increments revision and appends a return_recorded event. The fault is passed through to ServiceBay by the operator; BookingBoard classifies nothing and places no hold. Refuses with 409 when the booking is not released or already has a return mirror (a wrong mirror is corrected by correct_return_ticket) and with 422 for a return time before pickup, a future return time or a negative odometer.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the released booking being checked in.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ReturnBay-issued return ticket reference, stored verbatim.",
+          "name": "return_ticket_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 return time with explicit offset; not before the booking's pickup_at and not after the current clock.",
+          "name": "returned_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative odometer reading in miles.",
+          "name": "odometer_miles",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ReturnBay's condition summary text.",
+          "name": "condition_summary",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether ReturnBay observed a fault.",
+          "name": "fault_reported",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Observed fault text; required when fault_reported is true.",
+          "nullable": true,
+          "name": "fault_summary",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "BB-000104",
+            "status": "returned",
+            "fleet_number": "AC-FLEET-12",
+            "return_record": {
+              "return_ticket_reference": "RB-2026-07-25-0031",
+              "ticket_version": 1,
+              "returned_at": "2026-07-25T13:22:00-07:00",
+              "odometer_miles": 41208,
+              "condition_summary": "Clean, no visible damage",
+              "fault_reported": false,
+              "fault_summary": null,
+              "recorded_at": "2026-07-25T13:30:00-07:00",
+              "supersedes": null,
+              "superseded_by": null,
+              "correction_reason": null
+            },
+            "charge": null,
+            "revision": 5
+          }
+        }
+      ]
+    },
+    {
+      "name": "reschedule_booking",
+      "goal": "Move a confirmed but not-yet-released reservation to a new pickup and return window when the member's plans change, keeping the frozen rate and protection snapshots and the fleet number while re-checking the fleet calendar, the eligibility coverage and any active hold.",
+      "behavior": "Precondition: status is reserved or eligibility_hold and no release has been recorded. Requires both pickup_at and return_at. Validates that pickup_at is later than current_time, return_at is later than pickup_at, and no other non-cancelled, non-discarded booking on the same fleet_number overlaps the new window. Then re-evaluates the derived guards against the new pickup date: eligibility_hold becomes reserved when the current eligibility_snapshot is eligible and valid_through covers the new pickup date and stays eligibility_hold otherwise; the reassignment flag is recomputed from placed, unlifted holds covering the new pickup. Sets updated_at, increments revision and appends a rescheduled event recording the prior and new window and the reason. Refuses with 409 when the booking is not reschedulable (draft, released, returned, settled, cancelled, release_refused, discarded) and with 422 for a bad window, storing nothing. Once released, a window change requires cancel_booking and a new booking.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the reservation to move.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New RFC 3339 pickup timestamp with explicit offset, later than the current clock.",
+          "name": "pickup_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New RFC 3339 return timestamp with explicit offset, strictly later than pickup_at.",
+          "name": "return_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the window changes; stored on the rescheduled event.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "BB-000104",
+            "status": "reserved",
+            "pickup_at": "2026-07-25T11:00:00-07:00",
+            "return_at": "2026-07-25T15:00:00-07:00",
+            "fleet_number": "AC-FLEET-12",
+            "reassignment_required": false,
+            "revision": 3,
+            "updated_at": "2026-07-24T17:05:00-07:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_booking_draft",
+      "goal": "Correct any value on an unsent draft — a mistaken member reference, window, fleet number, estimate or mapped snapshot — before confirmation, so the coordinator never has to confirm known-wrong values. The corrected values are visible through get_booking and the change is logged for audit.",
+      "behavior": "Precondition: the booking is in status draft. Applies only the fields supplied and leaves the rest untouched; protection_snapshot may be sent as an explicit null to clear protection. Re-validates the whole resulting record: return_at after pickup_at, USD currency, a complete rate_snapshot, evaluated_at not later than the current clock. reason is mandatory and is stored in the draft_updated event together with prior and new values. Increments revision and sets updated_at. Refuses with 409 when the booking is no longer a draft and with 422 on a resulting record that fails validation; neither refusal changes state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the draft to edit.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the draft changes; stored on the draft_updated event.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement MemberDesk membership reference.",
+          "nullable": true,
+          "name": "membership_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Replacement eligibility result with the same keys as create_booking_draft.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "eligibility_snapshot",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Replacement RateBoard quote terms; the full object replaces the stored snapshot.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "rate_snapshot",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Replacement protection snapshot; an explicit null clears protection to \"none elected\", while omitting the argument leaves the stored snapshot untouched.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "protection_snapshot",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement fleet number from VehicleYard's advisory list.",
+          "nullable": true,
+          "name": "fleet_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement RFC 3339 pickup timestamp with explicit offset.",
+          "nullable": true,
+          "name": "pickup_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement RFC 3339 return timestamp with explicit offset.",
+          "nullable": true,
+          "name": "return_at",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement advisory mileage estimate in miles.",
+          "nullable": true,
+          "name": "estimated_miles",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Set true to clear protection to \"none elected\" without passing a snapshot.",
+          "name": "clear_protection",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking": {
+              "booking_reference": "BB-000104",
+              "status": "draft",
+              "membership_reference": "AC-M-4472",
+              "fleet_number": "AC-FLEET-12",
+              "pickup_at": "2026-07-25T09:00:00-07:00",
+              "return_at": "2026-07-25T13:00:00-07:00",
+              "revision": 2,
+              "updated_at": "2026-07-24T16:12:00-07:00"
+            },
+            "event": {
+              "event_reference": "EV-000288",
+              "event_type": "draft_updated",
+              "reason": "Member reference mistyped",
+              "changed_fields": [
+                {
+                  "field": "membership_reference",
+                  "prior_value": "AC-M-4471",
+                  "new_value": "AC-M-4472"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

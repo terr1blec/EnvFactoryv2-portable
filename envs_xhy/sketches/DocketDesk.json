@@ -1,0 +1,2107 @@
+{
+  "name": "DocketDesk",
+  "description": "The filing-deadline calendar desk of the Clearwater Community Legal Clinic: the docketing clerk mirrors a matter's triggering event and a packet version's cited rule section, records the counting method, computes the local Pinellas County calendar date, and calendars, holds, releases, corrects, replaces or withdraws entries that always name the packet version they rest on.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "DocketBasisMirror",
+      "role": "Local record of one MatterDesk docket-basis read: the only authority in DocketDesk for the matter identity, court, case number, triggering event date and the packet version currently attached in the matter, so the clerk never retypes or derives those facts.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_docket_basis, one appended row per read; the matter's previous latest row becomes is_latest false with superseded_by_read_id pointing at the new row and is never edited. Read by list_docket_bases and read_matter_docket, and consumed by compute_deadline and calendar_deadline as the source of every copied field. A read whose trigger date is not a valid local calendar date or falls after the clinic business date is refused and stores nothing.",
+      "fields": [
+        {
+          "name": "read_id",
+          "type": "string",
+          "description": "Mirror read identifier in the form DBR-YYYY-NNNN, minted sequentially per calendar year of the recorded business date."
+        },
+        {
+          "name": "matter_reference",
+          "type": "string",
+          "description": "The clinic matter reference carried from MatterDesk, e.g. CCLC-2026-0412; the key that ties every later entry to the same case."
+        },
+        {
+          "name": "court_code",
+          "type": "string",
+          "description": "Courthouse calendar the deadline belongs to: PINELLAS-COUNTY or PINELLAS-CIRCUIT, both Sixth Judicial Circuit."
+        },
+        {
+          "name": "court_name",
+          "type": "string",
+          "description": "Display name copied with the court code, e.g. Pinellas County Court, Sixth Judicial Circuit."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Court case number exactly as the matter holds it, e.g. 26-004512-CO; display and verification only, never a key."
+        },
+        {
+          "name": "trigger_event_type",
+          "type": "string",
+          "description": "One of service_of_summons_and_complaint, service_of_notice_of_hearing, service_of_order, entry_of_order, service_of_motion; copied, never classified here."
+        },
+        {
+          "name": "trigger_event_date",
+          "type": "string",
+          "description": "Local calendar date (America/New_York) of the triggering event, e.g. 2026-07-17; the day from which every period runs and the day the computation never counts."
+        },
+        {
+          "name": "attached_packet_reference",
+          "type": "string",
+          "description": "Packet reference of the single packet version MatterDesk shows attached to the matter at read time."
+        },
+        {
+          "name": "attached_packet_version_number",
+          "type": "integer",
+          "description": "Version number of that attached packet, numbered from 1 per matter; a cited version must match this value before a deadline may be calendared."
+        },
+        {
+          "name": "packet_currency_date",
+          "type": "string",
+          "description": "Currency date of the attached packet as PacketDesk stated it on this read; copied, never computed here."
+        },
+        {
+          "name": "packet_is_current",
+          "type": "boolean",
+          "description": "Whether MatterDesk still showed the attached packet version as current at read time; false blocks any new computation against it."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "UTC instant the read was recorded, ISO 8601 with offset, e.g. 2026-07-20T14:20:05+00:00."
+        },
+        {
+          "name": "recorded_business_date",
+          "type": "string",
+          "description": "Clinic business date stamped on the read: the local date before the 16:00 cut-off, otherwise the next clinic business date; weekends and legal holidays are never business dates."
+        },
+        {
+          "name": "is_latest",
+          "type": "boolean",
+          "description": "True only for the most recent read of that matter; every computation uses the latest row."
+        },
+        {
+          "name": "superseded_by_read_id",
+          "type": "string",
+          "description": "read_id of the later read that replaced this row, or null while this row is latest."
+        }
+      ]
+    },
+    {
+      "name": "DeadlineBasisMirror",
+      "role": "Local record of one PacketDesk deadline-basis read: the only authority for the rule source, version and anchor a packet version cites, its verification reference and its current-ness, so the clerk transcribes rather than invents the rule the computation rests on.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_deadline_basis, which requires a latest DocketBasisMirror row for the matter already naming that packet reference and version. One appended row per read per packet version; the previous row for the same packet version becomes is_latest false and is superseded by the new read_id. Read by read_matter_docket and consumed by compute_deadline, calendar_deadline and correct_deadline.",
+      "fields": [
+        {
+          "name": "read_id",
+          "type": "string",
+          "description": "Mirror read identifier in the form DLB-YYYY-NNNN, minted sequentially per calendar year."
+        },
+        {
+          "name": "packet_reference",
+          "type": "string",
+          "description": "Packet reference carried from PacketDesk, e.g. PKT-2026-0412."
+        },
+        {
+          "name": "packet_version_number",
+          "type": "integer",
+          "description": "Packet version number, numbered from 1 per matter."
+        },
+        {
+          "name": "matter_reference",
+          "type": "string",
+          "description": "Matter reference the packet states; must equal the recorded docket basis or every computation is refused."
+        },
+        {
+          "name": "rule_source_identifier",
+          "type": "string",
+          "description": "Cited source identifier copied verbatim, e.g. FL-STAT-83.60."
+        },
+        {
+          "name": "rule_version_number",
+          "type": "integer",
+          "description": "Version of that source the packet cites; a later CiteWatch notice makes the packet's verification lapse but never rewrites this stored value."
+        },
+        {
+          "name": "rule_anchor_path",
+          "type": "string",
+          "description": "Section or paragraph anchor the computation rests on, e.g. /83.60/1; stored exactly as PacketDesk stated it."
+        },
+        {
+          "name": "verification_reference",
+          "type": "string",
+          "description": "AuthorityDesk verification behind the basis, recorded for traceability and copied onto the deadline entry; standing is not re-judged here."
+        },
+        {
+          "name": "basis_note",
+          "type": "string",
+          "description": "PacketDesk's own note on the basis, read back with the entry; the clerk reads the stated period from the cited section, not from this note."
+        },
+        {
+          "name": "packet_currency_date",
+          "type": "string",
+          "description": "Currency date of the packet version as PacketDesk stated it on this read."
+        },
+        {
+          "name": "packet_is_current",
+          "type": "boolean",
+          "description": "Whether PacketDesk still showed this packet version as current at read time; false blocks any new computation against it."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "UTC instant the read was recorded, ISO 8601 with offset."
+        },
+        {
+          "name": "recorded_business_date",
+          "type": "string",
+          "description": "Clinic business date stamped on the read."
+        },
+        {
+          "name": "is_latest",
+          "type": "boolean",
+          "description": "True only for the most recent read of that packet reference and version."
+        },
+        {
+          "name": "superseded_by_read_id",
+          "type": "string",
+          "description": "read_id of the later read of the same packet version, or null while this row is latest."
+        }
+      ]
+    },
+    {
+      "name": "DeadlineEntry",
+      "role": "The calendared filing deadline: DocketDesk's only citable artifact, naming the matter, the court, the trigger event and the exact packet version and rule anchor the date rests on.",
+      "visibility": "direct",
+      "lifecycle": "Created by calendar_deadline in status calendared with a minted deadline_reference. hold_deadline moves it to held and records a DeadlineHold; release_deadline_hold returns it to calendared without touching its date; correct_deadline appends a DeadlineRevision and may recompute the date; a later calendar_deadline naming it in replaces_deadline_reference moves it to replaced and sets replaced_by_deadline_reference; withdraw_deadline makes it terminal as withdrawn. Replaced and withdrawn entries stay readable with date, trail and holds. Read by read_deadline, list_deadlines, read_matter_docket and read_docket_calendar.",
+      "fields": [
+        {
+          "name": "deadline_reference",
+          "type": "string",
+          "description": "Local identifier in the form DD-YYYY-NNNN, minted sequentially per calendar year of the recorded business date."
+        },
+        {
+          "name": "matter_reference",
+          "type": "string",
+          "description": "Matter this deadline belongs to, copied from the docket basis."
+        },
+        {
+          "name": "court_code",
+          "type": "string",
+          "description": "PINELLAS-COUNTY or PINELLAS-CIRCUIT, copied from the docket basis; identifies which courthouse calendar the local date belongs to."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Court case number copied from the docket basis, e.g. 26-004512-CO."
+        },
+        {
+          "name": "trigger_event_type",
+          "type": "string",
+          "description": "Triggering event type copied from the docket basis."
+        },
+        {
+          "name": "trigger_event_date",
+          "type": "string",
+          "description": "Local calendar date of the triggering event copied from the docket basis, never retyped."
+        },
+        {
+          "name": "packet_reference",
+          "type": "string",
+          "description": "Packet reference this entry rests on; every entry names exactly one."
+        },
+        {
+          "name": "packet_version_number",
+          "type": "integer",
+          "description": "Packet version this entry rests on; a replacement entry must name a higher version than the held entry it replaces."
+        },
+        {
+          "name": "packet_currency_date",
+          "type": "string",
+          "description": "Currency date of that packet version as recorded at computation time."
+        },
+        {
+          "name": "rule_source_identifier",
+          "type": "string",
+          "description": "Cited source identifier copied from the deadline basis."
+        },
+        {
+          "name": "rule_version_number",
+          "type": "integer",
+          "description": "Version of the cited source, copied from the deadline basis."
+        },
+        {
+          "name": "rule_anchor_path",
+          "type": "string",
+          "description": "Section or paragraph anchor the computation rests on, copied from the deadline basis."
+        },
+        {
+          "name": "verification_reference",
+          "type": "string",
+          "description": "AuthorityDesk verification behind the basis, copied for traceability."
+        },
+        {
+          "name": "period_days",
+          "type": "integer",
+          "description": "Length of the period in days as the clerk transcribed it from the cited section; positive integer, 1 to 365."
+        },
+        {
+          "name": "counting_method",
+          "type": "string",
+          "description": "One of calendar_days_exclude_trigger, short_period_exclude_intermediate_nonbusiness, plus_mail_service_days; must be a method the cited anchor states."
+        },
+        {
+          "name": "service_method",
+          "type": "string",
+          "description": "personal, mail or not_applicable, transcribed from the matter; mail is required by plus_mail_service_days and excluded by the two base methods."
+        },
+        {
+          "name": "additional_days",
+          "type": "integer",
+          "description": "Days added after the base period expired: 5 for plus_mail_service_days, 0 otherwise; stored separately from period_days so the arithmetic is auditable."
+        },
+        {
+          "name": "deadline_date",
+          "type": "string",
+          "description": "ISO local calendar date in America/New_York, e.g. 2026-07-24; the last day the filing may be made at the courthouse, with no time of day."
+        },
+        {
+          "name": "appointment_date",
+          "type": "string",
+          "description": "Local date of the client appointment the clerk read from MatterDesk, or null; a linking attribute only, asserting nothing about the appointment's status."
+        },
+        {
+          "name": "computation_trail",
+          "type": "object",
+          "description": "Object with counted_days (array of {date, ordinal}), excluded_dates (array of {date, reason} where reason is saturday, sunday or legal_holiday plus label), base_expiry_date, additional_days_applied, roll_forward ({from, to, reason} or null) and governing_citation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "calendared (operative), held (not the operative date), replaced (superseded by a later entry) or withdrawn (terminal, recorded in error)."
+        },
+        {
+          "name": "replaces_deadline_reference",
+          "type": "string",
+          "description": "The held entry this one replaced, or null."
+        },
+        {
+          "name": "replaced_by_deadline_reference",
+          "type": "string",
+          "description": "The later entry that replaced this one, or null."
+        },
+        {
+          "name": "current_hold_reference",
+          "type": "string",
+          "description": "The open hold reference while status is held, otherwise null; the hold record itself stays readable after release."
+        },
+        {
+          "name": "overdue_acknowledgement_code",
+          "type": "string",
+          "description": "papers_received_after_period_expired or clerk_correction_of_backlog when the computed date fell on or before the recording business date, otherwise null."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Clerk's note stored with the entry and returned by read_deadline, list_deadlines and read_docket_calendar."
+        },
+        {
+          "name": "recorded_business_date",
+          "type": "string",
+          "description": "Clinic business date on which the entry was calendared."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the entry was calendared, ISO 8601 with offset."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "0 for an uncorrected entry, incremented by each correct_deadline revision."
+        }
+      ]
+    },
+    {
+      "name": "DeadlineHold",
+      "role": "One recorded hold on one deadline entry: keeps the reason an entry stopped being the operative date readable after the hold is released.",
+      "visibility": "indirect",
+      "lifecycle": "Created by hold_deadline with a minted hold_reference; closed by release_deadline_hold, which stamps released_business_date and release_note and returns the entry to calendared. Never deleted or edited after release. Read by read_deadline and returned with the entry in read_matter_docket.",
+      "fields": [
+        {
+          "name": "hold_reference",
+          "type": "string",
+          "description": "Identifier in the form HLD-YYYY-NNNN, minted sequentially per calendar year."
+        },
+        {
+          "name": "deadline_reference",
+          "type": "string",
+          "description": "The entry held."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "packet_version_no_longer_current, verification_lapsed, packet_version_withdrawn, trigger_event_corrected, matter_header_corrected or counting_method_contested."
+        },
+        {
+          "name": "reason_note",
+          "type": "string",
+          "description": "Clerk's explanation of the hold, required on every hold."
+        },
+        {
+          "name": "held_business_date",
+          "type": "string",
+          "description": "Clinic business date on which the hold was recorded."
+        },
+        {
+          "name": "held_at",
+          "type": "string",
+          "description": "UTC instant the hold was recorded."
+        },
+        {
+          "name": "released_business_date",
+          "type": "string",
+          "description": "Clinic business date the hold was released, or null while open."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "UTC instant the hold was released, or null while open."
+        },
+        {
+          "name": "release_note",
+          "type": "string",
+          "description": "Why the hold was lifted (for example the re-recorded basis shows the cited version current again), or null while open."
+        }
+      ]
+    },
+    {
+      "name": "DeadlineRevision",
+      "role": "Append-only correction record proving what a corrected entry previously said, so no date is ever edited in place without trace.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by correct_deadline, one row per correction, capturing the fields changed with their previous and new values and the required reason code. Never edited. Read by read_deadline alongside the entry.",
+      "fields": [
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "Identifier in the form REV-YYYY-NNNN, minted sequentially per calendar year."
+        },
+        {
+          "name": "deadline_reference",
+          "type": "string",
+          "description": "The corrected entry."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "1-based sequence of corrections on that entry."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Names of the fields changed by this correction."
+        },
+        {
+          "name": "previous_values",
+          "type": "object",
+          "description": "The pre-correction value of each changed field."
+        },
+        {
+          "name": "new_values",
+          "type": "object",
+          "description": "The post-correction value of each changed field."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "mis_keyed_method, mis_keyed_period, mis_keyed_service_method, mis_keyed_rule_anchor or mis_keyed_date."
+        },
+        {
+          "name": "reason_note",
+          "type": "string",
+          "description": "Clerk's explanation of the correction."
+        },
+        {
+          "name": "recorded_business_date",
+          "type": "string",
+          "description": "Clinic business date of the correction."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant of the correction."
+        }
+      ]
+    },
+    {
+      "name": "DeadlineEvent",
+      "role": "Append-only trail of every write against a mirror, entry or hold, so the calendar's history can be audited without exposing internal mechanics in the public records.",
+      "visibility": "internal",
+      "lifecycle": "Appended automatically by every mutating tool. Read only through read_deadline's events array. Supports the rule that a superseded basis, a held entry and a released hold all remain readable in order.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Identifier in the form EVT-YYYY-NNNN, minted sequentially per calendar year."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "deadline_entry, deadline_hold, docket_basis_read or deadline_basis_read."
+        },
+        {
+          "name": "subject_reference",
+          "type": "string",
+          "description": "deadline_reference, hold_reference or mirror read_id the event concerns."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "calendared, held, released, corrected, replaced, withdrawn, basis_recorded or basis_superseded."
+        },
+        {
+          "name": "business_date",
+          "type": "string",
+          "description": "Clinic business date the event occurred."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant the event occurred."
+        },
+        {
+          "name": "details",
+          "type": "object",
+          "description": "Compact event detail, e.g. {\"from_status\": \"calendared\", \"to_status\": \"held\", \"reason_code\": \"packet_version_no_longer_current\"}."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "calendar_deadline",
+      "goal": "Calendars the filing deadline as a local calendar date resting on one packet version, copying the matter, court, case number, trigger event, rule source, anchor and verification from the recorded mirrors, so the intake side can read a dated deadline that names the packet version it came from.",
+      "behavior": "Preconditions: the latest DocketBasisMirror for matter_reference and the latest DeadlineBasisMirror for packet_reference and packet_version_number both exist, agree on matter_reference, and both show that packet version current; period_days, counting_method and service_method pass the same validation and arithmetic as compute_deadline. Effect: computes deadline_date and its computation_trail, mints deadline_reference DD-YYYY-NNNN, copies court_code, case_number, trigger_event_type, trigger_event_date, rule_source_identifier, rule_version_number, rule_anchor_path, verification_reference and packet_currency_date from the mirrors, stores status calendared, revision_number 0, recorded_business_date and recorded_at, appends a calendared DeadlineEvent, and returns the full entry. When replaces_deadline_reference is supplied, that entry must belong to the same matter, be status held, and its packet_version_number must be lower than this entry's; it becomes replaced with replaced_by_deadline_reference set, keeps its date, trail and holds readable, and this entry stores replaces_deadline_reference. Refuses with no_recorded_docket_basis, no_recorded_deadline_basis, matter_reference_mismatch, packet_version_not_current (hold the existing entry first), method_not_stated_by_anchor, duplicate_active_entry (an existing calendared entry for the same matter, packet version and rule anchor), replacement_target_not_held, replacement_target_other_matter, replacement_version_not_higher, or overdue_acknowledgement_required when the computed date is on or before the recording clinic business date and no overdue_acknowledgement_code (papers_received_after_period_expired or clerk_correction_of_backlog) was supplied; nothing is stored on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Clinic matter reference whose latest docket basis supplies the trigger date.",
+          "name": "matter_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Packet reference the deadline rests on.",
+          "name": "packet_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Packet version the deadline rests on; must be current in both recorded reads and higher than the held entry it replaces.",
+          "name": "packet_version_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Period length in days transcribed from the cited section, 1 to 365.",
+          "name": "period_days",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "calendar_days_exclude_trigger, short_period_exclude_intermediate_nonbusiness or plus_mail_service_days; must be a method the recorded anchor states.",
+          "enum": [
+            "calendar_days_exclude_trigger",
+            "short_period_exclude_intermediate_nonbusiness",
+            "plus_mail_service_days"
+          ],
+          "name": "counting_method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "personal, mail or not_applicable; plus_mail_service_days requires mail.",
+          "enum": [
+            "personal",
+            "mail",
+            "not_applicable"
+          ],
+          "name": "service_method",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local appointment date YYYY-MM-DD read from MatterDesk; a link only, may be null.",
+          "nullable": true,
+          "name": "appointment_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reference of the held entry this deadline replaces, from list_deadlines.",
+          "nullable": true,
+          "name": "replaces_deadline_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "papers_received_after_period_expired or clerk_correction_of_backlog; required only when the computed date is on or before the recording business date.",
+          "nullable": true,
+          "name": "overdue_acknowledgement_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Clerk's note stored with the entry.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadline_reference": "DD-2026-0014",
+            "matter_reference": "CCLC-2026-0412",
+            "court_code": "PINELLAS-COUNTY",
+            "case_number": "26-004512-CO",
+            "trigger_event_type": "service_of_summons_and_complaint",
+            "trigger_event_date": "2026-07-17",
+            "packet_reference": "PKT-2026-0412",
+            "packet_version_number": 1,
+            "packet_currency_date": "2026-07-21",
+            "rule_source_identifier": "FL-STAT-83.60",
+            "rule_version_number": 1,
+            "rule_anchor_path": "/83.60/1",
+            "verification_reference": "VER-2026-0031",
+            "period_days": 5,
+            "counting_method": "short_period_exclude_intermediate_nonbusiness",
+            "service_method": "personal",
+            "additional_days": 0,
+            "deadline_date": "2026-07-24",
+            "appointment_date": "2026-07-23",
+            "computation_trail": {
+              "governing_citation": "Fla. R. Jud. Admin. 2.514(a)(1)",
+              "excluded_dates": [
+                {
+                  "date": "2026-07-18",
+                  "reason": "saturday"
+                },
+                {
+                  "date": "2026-07-19",
+                  "reason": "sunday"
+                }
+              ],
+              "counted_days": [
+                {
+                  "date": "2026-07-20",
+                  "ordinal": 1
+                },
+                {
+                  "date": "2026-07-21",
+                  "ordinal": 2
+                },
+                {
+                  "date": "2026-07-22",
+                  "ordinal": 3
+                },
+                {
+                  "date": "2026-07-23",
+                  "ordinal": 4
+                },
+                {
+                  "date": "2026-07-24",
+                  "ordinal": 5
+                }
+              ],
+              "base_expiry_date": "2026-07-24",
+              "additional_days_applied": 0,
+              "roll_forward": null
+            },
+            "status": "calendared",
+            "replaces_deadline_reference": null,
+            "replaced_by_deadline_reference": null,
+            "current_hold_reference": null,
+            "overdue_acknowledgement_code": null,
+            "note": "5-day response period, personal service; deadline falls the day after the client appointment.",
+            "recorded_business_date": "2026-07-20",
+            "recorded_at": "2026-07-20T14:31:02+00:00",
+            "revision_number": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "overdue_acknowledgement_required",
+              "message": "The computed deadline date is not after the recording business date; supply an overdue_acknowledgement_code.",
+              "field": "overdue_acknowledgement_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_deadline_standing",
+      "goal": "Sweeps a matter's (or one entry's) calendared deadlines against the latest recorded peer reads, so the clerk detects a superseded packet version, a corrected trigger date or a lapsed basis before anyone relies on the date.",
+      "behavior": "Pure read; writes nothing. Accepts exactly one of matter_reference or deadline_reference. For each entry not withdrawn it compares the entry's stored packet reference and version with the latest DocketBasisMirror attached packet, its stored trigger_event_date and trigger_event_type with the latest docket basis, and its stored packet version with the latest DeadlineBasisMirror packet_is_current flag. Returns one row per entry with is_operative, packet_version_still_attached, packet_version_still_current, trigger_event_unchanged, reasons (array such as packet_version_no_longer_current, trigger_event_corrected, basis_currency_unknown) and recommended_action: none (no action needed), rerecord_basis (a peer fact changed but no basis read yet reflects it), hold_and_replace (entry is calendared but its packet version or trigger date no longer matches), release_hold (entry is held and the latest reads show its version current again with an unchanged trigger date), or replace_entry (entry is held and a higher packet version is now attached). Refuses unknown matter_reference or deadline_reference, and returns an empty rows array for a matter with no entries.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Clinic matter reference whose entries are swept; use instead of deadline_reference.",
+          "nullable": true,
+          "name": "matter_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One entry to assess, e.g. DD-2026-0014; use instead of matter_reference.",
+          "nullable": true,
+          "name": "deadline_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of_business_date": "2026-07-27",
+            "rows": [
+              {
+                "deadline_reference": "DD-2026-0014",
+                "matter_reference": "CCLC-2026-0412",
+                "packet_reference": "PKT-2026-0412",
+                "packet_version_number": 1,
+                "deadline_date": "2026-07-24",
+                "status": "calendared",
+                "is_operative": false,
+                "packet_version_still_attached": false,
+                "packet_version_still_current": false,
+                "trigger_event_unchanged": true,
+                "reasons": [
+                  "packet_version_no_longer_current"
+                ],
+                "recommended_action": "hold_and_replace"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_matter_reference",
+              "message": "No recorded docket basis exists for that matter reference.",
+              "field": "matter_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compute_deadline",
+      "goal": "Previews a filing deadline from the already-recorded docket and deadline bases, so the clerk can try a period, counting method and service method and read the resulting local calendar date, the counted days, the excluded intermediate dates and any roll-forward before committing anything to the calendar.",
+      "behavior": "Pure read; mints no identifier and writes no state. Preconditions: a latest DocketBasisMirror row exists for matter_reference; a latest DeadlineBasisMirror row exists for packet_reference and packet_version_number whose matter_reference equals the docket basis; that packet version is shown current by both recorded reads; period_days is an integer 1-365; counting_method is one the cited rule_anchor_path states per get_reference_data counting_methods; service_method is personal, mail or not_applicable. additional_days is never supplied: it is 5 when counting_method is plus_mail_service_days and 0 otherwise, and plus_mail_service_days requires service_method mail. Arithmetic is settled: the trigger day is never counted; calendar_days_exclude_trigger counts every later day including weekends and legal holidays; short_period_exclude_intermediate_nonbusiness applies the under-7-days rule and skips intermediate Saturdays, Sundays and 2026 legal holidays; plus_mail_service_days computes the base period under short_period_exclude_intermediate_nonbusiness when period_days < 7 and otherwise under calendar_days_exclude_trigger, then adds 5 calendar days after that expiry. Under every method the last day rolls forward to the next day that is neither Saturday, Sunday nor a listed legal holiday. Returns deadline_date as an ISO America/New_York local calendar date with no time of day, plus computation_trail (counted_days, excluded_dates with reason saturday/sunday/legal_holiday and holiday label, base_expiry_date, additional_days_applied, roll_forward or null, governing_citation) and advisories, which may include period_already_expired (result on or before as_of_date) and short_period_rule_applies (period_days under 7 while calendar_days_exclude_trigger was chosen). Refuses with no_recorded_docket_basis, no_recorded_deadline_basis, matter_reference_mismatch, packet_version_not_current (hold the existing entry instead of computing from it), method_not_stated_by_anchor, service_method_conflict or period_out_of_range; nothing is stored.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Clinic matter reference whose latest docket basis supplies the trigger date.",
+          "name": "matter_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Packet reference whose latest deadline basis supplies the rule source and anchor.",
+          "name": "packet_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Packet version the computation would rest on; must be shown current.",
+          "name": "packet_version_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Period length in days transcribed from the cited section, 1 to 365.",
+          "name": "period_days",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "calendar_days_exclude_trigger, short_period_exclude_intermediate_nonbusiness or plus_mail_service_days; must be a method the recorded anchor states.",
+          "enum": [
+            "calendar_days_exclude_trigger",
+            "short_period_exclude_intermediate_nonbusiness",
+            "plus_mail_service_days"
+          ],
+          "name": "counting_method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "personal, mail or not_applicable; plus_mail_service_days requires mail.",
+          "enum": [
+            "personal",
+            "mail",
+            "not_applicable"
+          ],
+          "name": "service_method",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local date used only for the period_already_expired advisory; defaults to today.",
+          "nullable": true,
+          "name": "as_of_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_reference": "CCLC-2026-0412",
+            "packet_reference": "PKT-2026-0412",
+            "packet_version_number": 1,
+            "rule_source_identifier": "FL-STAT-83.60",
+            "rule_version_number": 1,
+            "rule_anchor_path": "/83.60/1",
+            "period_days": 5,
+            "counting_method": "short_period_exclude_intermediate_nonbusiness",
+            "service_method": "personal",
+            "additional_days": 0,
+            "trigger_event_date": "2026-07-17",
+            "deadline_date": "2026-07-24",
+            "computation_trail": {
+              "governing_citation": "Fla. R. Jud. Admin. 2.514(a)(1)",
+              "excluded_dates": [
+                {
+                  "date": "2026-07-18",
+                  "reason": "saturday"
+                },
+                {
+                  "date": "2026-07-19",
+                  "reason": "sunday"
+                }
+              ],
+              "counted_days": [
+                {
+                  "date": "2026-07-20",
+                  "ordinal": 1
+                },
+                {
+                  "date": "2026-07-21",
+                  "ordinal": 2
+                },
+                {
+                  "date": "2026-07-22",
+                  "ordinal": 3
+                },
+                {
+                  "date": "2026-07-23",
+                  "ordinal": 4
+                },
+                {
+                  "date": "2026-07-24",
+                  "ordinal": 5
+                }
+              ],
+              "base_expiry_date": "2026-07-24",
+              "additional_days_applied": 0,
+              "roll_forward": null
+            },
+            "advisories": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "method_not_stated_by_anchor",
+              "message": "The cited anchor does not state that counting method.",
+              "field": "counting_method"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_deadline",
+      "goal": "Fixes a mis-keyed period, counting method, service method or recorded appointment date on an existing entry through an append-only revision that recomputes the local calendar date, so a transcription mistake is repaired without editing or erasing history.",
+      "behavior": "Preconditions: deadline_reference exists with status calendared or held (replaced and withdrawn entries are refused — those are replaced by a fresh entry); reason_code is mis_keyed_method, mis_keyed_period, mis_keyed_service_method or mis_keyed_date; reason_note non-empty; at least one of period_days, counting_method, service_method, appointment_date or note differs from the stored value. The entry's rule source, version, anchor, court, case number and trigger date are never caller-supplied: they stay as copied from the recorded mirrors, and deadline_date is always recomputed from the stored trigger date plus the resulting period, counting method and service method under the same arithmetic as compute_deadline. period_days 1-365; counting_method must be stated by the stored rule anchor; plus_mail_service_days requires service_method mail. Effect: appends a DeadlineRevision minted REV-YYYY-NNNN with changed_fields, previous_values and new_values, writes the corrected values, recomputes deadline_date, additional_days and computation_trail, increments revision_number, and appends a corrected DeadlineEvent; a held entry stays held with its date updated and its open hold untouched. Returns the entry with the new revision. Refuses correction_on_terminal_entry, no_changed_fields, method_not_stated_by_anchor, service_method_conflict, overdue_acknowledgement_required (recomputed date on or before the recording business date without an overdue_acknowledgement_code of papers_received_after_period_expired or clerk_correction_of_backlog) or period_out_of_range; nothing is stored on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Entry to correct, from list_deadlines or read_deadline.",
+          "name": "deadline_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "mis_keyed_method, mis_keyed_period, mis_keyed_service_method, mis_keyed_rule_anchor or mis_keyed_date.",
+          "enum": [
+            "mis_keyed_method",
+            "mis_keyed_period",
+            "mis_keyed_service_method",
+            "mis_keyed_rule_anchor",
+            "mis_keyed_date"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The clerk's explanation of what was mis-keyed and against which source it was checked.",
+          "name": "reason_note",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected period length in days, 1 to 365; omitted keeps the stored value.",
+          "nullable": true,
+          "name": "period_days",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected method; omitted keeps the stored value.",
+          "enum": [
+            "calendar_days_exclude_trigger",
+            "short_period_exclude_intermediate_nonbusiness",
+            "plus_mail_service_days",
+            null
+          ],
+          "nullable": true,
+          "name": "counting_method",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected service method; omitted keeps the stored value.",
+          "enum": [
+            "personal",
+            "mail",
+            "not_applicable",
+            null
+          ],
+          "nullable": true,
+          "name": "service_method",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected anchor, which must equal the anchor the latest recorded packet read states; omitted keeps the stored value.",
+          "nullable": true,
+          "name": "rule_anchor_path",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local appointment date YYYY-MM-DD; omitted keeps the stored value.",
+          "nullable": true,
+          "name": "appointment_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement clerk note; omitted keeps the stored note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "papers_received_after_period_expired or clerk_correction_of_backlog; required only when the recomputed date is on or before the recording business date.",
+          "nullable": true,
+          "name": "overdue_acknowledgement_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadline_reference": "DD-2026-0014",
+            "matter_reference": "CCLC-2026-0412",
+            "packet_version_number": 1,
+            "period_days": 5,
+            "counting_method": "short_period_exclude_intermediate_nonbusiness",
+            "service_method": "personal",
+            "additional_days": 0,
+            "deadline_date": "2026-07-24",
+            "status": "calendared",
+            "revision_number": 1,
+            "revision": {
+              "revision_id": "REV-2026-0002",
+              "revision_number": 1,
+              "changed_fields": [
+                "counting_method",
+                "deadline_date"
+              ],
+              "previous_values": {
+                "counting_method": "calendar_days_exclude_trigger",
+                "deadline_date": "2026-07-22"
+              },
+              "new_values": {
+                "counting_method": "short_period_exclude_intermediate_nonbusiness",
+                "deadline_date": "2026-07-24"
+              },
+              "reason_code": "mis_keyed_method",
+              "reason_note": "Section states a 5-day period, so the under-7-days rule applies.",
+              "recorded_business_date": "2026-07-20",
+              "recorded_at": "2026-07-20T15:10:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "correction_on_terminal_entry",
+              "message": "Replaced and withdrawn entries cannot be corrected; calendar a fresh entry instead.",
+              "field": "deadline_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Serves the closed reference data every other call depends on: counting methods with their governing citations, the 2026 Florida legal-holiday calendar, court codes, trigger event types, hold/correction/withdrawal reason codes, the clinic clock and the docketing cut-off.",
+      "behavior": "Pure read; writes nothing. With no section it returns all sections; with a section it returns only that one. Legal holidays are the simulator's closed 2026 list for rule computation, including the state-observed Friday 3 July 2026 alongside Saturday 4 July 2026 and Labor Day Monday 7 September 2026; the Friday after Thanksgiving and election days are deliberately absent. Returns the clinic clock (America/New_York), business hours 09:00-17:00 Monday-Friday, appointment window Tuesday and Thursday 13:00-16:30, the 16:00 local docketing cut-off, and the current business date computed from the clock.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional single section to return: counting_methods, legal_holidays, courts, trigger_event_types, reason_codes or clinic; omit to return every section.",
+          "enum": [
+            "counting_methods",
+            "legal_holidays",
+            "courts",
+            "trigger_event_types",
+            "reason_codes",
+            "clinic",
+            null
+          ],
+          "nullable": true,
+          "name": "section",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "section": "counting_methods",
+            "counting_methods": [
+              {
+                "code": "short_period_exclude_intermediate_nonbusiness",
+                "definition": "Period under 7 days: exclude the trigger day and intermediate Saturdays, Sundays and legal holidays, count the rest, roll the last day forward off a non-business day.",
+                "governing_source": "Fla. R. Jud. Admin. 2.514(a)(1)",
+                "allowed_for_anchors": [
+                  "/83.60/1",
+                  "/83.56/3",
+                  "/83.56/2/b",
+                  "/2.514/a/1"
+                ]
+              },
+              {
+                "code": "calendar_days_exclude_trigger",
+                "definition": "Exclude the trigger day, count every intermediate day including weekends and legal holidays, roll the last day forward off a Saturday, Sunday or legal holiday.",
+                "governing_source": "Fla. R. Jud. Admin. 2.514(a)(1); Fla. R. Civ. P. 1.090",
+                "allowed_for_anchors": [
+                  "/83.60/1",
+                  "/83.56/3",
+                  "/83.56/2/b",
+                  "/2.514/a/1"
+                ]
+              },
+              {
+                "code": "plus_mail_service_days",
+                "definition": "Add 5 days after the period would otherwise expire; permitted only when service was by mail.",
+                "governing_source": "Fla. R. Jud. Admin. 2.514(b)",
+                "allowed_for_anchors": [
+                  "/83.60/1",
+                  "/83.56/3",
+                  "/83.56/2/b",
+                  "/2.514/b"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_section",
+              "message": "section must be one of the listed reference sections.",
+              "field": "section"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "hold_deadline",
+      "goal": "Holds one calendared entry so it stops being the operative date while its date, trail and reason stay readable, which is the required step before a replacement computed from a newer packet version is calendared.",
+      "behavior": "Preconditions: deadline_reference exists and its status is calendared (an already held, replaced or withdrawn entry is refused); reason_code is one of packet_version_no_longer_current, verification_lapsed, packet_version_withdrawn, trigger_event_corrected, matter_header_corrected, counting_method_contested; reason_note is non-empty. Evidence checks: packet_version_no_longer_current, verification_lapsed and packet_version_withdrawn require the latest recorded DeadlineBasisMirror for the entry's packet version to show packet_is_current false (or the latest docket basis to show a different version attached); trigger_event_corrected requires the latest docket basis trigger_event_date or trigger_event_type to differ from the entry's stored value; matter_header_corrected requires the latest docket basis case_number or court_code to differ. Effect: appends a DeadlineHold minted as HLD-YYYY-NNNN with held_business_date and held_at, sets the entry status held and current_hold_reference to the new hold, leaves deadline_date and computation_trail untouched, and appends a held DeadlineEvent. Returns the updated entry with its hold. Refuses hold_reason_not_supported_by_recorded_basis when the evidence checks fail, storing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Entry to hold, from list_deadlines or read_matter_docket.",
+          "name": "deadline_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "packet_version_no_longer_current, verification_lapsed, packet_version_withdrawn, trigger_event_corrected, matter_header_corrected or counting_method_contested.",
+          "enum": [
+            "packet_version_no_longer_current",
+            "verification_lapsed",
+            "packet_version_withdrawn",
+            "trigger_event_corrected",
+            "matter_header_corrected",
+            "counting_method_contested"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The clerk's explanation, stored on the hold and readable after release.",
+          "name": "reason_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadline_reference": "DD-2026-0014",
+            "matter_reference": "CCLC-2026-0412",
+            "packet_reference": "PKT-2026-0412",
+            "packet_version_number": 1,
+            "deadline_date": "2026-07-24",
+            "status": "held",
+            "current_hold_reference": "HLD-2026-0003",
+            "hold": {
+              "hold_reference": "HLD-2026-0003",
+              "reason_code": "packet_version_no_longer_current",
+              "reason_note": "CiteWatch notice of 27 July 2026 removed reliance from FL-STAT-83.60 v1; packet version 2 attached.",
+              "held_business_date": "2026-07-27",
+              "held_at": "2026-07-27T13:40:12+00:00",
+              "released_business_date": null,
+              "release_note": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "hold_reason_not_supported_by_recorded_basis",
+              "message": "The recorded reads still show this packet version current and the trigger date unchanged; re-record the peer bases before holding.",
+              "field": "reason_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deadlines",
+      "goal": "Lists deadline entries by date window, status, court, matter or packet version so the clerk can find the entry to hold, correct, replace or withdraw and can review what is coming up.",
+      "behavior": "Pure read; writes nothing. All filters combine with AND; omitted filters match everything. deadline_date_from and deadline_date_to bound the stored local calendar date inclusively. status accepts one of calendared, held, replaced, withdrawn. Results are ordered by deadline_date ascending then deadline_reference, paginated by page (1-based, default 1) and page_size (1-50, default 20) with total_count and has_more. Each row carries the matter, court, case number, trigger event and date, packet reference and version, rule anchor, counting method, deadline date, status, replacement links and current hold reference. An unknown status or inverted date window is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest local deadline date YYYY-MM-DD to include, inclusive.",
+          "nullable": true,
+          "name": "deadline_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest local deadline date YYYY-MM-DD to include, inclusive.",
+          "nullable": true,
+          "name": "deadline_date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "calendared, held, replaced or withdrawn; omit for every status.",
+          "enum": [
+            "calendared",
+            "held",
+            "replaced",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PINELLAS-COUNTY or PINELLAS-CIRCUIT; omit for both.",
+          "enum": [
+            "PINELLAS-COUNTY",
+            "PINELLAS-CIRCUIT",
+            null
+          ],
+          "nullable": true,
+          "name": "court_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact clinic matter reference to filter.",
+          "nullable": true,
+          "name": "matter_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Packet reference to filter, optionally narrowed by packet_version_number.",
+          "nullable": true,
+          "name": "packet_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Packet version number to filter; use with packet_reference.",
+          "nullable": true,
+          "name": "packet_version_number",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 to 50; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 20,
+            "total_count": 1,
+            "has_more": false,
+            "rows": [
+              {
+                "deadline_reference": "DD-2026-0014",
+                "matter_reference": "CCLC-2026-0412",
+                "court_code": "PINELLAS-COUNTY",
+                "case_number": "26-004512-CO",
+                "trigger_event_type": "service_of_summons_and_complaint",
+                "trigger_event_date": "2026-07-17",
+                "packet_reference": "PKT-2026-0412",
+                "packet_version_number": 1,
+                "rule_source_identifier": "FL-STAT-83.60",
+                "rule_anchor_path": "/83.60/1",
+                "counting_method": "short_period_exclude_intermediate_nonbusiness",
+                "deadline_date": "2026-07-24",
+                "status": "calendared",
+                "replaces_deadline_reference": null,
+                "replaced_by_deadline_reference": null,
+                "current_hold_reference": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_status",
+              "message": "status must be calendared, held, replaced or withdrawn.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_docket_bases",
+      "goal": "The clerk's queue view of recorded MatterDesk reads, so the operator can discover which matters have a recorded docket basis, which packet version each currently shows and which matters still lack an operative deadline.",
+      "behavior": "Pure read; writes nothing. Returns the latest DocketBasisMirror row per matter by default (include_superseded true returns every recorded read, newest first). Filters combine with AND. active_deadline filter counts entries in status calendared only; held, replaced and withdrawn entries do not count. Returns rows with the recorded basis fields plus active_deadline_count, held_entry_count and latest_deadline_date (null when none). Paginated by page (1-based, default 1) and page_size (1-50, default 20) with total_count and has_more. An unknown court_code or an inverted date range is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact clinic matter reference to filter; omit for all matters.",
+          "nullable": true,
+          "name": "matter_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PINELLAS-COUNTY or PINELLAS-CIRCUIT; omit for both.",
+          "enum": [
+            "PINELLAS-COUNTY",
+            "PINELLAS-CIRCUIT",
+            null
+          ],
+          "nullable": true,
+          "name": "court_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the court case number, e.g. 004512.",
+          "nullable": true,
+          "name": "case_number_fragment",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true keeps matters whose recorded attached packet is current; false the stale.",
+          "nullable": true,
+          "name": "packet_is_current",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true keeps matters with at least one calendared entry; false the rest.",
+          "nullable": true,
+          "name": "has_active_deadline",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest recorded business date YYYY-MM-DD, inclusive.",
+          "nullable": true,
+          "name": "recorded_business_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest recorded business date YYYY-MM-DD, inclusive.",
+          "nullable": true,
+          "name": "recorded_business_date_to",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "true returns every recorded read instead of each matter's latest; default false.",
+          "name": "include_superseded",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 to 50; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 20,
+            "total_count": 1,
+            "has_more": false,
+            "rows": [
+              {
+                "read_id": "DBR-2026-0007",
+                "matter_reference": "CCLC-2026-0412",
+                "court_code": "PINELLAS-COUNTY",
+                "case_number": "26-004512-CO",
+                "trigger_event_type": "service_of_summons_and_complaint",
+                "trigger_event_date": "2026-07-17",
+                "attached_packet_reference": "PKT-2026-0412",
+                "attached_packet_version_number": 1,
+                "packet_currency_date": "2026-07-21",
+                "packet_is_current": true,
+                "recorded_business_date": "2026-07-20",
+                "active_deadline_count": 0,
+                "held_entry_count": 0,
+                "latest_deadline_date": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_date_range",
+              "message": "recorded_business_date_from must not be after recorded_business_date_to.",
+              "field": "recorded_business_date_from"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_deadline",
+      "goal": "Reads one deadline entry in full — computation trail, holds open and released, correction revisions, event trail and current standing — so a held, replaced or withdrawn date can still be explained to the intake coordinator or a supervisor.",
+      "behavior": "Pure read; writes nothing. Returns the complete DeadlineEntry, its computation_trail, every DeadlineHold newest first with held/released business dates and release notes, every DeadlineRevision newest first with changed fields and previous/new values, the append-only DeadlineEvent trail, and a standing block comparing the entry's stored packet version and trigger date with the latest recorded docket and deadline bases (is_operative, packet_version_still_current, trigger_event_unchanged, recommended_action as in check_deadline_standing). Works for calendared, held, replaced and withdrawn entries. Refuses unknown deadline_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Entry to read, e.g. DD-2026-0014, from list_deadlines or read_matter_docket.",
+          "name": "deadline_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadline_reference": "DD-2026-0014",
+            "matter_reference": "CCLC-2026-0412",
+            "court_code": "PINELLAS-COUNTY",
+            "case_number": "26-004512-CO",
+            "trigger_event_type": "service_of_summons_and_complaint",
+            "trigger_event_date": "2026-07-17",
+            "packet_reference": "PKT-2026-0412",
+            "packet_version_number": 1,
+            "packet_currency_date": "2026-07-21",
+            "rule_source_identifier": "FL-STAT-83.60",
+            "rule_version_number": 1,
+            "rule_anchor_path": "/83.60/1",
+            "verification_reference": "VER-2026-0031",
+            "period_days": 5,
+            "counting_method": "short_period_exclude_intermediate_nonbusiness",
+            "service_method": "personal",
+            "additional_days": 0,
+            "deadline_date": "2026-07-24",
+            "appointment_date": "2026-07-23",
+            "status": "held",
+            "replaces_deadline_reference": null,
+            "replaced_by_deadline_reference": null,
+            "current_hold_reference": "HLD-2026-0003",
+            "overdue_acknowledgement_code": null,
+            "note": "5-day response period, personal service.",
+            "recorded_business_date": "2026-07-20",
+            "revision_number": 0,
+            "computation_trail": {
+              "governing_citation": "Fla. R. Jud. Admin. 2.514(a)(1)",
+              "counted_days": [
+                {
+                  "date": "2026-07-20",
+                  "ordinal": 1
+                },
+                {
+                  "date": "2026-07-21",
+                  "ordinal": 2
+                },
+                {
+                  "date": "2026-07-22",
+                  "ordinal": 3
+                },
+                {
+                  "date": "2026-07-23",
+                  "ordinal": 4
+                },
+                {
+                  "date": "2026-07-24",
+                  "ordinal": 5
+                }
+              ],
+              "excluded_dates": [
+                {
+                  "date": "2026-07-18",
+                  "reason": "saturday"
+                },
+                {
+                  "date": "2026-07-19",
+                  "reason": "sunday"
+                }
+              ],
+              "base_expiry_date": "2026-07-24",
+              "additional_days_applied": 0,
+              "roll_forward": null
+            },
+            "holds": [
+              {
+                "hold_reference": "HLD-2026-0003",
+                "reason_code": "packet_version_no_longer_current",
+                "reason_note": "CiteWatch notice of 27 July 2026 removed reliance from FL-STAT-83.60 v1.",
+                "held_business_date": "2026-07-27",
+                "released_business_date": null,
+                "release_note": null
+              }
+            ],
+            "revisions": [],
+            "events": [
+              {
+                "event_type": "calendared",
+                "business_date": "2026-07-20",
+                "details": {
+                  "to_status": "calendared"
+                }
+              },
+              {
+                "event_type": "held",
+                "business_date": "2026-07-27",
+                "details": {
+                  "reason_code": "packet_version_no_longer_current"
+                }
+              }
+            ],
+            "standing": {
+              "is_operative": false,
+              "packet_version_still_current": false,
+              "trigger_event_unchanged": true,
+              "recommended_action": "hold_and_replace"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_deadline_reference",
+              "message": "No deadline entry has that reference.",
+              "field": "deadline_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_docket_calendar",
+      "goal": "The completion read: the operative filing-deadline calendar for a local date window, each date naming the matter, case number, packet reference and version, rule anchor and counting method it rests on, with held entries listed separately with their reasons.",
+      "behavior": "Pure read; writes nothing. Returns operative entries (status calendared) whose deadline_date falls in the inclusive window, ordered by date then matter, and held entries in the same window ordered by date, each carrying its open hold's reason_code, reason_note and held_business_date. Replaced and withdrawn entries are excluded from both lists but stay readable through list_deadlines and read_deadline. Also returns overdue_calendared_count (calendared entries dated before the clinic business date) and the as_of_business_date used. Window defaults to the current clinic business date through 30 local days later; an inverted window or unknown court code is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "First local calendar date YYYY-MM-DD in the window; defaults to the business date.",
+          "nullable": true,
+          "name": "from_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Last local calendar date YYYY-MM-DD in the window; defaults to 30 days after from_date.",
+          "nullable": true,
+          "name": "to_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PINELLAS-COUNTY or PINELLAS-CIRCUIT; omit for both.",
+          "enum": [
+            "PINELLAS-COUNTY",
+            "PINELLAS-CIRCUIT",
+            null
+          ],
+          "nullable": true,
+          "name": "court_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact clinic matter reference to filter.",
+          "nullable": true,
+          "name": "matter_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of_business_date": "2026-07-20",
+            "from_date": "2026-07-20",
+            "to_date": "2026-08-19",
+            "time_zone": "America/New_York",
+            "operative_entries": [
+              {
+                "deadline_date": "2026-07-24",
+                "deadline_reference": "DD-2026-0014",
+                "matter_reference": "CCLC-2026-0412",
+                "court_code": "PINELLAS-COUNTY",
+                "case_number": "26-004512-CO",
+                "packet_reference": "PKT-2026-0412",
+                "packet_version_number": 1,
+                "packet_currency_date": "2026-07-21",
+                "rule_source_identifier": "FL-STAT-83.60",
+                "rule_anchor_path": "/83.60/1",
+                "counting_method": "short_period_exclude_intermediate_nonbusiness",
+                "appointment_date": "2026-07-23"
+              }
+            ],
+            "held_entries": [],
+            "overdue_calendared_count": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_date_range",
+              "message": "from_date must not be after to_date.",
+              "field": "from_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_matter_docket",
+      "goal": "Reads one matter's whole docketing picture in DocketDesk — its basis reads, the deadline basis for each packet version, every deadline entry with status and any open hold — so the clerk and the intake coordinator can confirm a calendared date names the right packet version.",
+      "behavior": "Pure read; writes nothing. Returns the matter's latest docket basis, its superseded reads (newest first), the latest deadline basis per packet version, and every deadline entry for the matter ordered by recorded_at, each with status, deadline_date, packet reference and version, rule anchor, counting method, the open hold if any, and its replacement links. Also returns operative_deadlines (status calendared) and held_deadlines separately so the operative date is unambiguous. Refuses unknown matter_reference when no recorded docket basis exists.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Clinic matter reference to read, e.g. CCLC-2026-0412.",
+          "name": "matter_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_reference": "CCLC-2026-0412",
+            "latest_docket_basis": {
+              "read_id": "DBR-2026-0007",
+              "court_code": "PINELLAS-COUNTY",
+              "case_number": "26-004512-CO",
+              "trigger_event_type": "service_of_summons_and_complaint",
+              "trigger_event_date": "2026-07-17",
+              "attached_packet_reference": "PKT-2026-0412",
+              "attached_packet_version_number": 1,
+              "packet_currency_date": "2026-07-21",
+              "packet_is_current": true,
+              "recorded_business_date": "2026-07-20"
+            },
+            "superseded_docket_bases": [],
+            "deadline_bases": [
+              {
+                "read_id": "DLB-2026-0009",
+                "packet_reference": "PKT-2026-0412",
+                "version_number": 1,
+                "rule_source_identifier": "FL-STAT-83.60",
+                "rule_version_number": 1,
+                "rule_anchor_path": "/83.60/1",
+                "verification_reference": "VER-2026-0031",
+                "packet_currency_date": "2026-07-21",
+                "packet_is_current": true
+              }
+            ],
+            "deadlines": [
+              {
+                "deadline_reference": "DD-2026-0014",
+                "packet_version_number": 1,
+                "deadline_date": "2026-07-24",
+                "counting_method": "short_period_exclude_intermediate_nonbusiness",
+                "rule_anchor_path": "/83.60/1",
+                "status": "calendared",
+                "replaces_deadline_reference": null,
+                "replaced_by_deadline_reference": null,
+                "open_hold": null
+              }
+            ],
+            "operative_deadlines": [
+              {
+                "deadline_reference": "DD-2026-0014",
+                "deadline_date": "2026-07-24"
+              }
+            ],
+            "held_deadlines": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_matter_reference",
+              "message": "No recorded docket basis exists for that matter reference.",
+              "field": "matter_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_deadline_basis",
+      "goal": "Records the clerk's read of PacketDesk's deadline basis for one packet version (cited rule source, version, anchor, verification reference, currency date and current-ness) so the rule a deadline computation rests on is transcribed from the packet instead of invented.",
+      "behavior": "Preconditions: a latest DocketBasisMirror row must already exist for matter_reference and must name this packet_reference and version_number; packet_version_number >= 1; rule_source_identifier, rule_anchor_path and verification_reference non-empty; rule_version_number >= 1; packet_currency_date a valid ISO date. Effect: appends a DeadlineBasisMirror row minted as DLB-YYYY-NNNN with the clinic business date and read_at (default: current instant), sets is_latest true, and marks any earlier read of the same packet_reference and version_number is_latest false with superseded_by_read_id. Reads of other packet versions are untouched. Returns the stored basis row. Refuses when no recorded docket basis exists for the matter (no_recorded_docket_basis), when the packet reference or version is not the one the latest docket basis shows attached (packet_version_not_attached_in_matter), or on malformed input; nothing is stored.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Packet reference read from PacketDesk, e.g. PKT-2026-0412.",
+          "name": "packet_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Packet version number, 1 or higher, attached in the matter.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Matter reference the packet states; must match the recorded docket basis.",
+          "name": "matter_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited source identifier copied verbatim, e.g. FL-STAT-83.60.",
+          "name": "rule_source_identifier",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of that source the packet cites, 1 or higher.",
+          "name": "rule_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Section or paragraph anchor exactly as PacketDesk stated it, e.g. /83.60/1.",
+          "name": "rule_anchor_path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AuthorityDesk verification behind the basis, carried for traceability.",
+          "name": "verification_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Currency date YYYY-MM-DD PacketDesk stated for this version.",
+          "name": "packet_currency_date",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether PacketDesk still shows this packet version as current.",
+          "name": "packet_is_current",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PacketDesk's own note on the basis; stored and returned with the entry.",
+          "nullable": true,
+          "name": "basis_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant the peer read was taken, ISO 8601 with offset; defaults to the clinic clock.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "read_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "read_id": "DLB-2026-0009",
+            "packet_reference": "PKT-2026-0412",
+            "version_number": 1,
+            "matter_reference": "CCLC-2026-0412",
+            "rule_source_identifier": "FL-STAT-83.60",
+            "rule_version_number": 1,
+            "rule_anchor_path": "/83.60/1",
+            "verification_reference": "VER-2026-0031",
+            "basis_note": "5-day response period, personal service",
+            "packet_currency_date": "2026-07-21",
+            "packet_is_current": true,
+            "read_at": "2026-07-20T14:25:44+00:00",
+            "recorded_business_date": "2026-07-20",
+            "is_latest": true,
+            "superseded_by_read_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "packet_version_not_attached_in_matter",
+              "message": "The latest docket basis for this matter does not show that packet version attached.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_docket_basis",
+      "goal": "Records the docketing clerk's read of MatterDesk's docket basis for one matter (matter reference, court, case number, triggering event date, attached packet version and its current-ness) so the trigger date is copied from the matter rather than retyped and every later computation rests on a recorded read.",
+      "behavior": "Preconditions: matter_reference non-empty; court_code one of the closed court list (court_name is derived internally from court_code, never supplied); case_number matching YY-NNNNNN-SUFFIX as printed on the court papers; trigger_event_type one of the five closed types; trigger_event_date a valid ISO local calendar date not later than the clinic business date; attached_packet_version_number an integer >= 1; packet_currency_date a valid ISO date; packet_is_current supplied by the caller from the peer read. Effect: appends a new DocketBasisMirror row minted as DBR-YYYY-NNNN, stamped with read_at (default: the current clock instant) and the clinic business date (local date if before the 16:00 cut-off on a clinic business day, otherwise the next clinic business date), sets is_latest true, and marks the matter's prior latest row is_latest false with superseded_by_read_id pointing at the new read; prior rows and existing deadline entries are never edited. Appends a basis_recorded event, plus basis_superseded on the prior row. Returns the stored mirror row including court_name. Refuses invalid court, trigger type, case-number format, packet version below 1, a trigger date later than the clinic business date, or a malformed date, storing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Clinic matter reference read from MatterDesk, e.g. CCLC-2026-0412.",
+          "name": "matter_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PINELLAS-COUNTY or PINELLAS-CIRCUIT; the court name is derived, never supplied.",
+          "enum": [
+            "PINELLAS-COUNTY",
+            "PINELLAS-CIRCUIT"
+          ],
+          "name": "court_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Court case number exactly as printed, format YY-NNNNNN-SUFFIX, e.g. 26-004512-CO.",
+          "name": "case_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of the five listed triggering event types.",
+          "enum": [
+            "service_of_summons_and_complaint",
+            "service_of_notice_of_hearing",
+            "service_of_order",
+            "entry_of_order",
+            "service_of_motion"
+          ],
+          "name": "trigger_event_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local calendar date YYYY-MM-DD of the triggering event, not after today.",
+          "name": "trigger_event_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Packet reference MatterDesk shows attached to the matter.",
+          "name": "attached_packet_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number of that attached packet, 1 or higher.",
+          "name": "attached_packet_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Currency date YYYY-MM-DD the peer stated for that version.",
+          "name": "packet_currency_date",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether MatterDesk still shows that packet version as current.",
+          "name": "packet_is_current",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant the peer read was taken, ISO 8601 with offset; defaults to the clinic clock.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "read_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "read_id": "DBR-2026-0007",
+            "matter_reference": "CCLC-2026-0412",
+            "court_code": "PINELLAS-COUNTY",
+            "court_name": "Pinellas County Court, Sixth Judicial Circuit",
+            "case_number": "26-004512-CO",
+            "trigger_event_type": "service_of_summons_and_complaint",
+            "trigger_event_date": "2026-07-17",
+            "attached_packet_reference": "PKT-2026-0412",
+            "attached_packet_version_number": 1,
+            "packet_currency_date": "2026-07-21",
+            "packet_is_current": true,
+            "read_at": "2026-07-20T14:22:10+00:00",
+            "recorded_business_date": "2026-07-20",
+            "is_latest": true,
+            "superseded_by_read_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_case_number",
+              "message": "case_number must match YY-NNNNNN-SUFFIX as printed on the court papers.",
+              "field": "case_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_deadline_hold",
+      "goal": "Releases an open hold when a re-recorded basis shows the cited packet version current again and the trigger date unchanged, returning the entry to the operative calendar without changing its date.",
+      "behavior": "Preconditions: hold_reference exists and is open (released_business_date null); its entry status is held and has no replaced_by_deadline_reference. Clearance check: the latest DocketBasisMirror for the matter must show this packet reference and version attached and packet_is_current true, the latest DeadlineBasisMirror for that version must show packet_is_current true, and the latest docket basis trigger_event_date and trigger_event_type must equal the entry's stored values. Effect: stamps released_business_date, released_at and release_note on the hold, sets the entry status back to calendared and current_hold_reference to null, keeps deadline_date, computation_trail, revision history and the hold row readable, and appends a released DeadlineEvent. Returns the entry with the closed hold. Refuses hold_already_released, hold_clearance_not_established (the re-recorded bases still show the version non-current or the trigger date changed — the entry must be replaced instead) or entry_replaced (a newer entry already replaced it), storing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open hold reference, from read_deadline or read_matter_docket.",
+          "name": "hold_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the hold is lifted, e.g. the notice was withdrawn and the basis re-recorded.",
+          "name": "release_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadline_reference": "DD-2026-0014",
+            "status": "calendared",
+            "deadline_date": "2026-07-24",
+            "current_hold_reference": null,
+            "hold": {
+              "hold_reference": "HLD-2026-0003",
+              "reason_code": "packet_version_no_longer_current",
+              "released_business_date": "2026-07-28",
+              "released_at": "2026-07-28T15:02:41+00:00",
+              "release_note": "CiteWatch withdrew the 27 July notice; re-recorded reads show version 1 current."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "hold_clearance_not_established",
+              "message": "The recorded reads still show the packet version non-current or the trigger date changed; replace the entry instead.",
+              "field": "hold_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_deadline",
+      "goal": "Terminally withdraws an entry recorded against the wrong matter or packet version or made in error, keeping it and its trail readable so the calendar's history is intact and a fresh entry can take its place.",
+      "behavior": "Preconditions: deadline_reference exists with status calendared or held (an already withdrawn entry is refused; a replaced entry is refused because it is already superseded). reason_code is wrong_matter, wrong_packet_version or recorded_in_error; reason_note non-empty. Effect: sets status withdrawn, keeps deadline_date, computation_trail, revisions and hold rows readable, closes any open hold by stamping its released_at and released_business_date with release_note \"entry withdrawn\" and sets current_hold_reference null, clears nothing else, and appends a withdrawn DeadlineEvent. Withdrawal is terminal: no tool returns a withdrawn entry to the calendar and it never becomes the operative date; recovery is a fresh calendar_deadline against the correct matter and packet version. Returns the withdrawn entry. Refuses entry_already_withdrawn or entry_already_replaced, storing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Entry to withdraw, from list_deadlines or read_deadline.",
+          "name": "deadline_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_matter, wrong_packet_version or recorded_in_error.",
+          "enum": [
+            "wrong_matter",
+            "wrong_packet_version",
+            "recorded_in_error"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The clerk's explanation, stored and returned with the withdrawn entry.",
+          "name": "reason_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deadline_reference": "DD-2026-0015",
+            "matter_reference": "CCLC-2026-0412",
+            "packet_reference": "PKT-2026-0412",
+            "packet_version_number": 1,
+            "deadline_date": "2026-07-24",
+            "status": "withdrawn",
+            "current_hold_reference": null,
+            "replaced_by_deadline_reference": null,
+            "withdrawal": {
+              "reason_code": "wrong_packet_version",
+              "reason_note": "Calendared against version 1 after version 2 was attached.",
+              "recorded_business_date": "2026-07-27",
+              "recorded_at": "2026-07-27T14:05:00+00:00"
+            },
+            "closed_hold": {
+              "hold_reference": "HLD-2026-0004",
+              "reason_code": "packet_version_no_longer_current",
+              "release_note": "entry withdrawn"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "entry_already_replaced",
+              "message": "A replaced entry is already superseded and cannot be withdrawn.",
+              "field": "deadline_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

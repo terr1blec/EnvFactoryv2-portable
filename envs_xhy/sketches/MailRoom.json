@@ -1,0 +1,2773 @@
+{
+  "name": "MailRoom",
+  "description": "Support correspondence console for Palmetto Process Supply in Charleston, SC: one support agent or correspondence lead searches past customer threads, preserves the original inbound message, replies in the same conversation against a named contact, records and corrects delivery receipts, resends bounced replies and reopens threads on new evidence, handing conversation, message and receipt references to the other support systems.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Conversation",
+      "role": "One customer correspondence thread: the record whose conversation_reference the agent carries to TicketBoard, carrying MailRoom's own thread identity, threading metadata, tags and the separately recorded external customer references.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_inbound_message when no stored internet_message_id matches and no conversation_reference is named; appended to by later inbound messages and by send_reply/resend_message; status moves to open on any inbound message and awaiting_customer on any outbound send, and closed/reopened only through set_conversation_status; tags change through add_conversation_tag/remove_conversation_tag; organization/account/contact/case references change only through set_customer_references; correct_message and void_message recompute original_message_reference, first_received_at, last_message_at, latest_message_reference and the message counts. Read by search_conversations, get_conversation and get_delivery_receipt. Opening world: four conversations exist at 2026-07-20T14:00:00Z - one open conversation holding a single unanswered inbound message received 2026-07-20T13:52:00Z from dana.whitfield@customer.example with no external references recorded yet, one awaiting_customer conversation from 2026-07-16 whose reply to d.whitfield@customer.example hard-bounced 5.1.1 and is still awaiting a resend, one awaiting_customer shipping conversation from 2026-07-17 with a delivered reply, and one closed invoice conversation from 2026-07-14 with a delivered reply; the three older conversations already carry recorded external references.",
+      "fields": [
+        {
+          "name": "conversation_reference",
+          "type": "string",
+          "description": "MailRoom thread identifier (cnv_ prefix), distinct from every message, receipt, draft, event, ticket and customer identifier and never derived from an internet message id."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "Delivery channel; email in the opening data, catalogue from get_reference_data."
+        },
+        {
+          "name": "subject_normalised",
+          "type": "string",
+          "description": "subject_as_received of the opening message with leading Re:/Fwd: prefixes stripped and whitespace collapsed; display and search aid only, never a threading key."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open (inbound work outstanding or newly received), awaiting_customer (last outbound message sent, no newer inbound), closed (set by set_conversation_status). Any inbound message forces open; send_reply and resend_message set awaiting_customer."
+        },
+        {
+          "name": "organization_reference",
+          "type": "string",
+          "description": "Opaque CustomerDirectory organization identifier recorded by the agent through set_customer_references; null until recorded; MailRoom never derives, validates or edits the master record."
+        },
+        {
+          "name": "account_reference",
+          "type": "string",
+          "description": "Opaque CustomerDirectory account identifier recorded through set_customer_references; separate from and never equal to the contact or organization reference."
+        },
+        {
+          "name": "contact_reference",
+          "type": "string",
+          "description": "Opaque CustomerDirectory contact identifier recorded through set_customer_references; this is the named customer contact the agent later verifies against a delivery receipt."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Optional opaque cross-reference supplied by the agent (for example a TicketBoard ticket number); MailRoom stores it and never interprets ticket status, owner, priority or deadlines."
+        },
+        {
+          "name": "tags",
+          "type": "array",
+          "description": "Operator-applied catalogue tags (product-failure, replacement-part, warranty, shipping, invoice, escalation) added and removed by add_conversation_tag/remove_conversation_tag; duplicates never stored."
+        },
+        {
+          "name": "participants",
+          "type": "array",
+          "description": "Observed header addresses as objects {name, address, direction} aggregated from active messages; message evidence and search aid only, never a customer identifier."
+        },
+        {
+          "name": "original_message_reference",
+          "type": "string",
+          "description": "message_reference of the earliest active inbound message, the citable original for the whole case; recomputed when that message is voided or moved to another conversation."
+        },
+        {
+          "name": "latest_message_reference",
+          "type": "string",
+          "description": "message_reference of the active message with the latest event timestamp (received_at or sent_at, tie-break recorded_at)."
+        },
+        {
+          "name": "first_received_at",
+          "type": "string",
+          "description": "received_at of the earliest active inbound message, UTC ISO-8601; null when no active inbound message remains."
+        },
+        {
+          "name": "last_message_at",
+          "type": "string",
+          "description": "Event timestamp of the latest active message, UTC ISO-8601; drives search ordering."
+        },
+        {
+          "name": "inbound_message_count",
+          "type": "integer",
+          "description": "Count of active and corrected inbound messages; void messages are excluded."
+        },
+        {
+          "name": "outbound_message_count",
+          "type": "integer",
+          "description": "Count of active outbound messages, including resends; void messages are excluded."
+        },
+        {
+          "name": "unanswered_inbound",
+          "type": "boolean",
+          "description": "Derived at read time: true when the latest active message in the thread is inbound, so the agent still owes a reply; false after send_reply or resend_message."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the conversation record was created, taken from the clock at that write."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the most recent change to the conversation record or its derived summary fields."
+        }
+      ]
+    },
+    {
+      "name": "Message",
+      "role": "One preserved inbound or outbound email inside a conversation, with its own MailRoom identifier, RFC 5322 identity and threading headers, so the agent can quote the original message and verify each reply and its delivery state.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_inbound_message (direction inbound, status active, delivery_state null), by send_reply (outbound, delivery_state accepted) or by resend_message (outbound copy of a prior outbound message with attempt_number + 1). Outbound messages are never edited or voided after send: wrong addressing is recovered by resend_message and wrong content by a further reply. Inbound messages are corrected through correct_message (status corrected, prior values retained) or retired through void_message (status void). delivery_state is recomputed from active receipts by record_delivery_receipt and correct_delivery_receipt.",
+      "fields": [
+        {
+          "name": "message_reference",
+          "type": "string",
+          "description": "MailRoom message identifier (msg_ prefix), distinct from conversation_reference, internet_message_id and every external identifier."
+        },
+        {
+          "name": "conversation_reference",
+          "type": "string",
+          "description": "The conversation this message belongs to; changed only by correct_message on an inbound message."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "inbound or outbound."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active (counts in the thread and in threading lookups), corrected (active content with corrected metadata and retained prior values), or void (retired, readable, excluded from counts, threading anchors and search)."
+        },
+        {
+          "name": "internet_message_id",
+          "type": "string",
+          "description": "RFC 5322 Message-ID header as received or generated, angle-bracketed; unique among active and corrected messages, null when absent on inbound mail. This value, not the subject or sender, is the threading anchor."
+        },
+        {
+          "name": "in_reply_to_message_id",
+          "type": "string",
+          "description": "RFC 5322 In-Reply-To header value, nullable."
+        },
+        {
+          "name": "references_message_ids",
+          "type": "array",
+          "description": "RFC 5322 References header values as an array of angle-bracketed message ids; empty when absent."
+        },
+        {
+          "name": "from",
+          "type": "object",
+          "description": "Sender as {name, address}; for outbound messages this is the operator address agent@palmetto.example with display name Palmetto Process Supply Support."
+        },
+        {
+          "name": "to",
+          "type": "array",
+          "description": "Array of {name, address, contact_reference} recipients; contact_reference is the opaque CustomerDirectory contact the agent named for that recipient, null when unknown."
+        },
+        {
+          "name": "cc",
+          "type": "array",
+          "description": "Array of {name, address, contact_reference} copied recipients; each also receives its own delivery receipt."
+        },
+        {
+          "name": "bcc",
+          "type": "array",
+          "description": "Array of {name, address, contact_reference} blind-copied recipients, visible to the operator only and never in a customer-visible reply."
+        },
+        {
+          "name": "reply_to",
+          "type": "array",
+          "description": "Optional Reply-To addresses as {name, address}; null when the message carried none."
+        },
+        {
+          "name": "subject_as_received",
+          "type": "string",
+          "description": "Subject exactly as recorded or sent, prefixes retained; the body of a genuinely received message is never rewritten."
+        },
+        {
+          "name": "body_text",
+          "type": "string",
+          "description": "Plain-text body preserved exactly as recorded or sent."
+        },
+        {
+          "name": "body_html",
+          "type": "string",
+          "description": "Optional HTML body; null when the message had none."
+        },
+        {
+          "name": "attachment_metadata",
+          "type": "array",
+          "description": "Metadata only, objects {filename, content_type, size_bytes, sha256}; MailRoom stores no file content."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Inbound arrival instant, UTC ISO-8601, never later than the clock; null on outbound messages. Correctable with a reason."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Outbound dispatch instant, equal to the clock at send_reply or resend_message; null on inbound messages."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant MailRoom stored the message, from the clock."
+        },
+        {
+          "name": "delivery_state",
+          "type": "string",
+          "description": "Outbound only: aggregated state of the recipients' latest active receipts, taking the most severe of failed, bounced, complaint, deferred, delivered and otherwise accepted; null on inbound messages."
+        },
+        {
+          "name": "attempt_number",
+          "type": "integer",
+          "description": "Delivery attempt this message represents; 1 for a first send, incremented by resend_message."
+        },
+        {
+          "name": "resend_of_message_reference",
+          "type": "string",
+          "description": "message_reference of the earlier outbound message this one re-attempts; null for an original message."
+        },
+        {
+          "name": "prior_values",
+          "type": "array",
+          "description": "Retained correction history for inbound messages, objects {field, previous_value, reason_code, corrected_at}; empty until correct_message runs."
+        }
+      ]
+    },
+    {
+      "name": "ReplyDraft",
+      "role": "An unsent outbound reply the agent composes, corrects or discards before dispatch, so a known-wrong reply is never sent to the customer.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_reply_draft in an existing conversation, edited by update_reply_draft while still a draft, terminated as discarded by discard_reply_draft or as sent by send_reply (which records sent_message_reference). Only a draft in status draft can be sent; discarded and sent drafts are terminal and remain readable on the conversation.",
+      "fields": [
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "MailRoom draft identifier (drf_ prefix), separate from message and conversation identifiers."
+        },
+        {
+          "name": "conversation_reference",
+          "type": "string",
+          "description": "The conversation the reply belongs to; fixed at creation."
+        },
+        {
+          "name": "in_reply_to_message_reference",
+          "type": "string",
+          "description": "The message being answered; defaults to the conversation's latest active inbound message and determines the outbound In-Reply-To and References headers."
+        },
+        {
+          "name": "recipients",
+          "type": "array",
+          "description": "Array of {address, display_name, contact_reference} named recipients; each becomes a To recipient and receives its own delivery receipt."
+        },
+        {
+          "name": "cc",
+          "type": "array",
+          "description": "Array of {address, display_name, contact_reference} copied recipients."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Reply subject; defaults to Re: plus the conversation's subject_normalised and is editable until sent."
+        },
+        {
+          "name": "body_text",
+          "type": "string",
+          "description": "Plain-text reply body, required non-empty at creation and at send."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft (editable and sendable), discarded (never sent, terminal) or sent (dispatched; sent_message_reference set, terminal)."
+        },
+        {
+          "name": "sent_message_reference",
+          "type": "string",
+          "description": "message_reference of the outbound message produced by send_reply; null until sent."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the draft was created, from the clock."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the last edit, discard or send."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryReceipt",
+      "role": "Per-recipient delivery evidence for one outbound message: the object whose receipt_reference and recipient_contact_reference the agent carries to TicketBoard to prove which named contact received the response.",
+      "visibility": "direct",
+      "lifecycle": "One accepted receipt row is created per To and Cc recipient by send_reply and by resend_message; later MTA outcomes are appended per attempt by record_delivery_receipt (accepted then delivered, or accepted then deferred then failed) and only in non-decreasing occurred_at order. A mis-keyed row is never edited: correct_delivery_receipt supersedes it (record_state superseded, superseded_by_receipt_reference set) and inserts a replacement active row. The message delivery_state is recomputed from active rows only. Read by get_delivery_receipt and nested in get_conversation.",
+      "fields": [
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "MailRoom receipt identifier (rcp_ prefix), separate from message and conversation identifiers."
+        },
+        {
+          "name": "message_reference",
+          "type": "string",
+          "description": "The outbound message this evidence belongs to."
+        },
+        {
+          "name": "conversation_reference",
+          "type": "string",
+          "description": "The conversation of that message, for cross-system reference without re-reading the message."
+        },
+        {
+          "name": "attempt_number",
+          "type": "integer",
+          "description": "Delivery attempt the event belongs to; matches the message attempt_number, incremented only by a resend."
+        },
+        {
+          "name": "recipient_address",
+          "type": "string",
+          "description": "The To or Cc address the event applies to, lower-cased; must be one of the message recipients."
+        },
+        {
+          "name": "recipient_display_name",
+          "type": "string",
+          "description": "Display name supplied with the recipient; null when unknown."
+        },
+        {
+          "name": "recipient_contact_reference",
+          "type": "string",
+          "description": "Opaque CustomerDirectory contact reference the agent named for this recipient; this is how the agent verifies which named contact received the reply, null when no contact was named."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Delivery event status: accepted, delivered, deferred, bounced, failed or complaint, catalogue in get_reference_data."
+        },
+        {
+          "name": "record_state",
+          "type": "string",
+          "description": "active (counts toward the message delivery_state) or superseded (readable history replaced by a correction)."
+        },
+        {
+          "name": "dsn_action",
+          "type": "string",
+          "description": "RFC 3464 Action value: delivered, failed, delayed or relayed; must agree with status (accepted relayed, delivered delivered, deferred delayed, bounced and failed failed, complaint delivered)."
+        },
+        {
+          "name": "dsn_status_code",
+          "type": "string",
+          "description": "RFC 3464 Status code such as 2.0.0, 4.2.2, 5.1.1, 5.2.2, 5.7.1 or 4.4.7; when supplied it must be a catalogue code whose implied status matches this row status."
+        },
+        {
+          "name": "diagnostic_code",
+          "type": "string",
+          "description": "RFC 3464 Diagnostic-Code text such as smtp; 550 5.1.1 <address> unknown recipient."
+        },
+        {
+          "name": "remote_mta",
+          "type": "string",
+          "description": "Remote MTA that produced the event, such as mx.customer.example; null when unknown."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Instant the simulated MTA event happened, UTC ISO-8601, never earlier than the message sent_at nor later than the clock."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant MailRoom recorded the row, from the clock."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Evidence source; simulated for every locally recorded event."
+        },
+        {
+          "name": "superseded_by_receipt_reference",
+          "type": "string",
+          "description": "receipt_reference of the replacement row when record_state is superseded; null otherwise."
+        },
+        {
+          "name": "correction_reason_code",
+          "type": "string",
+          "description": "Reason the row was superseded: wrong_status, wrong_recipient, wrong_occurred_at, wrong_attempt or other; null for an original row."
+        },
+        {
+          "name": "correction_note",
+          "type": "string",
+          "description": "Optional free-text explanation supplied with a correction; null for an original row."
+        }
+      ]
+    },
+    {
+      "name": "ConversationEvent",
+      "role": "Append-only audit row recording every correspondence change (message recorded, draft created/updated/discarded, reply sent or resent, receipt recorded/corrected, tags, external references, message correction or void, status change) so prior values stay readable after corrections.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every MailRoom write tool and read only through the events array of get_conversation; never edited or deleted, and never exposed on a peer-facing readback.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "MailRoom event identifier (evt_ prefix)."
+        },
+        {
+          "name": "conversation_reference",
+          "type": "string",
+          "description": "The conversation the change belongs to."
+        },
+        {
+          "name": "message_reference",
+          "type": "string",
+          "description": "The message concerned, when the event concerns one; null otherwise."
+        },
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "The receipt concerned, when the event concerns one; null otherwise."
+        },
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "The draft concerned, when the event concerns one; null otherwise."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "message_recorded, conversation_reopened, draft_created, draft_updated, draft_discarded, reply_sent, reply_resent, receipt_recorded, receipt_corrected, tag_added, tag_removed, references_recorded, references_corrected, message_corrected, message_voided or status_changed."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Instant the change was made, equal to the clock at the write."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "The signed-in operator address, agent@palmetto.example."
+        },
+        {
+          "name": "detail",
+          "type": "object",
+          "description": "Event-specific values: previous and new status, previous and new references, prior field values for a correction, the superseded receipt reference, or the reason code and note."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_conversation_tag",
+      "goal": "Applies a catalogue tag to a conversation so the agent can find related threads by product, symptom or topic and hand the tag set to TicketBoard.",
+      "behavior": "Preconditions: the conversation exists; tag is non-empty and normalised to lower case with hyphens. A tag already present on the conversation is refused as a duplicate. Seeded catalogue values are product-failure, replacement-part, warranty, shipping, invoice and escalation; a new lower-case hyphenated tag of up to 40 characters is also accepted and then appears in the conversation's tag list. Effects: tag appended to the conversation tags, updated_at changed, a tag_added ConversationEvent. Returns the conversation's tag list and the event reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Conversation to tag (cnv_ prefix).",
+          "name": "conversation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tag such as replacement-part; lower-cased and hyphen-normalised before storing.",
+          "name": "tag",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "conversation_reference": "cnv_01j4f3k2m9",
+            "tags": [
+              "product-failure",
+              "replacement-part"
+            ],
+            "event_reference": "evt_01j4fdd4",
+            "updated_at": "2026-07-20T14:09:30Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_tag",
+              "message": "conversation cnv_01j4f3k2m9 already carries tag replacement-part",
+              "field": "tag"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_delivery_receipt",
+      "goal": "Supersedes a mis-keyed delivery receipt (wrong status, recipient, occurrence time or attempt) with a replacement revision and a reason, leaving the original readable, so a stale or wrong delivery state cannot mislead the agent or TicketBoard.",
+      "behavior": "Preconditions: the receipt exists and its record_state is active; at least one of status, dsn_action, dsn_status_code, diagnostic_code, remote_mta, occurred_at or attempt_number is supplied; reason_code is required. Supplied values must satisfy the same mapping, recipient-membership and time rules as record_delivery_receipt (occurred_at not before the message sent_at nor after the clock). Effects: the original row becomes record_state superseded with superseded_by_receipt_reference, correction_reason_code and correction_note set; a new active row is inserted with the corrected values, the same message_reference and recipient_address unless a new recipient_address is supplied; the message delivery_state is recomputed from active rows only; a receipt_corrected ConversationEvent is appended. Returns the superseded row, the replacement row and the recomputed message delivery_state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active receipt to supersede (rcp_ prefix).",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_status, wrong_recipient, wrong_occurred_at, wrong_attempt or other.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected delivery status: accepted, delivered, deferred, bounced, failed or complaint.",
+          "enum": [
+            "accepted",
+            "delivered",
+            "deferred",
+            "bounced",
+            "failed",
+            "complaint",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected RFC 3464 Action: delivered, failed, delayed or relayed.",
+          "enum": [
+            "delivered",
+            "failed",
+            "delayed",
+            "relayed",
+            null
+          ],
+          "nullable": true,
+          "name": "dsn_action",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected RFC 3464 Status code from the catalogue; must agree with the status.",
+          "nullable": true,
+          "name": "dsn_status_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected Diagnostic-Code text.",
+          "nullable": true,
+          "name": "diagnostic_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected remote MTA host.",
+          "nullable": true,
+          "name": "remote_mta",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected recipient address; must be a To or Cc address of the same message.",
+          "nullable": true,
+          "name": "recipient_address",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected occurrence instant (UTC ISO-8601) within the sent_at to clock window.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_at",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected attempt number; must equal the message attempt_number.",
+          "nullable": true,
+          "name": "attempt_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text explanation stored on both rows.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "superseded_receipt": {
+              "receipt_reference": "rcp_01j4fb2m",
+              "status": "delivered",
+              "record_state": "superseded",
+              "superseded_by_receipt_reference": "rcp_01j4fc7q",
+              "correction_reason_code": "wrong_status"
+            },
+            "replacement_receipt": {
+              "receipt_reference": "rcp_01j4fc7q",
+              "message_reference": "msg_01j4f4z9x1",
+              "conversation_reference": "cnv_01j4f3k2m9",
+              "attempt_number": 1,
+              "recipient_address": "dana.whitfield@customer.example",
+              "recipient_contact_reference": "ctc_5517",
+              "status": "bounced",
+              "record_state": "active",
+              "dsn_action": "failed",
+              "dsn_status_code": "5.1.1",
+              "occurred_at": "2026-07-20T14:22:41Z",
+              "recorded_at": "2026-07-20T14:30:02Z"
+            },
+            "message_delivery_state": "bounced",
+            "event_reference": "evt_01j4fcd1"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "receipt_already_superseded",
+              "message": "receipt rcp_01j4fb2m is already superseded by rcp_01j4fc7q",
+              "field": "receipt_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_message",
+      "goal": "Fixes mis-keyed metadata on a recorded inbound message (arrival time, addresses, subject, internet message id, threading headers or the conversation it belongs to) with a reason, keeping the prior values readable so the thread the agent cites to TicketBoard is accurate.",
+      "behavior": "Preconditions: the message exists, is inbound, has status active or corrected, and at least one correctable field is supplied; reason_code is required. body_text and body_html are not correctable and a supplied body is refused, because the body of a genuinely received message is never rewritten; a wholly wrong record is voided instead. A supplied internet_message_id must not duplicate another stored active or corrected message and must be angle-bracketed. A supplied conversation_reference must exist. A supplied received_at must not be later than the current clock and must not be earlier than the event time of the message its in_reply_to_message_id threads to. Effects: fields updated, status becomes corrected, prior_values gains one entry per changed field {field, previous_value, reason_code, corrected_at}; both the previous and the new conversation recompute original_message_reference, first_received_at, last_message_at, latest_message_reference, participants, counts and updated_at; message_corrected ConversationEvents are appended to each affected conversation. Returns the corrected message, the changed fields and the affected conversation summaries.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inbound message to correct (msg_ prefix).",
+          "name": "message_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_time, wrong_sender, wrong_recipient, wrong_message_id, wrong_thread or other.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected arrival instant (UTC ISO-8601), not later than the clock nor earlier than its anchor.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected sender address as it appeared on the message.",
+          "nullable": true,
+          "name": "from_address",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected sender display name.",
+          "nullable": true,
+          "name": "from_name",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected To recipients as objects {address, name, contact_reference}; replaces the whole list.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "to",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected Cc recipients as objects {address, name, contact_reference}; replaces the whole list.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected subject exactly as received, prefixes retained.",
+          "nullable": true,
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected RFC 5322 Message-ID, angle-bracketed and unique among stored messages.",
+          "nullable": true,
+          "name": "internet_message_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected RFC 5322 In-Reply-To value.",
+          "nullable": true,
+          "name": "in_reply_to_message_id",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected RFC 5322 References values as angle-bracketed ids.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "references_message_ids",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Conversation the message belongs to, used when it was filed in the wrong thread.",
+          "nullable": true,
+          "name": "conversation_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text explanation stored on the event and in prior_values.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "message": {
+              "message_reference": "msg_01j4f3k2n1",
+              "conversation_reference": "cnv_01j4f3k2m9",
+              "direction": "inbound",
+              "status": "corrected",
+              "internet_message_id": "<CAF1x9@mail.customer.example>",
+              "from": {
+                "name": "Dana Whitfield",
+                "address": "dana.whitfield@customer.example"
+              },
+              "received_at": "2026-07-20T13:47:00Z",
+              "recorded_at": "2026-07-20T14:05:00Z",
+              "prior_values": [
+                {
+                  "field": "received_at",
+                  "previous_value": "2026-07-20T13:52:00Z",
+                  "reason_code": "wrong_time",
+                  "corrected_at": "2026-07-20T14:26:00Z"
+                }
+              ]
+            },
+            "changed_fields": [
+              "received_at"
+            ],
+            "conversations": [
+              {
+                "conversation_reference": "cnv_01j4f3k2m9",
+                "original_message_reference": "msg_01j4f3k2n1",
+                "first_received_at": "2026-07-20T13:47:00Z",
+                "last_message_at": "2026-07-20T13:47:00Z",
+                "inbound_message_count": 1,
+                "outbound_message_count": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "body_not_correctable",
+              "message": "the body of a received message cannot be rewritten; void the message instead",
+              "field": "body_text"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_reply_draft",
+      "goal": "Composes an unsent outbound reply in an existing conversation, named to a customer contact, so the agent can review or correct it before anything reaches the customer.",
+      "behavior": "Preconditions: the conversation exists; at least one recipient with a non-blank address; body_text non-empty. in_reply_to_message_reference defaults to the conversation's latest active inbound message and, when supplied, must be an active or corrected message of that conversation. subject defaults to 'Re: ' plus the conversation's subject_normalised. Drafts are visible only to the operator, are never carried to peers and do not change the conversation status or message counts. Effects: new draft_reference with status draft, a draft_created ConversationEvent, conversation updated_at. Returns the draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Conversation the reply belongs to (cnv_ prefix).",
+          "name": "conversation_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "To recipients as objects {address (required), display_name, contact_reference}; at least one.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "recipients",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plain-text reply body; must be non-empty.",
+          "name": "body_text",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Message being answered (msg_ prefix); defaults to the latest active inbound message.",
+          "nullable": true,
+          "name": "in_reply_to_message_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Cc recipients as objects {address, display_name, contact_reference}; defaults to an empty array.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reply subject; defaults to 'Re: ' plus the conversation's normalised subject.",
+          "nullable": true,
+          "name": "subject",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "draft": {
+              "draft_reference": "drf_01j4f7p3",
+              "conversation_reference": "cnv_01j4f3k2m9",
+              "in_reply_to_message_reference": "msg_01j4f3k2n1",
+              "recipients": [
+                {
+                  "address": "dana.whitfield@customer.example",
+                  "display_name": "Dana Whitfield",
+                  "contact_reference": "ctc_5517"
+                }
+              ],
+              "cc": [],
+              "subject": "Re: Replacement part 88-4410 failure",
+              "body_text": "Dana, the specialist has diagnosed the seal failure and a replacement kit ships today.",
+              "status": "draft",
+              "sent_message_reference": null,
+              "created_at": "2026-07-20T14:16:00Z",
+              "updated_at": "2026-07-20T14:16:00Z"
+            },
+            "event_reference": "evt_01j4f7p4"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_argument",
+              "message": "body_text must not be empty",
+              "field": "body_text"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_reply_draft",
+      "goal": "Retires a never-sent draft so a known-wrong reply can never be dispatched to the customer, keeping the discarded draft readable on the conversation.",
+      "behavior": "Preconditions: the draft exists and its status is draft; a sent or already discarded draft is refused as terminal, and a sent reply is recovered only by a further reply or a resend. Effects: status becomes discarded (terminal), updated_at changes, a draft_discarded ConversationEvent with the reason code is appended; no message, receipt or conversation status change occurs. Returns the discarded draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier (drf_ prefix) to discard.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the draft is discarded: wrong_content, wrong_recipient, superseded or other.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text explanation stored on the event.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "draft": {
+              "draft_reference": "drf_01j4f7p3",
+              "conversation_reference": "cnv_01j4f3k2m9",
+              "status": "discarded",
+              "sent_message_reference": null,
+              "updated_at": "2026-07-20T14:19:05Z"
+            },
+            "event_reference": "evt_01j4f9a1",
+            "reason_code": "wrong_recipient"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_discardable",
+              "message": "draft drf_01j4f7p3 has status sent and cannot be discarded",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_conversation",
+      "goal": "The full thread readback: conversation identity, recorded external references, tags, status and the ordered messages with their own identifiers, RFC 5322 linkage, per-message delivery state, receipts, drafts and audit trail, used before creating or reopening a ticket and after a reply.",
+      "behavior": "Read-only. Requires an existing conversation_reference; an unknown reference is refused. Returns the conversation object with every conversation field, plus messages ordered by event timestamp then recorded_at (void messages included and flagged by status), each with its receipts array, plus the conversation's drafts and its ConversationEvent audit rows newest first. unanswered_inbound is computed at read time from the latest active message. Never persists anything, so reading does not advance, expire or reopen anything.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "MailRoom conversation identifier (cnv_ prefix) from search_conversations.",
+          "name": "conversation_reference",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When false the audit trail is returned as an empty array; defaults to true.",
+          "name": "include_events",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "conversation": {
+              "conversation_reference": "cnv_01j4f3k2m9",
+              "channel": "email",
+              "subject_normalised": "Replacement part 88-4410 failure",
+              "status": "open",
+              "organization_reference": "org_8841",
+              "account_reference": "acc_2210",
+              "contact_reference": "ctc_5517",
+              "case_reference": "TB-10042",
+              "tags": [
+                "product-failure"
+              ],
+              "participants": [
+                {
+                  "name": "Dana Whitfield",
+                  "address": "dana.whitfield@customer.example",
+                  "direction": "inbound"
+                }
+              ],
+              "original_message_reference": "msg_01j4f3k2n1",
+              "latest_message_reference": "msg_01j4f3k2n1",
+              "first_received_at": "2026-07-20T13:52:00Z",
+              "last_message_at": "2026-07-20T13:52:00Z",
+              "inbound_message_count": 1,
+              "outbound_message_count": 0,
+              "unanswered_inbound": true,
+              "created_at": "2026-07-20T13:52:00Z",
+              "updated_at": "2026-07-20T14:05:00Z"
+            },
+            "messages": [
+              {
+                "message_reference": "msg_01j4f3k2n1",
+                "conversation_reference": "cnv_01j4f3k2m9",
+                "direction": "inbound",
+                "status": "active",
+                "internet_message_id": "<CAF1x9@mail.customer.example>",
+                "in_reply_to_message_id": null,
+                "references_message_ids": [],
+                "from": {
+                  "name": "Dana Whitfield",
+                  "address": "dana.whitfield@customer.example"
+                },
+                "to": [
+                  {
+                    "name": "Support",
+                    "address": "support@palmetto.example",
+                    "contact_reference": null
+                  }
+                ],
+                "cc": [],
+                "bcc": [],
+                "reply_to": null,
+                "subject_as_received": "RE: Replacement part 88-4410 failure",
+                "body_text": "The replacement part 88-4410 failed again on start-up...",
+                "body_html": null,
+                "attachment_metadata": [
+                  {
+                    "filename": "photo.jpg",
+                    "content_type": "image/jpeg",
+                    "size_bytes": 182341,
+                    "sha256": "9f2c..."
+                  }
+                ],
+                "received_at": "2026-07-20T13:52:00Z",
+                "sent_at": null,
+                "recorded_at": "2026-07-20T14:05:00Z",
+                "delivery_state": null,
+                "attempt_number": 1,
+                "resend_of_message_reference": null,
+                "prior_values": [],
+                "receipts": []
+              }
+            ],
+            "drafts": [],
+            "events": [
+              {
+                "event_reference": "evt_01j4f4a",
+                "conversation_reference": "cnv_01j4f3k2m9",
+                "message_reference": "msg_01j4f3k2n1",
+                "receipt_reference": null,
+                "draft_reference": null,
+                "event_type": "message_recorded",
+                "occurred_at": "2026-07-20T14:05:00Z",
+                "actor": "agent@palmetto.example",
+                "detail": {
+                  "direction": "inbound",
+                  "threading": "new_conversation"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No conversation with conversation_reference cnv_unknown",
+              "field": "conversation_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_delivery_receipt",
+      "goal": "The handoff readback for an outbound message: exposes the receipt reference, recipient contact reference, address, status and occurrence time the agent carries to TicketBoard to prove which named contact received the reply.",
+      "behavior": "Read-only. Supply exactly one of message_reference or receipt_reference; supplying both or neither is refused. With message_reference the tool returns every receipt of that outbound message (active and superseded, newest first) with the message delivery_state and a delivered_to_contacts list derived from active delivered rows. With receipt_reference it returns that single receipt including record_state and superseded_by_receipt_reference. An inbound message has no receipts and is refused. Never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Outbound message identifier (msg_ prefix) whose receipts are wanted.",
+          "nullable": true,
+          "name": "message_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Single receipt identifier (rcp_ prefix) to read on its own.",
+          "nullable": true,
+          "name": "receipt_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "conversation_reference": "cnv_01j4f3k2m9",
+            "message_reference": "msg_01j4f4z9x1",
+            "attempt_number": 1,
+            "delivery_state": "bounced",
+            "delivered_to_contacts": [],
+            "receipts": [
+              {
+                "receipt_reference": "rcp_01j4fb2m",
+                "message_reference": "msg_01j4f4z9x1",
+                "conversation_reference": "cnv_01j4f3k2m9",
+                "attempt_number": 1,
+                "recipient_address": "d.whitfield@customer.example",
+                "recipient_display_name": "Dana Whitfield",
+                "recipient_contact_reference": "ctc_5517",
+                "status": "bounced",
+                "record_state": "active",
+                "dsn_action": "failed",
+                "dsn_status_code": "5.1.1",
+                "diagnostic_code": "smtp; 550 5.1.1 <d.whitfield@customer.example> unknown recipient",
+                "remote_mta": "mx.customer.example",
+                "occurred_at": "2026-07-20T13:20:04Z",
+                "recorded_at": "2026-07-20T14:10:00Z",
+                "source": "simulated",
+                "superseded_by_receipt_reference": null,
+                "correction_reason_code": null,
+                "correction_note": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_argument",
+              "message": "supply exactly one of message_reference or receipt_reference",
+              "field": "receipt_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_message",
+      "goal": "Reads one message with its headers, bodies, attachment metadata, conversation identity and receipts, used to confirm the exact message_reference and internet_message_id quoted to TicketBoard and to inspect a corrected or void record.",
+      "behavior": "Read-only. Requires an existing message_reference; unknown references are refused. Returns the full message object with conversation_reference, direction, status, RFC 5322 headers, addresses with their named contact references, bodies, attachment metadata, timestamps, delivery_state, attempt_number, resend_of_message_reference, prior_values and the receipts attached to it (active and superseded). Void and corrected messages stay readable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "MailRoom message identifier (msg_ prefix) from a conversation read or write response.",
+          "name": "message_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message": {
+              "message_reference": "msg_01j4f3k2n1",
+              "conversation_reference": "cnv_01j4f3k2m9",
+              "direction": "inbound",
+              "status": "active",
+              "internet_message_id": "<CAF1x9@mail.customer.example>",
+              "in_reply_to_message_id": null,
+              "references_message_ids": [],
+              "from": {
+                "name": "Dana Whitfield",
+                "address": "dana.whitfield@customer.example"
+              },
+              "to": [
+                {
+                  "name": "Support",
+                  "address": "support@palmetto.example",
+                  "contact_reference": null
+                }
+              ],
+              "cc": [],
+              "bcc": [],
+              "reply_to": null,
+              "subject_as_received": "RE: Replacement part 88-4410 failure",
+              "body_text": "The replacement part 88-4410 failed again on start-up...",
+              "body_html": null,
+              "attachment_metadata": [],
+              "received_at": "2026-07-20T13:52:00Z",
+              "sent_at": null,
+              "recorded_at": "2026-07-20T14:05:00Z",
+              "delivery_state": null,
+              "attempt_number": 1,
+              "resend_of_message_reference": null,
+              "prior_values": [],
+              "receipts": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No message with message_reference msg_unknown",
+              "field": "message_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the operator the local catalogues, the signed-in operator identity, the clock and the support-hours context needed before searching or writing, so that status, tag and DSN values used elsewhere are discoverable.",
+      "behavior": "Read-only, no parameters. Returns the signed-in operator (agent@palmetto.example, display name Palmetto Process Supply Support), time_zone America/New_York, the UTC offset in effect (-04:00 on the opening instant), support_hours 08:00-18:00 Monday-Friday, current_time equal to the environment clock (2026-07-20T14:00:00+00:00 at the opening instant), channel catalogue ['email'], direction catalogue ['inbound','outbound'], conversation status catalogue ['open','awaiting_customer','closed'], the seeded tag catalogue ['product-failure','replacement-part','warranty','shipping','invoice','escalation'] (add_conversation_tag also accepts a new lower-case hyphenated tag), and the delivery status catalogue with each status's implied dsn_action plus the dsn_status_code catalogue (2.0.0, 4.2.2, 4.4.7, 5.1.1, 5.2.2, 5.7.1). Never changes state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "operator": {
+              "address": "agent@palmetto.example",
+              "display_name": "Palmetto Process Supply Support"
+            },
+            "time_zone": "America/New_York",
+            "utc_offset": "-04:00",
+            "support_hours": "08:00-18:00 Monday-Friday",
+            "current_time": "2026-07-20T14:00:00+00:00",
+            "channels": [
+              "email"
+            ],
+            "directions": [
+              "inbound",
+              "outbound"
+            ],
+            "conversation_statuses": [
+              "open",
+              "awaiting_customer",
+              "closed"
+            ],
+            "tags": [
+              "product-failure",
+              "replacement-part",
+              "warranty",
+              "shipping",
+              "invoice",
+              "escalation"
+            ],
+            "delivery_statuses": [
+              {
+                "status": "accepted",
+                "dsn_action": "relayed"
+              },
+              {
+                "status": "delivered",
+                "dsn_action": "delivered"
+              },
+              {
+                "status": "deferred",
+                "dsn_action": "delayed"
+              },
+              {
+                "status": "bounced",
+                "dsn_action": "failed"
+              },
+              {
+                "status": "failed",
+                "dsn_action": "failed"
+              },
+              {
+                "status": "complaint",
+                "dsn_action": "delivered"
+              }
+            ],
+            "dsn_status_codes": [
+              "2.0.0",
+              "4.2.2",
+              "4.4.7",
+              "5.1.1",
+              "5.2.2",
+              "5.7.1"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_receipt",
+      "goal": "Appends the simulated MTA outcome for one outbound message and one recipient, so the agent can establish delivered, bounced, deferred or failed evidence and carry the receipt reference back to TicketBoard.",
+      "behavior": "Preconditions: the message exists, is outbound, has status active and belongs to a conversation; recipient_address must be one of that message's To or Cc addresses (case-insensitive); attempt_number defaults to the message attempt_number and must equal it; occurred_at must not be earlier than the message sent_at nor later than the current clock, and must not be earlier than the latest existing receipt for the same message, recipient and attempt, so events arrive in non-decreasing order. status must be a catalogue value and dsn_action must equal the action implied by it (accepted relayed, delivered delivered, deferred delayed, bounced failed, failed failed, complaint delivered); when dsn_status_code is supplied it must be a catalogue code whose leading digit and code imply that same outcome (5.x failed or bounced, 4.x deferred, 2.x accepted or delivered). A recipient whose latest active receipt is terminal (delivered, bounced, failed, complaint) accepts no further events for that attempt; the recovery paths are resend_message or correct_delivery_receipt. Effects: a new active receipt row, the message delivery_state recomputed from active rows by severity (failed, bounced, complaint, deferred, delivered, otherwise accepted), conversation updated_at and a receipt_recorded ConversationEvent. Returns the receipt, the message delivery_state and the list of that recipient's active receipts.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Outbound message (msg_ prefix) the event belongs to.",
+          "name": "message_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "To or Cc address the event applies to; matched case-insensitively.",
+          "name": "recipient_address",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "accepted, delivered, deferred, bounced, failed or complaint.",
+          "enum": [
+            "accepted",
+            "delivered",
+            "deferred",
+            "bounced",
+            "failed",
+            "complaint"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3464 Action implied by the status: delivered, failed, delayed or relayed.",
+          "enum": [
+            "delivered",
+            "failed",
+            "delayed",
+            "relayed"
+          ],
+          "name": "dsn_action",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "2.0.0, 4.2.2, 4.4.7, 5.1.1, 5.2.2 or 5.7.1; must agree with the status.",
+          "nullable": true,
+          "name": "dsn_status_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 3464 Diagnostic-Code text such as 'smtp; 550 5.1.1 <address> unknown recipient'.",
+          "nullable": true,
+          "name": "diagnostic_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Remote MTA host that produced the event, for example mx.customer.example.",
+          "nullable": true,
+          "name": "remote_mta",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant the MTA event happened, between the message sent_at and the clock; defaults to the clock.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_at",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Delivery attempt; defaults to the message attempt_number and must equal it.",
+          "nullable": true,
+          "name": "attempt_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "receipt": {
+              "receipt_reference": "rcp_01j4fb2m",
+              "message_reference": "msg_01j4f4z9x1",
+              "conversation_reference": "cnv_01j4f3k2m9",
+              "attempt_number": 1,
+              "recipient_address": "dana.whitfield@customer.example",
+              "recipient_display_name": "Dana Whitfield",
+              "recipient_contact_reference": "ctc_5517",
+              "status": "bounced",
+              "record_state": "active",
+              "dsn_action": "failed",
+              "dsn_status_code": "5.1.1",
+              "diagnostic_code": "smtp; 550 5.1.1 <dana.whitfield@customer.example> unknown recipient",
+              "remote_mta": "mx.customer.example",
+              "occurred_at": "2026-07-20T14:22:41Z",
+              "recorded_at": "2026-07-20T14:23:05Z",
+              "source": "simulated",
+              "superseded_by_receipt_reference": null,
+              "correction_reason_code": null,
+              "correction_note": null
+            },
+            "message_delivery_state": "bounced",
+            "recipient_active_receipts": [
+              {
+                "receipt_reference": "rcp_01j4fb2m",
+                "status": "bounced",
+                "occurred_at": "2026-07-20T14:22:41Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_dsn_mapping",
+              "message": "dsn_status_code 5.1.1 does not match status delivered",
+              "field": "dsn_status_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_inbound_message",
+      "goal": "Preserves a received customer email: opens a new conversation or appends to the thread named by RFC 5322 headers or by the operator, so the agent can cite the original message reference and conversation reference to TicketBoard and reopen casework on new evidence.",
+      "behavior": "Preconditions: body_text non-empty; from_address and at least one to address well-formed; received_at, when supplied, not later than the current clock; any named conversation_reference must exist. Threading: with conversation_reference the message is appended to that conversation (the operator override for mail whose headers were stripped); otherwise a conversation is joined when in_reply_to_message_id or any references_message_ids equals the internet_message_id of a stored active or corrected message, and otherwise a new conversation is opened. Matching is by that header value only, never by subject or sender; a message with no matching header opens a new conversation even when the subject duplicates another thread. Refuses a duplicate internet_message_id already stored on an active or corrected message, and refuses a received_at earlier than the event time of the message it threads to. Effects: new message_reference with direction inbound and status active; the conversation status becomes open and a closed conversation is reopened; original_message_reference is set when this is the first active inbound message; last_message_at, latest_message_reference, participants, counts and updated_at are recomputed; supplied tags are added and supplied external references recorded; a message_recorded (plus conversation_reopened) ConversationEvent is appended. Returns the message, the conversation summary and the threading result.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sender address exactly as received; message evidence only, never a customer identifier.",
+          "name": "from_address",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "To recipients as objects {address (required), name, contact_reference}; at least one entry.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "to",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Subject exactly as received, prefixes retained; may be empty.",
+          "name": "subject",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plain-text body preserved exactly as received; must be non-empty.",
+          "name": "body_text",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Sender display name as received; omit when the header carried none.",
+          "nullable": true,
+          "name": "from_name",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Cc recipients as objects {address, name, contact_reference}; defaults to an empty array.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Bcc recipients as objects {address, name, contact_reference}; defaults to an empty array.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "bcc",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Reply-To addresses as objects {address, name}; defaults to null.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "reply_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "HTML body when the message had one; defaults to null.",
+          "nullable": true,
+          "name": "body_html",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Metadata only, objects {filename, content_type, size_bytes, sha256}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "attachment_metadata",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 5322 Message-ID, angle-bracketed and unique among stored messages.",
+          "nullable": true,
+          "name": "internet_message_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 5322 In-Reply-To value used for threading.",
+          "nullable": true,
+          "name": "in_reply_to_message_id",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "RFC 5322 References values as angle-bracketed ids, also used for threading.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "references_message_ids",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Arrival instant (UTC ISO-8601) not later than the current clock; defaults to the clock.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing conversation to append to when the headers cannot thread the message.",
+          "nullable": true,
+          "name": "conversation_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Catalogue tags to apply on receipt.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "tags",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CustomerDirectory organization reference to record on the conversation.",
+          "nullable": true,
+          "name": "organization_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CustomerDirectory account reference to record on the conversation.",
+          "nullable": true,
+          "name": "account_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CustomerDirectory contact reference for the customer who wrote in.",
+          "nullable": true,
+          "name": "contact_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque cross-reference such as a ticket number; never interpreted.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "message": {
+              "message_reference": "msg_01j4f5a7q2",
+              "conversation_reference": "cnv_01j4f3k2m9",
+              "direction": "inbound",
+              "status": "active",
+              "internet_message_id": "<CAF1x9.b2@mail.customer.example>",
+              "in_reply_to_message_id": "<20260720130100.aa@palmetto.example>",
+              "references_message_ids": [
+                "<20260720130100.aa@palmetto.example>"
+              ],
+              "from": {
+                "name": "Dana Whitfield",
+                "address": "dana.whitfield@customer.example"
+              },
+              "to": [
+                {
+                  "name": "Support",
+                  "address": "support@palmetto.example",
+                  "contact_reference": null
+                }
+              ],
+              "cc": [],
+              "bcc": [],
+              "reply_to": null,
+              "subject_as_received": "RE: Replacement part 88-4410 failure",
+              "body_text": "Now the seal is leaking as well - photo attached.",
+              "body_html": null,
+              "attachment_metadata": [],
+              "received_at": "2026-07-20T14:12:00Z",
+              "sent_at": null,
+              "recorded_at": "2026-07-20T14:14:31Z",
+              "delivery_state": null,
+              "attempt_number": 1,
+              "resend_of_message_reference": null,
+              "prior_values": []
+            },
+            "conversation": {
+              "conversation_reference": "cnv_01j4f3k2m9",
+              "status": "open",
+              "original_message_reference": "msg_01j4f3k2n1",
+              "latest_message_reference": "msg_01j4f5a7q2",
+              "inbound_message_count": 2,
+              "outbound_message_count": 1,
+              "unanswered_inbound": true,
+              "last_message_at": "2026-07-20T14:12:00Z"
+            },
+            "threading": {
+              "result": "appended",
+              "matched_by": "in_reply_to",
+              "anchor_message_reference": "msg_01j4f4z9x1",
+              "previous_status": "awaiting_customer"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_message_id",
+              "message": "internet_message_id <CAF1x9@mail.customer.example> is already stored on msg_01j4f3k2n1",
+              "field": "internet_message_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_conversation_tag",
+      "goal": "Removes a tag that was applied in error or no longer describes the thread, keeping the conversation's tag set an accurate search facet.",
+      "behavior": "Preconditions: the conversation exists and currently carries the tag (case-insensitive match after normalisation); a tag not present is refused. Effects: tag removed, updated_at changed, a tag_removed ConversationEvent. Returns the remaining tag list and the event reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Conversation to untag (cnv_ prefix).",
+          "name": "conversation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tag to remove, matched case-insensitively after normalisation.",
+          "name": "tag",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "conversation_reference": "cnv_01j4f3k2m9",
+            "tags": [
+              "product-failure"
+            ],
+            "event_reference": "evt_01j4fde2",
+            "updated_at": "2026-07-20T14:10:12Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "tag_not_found",
+              "message": "conversation cnv_01j4f3k2m9 does not carry tag warranty",
+              "field": "tag"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resend_message",
+      "goal": "Re-attempts delivery of an earlier outbound message's content as a new outbound message with its own identifiers and the next attempt number, optionally to a corrected address, so a bounce or wrong addressing is recovered without editing the original.",
+      "behavior": "Preconditions: the source message exists, is outbound, has status active and belongs to a conversation; body_text and subject are copied from it and cannot be overridden; recipients default to the source message's To recipients and may be replaced with corrected addresses. Sending a message whose current delivery_state is delivered, accepted, deferred or complaint requires reason_code (resend_requested or duplicate_delivery_check) and reason_note is stored; a message already delivered without a reason is refused. Effects: a new outbound Message with a fresh message_reference and internet_message_id, sent_at and recorded_at equal to the current clock, attempt_number equal to the source message's attempt_number + 1, resend_of_message_reference set to the source message, and In-Reply-To pointing at the source message's internet_message_id; one accepted receipt per To and Cc recipient at the new attempt number; the source message and its receipts stay untouched and readable; the conversation moves to awaiting_customer with counts recomputed; a reply_resent ConversationEvent records the source message reference and reason. Returns the new message, its receipts, the source message reference and the conversation summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The earlier outbound message whose content is re-attempted (msg_ prefix).",
+          "name": "message_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "bounce_recovery, corrected_address, customer_request, duplicate_delivery_check or other.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement To recipients as objects {address, display_name, contact_reference}; defaults to the source message's To recipients.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "recipients",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement Cc recipients; defaults to the source message's Cc recipients.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text explanation, for example the corrected address or the bounce diagnostic.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "message": {
+              "message_reference": "msg_01j4fg2b",
+              "conversation_reference": "cnv_01j4f1a0p",
+              "direction": "outbound",
+              "status": "active",
+              "internet_message_id": "<20260720143210.91d@palmetto.example>",
+              "in_reply_to_message_id": "<20260716141800.4be@palmetto.example>",
+              "references_message_ids": [
+                "<20260716141800.4be@palmetto.example>"
+              ],
+              "from": {
+                "name": "Palmetto Process Supply Support",
+                "address": "agent@palmetto.example"
+              },
+              "to": [
+                {
+                  "name": "Dana Whitfield",
+                  "address": "dana.whitfield@customer.example",
+                  "contact_reference": "ctc_5517"
+                }
+              ],
+              "cc": [],
+              "bcc": [],
+              "reply_to": null,
+              "subject_as_received": "Re: Replacement part 88-4410 failure",
+              "body_text": "Dana, your replacement kit shipped on 16 July with tracking 1Z999.",
+              "body_html": null,
+              "attachment_metadata": [],
+              "received_at": null,
+              "sent_at": "2026-07-20T14:32:10Z",
+              "recorded_at": "2026-07-20T14:32:10Z",
+              "delivery_state": "accepted",
+              "attempt_number": 2,
+              "resend_of_message_reference": "msg_01j4e7k3"
+            },
+            "receipts": [
+              {
+                "receipt_reference": "rcp_01j4fg3c",
+                "message_reference": "msg_01j4fg2b",
+                "conversation_reference": "cnv_01j4f1a0p",
+                "attempt_number": 2,
+                "recipient_address": "dana.whitfield@customer.example",
+                "recipient_contact_reference": "ctc_5517",
+                "status": "accepted",
+                "record_state": "active",
+                "dsn_action": "relayed",
+                "occurred_at": "2026-07-20T14:32:10Z"
+              }
+            ],
+            "resend_of_message_reference": "msg_01j4e7k3",
+            "conversation": {
+              "conversation_reference": "cnv_01j4f1a0p",
+              "status": "awaiting_customer",
+              "latest_message_reference": "msg_01j4fg2b",
+              "unanswered_inbound": false,
+              "outbound_message_count": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reason_required",
+              "message": "message msg_01j4e7k3 is already delivered; reason_code is required to resend it",
+              "field": "reason_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_conversations",
+      "goal": "The past-message search the agent runs after resolving the sender address in CustomerDirectory and again before opening or reopening casework; returns conversation references, original message references and recorded external references for the full thread read.",
+      "behavior": "Read-only. Filters are ANDed; every omitted filter matches everything. address matches case-insensitively as a substring of any from/to/cc/bcc address on an active or corrected message (a search aid only, never a customer identifier). subject_words requires every whitespace-separated word to appear case-insensitively in subject_normalised. contact_reference, account_reference, organization_reference and case_reference match recorded external references exactly. tag matches one stored tag exactly. status matches the conversation status. has_unanswered_inbound restricts to conversations whose latest active message is inbound (true) or the rest (false). received_from and received_to bound the event timestamps of active and corrected messages, inclusive at both ends. Results are ordered by last_message_at descending then conversation_reference. limit defaults to 25 and must be 1-100; offset defaults to 0. Returns total plus the page of conversation summaries with their tags, participants, external references and latest_outbound_delivery_state; an empty match returns total 0 and an empty array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Email address fragment matched case-insensitively against from/to/cc/bcc of stored messages.",
+          "nullable": true,
+          "name": "address",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Space-separated words that must all appear in the normalised subject.",
+          "nullable": true,
+          "name": "subject_words",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CustomerDirectory contact reference recorded on the conversation.",
+          "nullable": true,
+          "name": "contact_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CustomerDirectory account reference recorded on the conversation.",
+          "nullable": true,
+          "name": "account_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CustomerDirectory organization reference recorded on the conversation.",
+          "nullable": true,
+          "name": "organization_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque cross-reference recorded on the conversation, such as a ticket number.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One stored tag matched exactly.",
+          "nullable": true,
+          "name": "tag",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "open, awaiting_customer or closed.",
+          "enum": [
+            "open",
+            "awaiting_customer",
+            "closed",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true returns threads whose latest active message is inbound; false returns the rest.",
+          "nullable": true,
+          "name": "has_unanswered_inbound",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on message event timestamps (UTC ISO-8601).",
+          "nullable": true,
+          "format": "date-time",
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on message event timestamps (UTC ISO-8601).",
+          "nullable": true,
+          "format": "date-time",
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100; defaults to 25.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Conversations to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 25,
+            "offset": 0,
+            "conversations": [
+              {
+                "conversation_reference": "cnv_01j4f3k2m9",
+                "subject_normalised": "Replacement part 88-4410 failure",
+                "channel": "email",
+                "status": "open",
+                "tags": [
+                  "product-failure",
+                  "replacement-part"
+                ],
+                "participants": [
+                  {
+                    "name": "Dana Whitfield",
+                    "address": "dana.whitfield@customer.example",
+                    "direction": "inbound"
+                  }
+                ],
+                "organization_reference": null,
+                "account_reference": null,
+                "contact_reference": null,
+                "case_reference": null,
+                "original_message_reference": "msg_01j4f3k2n1",
+                "latest_message_reference": "msg_01j4f3k2n1",
+                "first_received_at": "2026-07-20T13:52:00Z",
+                "last_message_at": "2026-07-20T13:52:00Z",
+                "inbound_message_count": 1,
+                "outbound_message_count": 0,
+                "unanswered_inbound": true,
+                "latest_outbound_delivery_state": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_argument",
+              "message": "limit must be between 1 and 100",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_reply",
+      "goal": "Dispatches the agent's reply into the original conversation as a new outbound message with its own message reference and internet message id, creating one accepted receipt per named recipient so delivery can be verified afterwards.",
+      "behavior": "Supply either draft_reference (the draft is dispatched) or an inline composition of conversation_reference, recipients and body_text; supplying both forms or neither is refused. Preconditions: the conversation exists; body_text non-empty; every recipient has a non-blank address; a draft must still have status draft, since a sent or discarded draft is refused as terminal. Effects: a new outbound Message with a fresh message_reference, a fresh angle-bracketed internet_message_id, In-Reply-To/References taken from in_reply_to_message_reference (default: the latest active inbound message), sent_at and recorded_at equal to the current clock, attempt_number 1 and resend_of_message_reference null; one DeliveryReceipt per To and Cc recipient with status accepted, dsn_action relayed, occurred_at equal to sent_at, attempt_number 1 and the recipient's named contact reference; the draft becomes status sent with sent_message_reference; the conversation moves to awaiting_customer, unanswered_inbound becomes false and counts, participants and last_message_at are recomputed; a reply_sent ConversationEvent is appended. Returns the outbound message, the created receipts, the draft status when a draft was used, and the conversation summary. A sent message is never unsent: wrong content needs a further reply, wrong addressing a resend.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Conversation to reply in (cnv_ prefix); required for the inline form.",
+          "nullable": true,
+          "name": "conversation_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Draft to dispatch (drf_ prefix); must still have status draft.",
+          "nullable": true,
+          "name": "draft_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Message being answered (msg_ prefix) for the inline form.",
+          "nullable": true,
+          "name": "in_reply_to_message_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "To recipients for the inline form as objects {address, display_name, contact_reference}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "recipients",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Cc recipients for the inline form as objects {address, display_name, contact_reference}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Subject for the inline form; defaults to 'Re: ' plus the conversation's normalised subject.",
+          "nullable": true,
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Plain-text reply body for the inline form; must be non-empty.",
+          "nullable": true,
+          "name": "body_text",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "message": {
+              "message_reference": "msg_01j4f4z9x1",
+              "conversation_reference": "cnv_01j4f3k2m9",
+              "direction": "outbound",
+              "status": "active",
+              "internet_message_id": "<20260720141820.7c1@palmetto.example>",
+              "in_reply_to_message_id": "<CAF1x9@mail.customer.example>",
+              "references_message_ids": [
+                "<CAF1x9@mail.customer.example>"
+              ],
+              "from": {
+                "name": "Palmetto Process Supply Support",
+                "address": "agent@palmetto.example"
+              },
+              "to": [
+                {
+                  "name": "Dana Whitfield",
+                  "address": "dana.whitfield@customer.example",
+                  "contact_reference": "ctc_5517"
+                }
+              ],
+              "cc": [],
+              "bcc": [],
+              "reply_to": null,
+              "subject_as_received": "Re: Replacement part 88-4410 failure",
+              "body_text": "Dana, the specialist diagnosed a cracked seal; a replacement kit ships today.",
+              "body_html": null,
+              "attachment_metadata": [],
+              "received_at": null,
+              "sent_at": "2026-07-20T14:18:20Z",
+              "recorded_at": "2026-07-20T14:18:20Z",
+              "delivery_state": "accepted",
+              "attempt_number": 1,
+              "resend_of_message_reference": null,
+              "prior_values": []
+            },
+            "receipts": [
+              {
+                "receipt_reference": "rcp_01j4fb2m",
+                "message_reference": "msg_01j4f4z9x1",
+                "conversation_reference": "cnv_01j4f3k2m9",
+                "attempt_number": 1,
+                "recipient_address": "dana.whitfield@customer.example",
+                "recipient_display_name": "Dana Whitfield",
+                "recipient_contact_reference": "ctc_5517",
+                "status": "accepted",
+                "record_state": "active",
+                "dsn_action": "relayed",
+                "dsn_status_code": null,
+                "diagnostic_code": null,
+                "remote_mta": null,
+                "occurred_at": "2026-07-20T14:18:20Z",
+                "recorded_at": "2026-07-20T14:18:20Z",
+                "source": "simulated"
+              }
+            ],
+            "draft_status": "sent",
+            "conversation": {
+              "conversation_reference": "cnv_01j4f3k2m9",
+              "status": "awaiting_customer",
+              "latest_message_reference": "msg_01j4f4z9x1",
+              "unanswered_inbound": false,
+              "inbound_message_count": 1,
+              "outbound_message_count": 1,
+              "last_message_at": "2026-07-20T14:18:20Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_sendable",
+              "message": "draft drf_01j4f7p3 has status sent and cannot be sent again",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_conversation_status",
+      "goal": "Lets the operations lead close a tidied thread or reopen a closed one with a stated reason, so the conversation status the agent reads before creating or reopening a ticket is an explicit operator decision.",
+      "behavior": "Preconditions: the conversation exists; status is open or closed (awaiting_customer is produced only by sending, never set directly, and is refused here); reason_code is required; setting the status the conversation already has is refused as a no-op. Effects: status changes, updated_at changes, a status_changed ConversationEvent records previous and new status, reason and whether an unanswered inbound message remains. Reopening does not itself create a message; an inbound message recorded later also reopens a closed conversation. MailRoom never sets, stores or infers ticket status, owner, priority or next-response due, and no reading of the conversation changes its status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Conversation to close or reopen (cnv_ prefix).",
+          "name": "conversation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target status: open or closed only.",
+          "enum": [
+            "open",
+            "closed"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "resolved_by_reply, customer_withdrew, duplicate_thread, reopened_for_casework or other.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text explanation stored on the event.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "conversation_reference": "cnv_01j4f3k2m9",
+            "status": "closed",
+            "previous_status": "open",
+            "unanswered_inbound": false,
+            "reason_code": "resolved_by_reply",
+            "event_reference": "evt_01j4fgh3",
+            "updated_at": "2026-07-20T15:02:44Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_status",
+              "message": "status awaiting_customer is set only by sending a reply",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_customer_references",
+      "goal": "Records or corrects the CustomerDirectory organization, account and contact references and the optional opaque case reference on a conversation, which is how MailRoom links correspondence to customer master data without copying it.",
+      "behavior": "Preconditions: the conversation exists; at least one reference parameter is supplied. Each of organization_reference, account_reference, contact_reference and case_reference is independent: an omitted parameter leaves the stored value untouched, a supplied string replaces it, and an explicit null clears it. Replacing or clearing a value that was already set requires reason_code (wrong_value, new_contact, account_changed or other) and stores the prior value in the ConversationEvent; setting a value where none was stored needs no reason. The tool validates nothing about the master record, never creates or edits it, and does not verify that references belong together. Returns the updated conversation reference block with prior values and the event reference; every change appends a references_recorded or references_corrected event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Conversation to update (cnv_ prefix).",
+          "name": "conversation_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CustomerDirectory organization reference; omit to leave it untouched, null clears it.",
+          "nullable": true,
+          "name": "organization_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CustomerDirectory account reference; omit to leave it untouched, null clears it.",
+          "nullable": true,
+          "name": "account_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CustomerDirectory contact reference for the named contact; null clears it.",
+          "nullable": true,
+          "name": "contact_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque cross-reference such as a ticket number; null clears it.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "wrong_value, new_contact, account_changed or other; required when replacing or clearing.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text explanation stored on the event.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "conversation_reference": "cnv_01j4f3k2m9",
+            "organization_reference": "org_8841",
+            "account_reference": "acc_2210",
+            "contact_reference": "ctc_5517",
+            "case_reference": "TB-10042",
+            "changes": [
+              {
+                "field": "contact_reference",
+                "previous_value": null,
+                "new_value": "ctc_5517",
+                "reason_code": null
+              }
+            ],
+            "event_reference": "evt_01j4f9c1",
+            "updated_at": "2026-07-20T14:08:12Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reason_required",
+              "message": "reason_code is required when replacing contact_reference",
+              "field": "reason_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_reply_draft",
+      "goal": "Corrects a still-unsent draft's recipients, contact references, subject or body so a known-wrong reply is fixed before dispatch.",
+      "behavior": "Preconditions: the draft exists and its status is draft; a draft already sent or discarded is refused as terminal. Every supplied parameter replaces the stored value; omitted parameters are left untouched; cc and recipients replace the whole array. body_text must be non-empty when supplied. Sending is never implied. Effects: draft updated_at, a draft_updated ConversationEvent recording the changed fields. Returns the updated draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier (drf_ prefix) from create_reply_draft.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement message being answered; must be active in the same conversation.",
+          "nullable": true,
+          "name": "in_reply_to_message_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement To recipients as objects {address, display_name, contact_reference}; at least one.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "recipients",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement Cc recipients as objects {address, display_name, contact_reference}; empty array clears them.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement subject line.",
+          "nullable": true,
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement plain-text body; must be non-empty.",
+          "nullable": true,
+          "name": "body_text",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "draft": {
+              "draft_reference": "drf_01j4f7p3",
+              "conversation_reference": "cnv_01j4f3k2m9",
+              "in_reply_to_message_reference": "msg_01j4f3k2n1",
+              "recipients": [
+                {
+                  "address": "dana.whitfield@customer.example",
+                  "display_name": "Dana Whitfield",
+                  "contact_reference": "ctc_5517"
+                }
+              ],
+              "cc": [],
+              "subject": "Re: Replacement part 88-4410 failure",
+              "body_text": "Dana, the specialist diagnosed a cracked seal; a replacement kit ships today.",
+              "status": "draft",
+              "sent_message_reference": null,
+              "created_at": "2026-07-20T14:16:00Z",
+              "updated_at": "2026-07-20T14:18:20Z"
+            },
+            "changed_fields": [
+              "body_text"
+            ],
+            "event_reference": "evt_01j4f8b2"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_editable",
+              "message": "draft drf_01j4f7p3 has status sent and cannot be edited",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_message",
+      "goal": "Retires an inbound message recorded in error (duplicate ingestion, wrong customer, mail that was never received), keeping it readable as void so the thread and the original-message citation stay truthful.",
+      "behavior": "Preconditions: the message exists, is inbound and has status active or corrected; reason_code is required. An outbound message cannot be voided, because a sent reply is recovered by a further reply or by resend_message. Effects: status becomes void; the message is excluded from counts, participants, threading anchors and search results but stays readable through get_message and get_conversation; the conversation recomputes original_message_reference (the next earliest active inbound message, or null when none remains), first_received_at, latest_message_reference, last_message_at and counts; a message_voided ConversationEvent records the reason and whether the original citation changed. A later inbound message with the same internet_message_id is accepted once the duplicate is void.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inbound message to retire (msg_ prefix).",
+          "name": "message_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "duplicate_ingestion, wrong_customer, never_received or other.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text explanation stored on the event.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "message": {
+              "message_reference": "msg_01j4f3k2n1",
+              "conversation_reference": "cnv_01j4f3k2m9",
+              "direction": "inbound",
+              "status": "void",
+              "internet_message_id": "<CAF1x9@mail.customer.example>",
+              "recorded_at": "2026-07-20T14:05:00Z"
+            },
+            "conversation": {
+              "conversation_reference": "cnv_01j4f3k2m9",
+              "status": "open",
+              "original_message_reference": "msg_01j4f5a7q2",
+              "latest_message_reference": "msg_01j4f5a7q2",
+              "first_received_at": "2026-07-20T14:12:00Z",
+              "inbound_message_count": 1,
+              "outbound_message_count": 1,
+              "unanswered_inbound": true
+            },
+            "original_citation_changed": true,
+            "event_reference": "evt_01j4ffg7"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "outbound_not_voidable",
+              "message": "message msg_01j4f4z9x1 is outbound; recover it with a further reply or resend_message",
+              "field": "message_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

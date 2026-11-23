@@ -1,0 +1,2262 @@
+{
+  "name": "MatterDesk",
+  "description": "Clearwater Community Legal Clinic's intake record for legal-aid matters: the intake coordinator opens a matter from the client's court papers, holds the Tuesday/Thursday appointment, and carries exactly one current packet version from PacketDesk with its currency date, verified-source index and the reason an earlier version stopped being current.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "Client",
+      "role": "The clinic's person record for an intake client; supplies the client_reference every matter hangs from and the active-client names that conflict screening compares against.",
+      "visibility": "direct",
+      "lifecycle": "Created only by create_client; read by get_matter, list_matters and open_matter; its normalized name is compared against opposing_party_name by open_matter and correct_matter_header. It is never edited or deleted in this scope.",
+      "fields": [
+        {
+          "name": "client_reference",
+          "type": "string",
+          "description": "Minted clinic identifier of the form CL-<year>-<4-digit sequence>, e.g. CL-2026-0148; the value open_matter and list_matters key on."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name as the client stated it; required and non-blank at creation."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name as the client stated it; required and non-blank at creation; joined with first_name for conflict screening."
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "Local calendar date (YYYY-MM-DD), or null when the client did not supply one."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone number as given, or null."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email address as given, or null."
+        },
+        {
+          "name": "preferred_language",
+          "type": "string",
+          "description": "One of English, Spanish, Haitian Creole; defaults to English when omitted at creation."
+        },
+        {
+          "name": "contact_channel_preference",
+          "type": "string",
+          "description": "One of phone, sms, email, in_person; defaults to phone when omitted at creation."
+        },
+        {
+          "name": "created_business_date",
+          "type": "string",
+          "description": "Clinic business date in America/New_York on which create_client ran (YYYY-MM-DD)."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local timestamp with UTC offset stamped from the clinic clock at creation, e.g. 2026-07-20T10:00:00-04:00."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Always active; retained so conflict screening and matter reads can distinguish a live client record."
+        }
+      ]
+    },
+    {
+      "name": "Matter",
+      "role": "The clinic's identification of one court case and the only record peers key on: it carries the matter_reference, the court, the case number as printed, and the confirmed-appointment stamp. The seeded opening matter is CCLC-2026-0412 (client CL-2026-0148, case 26-004512-CO) opened at 10:00 Monday 20 July 2026.",
+      "visibility": "direct",
+      "lifecycle": "Created by open_matter, which mints the matter_reference and the first current trigger event; identifying fields change only through correct_matter_header revisions; confirmed_business_date is stamped only by confirm_appointment. Read by list_matters, get_matter, get_current_packet and get_docket_basis; consumed by attach_packet_version, which refuses a packet whose matter_reference is not an open matter here.",
+      "fields": [
+        {
+          "name": "matter_reference",
+          "type": "string",
+          "description": "Minted clinic matter reference of the form CCLC-<year>-<4-digit sequence>, e.g. CCLC-2026-0412; the only key peers carry between systems."
+        },
+        {
+          "name": "client_reference",
+          "type": "string",
+          "description": "The Client this matter belongs to; changeable only by an append-only correct_matter_header revision."
+        },
+        {
+          "name": "matter_type",
+          "type": "string",
+          "description": "Closed catalog value such as landlord_tenant_eviction_defense or landlord_tenant_security_deposit, from get_reference_data."
+        },
+        {
+          "name": "matter_caption",
+          "type": "string",
+          "description": "Free-text caption of the case as the clinic records it."
+        },
+        {
+          "name": "court_code",
+          "type": "string",
+          "description": "Closed catalog court identifier such as FL-PINELLAS-CO-CIVIL, from get_reference_data."
+        },
+        {
+          "name": "court_name",
+          "type": "string",
+          "description": "Court name derived internally from court_code; never supplied by the caller."
+        },
+        {
+          "name": "case_number",
+          "type": "string",
+          "description": "Case number exactly as printed on the court papers, e.g. 26-004512-CO."
+        },
+        {
+          "name": "case_number_normalized",
+          "type": "string",
+          "description": "Uppercased case number with all non-alphanumeric characters stripped, derived from case_number; the duplicate-case control."
+        },
+        {
+          "name": "opposing_party_name",
+          "type": "string",
+          "description": "Name of the opposing party as printed on the papers; compared with active client names at open and at every header correction touching it."
+        },
+        {
+          "name": "opened_business_date",
+          "type": "string",
+          "description": "Clinic business date (YYYY-MM-DD) on which open_matter ran."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "Local timestamp with UTC offset stamped from the clinic clock when the matter was opened."
+        },
+        {
+          "name": "intake_status",
+          "type": "string",
+          "description": "Always open in this scope; a non-open matter refuses new trigger events, appointments, packet records and attachments."
+        },
+        {
+          "name": "conflict_screening",
+          "type": "object",
+          "description": "Screening record with keys result (always clear for a stored matter, because a name match refuses the open or correction and records nothing) and screened_business_date (YYYY-MM-DD)."
+        },
+        {
+          "name": "confirmed_business_date",
+          "type": "string",
+          "description": "Business date (YYYY-MM-DD) of the most recent confirm_appointment on this matter, or null before any confirmation."
+        },
+        {
+          "name": "header_revision_number",
+          "type": "integer",
+          "description": "Count of correct_matter_header revisions applied; 0 at opening and incremented by one per revision."
+        }
+      ]
+    },
+    {
+      "name": "MatterHeaderRevision",
+      "role": "Append-only record of each repair to a matter's identifying fields, preserving the replaced values so a corrected client, court or case number stays auditable.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by correct_matter_header and returned newest-first in get_matter's header_revisions; never edited or deleted, and never rewrites the matter's opening values.",
+      "fields": [
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Sequence number of the revision on this matter, starting at 1 and matching the matter's incremented header_revision_number."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Names of the matter fields the revision replaced, e.g. [\"case_number\",\"court_code\"]."
+        },
+        {
+          "name": "previous_values",
+          "type": "object",
+          "description": "Object mapping each changed field name to the value it held before the revision."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "One of data_entry_error, papers_mismatch, wrong_court, wrong_case_number, client_corrected, duplicate_record."
+        },
+        {
+          "name": "reason_note",
+          "type": "string",
+          "description": "The coordinator's explanation of the repair, required on every revision."
+        },
+        {
+          "name": "recorded_business_date",
+          "type": "string",
+          "description": "Clinic business date (YYYY-MM-DD) on which the revision was recorded."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Local timestamp with UTC offset stamped from the clinic clock when the revision was recorded."
+        }
+      ]
+    },
+    {
+      "name": "TriggerEvent",
+      "role": "The date that starts the client's response clock, exactly as the court papers show it; this is the date the docketing clerk reads from get_docket_basis instead of retyping. The seeded opening event for CCLC-2026-0412 is service_of_summons_and_complaint dated 2026-07-17, received 2026-07-20.",
+      "visibility": "direct",
+      "lifecycle": "The first event is created with open_matter; later events come from record_trigger_event, which supersedes the previous current event with reason superseded_by_later_event; the current event's mis-keyed values are repaired in place by correct_trigger_event, which keeps it current and sets status corrected. Exactly one event per matter has is_current true; superseded and corrected events stay readable in get_matter and are never deleted. MatterDesk records the date only and never computes a deadline or reads rule text.",
+      "fields": [
+        {
+          "name": "trigger_event_reference",
+          "type": "string",
+          "description": "Minted reference of the form TEV-<matter sequence>-<n>, e.g. TEV-2026-0412-1; the identifier get_docket_basis returns to the clerk."
+        },
+        {
+          "name": "matter_reference",
+          "type": "string",
+          "description": "The matter whose response clock this event starts."
+        },
+        {
+          "name": "trigger_event_type",
+          "type": "string",
+          "description": "Closed catalog value such as service_of_summons_and_complaint, service_of_notice_of_hearing, entry_of_judgment_or_order, receipt_of_agency_final_order, date_of_notice_to_vacate."
+        },
+        {
+          "name": "trigger_event_date",
+          "type": "string",
+          "description": "Local calendar date (YYYY-MM-DD) in America/New_York as the papers show it; never an instant, and never after the clinic business date."
+        },
+        {
+          "name": "source_document_kind",
+          "type": "string",
+          "description": "One of summons_and_complaint, notice_of_hearing, court_order, agency_final_order."
+        },
+        {
+          "name": "source_document_label",
+          "type": "string",
+          "description": "The document title as printed on the papers, e.g. Summons / Notice of Action - Eviction."
+        },
+        {
+          "name": "received_business_date",
+          "type": "string",
+          "description": "Clinic business date (YYYY-MM-DD) the clinic received the papers; must fall between trigger_event_date and the clinic business date inclusive."
+        },
+        {
+          "name": "evidence_note",
+          "type": "string",
+          "description": "Free-text note on what the papers show; the papers themselves are not stored."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for exactly one event per matter; the event get_docket_basis reports. Correcting the current event keeps it true."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current, superseded (replaced by a later event) or corrected (repaired in place with a correction record)."
+        },
+        {
+          "name": "superseded_by_reference",
+          "type": "string",
+          "description": "trigger_event_reference of the later event that replaced this one, or null."
+        },
+        {
+          "name": "superseded_business_date",
+          "type": "string",
+          "description": "Business date (YYYY-MM-DD) the supersession was recorded, or null."
+        },
+        {
+          "name": "correction",
+          "type": "object",
+          "description": "Null unless correct_trigger_event ran: keys previous_values (object of replaced field values), reason_code (date_miskeyed, type_miskeyed, papers_mismatch, received_date_miskeyed), reason_note, corrected_business_date."
+        },
+        {
+          "name": "recorded_business_date",
+          "type": "string",
+          "description": "Business date (YYYY-MM-DD) the event was recorded."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Local timestamp with UTC offset stamped from the clinic clock when the event was recorded."
+        }
+      ]
+    },
+    {
+      "name": "Appointment",
+      "role": "The scheduled client meeting for one matter, on the clinic's Tuesday/Thursday 13:00-16:30 grid; the seeded opening appointment is Thursday 23 July 2026 at 14:00, scheduled and not yet confirmed.",
+      "visibility": "direct",
+      "lifecycle": "Created by schedule_appointment, revised by revise_appointment (append-only revisions keeping the same reference), confirmed by confirm_appointment (which also stamps the matter's confirmed_business_date), and ended by cancel_appointment (terminal). Returned by get_matter, list_matters, get_current_packet and get_docket_basis; an attach_packet_version requires at least one appointment in status scheduled or confirmed on the matter.",
+      "fields": [
+        {
+          "name": "appointment_reference",
+          "type": "string",
+          "description": "Minted reference such as APT-2026-0119; stays the same across revisions and reschedules."
+        },
+        {
+          "name": "matter_reference",
+          "type": "string",
+          "description": "The matter this appointment serves; only one matter per appointment."
+        },
+        {
+          "name": "appointment_date",
+          "type": "string",
+          "description": "Local calendar date (YYYY-MM-DD); must be a Tuesday or Thursday and must not have passed."
+        },
+        {
+          "name": "start_time",
+          "type": "string",
+          "description": "Local start time HH:MM on the 30-minute grid from 13:00 to 16:00 so the slot ends by 16:30."
+        },
+        {
+          "name": "slot_minutes",
+          "type": "integer",
+          "description": "Fixed 30-minute slot length used for occupancy and client-overlap checks."
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "One of in_person, phone, video."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Where the appointment happens; defaults to Intake Room."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "scheduled, confirmed, cancelled; cancelled is terminal and completed/no_show are outside this scope."
+        },
+        {
+          "name": "confirmation",
+          "type": "object",
+          "description": "Null until confirm_appointment: keys channel (phone, sms, email, in_person), confirmed_by (client, client_representative), confirmed_at (local timestamp), identity_checked, papers_match_case_number, note."
+        },
+        {
+          "name": "cancellation",
+          "type": "object",
+          "description": "Null until cancel_appointment: keys reason_code (client_request, clinic_unavailable, duplicate_appointment, client_no_show, matter_withdrawn), note, cancelled_at."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Count of revise_appointment revisions; 0 at scheduling."
+        },
+        {
+          "name": "revisions",
+          "type": "array",
+          "description": "Append-only revision rows, each with revision_number, changed_fields, previous_values, reason_code, reason_note, recorded_business_date, recorded_at; the earlier date and time stay readable here."
+        },
+        {
+          "name": "created_business_date",
+          "type": "string",
+          "description": "Clinic business date (YYYY-MM-DD) the appointment was scheduled."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local timestamp with UTC offset stamped from the clinic clock at scheduling."
+        }
+      ]
+    },
+    {
+      "name": "MirroredPacketVersion",
+      "role": "PacketDesk's issued packet version as received by the intake coordinator; the only authority for a version's currency date and source index, and the ordering key (version_number) that decides which attachment is current.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by record_packet_version, which refuses a packet whose matter_reference is not an open matter here; re-recording a known packet_reference + version_number changes only peer_status and peer_withdrawal_reason, which immediately re-computes whether an attachment of that version is current. Never edited or deleted otherwise; read through get_current_packet and get_matter.",
+      "fields": [
+        {
+          "name": "packet_reference",
+          "type": "string",
+          "description": "PacketDesk's packet reference, e.g. PKT-2026-0412; one packet file per matter, so the reference is stable across versions and must match the matter's existing file."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "PacketDesk's version number, numbered from 1 per matter and increasing by one per recorded version; the ordering identity used to decide the current attachment."
+        },
+        {
+          "name": "matter_reference",
+          "type": "string",
+          "description": "The clinic matter reference PacketDesk stamped on the version; must match an open matter here or the record is refused."
+        },
+        {
+          "name": "currency_date",
+          "type": "string",
+          "description": "Local date (YYYY-MM-DD) PacketDesk stamped as the packet's currency date; copied into any attachment and never restated by this member."
+        },
+        {
+          "name": "source_index",
+          "type": "array",
+          "description": "Ordered index rows, each {source_identifier, source_version_number, anchor_path, verified_as_of_date}; copied verbatim into the attachment's frozen index."
+        },
+        {
+          "name": "verified_through_date",
+          "type": "string",
+          "description": "Local date (YYYY-MM-DD) through which PacketDesk reports its cited verifications as effective."
+        },
+        {
+          "name": "issued_business_date",
+          "type": "string",
+          "description": "Local date (YYYY-MM-DD) PacketDesk issued the version."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timestamp PacketDesk issued the version; may not be later than the clinic clock."
+        },
+        {
+          "name": "peer_status",
+          "type": "string",
+          "description": "issued or withdrawn; only issued versions can be attached or counted as current."
+        },
+        {
+          "name": "peer_withdrawal_reason",
+          "type": "string",
+          "description": "PacketDesk's reason text when peer_status is withdrawn; null otherwise."
+        },
+        {
+          "name": "recorded_business_date",
+          "type": "string",
+          "description": "Clinic business date (YYYY-MM-DD) this member recorded or last updated the version's peer status."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Local timestamp with UTC offset of that recording."
+        }
+      ]
+    },
+    {
+      "name": "PacketAttachment",
+      "role": "The matter's current packet and the recorded reason any earlier packet stopped being current; the appointment-side read that proves the workflow is complete.",
+      "visibility": "direct",
+      "lifecycle": "Created by attach_packet_version, which freezes the mirrored currency_date and source_index at attach time; its effective status and not-current reason are computed at read time from the mirrored versions (a higher issued version, or an upstream withdrawal, flips the read without editing this record); withdraw_packet_attachment ends one attachment terminally. Returned by get_current_packet and get_matter; never edited after attach except for the withdrawal block.",
+      "fields": [
+        {
+          "name": "attachment_reference",
+          "type": "string",
+          "description": "Minted reference such as ATT-2026-0412-1; the identifier withdraw_packet_attachment takes."
+        },
+        {
+          "name": "matter_reference",
+          "type": "string",
+          "description": "The matter this packet was attached to."
+        },
+        {
+          "name": "packet_reference",
+          "type": "string",
+          "description": "The mirrored packet file reference the version belongs to."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "The attached packet version number; the key compared against the highest issued version to compute current-ness."
+        },
+        {
+          "name": "currency_date",
+          "type": "string",
+          "description": "Frozen copy of the mirrored currency_date at attach time; never retyped by the caller and never restated later."
+        },
+        {
+          "name": "source_index",
+          "type": "array",
+          "description": "Frozen copy of the mirrored source_index rows ({source_identifier, source_version_number, anchor_path, verified_as_of_date}) at attach time."
+        },
+        {
+          "name": "attached_business_date",
+          "type": "string",
+          "description": "Clinic business date (YYYY-MM-DD) the version was attached."
+        },
+        {
+          "name": "attached_at",
+          "type": "string",
+          "description": "Local timestamp with UTC offset stamped from the clinic clock at attach."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Computed at read time: current when version_number equals the highest peer_status=issued version recorded for the matter's packet file and this attachment has no withdrawal; withdrawn when the withdrawal block is set; not_current otherwise."
+        },
+        {
+          "name": "not_current_reason_code",
+          "type": "string",
+          "description": "Computed when not current: superseded_by_later_version when a higher issued version is recorded, packet_version_withdrawn when this version was withdrawn upstream; null when current."
+        },
+        {
+          "name": "not_current_reason_text",
+          "type": "string",
+          "description": "Human-readable statement of why the attachment is not current, naming the superseding version and its recording date, or the upstream withdrawal; null when current."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "The higher issued version number awaiting attachment on this matter, or null."
+        },
+        {
+          "name": "not_current_business_date",
+          "type": "string",
+          "description": "Business date (YYYY-MM-DD) of the recorded version or withdrawal that made this attachment not current; null when current."
+        },
+        {
+          "name": "withdrawal",
+          "type": "object",
+          "description": "Null unless withdraw_packet_attachment ran: keys reason_code (wrong_version_attached, wrong_matter, recorded_in_error, packet_superseded_upstream), note, withdrawn_at."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional note supplied at attach; null when none was given."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "attach_packet_version",
+      "goal": "Makes a recorded, currently issued packet version the matter's single current packet for its appointment, copying currency date and source index from the mirror and stamping the previous attachment with the reason it is no longer current.",
+      "behavior": "Preconditions: the matter must be open; at least one appointment on the matter must be scheduled or confirmed; the packet_reference and version_number must be recorded in the mirror for this matter; the version must be peer_status issued and must be the highest recorded issued version for that packet file; the mirrored currency_date must not be after the clinic business date. Currency dates and source indexes are never accepted as parameters - they are copied from the mirror. Refusals (shared envelope, nothing written): matter not open, no scheduled or confirmed appointment, version not recorded, version withdrawn by PacketDesk, a higher issued version already recorded, currency date after the clinic business date. On success mints attachment_reference ATT-<matter sequence>-<n>, freezes currency_date and source_index from the mirror, sets status current, stamps attached_business_date and attached_at from the clinic clock, stores the optional note, and flips any previously current attachment to not_current with not_current_reason_code superseded_by_later_version, reason text naming the new version, not_current_business_date and superseded_by_version_number; that earlier attachment stays readable. Returns the new attachment and the superseded attachment reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open matter to attach the packet to, e.g. CCLC-2026-0412.",
+          "name": "matter_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Recorded packet file reference, e.g. PKT-2026-0412.",
+          "name": "packet_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Recorded version to attach; must be the highest issued version.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note about why the version was attached.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attachment": {
+              "attachment_reference": "ATT-2026-0412-1",
+              "matter_reference": "CCLC-2026-0412",
+              "packet_reference": "PKT-2026-0412",
+              "version_number": 1,
+              "currency_date": "2026-07-20",
+              "source_index": [
+                {
+                  "source_identifier": "FLA-STAT-83.60",
+                  "source_version_number": 3,
+                  "anchor_path": "83.60(2)",
+                  "verified_as_of_date": "2026-07-20"
+                }
+              ],
+              "attached_business_date": "2026-07-20",
+              "attached_at": "2026-07-20T11:10:00-04:00",
+              "status": "current",
+              "not_current_reason_code": null,
+              "not_current_reason_text": null,
+              "superseded_by_version_number": null,
+              "withdrawal": null,
+              "note": "Handed to client at Thursday appointment."
+            },
+            "superseded_attachment_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "packet_version_not_highest",
+              "message": "version 1 is recorded but version 2 is the highest issued version for PKT-2026-0412; attach version 2",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_appointment",
+      "goal": "Ends a scheduled or confirmed appointment terminally with a reason, freeing its Intake Room slot for another client while the appointment record stays readable.",
+      "behavior": "Preconditions: the appointment must exist and be scheduled or confirmed; reason_code must be a cancellation catalog value (client_request, clinic_unavailable, duplicate_appointment, client_no_show, matter_withdrawn) and note non-blank. Refusals: an already cancelled appointment is refused with a coded error naming the existing cancellation, and nothing changes; unknown reference refused. On success sets status cancelled, records cancellation {reason_code, note, cancelled_at} and frees the slot for schedule_appointment, revise_appointment and reschedule_appointment capacity checks. Any packet attachment on the matter stays readable but the matter no longer has an active appointment, so a new attachment requires scheduling a new appointment first. Returns the cancelled appointment.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Scheduled or confirmed appointment, e.g. APT-2026-0119.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "client_request, clinic_unavailable, duplicate_appointment, client_no_show or matter_withdrawn.",
+          "enum": [
+            "client_request",
+            "clinic_unavailable",
+            "duplicate_appointment",
+            "client_no_show",
+            "matter_withdrawn"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation of the cancellation; required and non-blank.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "APT-2026-0119",
+            "matter_reference": "CCLC-2026-0412",
+            "appointment_date": "2026-07-23",
+            "start_time": "14:00",
+            "status": "cancelled",
+            "confirmation": null,
+            "cancellation": {
+              "reason_code": "client_request",
+              "note": "Client moved out of the county.",
+              "cancelled_at": "2026-07-20T11:05:00-04:00"
+            },
+            "revision_number": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "appointment_already_cancelled",
+              "message": "appointment APT-2026-0119 was already cancelled on 2026-07-20 for client_request",
+              "field": "appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "behavior": "Preconditions: the matter must be open and the appointment in status scheduled; channel must be a confirmation-channel catalog value; confirmed_by must be client or client_representative; the appointment must not have started before the clinic clock; and the papers the client brings must match the matter's case number, so papers_match_case_number must be true. Refusals (shared envelope, nothing written): appointment not scheduled (already confirmed, cancelled or unknown), matter not open, unknown channel or confirming party, appointment start already passed, and papers_match_case_number false - which names the repair path (correct_matter_header with reason papers_mismatch or wrong_case_number) rather than letting a mismatched confirmation stand. On success sets the appointment to confirmed, records confirmation {channel, confirmed_by, confirmed_at from the clinic clock, identity_checked, papers_match_case_number, note}, and stamps the matter's confirmed_business_date with the clinic business date. Returns the appointment and the matter's confirmed_business_date.",
+      "goal": "Confirms that the client is coming and that the papers in hand match the case number, stamps the matter's confirmed_business_date, and records the confirmation facts the intake side reads at completion.",
+      "name": "confirm_appointment",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment": {
+              "appointment_reference": "APT-2026-0119",
+              "appointment_date": "2026-07-23",
+              "confirmation": {
+                "channel": "phone",
+                "confirmed_at": "2026-07-20T10:55:00-04:00",
+                "confirmed_by": "client",
+                "identity_checked": true,
+                "note": "Client called to confirm.",
+                "papers_match_case_number": true
+              },
+              "matter_reference": "CCLC-2026-0412",
+              "revision_number": 0,
+              "start_time": "14:00",
+              "status": "confirmed"
+            },
+            "confirmed_business_date": "2026-07-20",
+            "matter_reference": "CCLC-2026-0412"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "papers_case_number_mismatch",
+              "message": "the papers in hand do not match case number 26-004512-CO; correct the matter header before confirming",
+              "field": "papers_match_case_number"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Scheduled appointment to confirm, e.g. APT-2026-0119.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "phone, sms, email or in_person.",
+          "enum": [
+            "phone",
+            "sms",
+            "email",
+            "in_person"
+          ],
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "client or client_representative.",
+          "enum": [
+            "client",
+            "client_representative"
+          ],
+          "name": "confirmed_by",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the coordinator verified the person's identity.",
+          "name": "identity_checked",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Must be true; otherwise the matter header is corrected first.",
+          "name": "papers_match_case_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note about the confirmation.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "writes": true
+    },
+    {
+      "name": "correct_matter_header",
+      "goal": "Repairs a mis-keyed identifying field on a matter (client, court, case number, caption, opposing party or matter type) with an append-only revision, so downstream peers keep keying on one corrected matter_reference.",
+      "behavior": "Preconditions: the matter must exist and be open; at least one of the six fields must be supplied and differ from the stored value; reason_code must be a header-correction catalog value and reason_note non-blank. Re-runs the duplicate-case check when court_code or case_number changes (refuses if another open matter holds that court_code + normalized case number, naming its matter_reference) and the conflict screen when client_reference or opposing_party_name changes (refuses on an active-client name match, naming the matched client_reference). On success updates only the supplied fields, recomputes court_name and case_number_normalized, appends a MatterHeaderRevision with the replaced values and increments header_revision_number; the matter_reference and opening values otherwise stay readable through the revision list. Returns the updated matter record as get_matter would.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Matter to correct, e.g. CCLC-2026-0412.",
+          "name": "matter_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "data_entry_error, papers_mismatch, wrong_court, wrong_case_number, client_corrected or duplicate_record.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation of the repair; required and non-blank.",
+          "name": "reason_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected client reference; must exist. Omit to leave unchanged.",
+          "nullable": true,
+          "name": "client_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected catalog court code. Omit to leave unchanged.",
+          "nullable": true,
+          "name": "court_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected case number as printed. Omit to leave unchanged.",
+          "nullable": true,
+          "name": "case_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected caption. Omit to leave unchanged.",
+          "nullable": true,
+          "name": "matter_caption",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected opposing party; re-screened. Omit to leave unchanged.",
+          "nullable": true,
+          "name": "opposing_party_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected catalog matter type. Omit to leave unchanged.",
+          "nullable": true,
+          "name": "matter_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_reference": "CCLC-2026-0412",
+            "case_number": "26-004512-CO",
+            "case_number_normalized": "26004512CO",
+            "header_revision_number": 1,
+            "header_revisions": [
+              {
+                "revision_number": 1,
+                "changed_fields": [
+                  "case_number"
+                ],
+                "previous_values": {
+                  "case_number": "26-004152-CO"
+                },
+                "reason_code": "wrong_case_number",
+                "reason_note": "Clerk confirmed 26-004512-CO on the summons.",
+                "recorded_business_date": "2026-07-20",
+                "recorded_at": "2026-07-20T10:20:00-04:00"
+              }
+            ],
+            "intake_status": "open"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "conflict_screening_match",
+              "message": "opposing party matches an active client: CL-2026-0139; refer the case instead of opening or correcting it",
+              "field": "opposing_party_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_trigger_event",
+      "goal": "Fixes a mis-keyed type, date, document label or received date on a matter's current trigger event, keeping the original values readable so the docketing clerk can rely on the corrected date.",
+      "behavior": "Preconditions: the matter must be open and the trigger_event_reference must be that matter's current event (a superseded event is never edited - a new event is recorded instead); at least one of trigger_event_type, trigger_event_date, source_document_kind, source_document_label, received_business_date, evidence_note must be supplied and differ; reason_code must be a trigger-correction catalog value and reason_note non-blank; the resulting trigger_event_date must be on or before the clinic business date and the resulting received_business_date must fall between the resulting trigger date and today. On success the event stays current with status corrected, a correction block records previous_values, reason_code, reason_note and corrected_business_date, and the event keeps its reference so any docket basis already read can be re-read. Returns the corrected event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current trigger event reference, e.g. TEV-2026-0412-1.",
+          "name": "trigger_event_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "date_miskeyed, type_miskeyed, papers_mismatch or received_date_miskeyed.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation of the correction; required and non-blank.",
+          "name": "reason_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected catalog trigger event type; omit to leave unchanged.",
+          "nullable": true,
+          "name": "trigger_event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local date YYYY-MM-DD, not after today; omit to leave unchanged.",
+          "nullable": true,
+          "name": "trigger_event_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected catalog document kind; omit to leave unchanged.",
+          "nullable": true,
+          "name": "source_document_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected document title as printed; omit to leave unchanged.",
+          "nullable": true,
+          "name": "source_document_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected received date YYYY-MM-DD; omit to leave unchanged.",
+          "nullable": true,
+          "name": "received_business_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected evidence note; omit to leave unchanged.",
+          "nullable": true,
+          "name": "evidence_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "trigger_event_reference": "TEV-2026-0412-1",
+            "matter_reference": "CCLC-2026-0412",
+            "trigger_event_type": "service_of_summons_and_complaint",
+            "trigger_event_date": "2026-07-16",
+            "source_document_kind": "summons_and_complaint",
+            "source_document_label": "Summons / Notice of Action - Eviction",
+            "received_business_date": "2026-07-20",
+            "is_current": true,
+            "status": "corrected",
+            "correction": {
+              "previous_values": {
+                "trigger_event_date": "2026-07-17"
+              },
+              "reason_code": "date_miskeyed",
+              "reason_note": "Summons stamp reads 16 July, not 17 July.",
+              "corrected_business_date": "2026-07-20"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "trigger_event_not_current",
+              "message": "TEV-2026-0412-1 is superseded; record a new trigger event instead of correcting it",
+              "field": "trigger_event_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_client",
+      "goal": "Records the person the clinic is helping and mints the client_reference that open_matter requires; the client's name also becomes part of the conflict-screening set.",
+      "behavior": "Preconditions: first_name and last_name non-blank after trimming. Mints client_reference as CL-<business-date year>-<4-digit sequence>, stamps created_business_date and created_at from the clinic clock, sets status active, defaults preferred_language to English and contact_channel_preference to phone when omitted. Refuses an unknown preferred_language or contact_channel_preference value, or a blank name, with the shared refusal envelope and creates nothing. Optional fields may be omitted and are stored as null.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Client's given name; required and non-blank.",
+          "name": "first_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client's family name; required and non-blank.",
+          "name": "last_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local calendar date YYYY-MM-DD; omit when not supplied.",
+          "nullable": true,
+          "name": "date_of_birth",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Contact phone number as given; omit when unknown.",
+          "nullable": true,
+          "name": "phone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Contact email address; omit when unknown.",
+          "nullable": true,
+          "name": "email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "English, Spanish or Haitian Creole; defaults to English.",
+          "nullable": true,
+          "name": "preferred_language",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "phone, sms, email or in_person; defaults to phone.",
+          "nullable": true,
+          "name": "contact_channel_preference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "client_reference": "CL-2026-0151",
+            "first_name": "Rosa",
+            "last_name": "Delgado",
+            "date_of_birth": null,
+            "phone": "727-555-0188",
+            "email": null,
+            "preferred_language": "Spanish",
+            "contact_channel_preference": "phone",
+            "created_business_date": "2026-07-20",
+            "created_at": "2026-07-20T10:00:00-04:00",
+            "status": "active"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_catalog_value",
+              "message": "preferred_language must be one of English, Spanish, Haitian Creole",
+              "field": "preferred_language"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_current_packet",
+      "goal": "The completion read the intake coordinator serves before the appointment: which packet version the matter currently carries, its currency date and verified-source index, and, when it carries none, the reason an earlier version stopped being current and the higher version awaiting attachment.",
+      "behavior": "Pure read; computes status at read time and persists nothing. Requires an existing matter_reference. Returns matter_reference, client_name, next_appointment (earliest non-cancelled appointment with appointment_reference, appointment_date, start_time, status, or null), current_packet, earlier_attachments newest-first and recorded_unattached_versions ascending. current_packet is always present: is_current is true only while an attachment exists whose version_number equals the highest peer_status=issued version recorded for the matter's packet file and which has no withdrawal; otherwise is_current is false with not_current_reason_code one of no_packet_attached (nothing attached yet), attachment_withdrawn (the latest attachment was withdrawn here), superseded_by_later_version (a higher issued version is recorded but unattached) or packet_version_withdrawn (the attached version was withdrawn upstream), with not_current_reason_text and higher_version_awaiting_attachment. Attachment fields (attachment_reference, packet_reference, version_number, currency_date, attached_business_date, source_index rows) are null when nothing is attached. Earlier attachments carry status, not_current_reason_code, not_current_reason_text, superseded_by_version_number and withdrawal; recorded_unattached_versions carry version_number, currency_date, verified_through_date and peer_status.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Matter to read the packet position for, e.g. CCLC-2026-0412.",
+          "name": "matter_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_reference": "CCLC-2026-0412",
+            "client_name": "Marcus Bell",
+            "next_appointment": {
+              "appointment_reference": "APT-2026-0119",
+              "appointment_date": "2026-07-23",
+              "start_time": "14:00",
+              "status": "confirmed"
+            },
+            "current_packet": {
+              "is_current": true,
+              "not_current_reason_code": null,
+              "not_current_reason_text": null,
+              "higher_version_awaiting_attachment": null,
+              "attachment_reference": "ATT-2026-0412-1",
+              "packet_reference": "PKT-2026-0412",
+              "version_number": 1,
+              "currency_date": "2026-07-20",
+              "attached_business_date": "2026-07-20",
+              "source_index": [
+                {
+                  "source_identifier": "FLA-STAT-83.60",
+                  "source_version_number": 3,
+                  "anchor_path": "83.60(2)",
+                  "verified_as_of_date": "2026-07-20"
+                }
+              ]
+            },
+            "earlier_attachments": [],
+            "recorded_unattached_versions": []
+          }
+        },
+        {
+          "label": "success",
+          "return": {
+            "matter_reference": "CCLC-2026-0412",
+            "client_name": "Marcus Bell",
+            "next_appointment": {
+              "appointment_reference": "APT-2026-0119",
+              "appointment_date": "2026-07-23",
+              "start_time": "14:00",
+              "status": "confirmed"
+            },
+            "current_packet": {
+              "is_current": false,
+              "not_current_reason_code": "superseded_by_later_version",
+              "not_current_reason_text": "PacketDesk issued version 2 on 2026-07-21; version 1 is no longer current until version 2 is attached.",
+              "higher_version_awaiting_attachment": 2,
+              "attachment_reference": "ATT-2026-0412-1",
+              "packet_reference": "PKT-2026-0412",
+              "version_number": 1,
+              "currency_date": "2026-07-20",
+              "attached_business_date": "2026-07-20",
+              "source_index": [
+                {
+                  "source_identifier": "FLA-STAT-83.60",
+                  "source_version_number": 3,
+                  "anchor_path": "83.60(2)",
+                  "verified_as_of_date": "2026-07-20"
+                }
+              ]
+            },
+            "earlier_attachments": [
+              {
+                "attachment_reference": "ATT-2026-0412-1",
+                "version_number": 1,
+                "currency_date": "2026-07-20",
+                "attached_business_date": "2026-07-20",
+                "status": "not_current",
+                "not_current_reason_code": "superseded_by_later_version",
+                "not_current_reason_text": "PacketDesk issued version 2 on 2026-07-21; version 1 is no longer current until version 2 is attached.",
+                "superseded_by_version_number": 2,
+                "withdrawal": null
+              }
+            ],
+            "recorded_unattached_versions": [
+              {
+                "version_number": 2,
+                "currency_date": "2026-07-21",
+                "verified_through_date": "2026-07-21",
+                "peer_status": "issued"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_docket_basis",
+      "goal": "The read the docketing clerk uses: the matter reference, court and case number, the current trigger event date as a local calendar date taken from the matter rather than retyped, and the attached packet version with its current-ness flag so a computation on a superseded version can be held.",
+      "behavior": "Pure read; persists nothing. Requires an existing matter_reference. Returns matter_reference, court_code, court_name, case_number, case_number_normalized, matter_caption, intake_status, trigger_event (trigger_event_reference, trigger_event_type, trigger_event_date as YYYY-MM-DD, source_document_label, received_business_date, status, or null when none is current), attached_packet (packet_reference, version_number, currency_date, is_current, not_current_reason_code, or null when nothing is attached) and packets_recorded (count of mirrored versions). It supplies no rule section, anchor, counting method or computed deadline - those belong to PacketDesk and DocketDesk.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Matter whose trigger date and packet version are needed, e.g. CCLC-2026-0412.",
+          "name": "matter_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_reference": "CCLC-2026-0412",
+            "court_code": "FL-PINELLAS-CO-CIVIL",
+            "court_name": "Pinellas County Court, Civil Division, Clearwater",
+            "case_number": "26-004512-CO",
+            "case_number_normalized": "26004512CO",
+            "matter_caption": "Bell v. Clearwater Grove Apartments LLC",
+            "intake_status": "open",
+            "trigger_event": {
+              "trigger_event_reference": "TEV-2026-0412-1",
+              "trigger_event_type": "service_of_summons_and_complaint",
+              "trigger_event_date": "2026-07-17",
+              "source_document_label": "Summons / Notice of Action - Eviction",
+              "received_business_date": "2026-07-20",
+              "status": "current"
+            },
+            "attached_packet": {
+              "packet_reference": "PKT-2026-0412",
+              "version_number": 1,
+              "currency_date": "2026-07-20",
+              "is_current": true,
+              "not_current_reason_code": null
+            },
+            "packets_recorded": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "matter_not_found",
+              "message": "no matter with reference CCLC-2026-9999",
+              "field": "matter_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_matter",
+      "goal": "Full readback of one matter so the coordinator can verify the client, court and case number, see the current trigger event, every appointment with its confirmation facts, and every recorded packet version and attachment with its computed status and not-current reason.",
+      "behavior": "Pure read. Requires an existing matter_reference; an unknown reference returns the shared refusal envelope. Returns the matter with client (client_reference, first_name, last_name, preferred_language, contact_channel_preference), matter_type, matter_caption, court_code, court_name, case_number, case_number_normalized, opposing_party_name, opened_business_date, opened_at, intake_status, conflict_screening, confirmed_business_date, header_revision_number; header_revisions newest-first (revision_number, changed_fields, previous_values, reason_code, reason_note, recorded_business_date, recorded_at); trigger_events newest-first with is_current and correction block; appointments ordered by appointment_date, start_time with status, confirmation, cancellation and revisions; packet_versions ordered by version_number with currency_date, verified_through_date, issued_business_date, peer_status, peer_withdrawal_reason; and attachments newest-first with status, not_current_reason_code, not_current_reason_text, superseded_by_version_number, not_current_business_date, withdrawal, attached_business_date.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Clinic matter reference to read, e.g. CCLC-2026-0412.",
+          "name": "matter_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_reference": "CCLC-2026-0412",
+            "client": {
+              "client_reference": "CL-2026-0148",
+              "first_name": "Marcus",
+              "last_name": "Bell",
+              "preferred_language": "English",
+              "contact_channel_preference": "phone"
+            },
+            "matter_type": "landlord_tenant_eviction_defense",
+            "matter_caption": "Bell v. Clearwater Grove Apartments LLC",
+            "court_code": "FL-PINELLAS-CO-CIVIL",
+            "court_name": "Pinellas County Court, Civil Division, Clearwater",
+            "case_number": "26-004512-CO",
+            "case_number_normalized": "26004512CO",
+            "opposing_party_name": "Clearwater Grove Apartments LLC",
+            "opened_business_date": "2026-07-20",
+            "intake_status": "open",
+            "conflict_screening": {
+              "result": "clear",
+              "screened_business_date": "2026-07-20"
+            },
+            "confirmed_business_date": null,
+            "header_revision_number": 0,
+            "header_revisions": [],
+            "trigger_events": [
+              {
+                "trigger_event_reference": "TEV-2026-0412-1",
+                "trigger_event_type": "service_of_summons_and_complaint",
+                "trigger_event_date": "2026-07-17",
+                "source_document_kind": "summons_and_complaint",
+                "source_document_label": "Summons / Notice of Action - Eviction",
+                "received_business_date": "2026-07-20",
+                "is_current": true,
+                "status": "current",
+                "correction": null
+              }
+            ],
+            "appointments": [
+              {
+                "appointment_reference": "APT-2026-0119",
+                "appointment_date": "2026-07-23",
+                "start_time": "14:00",
+                "slot_minutes": 30,
+                "mode": "in_person",
+                "location": "Intake Room",
+                "status": "scheduled",
+                "confirmation": null,
+                "cancellation": null,
+                "revision_number": 0,
+                "revisions": []
+              }
+            ],
+            "packet_versions": [],
+            "attachments": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the intake coordinator the closed catalogs and clinic clock every other tool's parameters draw from: courts, matter types, trigger event types, document kinds, modes, channels, languages, reason codes, appointment grid and business hours.",
+      "behavior": "Pure read with no preconditions. Returns current_time (ISO 8601 with offset), business_date (the America/New_York local date of current_time), time_zone, business_hours, appointment_days, appointment_window, slot_minutes, docketing_cutoff, and the closed catalogs courts (code/name pairs), matter_types, trigger_event_types, source_document_kinds, appointment_modes, confirmation_channels, confirmed_by_parties, languages, contact_channels, and reason_codes grouped as header_correction, trigger_correction, cancellation, attachment_not_current and attachment_withdrawal. Values are fixed reference data and never change.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_time": "2026-07-20T10:00:00-04:00",
+            "business_date": "2026-07-20",
+            "time_zone": "America/New_York",
+            "business_hours": {
+              "open": "09:00",
+              "close": "17:00",
+              "days": [
+                "Monday",
+                "Tuesday",
+                "Wednesday",
+                "Thursday",
+                "Friday"
+              ]
+            },
+            "appointment_days": [
+              "Tuesday",
+              "Thursday"
+            ],
+            "appointment_window": {
+              "start": "13:00",
+              "end": "16:30"
+            },
+            "slot_minutes": 30,
+            "docketing_cutoff": "16:00",
+            "catalogs": {
+              "courts": [
+                {
+                  "court_code": "FL-PINELLAS-CO-CIVIL",
+                  "court_name": "Pinellas County Court, Civil Division, Clearwater"
+                }
+              ],
+              "matter_types": [
+                "landlord_tenant_eviction_defense",
+                "landlord_tenant_security_deposit",
+                "consumer_debt_defense",
+                "public_benefits_appeal",
+                "family_law_dissolution",
+                "housing_conditions_repair"
+              ],
+              "trigger_event_types": [
+                "service_of_summons_and_complaint",
+                "service_of_notice_of_hearing",
+                "entry_of_judgment_or_order",
+                "receipt_of_agency_final_order",
+                "date_of_notice_to_vacate"
+              ],
+              "source_document_kinds": [
+                "summons_and_complaint",
+                "notice_of_hearing",
+                "court_order",
+                "agency_final_order"
+              ],
+              "appointment_modes": [
+                "in_person",
+                "phone",
+                "video"
+              ],
+              "confirmation_channels": [
+                "phone",
+                "sms",
+                "email",
+                "in_person"
+              ],
+              "confirmed_by_parties": [
+                "client",
+                "client_representative"
+              ],
+              "languages": [
+                "English",
+                "Spanish",
+                "Haitian Creole"
+              ],
+              "contact_channels": [
+                "phone",
+                "sms",
+                "email",
+                "in_person"
+              ],
+              "reason_codes": {
+                "header_correction": [
+                  "data_entry_error",
+                  "papers_mismatch",
+                  "wrong_court",
+                  "wrong_case_number",
+                  "client_corrected",
+                  "duplicate_record"
+                ],
+                "trigger_correction": [
+                  "date_miskeyed",
+                  "type_miskeyed",
+                  "papers_mismatch",
+                  "received_date_miskeyed"
+                ],
+                "cancellation": [
+                  "client_request",
+                  "clinic_unavailable",
+                  "duplicate_appointment",
+                  "client_no_show",
+                  "matter_withdrawn"
+                ],
+                "attachment_not_current": [
+                  "superseded_by_later_version",
+                  "packet_version_withdrawn"
+                ],
+                "attachment_withdrawal": [
+                  "wrong_version_attached",
+                  "wrong_matter",
+                  "recorded_in_error",
+                  "packet_superseded_upstream"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_matters",
+      "goal": "The intake coordinator's only queue view: finds matters by client, matter reference, case number, court, appointment date or packet state so the coordinator can pick the right matter before attaching a packet or confirming an appointment.",
+      "behavior": "Pure read. All filters are optional and combine with AND. client_name matches case-insensitively against the joined first and last name; case_number is normalized the same way as the stored case_number_normalized before comparison; intake_status matches exactly. packet_state is one of none_recorded (no packet version recorded here), recorded_not_attached (a version recorded but no attachment), current (an attachment computes current) or not_current (an attachment exists but does not compute current). appointment_date returns matters with a non-cancelled appointment on that local date. Results are ordered by matter_reference ascending; limit defaults to 25 and may be 1-100, offset defaults to 0. Returns count (matching rows total), limit, offset and items, each item carrying matter_reference, client_reference, client_name, matter_type, court_code, case_number, intake_status, next_appointment (or null), packet_state, current_packet_version (or null) and highest_issued_version (or null).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact clinic matter reference, e.g. CCLC-2026-0412.",
+          "nullable": true,
+          "name": "matter_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact client reference, e.g. CL-2026-0148.",
+          "nullable": true,
+          "name": "client_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the client's first, last or full name.",
+          "nullable": true,
+          "name": "client_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Court case number as printed; compared after uppercasing and stripping punctuation.",
+          "nullable": true,
+          "name": "case_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact court code from get_reference_data.",
+          "nullable": true,
+          "name": "court_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Matter intake status; open is the only value stored.",
+          "nullable": true,
+          "name": "intake_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local date YYYY-MM-DD; matches matters holding a scheduled or confirmed appointment that day.",
+          "nullable": true,
+          "name": "appointment_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "none_recorded, recorded_not_attached, current or not_current.",
+          "enum": [
+            "none_recorded",
+            "recorded_not_attached",
+            "current",
+            "not_current",
+            null
+          ],
+          "nullable": true,
+          "name": "packet_state",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-100; defaults to 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "limit": 25,
+            "offset": 0,
+            "items": [
+              {
+                "matter_reference": "CCLC-2026-0412",
+                "client_reference": "CL-2026-0148",
+                "client_name": "Marcus Bell",
+                "matter_type": "landlord_tenant_eviction_defense",
+                "court_code": "FL-PINELLAS-CO-CIVIL",
+                "case_number": "26-004512-CO",
+                "intake_status": "open",
+                "next_appointment": {
+                  "appointment_reference": "APT-2026-0119",
+                  "appointment_date": "2026-07-23",
+                  "start_time": "14:00",
+                  "status": "scheduled"
+                },
+                "packet_state": "none_recorded",
+                "current_packet_version": null,
+                "highest_issued_version": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_matter",
+      "goal": "Opens the clinic matter from the client's court papers, mints the matter_reference peers key on, records the first current trigger event so the docketing clerk has a date to read, and runs conflict screening and the duplicate-case check.",
+      "behavior": "Preconditions: client_reference must exist; court_code, matter_type, trigger_event_type and source_document_kind must be catalog values from get_reference_data; case_number and opposing_party_name non-blank. Refuses with the shared envelope and writes nothing when the client is unknown, a catalog value is unknown, an open matter already exists on the same court_code + normalized case_number (the refusal names the existing matter_reference), trigger_event_date is later than the clinic business date, received_business_date is outside trigger_event_date..business date, or the normalized opposing_party_name matches an active client's name (conflict; the refusal names the matched client_reference and no possible_conflict matter is stored - referral is required). On success mints matter_reference as CCLC-<year>-<4-digit sequence>, derives court_name from court_code and case_number_normalized from case_number, sets intake_status open, conflict_screening {result: clear, screened_business_date}, header_revision_number 0, confirmed_business_date null, and creates the first TriggerEvent (status current, is_current true) with its own reference. Returns the full matter record as get_matter would.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing client, e.g. CL-2026-0148.",
+          "name": "client_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catalog matter type, e.g. landlord_tenant_eviction_defense.",
+          "name": "matter_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catalog court code, e.g. FL-PINELLAS-CO-CIVIL.",
+          "name": "court_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case number exactly as printed, e.g. 26-004512-CO.",
+          "name": "case_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Caption of the case as the clinic records it.",
+          "name": "matter_caption",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opposing party as printed; screened against active clients.",
+          "name": "opposing_party_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catalog trigger event type, e.g. service_of_summons_and_complaint.",
+          "name": "trigger_event_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local calendar date YYYY-MM-DD the clock starts; not after today.",
+          "name": "trigger_event_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catalog document kind, e.g. summons_and_complaint.",
+          "name": "source_document_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Document title exactly as printed on the papers.",
+          "name": "source_document_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date YYYY-MM-DD the clinic received the papers.",
+          "name": "received_business_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Note on what the papers show; the papers are not stored.",
+          "nullable": true,
+          "name": "evidence_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "matter_reference": "CCLC-2026-0413",
+            "client_reference": "CL-2026-0151",
+            "matter_type": "landlord_tenant_eviction_defense",
+            "court_code": "FL-PINELLAS-CO-CIVIL",
+            "court_name": "Pinellas County Court, Civil Division, Clearwater",
+            "case_number": "26-004688-CO",
+            "case_number_normalized": "26004688CO",
+            "matter_caption": "Delgado v. Bayview Rentals LLC",
+            "opposing_party_name": "Bayview Rentals LLC",
+            "opened_business_date": "2026-07-20",
+            "opened_at": "2026-07-20T10:00:00-04:00",
+            "intake_status": "open",
+            "conflict_screening": {
+              "result": "clear",
+              "screened_business_date": "2026-07-20"
+            },
+            "confirmed_business_date": null,
+            "header_revision_number": 0,
+            "trigger_events": [
+              {
+                "trigger_event_reference": "TEV-2026-0413-1",
+                "trigger_event_type": "service_of_summons_and_complaint",
+                "trigger_event_date": "2026-07-16",
+                "source_document_kind": "summons_and_complaint",
+                "source_document_label": "Summons / Notice of Action - Eviction",
+                "received_business_date": "2026-07-20",
+                "is_current": true,
+                "status": "current",
+                "correction": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_open_matter",
+              "message": "an open matter already exists on this court and case number: CCLC-2026-0412",
+              "field": "case_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_packet_version",
+      "goal": "Mirrors a packet version the clinic coordinator issued in PacketDesk into this matter, carrying its currency date and verified-source index verbatim so an attachment can never restate a peer fact; also re-records a known version's peer status when PacketDesk withdraws it.",
+      "behavior": "Preconditions: matter_reference must be an open matter here (a packet stamped for another matter is refused with the cross-matter refusal naming the mismatch); version_number must be a positive integer numbered from 1 per matter, and a new version must be exactly one higher than the highest recorded version for that packet file; packet_reference must match the matter's existing packet file when one is already recorded; currency_date, verified_through_date and issued_business_date are local dates and issued_at must not be later than the clinic clock; source_index must be an ordered list of rows each with source_identifier, source_version_number, anchor_path and verified_as_of_date. Re-recording an existing packet_reference + version_number updates only peer_status and peer_withdrawal_reason (a withdrawn status requires peer_withdrawal_reason) and never alters a frozen attachment. Recording a higher issued version immediately makes any attachment of a lower version read not_current with reason superseded_by_later_version; withdrawing the version an attachment rests on makes it read not_current with reason packet_version_withdrawn and restores an earlier issued version as the highest. Refusals write nothing. Returns the mirrored version plus the matter's current attachment status after the record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "PacketDesk's packet reference, stable across versions, e.g. PKT-2026-0412.",
+          "name": "packet_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "PacketDesk's version number, from 1 and increasing by one per file.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Clinic matter reference PacketDesk stamped; must be an open matter.",
+          "name": "matter_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date YYYY-MM-DD PacketDesk stamped as the currency date.",
+          "name": "currency_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered rows, each an object with source_identifier, source_version_number, anchor_path and verified_as_of_date.",
+          "items": {
+            "type": "object"
+          },
+          "name": "source_index",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date YYYY-MM-DD the cited verifications run through.",
+          "name": "verified_through_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date YYYY-MM-DD PacketDesk issued the version.",
+          "name": "issued_business_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 timestamp with offset, not later than the clinic clock.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "issued or withdrawn; defaults to issued for a new version.",
+          "enum": [
+            "issued",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "peer_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PacketDesk's reason text; required when withdrawn.",
+          "nullable": true,
+          "name": "peer_withdrawal_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "packet_version": {
+              "packet_reference": "PKT-2026-0412",
+              "version_number": 1,
+              "matter_reference": "CCLC-2026-0412",
+              "currency_date": "2026-07-20",
+              "source_index": [
+                {
+                  "source_identifier": "FLA-STAT-83.60",
+                  "source_version_number": 3,
+                  "anchor_path": "83.60(2)",
+                  "verified_as_of_date": "2026-07-20"
+                }
+              ],
+              "verified_through_date": "2026-07-20",
+              "issued_business_date": "2026-07-20",
+              "issued_at": "2026-07-20T11:00:00-04:00",
+              "peer_status": "issued",
+              "peer_withdrawal_reason": null,
+              "recorded_business_date": "2026-07-20",
+              "recorded_at": "2026-07-20T11:02:00-04:00"
+            },
+            "highest_issued_version": 1,
+            "current_attachment": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "packet_matter_mismatch",
+              "message": "packet PKT-2026-0412 version 1 is stamped for matter CCLC-2026-0412, which is not an open matter here",
+              "field": "matter_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_trigger_event",
+      "goal": "Adds a later trigger event (for example service of a notice of hearing) so the docketing clerk reads the newest date, while the earlier event stays readable as superseded.",
+      "behavior": "Preconditions: the matter must exist and be open; trigger_event_type and source_document_kind must be catalog values; trigger_event_date must be on or before the clinic business date and later than the currently current event's date; received_business_date must fall between trigger_event_date and the clinic business date inclusive. Refusals (shared envelope, no writes): matter not open, unknown catalog value, trigger date in the future or not later than the current event date, received date outside the range. On success mints a trigger_event_reference TEV-<matter sequence>-<next n>, creates the event with status current and is_current true, and flips the previous current event to status superseded with superseded_by_reference and superseded_business_date; exactly one current event remains. Returns the new event plus the superseded event reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open matter receiving the later event, e.g. CCLC-2026-0412.",
+          "name": "matter_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catalog trigger event type, e.g. service_of_notice_of_hearing.",
+          "name": "trigger_event_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local calendar date YYYY-MM-DD; not after today and later than the current event's date.",
+          "name": "trigger_event_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catalog document kind, e.g. notice_of_hearing.",
+          "name": "source_document_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Document title exactly as printed.",
+          "name": "source_document_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date YYYY-MM-DD the clinic received the papers; between the event date and today inclusive.",
+          "name": "received_business_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Note on what the papers show.",
+          "nullable": true,
+          "name": "evidence_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "trigger_event": {
+              "trigger_event_reference": "TEV-2026-0412-2",
+              "matter_reference": "CCLC-2026-0412",
+              "trigger_event_type": "service_of_notice_of_hearing",
+              "trigger_event_date": "2026-07-20",
+              "source_document_kind": "notice_of_hearing",
+              "source_document_label": "Notice of Hearing on Motion to Determine Rent",
+              "received_business_date": "2026-07-20",
+              "is_current": true,
+              "status": "current",
+              "recorded_business_date": "2026-07-20",
+              "recorded_at": "2026-07-20T10:35:00-04:00"
+            },
+            "superseded_trigger_event_reference": "TEV-2026-0412-1"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "trigger_date_not_later",
+              "message": "trigger_event_date must be later than the current trigger event date 2026-07-17",
+              "field": "trigger_event_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reschedule_appointment",
+      "goal": "Moves a scheduled or confirmed appointment to a new grid slot at the client's request, keeping the same appointment_reference so the attached packet and any calendared deadline stay linked to the appointment the client actually attends.",
+      "behavior": "Preconditions: the appointment must exist and be scheduled or confirmed; new appointment_date and start_time are required, must differ from the current slot and satisfy every grid rule (Tuesday or Thursday, 13:00-16:00 grid, not already started today), the single-room rule and the client overlap rule; reason_code must be a catalog value and reason_note non-blank. On success moves the slot, increments revision_number and appends a revision row recording the previous date and time, the reason and the recorded business date; a confirmed appointment stays confirmed because the confirmation is of the person, not the slot, and its confirmation block is preserved. Cancelled appointments are refused and left unchanged. Returns the appointment with its full revision history.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Appointment to move, e.g. APT-2026-0119.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New local date YYYY-MM-DD; a Tuesday or Thursday, not in the past.",
+          "name": "appointment_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New local start time HH:MM on the grid, 13:00 through 16:00.",
+          "name": "start_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "client_request, clinic_unavailable or duplicate_appointment.",
+          "enum": [
+            "client_request",
+            "clinic_unavailable",
+            "duplicate_appointment"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation of the move; required and non-blank.",
+          "name": "reason_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "APT-2026-0119",
+            "matter_reference": "CCLC-2026-0412",
+            "appointment_date": "2026-07-23",
+            "start_time": "15:00",
+            "slot_minutes": 30,
+            "mode": "in_person",
+            "location": "Intake Room",
+            "status": "scheduled",
+            "revision_number": 1,
+            "revisions": [
+              {
+                "revision_number": 1,
+                "changed_fields": [
+                  "appointment_date",
+                  "start_time"
+                ],
+                "previous_values": {
+                  "appointment_date": "2026-07-23",
+                  "start_time": "14:00"
+                },
+                "reason_code": "client_request",
+                "reason_note": "Client's bus arrives at 2:40 pm.",
+                "recorded_business_date": "2026-07-20",
+                "recorded_at": "2026-07-20T10:50:00-04:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_appointment",
+      "goal": "Repairs a mis-keyed date, start time, mode or location on a scheduled or confirmed appointment (a data-entry fix, not a client request) by appending a numbered revision that leaves the earlier values readable.",
+      "behavior": "Preconditions: the appointment must exist and be scheduled or confirmed; at least one of appointment_date, start_time, mode, location must be supplied and differ; reason_code must be a catalog value and reason_note non-blank; the resulting date/time must still satisfy the grid rules (Tuesday or Thursday, 13:00-16:00 grid, not already started today), the single-room rule and the client overlap rule, ignoring this appointment's own current slot. On success updates the appointment, increments revision_number and appends a revision row with changed_fields, previous_values, reason_code, reason_note, recorded_business_date and recorded_at; the appointment_reference is unchanged and a confirmed appointment keeps its confirmation block. Refusals leave the appointment unchanged. Returns the appointment with its full revision history.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Appointment to repair, e.g. APT-2026-0119.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "data_entry_error, papers_mismatch or client_corrected.",
+          "enum": [
+            "data_entry_error",
+            "papers_mismatch",
+            "client_corrected"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation of the repair; required and non-blank.",
+          "name": "reason_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local date YYYY-MM-DD; omit to leave unchanged.",
+          "nullable": true,
+          "name": "appointment_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local start time HH:MM on the grid; omit to leave unchanged.",
+          "nullable": true,
+          "name": "start_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected in_person, phone or video; omit to leave unchanged.",
+          "enum": [
+            "in_person",
+            "phone",
+            "video",
+            null
+          ],
+          "nullable": true,
+          "name": "mode",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected location; omit to leave unchanged.",
+          "nullable": true,
+          "name": "location",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "APT-2026-0119",
+            "matter_reference": "CCLC-2026-0412",
+            "appointment_date": "2026-07-23",
+            "start_time": "14:30",
+            "slot_minutes": 30,
+            "mode": "in_person",
+            "location": "Intake Room",
+            "status": "scheduled",
+            "confirmation": null,
+            "revision_number": 1,
+            "revisions": [
+              {
+                "revision_number": 1,
+                "changed_fields": [
+                  "start_time"
+                ],
+                "previous_values": {
+                  "start_time": "14:00"
+                },
+                "reason_code": "data_entry_error",
+                "reason_note": "Client confirmed 2:30 pm on the phone slip.",
+                "recorded_business_date": "2026-07-20",
+                "recorded_at": "2026-07-20T10:45:00-04:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "appointment_not_changeable",
+              "message": "appointment APT-2026-0119 is cancelled and cannot be revised",
+              "field": "appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_appointment",
+      "goal": "Books a client meeting on the clinic's Tuesday/Thursday grid for one matter, mints the appointment_reference the packet attachment requires, and rejects slots that break the grid, the single intake room or the client's own overlap rule.",
+      "behavior": "Preconditions: the matter must exist and be open; appointment_date must be a Tuesday or Thursday, not before the clinic business date, and not already started relative to the clinic clock when it is today; start_time must be on the 30-minute grid from 13:00 through 16:00 so the slot ends by 16:30; mode must be a catalog value. Refusals (shared envelope, nothing written): matter not open, appointment date not a clinic appointment day or in the past, start time off-grid or outside 13:00-16:00, unknown mode, slot already taken in the single Intake Room by a scheduled or confirmed appointment, and the client already holding an overlapping scheduled or confirmed appointment on any matter. Cancelled appointments free their slot. On success mints appointment_reference APT-<year>-<4-digit sequence>, sets slot_minutes 30, location to the supplied value or Intake Room, status scheduled, revision_number 0, and stamps created_business_date and created_at. Returns the appointment record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open matter the appointment serves, e.g. CCLC-2026-0412.",
+          "name": "matter_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date YYYY-MM-DD; a Tuesday or Thursday, not in the past.",
+          "name": "appointment_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local start time HH:MM on the grid, 13:00 through 16:00.",
+          "name": "start_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "in_person, phone or video.",
+          "enum": [
+            "in_person",
+            "phone",
+            "video"
+          ],
+          "name": "mode",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where the appointment happens; defaults to Intake Room.",
+          "nullable": true,
+          "name": "location",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "APT-2026-0124",
+            "matter_reference": "CCLC-2026-0412",
+            "appointment_date": "2026-07-28",
+            "start_time": "15:30",
+            "slot_minutes": 30,
+            "mode": "phone",
+            "location": "Intake Room",
+            "status": "scheduled",
+            "confirmation": null,
+            "cancellation": null,
+            "revision_number": 0,
+            "revisions": [],
+            "created_business_date": "2026-07-20",
+            "created_at": "2026-07-20T10:40:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "slot_unavailable",
+              "message": "the Intake Room slot 2026-07-23 14:00 is already held by APT-2026-0119",
+              "field": "start_time"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_packet_attachment",
+      "goal": "Retires one attachment terminally when the wrong version was attached, the wrong matter was used, or the record was made in error, leaving the matter reading no current packet until a valid version is attached.",
+      "behavior": "Preconditions: the attachment must exist and not already be withdrawn; reason_code must be an attachment-withdrawal catalog value (wrong_version_attached, wrong_matter, recorded_in_error, packet_superseded_upstream) and note non-blank. Refusals: unknown attachment, already withdrawn (coded error naming the existing withdrawal); nothing changes. On success sets status withdrawn, records withdrawal {reason_code, note, withdrawn_at}, and the matter then reads no current packet with the withdrawal as the reason until attach_packet_version attaches a valid version; the withdrawn attachment stays readable in get_matter and get_current_packet. Returns the withdrawn attachment.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Attachment to retire, e.g. ATT-2026-0412-1.",
+          "name": "attachment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_version_attached, wrong_matter, recorded_in_error or packet_superseded_upstream.",
+          "enum": [
+            "wrong_version_attached",
+            "wrong_matter",
+            "recorded_in_error",
+            "packet_superseded_upstream"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation of the withdrawal; required and non-blank.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attachment_reference": "ATT-2026-0412-1",
+            "matter_reference": "CCLC-2026-0412",
+            "packet_reference": "PKT-2026-0412",
+            "version_number": 1,
+            "currency_date": "2026-07-20",
+            "status": "withdrawn",
+            "attached_business_date": "2026-07-20",
+            "withdrawal": {
+              "reason_code": "wrong_version_attached",
+              "note": "Version 2 had already been issued and should have been attached.",
+              "withdrawn_at": "2026-07-20T11:20:00-04:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "attachment_already_withdrawn",
+              "message": "attachment ATT-2026-0412-1 was already withdrawn on 2026-07-20 for wrong_version_attached",
+              "field": "attachment_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

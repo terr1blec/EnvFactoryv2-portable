@@ -1,0 +1,2152 @@
+{
+  "name": "ExhibitionDesk",
+  "description": "The exhibition editor's label-and-guide desk at CityMuseum, Port Agnes, for the River Gallery exhibition Working Water: Port Agnes Harbor Trades. The editor records the curator's released selection version, writes selection-bound object labels and gallery sections, and issues numbered, immutable visitor-guide versions that supersede or withdraw earlier ones rather than being edited.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ExhibitionContext",
+      "role": "Fixed anchor for the exhibition the desk serves: supplies the gallery name, the opening and closing dates every guide version must print, the guide freeze date, the desk time zone and the numbering counters.",
+      "visibility": "indirect",
+      "lifecycle": "Never created or edited by a tool; read through get_reference_data. exhibition_reference is null until record_selection_version fixes it from the first curator handoff, after which a handoff naming a different exhibition is refused. next_draft_number and next_guide_version_number advance only inside start_guide_draft and issue_guide_version.",
+      "fields": [
+        {
+          "name": "exhibition_reference",
+          "type": "string",
+          "description": "Stable exhibition identifier carried on the curator's selection handoff; null until the first selection version is recorded, then fixed and printed on every guide version."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Working Water: Port Agnes Harbor Trades."
+        },
+        {
+          "name": "gallery_name",
+          "type": "string",
+          "description": "River Gallery; printed on every issued guide version and never typed by the editor."
+        },
+        {
+          "name": "opens_on",
+          "type": "string",
+          "description": "2026-10-03, printed on every issued guide version."
+        },
+        {
+          "name": "closes_on",
+          "type": "string",
+          "description": "2027-01-10, printed on every issued guide version."
+        },
+        {
+          "name": "guide_freeze_on",
+          "type": "string",
+          "description": "2026-09-18, the last America/Chicago local date a guide version is expected for the printed guide; a later issue still succeeds and is flagged issued_after_freeze."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "America/Chicago, the zone for every local timestamp this desk writes and for evaluating the freeze date."
+        },
+        {
+          "name": "museum_open_hours",
+          "type": "string",
+          "description": "Tue-Sun 10:00-17:00 local; reference context for guide copy, not printed automatically."
+        },
+        {
+          "name": "next_draft_number",
+          "type": "integer",
+          "description": "Internal counter starting at 1; consumed by start_guide_draft to mint DRAFT-0001 style references."
+        },
+        {
+          "name": "next_guide_version_number",
+          "type": "integer",
+          "description": "Internal counter starting at 1; consumed by issue_guide_version so guide version numbers are never reused."
+        }
+      ]
+    },
+    {
+      "name": "SelectionVersionRecord",
+      "role": "The editor's frozen read of one SelectionDesk release: the only route by which object identity, attribution, credit line, rights, library references and loan references reach this desk, and the basis for citability of every guide version.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_selection_version from the curator's handoff payload; read by list_selection_versions and get_selection_version; its standing is changed only by record_selection_standing (current to superseded, withdrawn or evidence_stale, terminal); consumed by start_guide_draft and re-checked by issue_guide_version. A newer recorded version of the same selection_reference supersedes the earlier read. Never edited in its item facts.",
+      "fields": [
+        {
+          "name": "selection_reference",
+          "type": "string",
+          "description": "SelectionDesk's stable selection identifier, carried by value from the curator."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "The curator's numbered selection version; with selection_reference it identifies this record and is printed on every bound guide version."
+        },
+        {
+          "name": "release_reference",
+          "type": "string",
+          "description": "Release identifier minted by SelectionDesk when it released this version to the editor; required for a guide version to be issued."
+        },
+        {
+          "name": "release_status",
+          "type": "string",
+          "description": "released | withdrawn, as declared on the handoff; a withdrawn release is refused at intake."
+        },
+        {
+          "name": "exhibition_reference",
+          "type": "string",
+          "description": "Exhibition the release belongs to; must match the value already fixed on ExhibitionContext."
+        },
+        {
+          "name": "approved_at",
+          "type": "string",
+          "description": "Upstream approval instant supplied on the handoff, ISO 8601 with offset; null when the handoff omits it."
+        },
+        {
+          "name": "rationale",
+          "type": "string",
+          "description": "Curatorial rationale text supplied on the handoff, kept for the editor's context; null when omitted."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "current | superseded | withdrawn | evidence_stale. Only 'current' makes the version citable; terminal values never revert to current."
+        },
+        {
+          "name": "read_number",
+          "type": "integer",
+          "description": "Local sequence of reads recorded for this selection_reference, starting at 1; a later read supersedes the earlier one."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "When the editor recorded this read, America/Chicago local with UTC offset."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Same instant as read_at, retained as the record's creation stamp."
+        },
+        {
+          "name": "standing_read_at",
+          "type": "string",
+          "description": "When a later upstream standing was recorded; null while standing is current."
+        },
+        {
+          "name": "items",
+          "type": "array",
+          "description": "Frozen selection items, verbatim from the handoff: each object holds item_id, object_number, attribution_version, display_order, gallery_section_code, selection_role_code, label_note, citation_check_reference, library_work_id, library_author_id, library_edition_id, loan_reference, loan_standing ('approved' only; other standings are refused at intake), credit_line_required, and the label tombstones object_name, title, production, materials_and_technique, dimensions, date_display, maker, attribution_qualifier, place_name, culture_or_period, credit_line, rights_statement_uri, ownership_basis, department_code."
+        }
+      ]
+    },
+    {
+      "name": "GuideDraft",
+      "role": "The editor's unsent working guide, bound to one recorded selection version; holds front matter and the supersession link until it is issued or discarded.",
+      "visibility": "direct",
+      "lifecycle": "Created by start_guide_draft, read by get_guide_draft and list_guide_drafts, amended by update_guide_draft, terminated by issue_guide_version (status issued) or discard_guide_draft (status discarded). A draft that is not open accepts no label or section writes and can never be issued.",
+      "fields": [
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "DRAFT-0001 style local identifier minted from next_draft_number; cited by every label, section and draft tool."
+        },
+        {
+          "name": "exhibition_reference",
+          "type": "string",
+          "description": "Copied from the bound selection version."
+        },
+        {
+          "name": "selection_reference",
+          "type": "string",
+          "description": "Selection identifier of the bound recorded version."
+        },
+        {
+          "name": "selection_version_number",
+          "type": "integer",
+          "description": "Version number of the bound recorded version; the draft writes only from this snapshot."
+        },
+        {
+          "name": "release_reference",
+          "type": "string",
+          "description": "Release identifier of the bound recorded version, carried into the issued guide version."
+        },
+        {
+          "name": "guide_title",
+          "type": "string",
+          "description": "Editorial front-matter title; may be null on an open draft but must be non-empty before issue."
+        },
+        {
+          "name": "guide_subtitle",
+          "type": "string",
+          "description": "Editorial front-matter subtitle; nullable."
+        },
+        {
+          "name": "introduction",
+          "type": "string",
+          "description": "Editorial front-matter overview panel text; nullable on an open draft."
+        },
+        {
+          "name": "supersedes_guide_version",
+          "type": "integer",
+          "description": "Guide version this draft replaces, when a revision is being prepared; null for a first issue."
+        },
+        {
+          "name": "supersession_reason_code",
+          "type": "string",
+          "description": "Reason code from the reference list; jointly required with supersedes_guide_version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | issued | discarded. Only open drafts accept writes; issued and discarded are terminal."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "America/Chicago local instant with UTC offset."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Refreshed by every draft, label or section write on this draft."
+        }
+      ]
+    },
+    {
+      "name": "ObjectLabel",
+      "role": "The label for exactly one selection item: editorial wording owned here plus identity, attribution, credit, rights and loan facts copied verbatim from the bound selection item.",
+      "visibility": "direct",
+      "lifecycle": "Created by write_object_label, amended only in its editorial fields by update_object_label, frozen into a GuideVersion by issue_guide_version, and replaced by a newly copied label when a superseding draft is started from a newer selection version. Tombstone fields are never caller-editable.",
+      "fields": [
+        {
+          "name": "label_id",
+          "type": "string",
+          "description": "LBL-0001 style local identifier minted at write."
+        },
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "Owning draft."
+        },
+        {
+          "name": "object_number",
+          "type": "string",
+          "description": "Copied object identifier; with attribution_version it must match an item of the bound selection version."
+        },
+        {
+          "name": "attribution_version",
+          "type": "integer",
+          "description": "Copied CollectionIndex attribution version the curator relied on; a revised attribution arrives only through a new selection version."
+        },
+        {
+          "name": "display_order",
+          "type": "integer",
+          "description": "Order of the label in the guide; defaults to the selection item's display_order and is editorially adjustable."
+        },
+        {
+          "name": "is_featured",
+          "type": "boolean",
+          "description": "Editorial flag marking the label as featured; defaults to false."
+        },
+        {
+          "name": "label_heading",
+          "type": "string",
+          "description": "Optional editorial headline; nullable."
+        },
+        {
+          "name": "interpretive_text",
+          "type": "string",
+          "description": "Required body copy; must be non-empty for the draft to be issued."
+        },
+        {
+          "name": "source_line",
+          "type": "string",
+          "description": "Editorial rendering of the cited printed source naming the work, author and edition actually checked; must be non-empty when the item cites a library_work_id."
+        },
+        {
+          "name": "object_name",
+          "type": "string",
+          "description": "Copied from the selection item."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Copied object title."
+        },
+        {
+          "name": "maker",
+          "type": "string",
+          "description": "Copied maker attribution; nullable."
+        },
+        {
+          "name": "attribution_qualifier",
+          "type": "string",
+          "description": "Copied qualifier such as 'attributed to'; nullable."
+        },
+        {
+          "name": "date_display",
+          "type": "string",
+          "description": "Copied display date string; never reformatted."
+        },
+        {
+          "name": "place_name",
+          "type": "string",
+          "description": "Copied place of production; nullable."
+        },
+        {
+          "name": "culture_or_period",
+          "type": "string",
+          "description": "Copied culture or period; nullable."
+        },
+        {
+          "name": "production",
+          "type": "string",
+          "description": "Copied production statement; nullable."
+        },
+        {
+          "name": "materials_and_technique",
+          "type": "string",
+          "description": "Copied materials and technique; nullable."
+        },
+        {
+          "name": "dimensions",
+          "type": "string",
+          "description": "Copied dimensions string, rendered verbatim without conversion or rounding; nullable."
+        },
+        {
+          "name": "credit_line",
+          "type": "string",
+          "description": "Copied credit line, contractual where a lender requires it; rendered verbatim, nullable."
+        },
+        {
+          "name": "rights_statement_uri",
+          "type": "string",
+          "description": "Copied RightsStatements.org URI; never assigned or inferred here."
+        },
+        {
+          "name": "loan_reference",
+          "type": "string",
+          "description": "Copied LoanDesk loan reference; null when the object is free of encumbrance."
+        },
+        {
+          "name": "loan_standing",
+          "type": "string",
+          "description": "Copied LoanDesk standing the curator carried on the selection item; always 'approved' because other standings are refused at intake, and shown on readback so the curator can confirm the label rests on a current loan approval."
+        },
+        {
+          "name": "gallery_section_code",
+          "type": "string",
+          "description": "Copied section code that places the label in a guide section."
+        },
+        {
+          "name": "selection_role_code",
+          "type": "string",
+          "description": "Copied curatorial role code; never changed here."
+        },
+        {
+          "name": "citation_check_reference",
+          "type": "string",
+          "description": "Copied SourceArchive citation check reference; nullable."
+        },
+        {
+          "name": "library_work_id",
+          "type": "string",
+          "description": "Copied LibraryCatalog work identifier; nullable."
+        },
+        {
+          "name": "library_author_id",
+          "type": "string",
+          "description": "Copied LibraryCatalog author identifier; nullable."
+        },
+        {
+          "name": "library_edition_id",
+          "type": "string",
+          "description": "Copied LibraryCatalog edition identifier distinguishing the edition checked; nullable."
+        }
+      ]
+    },
+    {
+      "name": "GuideSection",
+      "role": "A gallery-section panel of the visitor guide for one gallery_section_code used by the bound selection version; carries only editorial heading and narrative.",
+      "visibility": "direct",
+      "lifecycle": "Created by write_guide_section, amended by update_guide_section, removed by remove_guide_section (needed when a carried-over code is no longer used by a newer selection version), frozen into a GuideVersion by issue_guide_version. At most one section per gallery_section_code per draft.",
+      "fields": [
+        {
+          "name": "section_id",
+          "type": "string",
+          "description": "SEC-0001 style local identifier minted at write."
+        },
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "Owning draft."
+        },
+        {
+          "name": "gallery_section_code",
+          "type": "string",
+          "description": "Section code taken as given from the selection items; a code absent from the bound selection version is refused."
+        },
+        {
+          "name": "heading",
+          "type": "string",
+          "description": "Editorial section heading; must be non-empty."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Editorial section narrative; must be non-empty."
+        },
+        {
+          "name": "display_order",
+          "type": "integer",
+          "description": "Order of the panel; defaults to the code's first appearance order among the selection items and is editorially adjustable."
+        }
+      ]
+    },
+    {
+      "name": "GuideVersion",
+      "role": "The numbered, immutable guide the editor issues to GuidePress: frozen labels and sections plus the exact selection reference, version and release it is bound to.",
+      "visibility": "direct",
+      "lifecycle": "Created only by issue_guide_version from an open draft that passes the gate; read by get_guide_version and list_guide_versions; becomes 'superseded' when a later version names it as supersedes_version, or 'withdrawn' through withdraw_guide_version. Never edited, never renumbered, and readable in every status.",
+      "fields": [
+        {
+          "name": "guide_version_number",
+          "type": "integer",
+          "description": "Monotonic guide version number minted from next_guide_version_number; never reused."
+        },
+        {
+          "name": "exhibition_reference",
+          "type": "string",
+          "description": "Copied from the bound selection version."
+        },
+        {
+          "name": "gallery_name",
+          "type": "string",
+          "description": "Rendered from ExhibitionContext at issue."
+        },
+        {
+          "name": "opens_on",
+          "type": "string",
+          "description": "Rendered from ExhibitionContext at issue."
+        },
+        {
+          "name": "closes_on",
+          "type": "string",
+          "description": "Rendered from ExhibitionContext at issue."
+        },
+        {
+          "name": "guide_title",
+          "type": "string",
+          "description": "Frozen front-matter title."
+        },
+        {
+          "name": "guide_subtitle",
+          "type": "string",
+          "description": "Frozen front-matter subtitle; nullable."
+        },
+        {
+          "name": "introduction",
+          "type": "string",
+          "description": "Frozen front-matter overview text; nullable."
+        },
+        {
+          "name": "selection_reference",
+          "type": "string",
+          "description": "Selection the version is bound to."
+        },
+        {
+          "name": "selection_version_number",
+          "type": "integer",
+          "description": "Selection version the labels were written from."
+        },
+        {
+          "name": "release_reference",
+          "type": "string",
+          "description": "Release that was active when the version was issued."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Issue instant recorded from the desk clock, America/Chicago local with UTC offset; never caller-supplied."
+        },
+        {
+          "name": "issued_at_utc",
+          "type": "string",
+          "description": "The same instant in UTC."
+        },
+        {
+          "name": "issued_after_freeze",
+          "type": "boolean",
+          "description": "True when the local issue date is later than guide_freeze_on; flagged for the publications coordinator, never refused."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "issued | superseded | withdrawn. Withdrawn and superseded remain readable."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Guide version this one replaces; nullable."
+        },
+        {
+          "name": "supersession_reason_code",
+          "type": "string",
+          "description": "Reason code from the reference list; jointly required with supersedes_version."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Set on the predecessor when a later version supersedes it; nullable."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "Coded retraction reason; nullable until withdrawal."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Withdrawal instant from the desk clock; nullable."
+        },
+        {
+          "name": "selection_standing",
+          "type": "string",
+          "description": "Standing of the cited selection version as last read upstream: current | superseded | withdrawn | evidence_stale."
+        },
+        {
+          "name": "label_count",
+          "type": "integer",
+          "description": "Number of frozen labels."
+        },
+        {
+          "name": "section_count",
+          "type": "integer",
+          "description": "Number of frozen sections."
+        },
+        {
+          "name": "labels",
+          "type": "array",
+          "description": "Immutable label snapshots; each object holds label_id, object_number, attribution_version, display_order, is_featured, label_heading, interpretive_text, source_line and every copied tombstone field."
+        },
+        {
+          "name": "sections",
+          "type": "array",
+          "description": "Immutable section snapshots; each object holds section_id, gallery_section_code, heading, body, display_order."
+        }
+      ]
+    },
+    {
+      "name": "GuideEvent",
+      "role": "Append-only trail of what this desk did, giving the revision history the curator reads when checking that the approved selection is what visitors see.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by record_selection_version, record_selection_standing, start_guide_draft, update_guide_draft, write_object_label, update_object_label, write_guide_section, update_guide_section, remove_guide_section, discard_guide_draft, issue_guide_version and withdraw_guide_version; read by list_guide_events. Never updated or deleted.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "integer",
+          "description": "Ascending local sequence; the audit order."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Desk clock instant, America/Chicago local with UTC offset."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "selection_version_recorded | selection_standing_recorded | draft_started | draft_updated | draft_discarded | label_written | label_updated | section_written | section_updated | section_removed | guide_version_issued | guide_version_withdrawn."
+        },
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "Draft concerned; nullable for selection events."
+        },
+        {
+          "name": "guide_version_number",
+          "type": "integer",
+          "description": "Guide version concerned; nullable before issue."
+        },
+        {
+          "name": "object_number",
+          "type": "string",
+          "description": "Object concerned for label events; otherwise null."
+        },
+        {
+          "name": "selection_reference",
+          "type": "string",
+          "description": "Selection the event belongs to."
+        },
+        {
+          "name": "selection_version_number",
+          "type": "integer",
+          "description": "Selection version the event belongs to."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "Machine-generated summary of the change, such as the reason code recorded or the fields amended."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_guide_readiness",
+      "goal": "Dry-runs the issue gate for one draft, reporting per selection item whether a label exists and passes the completeness and consistency checks, and which coded blockers must clear before a guide version can be issued.",
+      "behavior": "Pure read; persists nothing and changes no status. Requires an existing draft (else DRAFT_NOT_FOUND). Evaluates the draft against its bound selection version as currently recorded: citability (standing 'current' and release 'released'), one label for every selection item, non-empty interpretive_text on each label, non-empty source_line for every item citing a library work, a non-empty section for every gallery_section_code used by the labels, a non-empty guide_title, and a supersession reason whenever a supersedes link is set. Returns ready plus a blockers array of {code, object_number, gallery_section_code, message} using the reference-list codes SELECTION_NOT_CITABLE, MISSING_LABEL, MISSING_INTERPRETIVE_TEXT, MISSING_SOURCE_LINE, MISSING_SECTION and MISSING_GUIDE_TITLE, with per-item label coverage and section coverage counts. Works on drafts in any status so an issued draft can be re-inspected.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to evaluate; drafts in any status can be re-inspected.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DRAFT-0002",
+            "ready": false,
+            "selection_reference": "SEL-2026-WW",
+            "selection_version_number": 3,
+            "selection_citable": true,
+            "item_count": 3,
+            "label_count": 1,
+            "section_count": 1,
+            "labels_passing": 1,
+            "blockers": [
+              {
+                "code": "MISSING_LABEL",
+                "object_number": "PAHM-1970.044",
+                "gallery_section_code": "HARBOR_WORK",
+                "message": "No label exists for this selection item."
+              },
+              {
+                "code": "MISSING_SECTION",
+                "object_number": null,
+                "gallery_section_code": "ICE_AND_TRADE",
+                "message": "Labels use this gallery section but the draft has no section for it."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAFT_NOT_FOUND",
+              "message": "No guide draft exists with that reference.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_guide_draft",
+      "goal": "Clears an unsent draft, including one bound to a selection version the editor now knows is wrong, so a mis-keyed or abandoned attempt never reaches the publications desk.",
+      "behavior": "Requires an existing draft (else DRAFT_NOT_FOUND) that is not already issued (else DRAFT_ALREADY_ISSUED, since an issued guide version must be superseded or withdrawn instead). Sets status 'discarded' and refreshes updated_at; the draft, its labels and its sections stay readable through get_guide_draft for the record but can no longer be amended or issued, and any supersession it claimed is abandoned. Appends a draft_discarded event and returns the draft summary. Nothing is published by discarding.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to discard; it must not already be issued.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DRAFT-0002",
+            "status": "discarded",
+            "selection_reference": "SEL-2026-WW",
+            "selection_version_number": 3,
+            "supersedes_guide_version": null,
+            "label_count": 1,
+            "section_count": 1,
+            "updated_at": "2026-08-20T09:15:00-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAFT_ALREADY_ISSUED",
+              "message": "An issued draft becomes guide version 1; supersede or withdraw that version instead of discarding the draft.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_guide_draft",
+      "goal": "Reads back one unsent draft with its front matter, every label (editorial and copied tombstone fields) and every section, so the editor can review wording and see which selection items still lack a label.",
+      "behavior": "Pure read. Requires a draft_reference minted by start_guide_draft; otherwise refuses DRAFT_NOT_FOUND. Returns the draft, its bound selection reference, version and release, the bound selection version's current standing and citable flag, the labels and sections in display order, and the selection items that have no label yet. Changes nothing; drafts in any status stay readable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier such as DRAFT-0002, returned by start_guide_draft or list_guide_drafts.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DRAFT-0002",
+            "exhibition_reference": "EXH-WORKING-WATER",
+            "selection_reference": "SEL-2026-WW",
+            "selection_version_number": 3,
+            "release_reference": "REL-WW-0003",
+            "selection_standing": "current",
+            "selection_citable": true,
+            "guide_title": "Working Water",
+            "guide_subtitle": "Harbor trades of Port Agnes",
+            "introduction": "For three generations the harbor shaped how Port Agnes worked.",
+            "supersedes_guide_version": 1,
+            "supersession_reason_code": "ATTRIBUTION_CORRECTED",
+            "status": "open",
+            "created_at": "2026-08-19T10:02:00-05:00",
+            "updated_at": "2026-08-19T10:41:00-05:00",
+            "labels": [
+              {
+                "label_id": "LBL-0004",
+                "object_number": "PAHM-1934.112",
+                "attribution_version": 3,
+                "display_order": 1,
+                "is_featured": true,
+                "label_heading": "The dredge at work",
+                "interpretive_text": "Crews cleared the channel each spring.",
+                "source_line": "Skaret, Harbor Work (Port Agnes Library, 2nd ed.)",
+                "object_name": "Photograph",
+                "title": "Dredging the harbor channel",
+                "maker": "Oline Skaret",
+                "attribution_qualifier": null,
+                "date_display": "1934",
+                "place_name": "Port Agnes, Minnesota",
+                "culture_or_period": null,
+                "production": "Gelatin silver print",
+                "materials_and_technique": "gelatin silver print on paper",
+                "dimensions": "20.3 x 25.4 cm (8 x 10 in.)",
+                "credit_line": "Lent by the Port Agnes Longshoremen's Association",
+                "rights_statement_uri": "http://rightsstatements.org/vocab/InC/1.0/",
+                "loan_reference": "LOAN-2026-018",
+                "gallery_section_code": "HARBOR_WORK",
+                "selection_role_code": "PRIMARY",
+                "citation_check_reference": "CHK-0007",
+                "library_work_id": "W-0042",
+                "library_author_id": "A-0011",
+                "library_edition_id": "E-0003"
+              }
+            ],
+            "sections": [
+              {
+                "section_id": "SEC-0003",
+                "gallery_section_code": "HARBOR_WORK",
+                "heading": "Working the channel",
+                "body": "Dredging kept the harbor open to lake traffic.",
+                "display_order": 1
+              }
+            ],
+            "items_without_label": [
+              "PAHM-1962.031"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAFT_NOT_FOUND",
+              "message": "No guide draft exists with that reference.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_guide_version",
+      "goal": "Reads back one numbered guide version in full — labels, sections, binding, supersession and withdrawal chain and the cited selection's last-read standing — so the editor can confirm what was issued and whether it is still citable.",
+      "behavior": "Pure read. Requires an existing guide version number (else GUIDE_VERSION_NOT_FOUND). Returns the immutable version with its dates rendered at issue, its bound selection reference, version and release, its status, its supersession/withdrawal chain, selection_standing as last read upstream, and all frozen labels and sections. Available in every status, including withdrawn and superseded. Changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Number of the guide version to read, e.g. 2.",
+          "name": "guide_version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_version_number": 2,
+            "exhibition_reference": "EXH-WORKING-WATER",
+            "gallery_name": "River Gallery",
+            "opens_on": "2026-10-03",
+            "closes_on": "2027-01-10",
+            "guide_title": "Working Water: A Harbor at Work",
+            "guide_subtitle": "Harbor trades of Port Agnes",
+            "introduction": "For three generations the harbor shaped how Port Agnes worked.",
+            "selection_reference": "SEL-2026-WW",
+            "selection_version_number": 3,
+            "release_reference": "REL-WW-0003",
+            "issued_at": "2026-08-19T11:20:00-05:00",
+            "issued_at_utc": "2026-08-19T16:20:00+00:00",
+            "issued_after_freeze": false,
+            "status": "issued",
+            "supersedes_version": 1,
+            "supersession_reason_code": "ATTRIBUTION_CORRECTED",
+            "superseded_by_version": null,
+            "withdrawal_reason_code": null,
+            "withdrawn_at": null,
+            "selection_standing": "current",
+            "label_count": 3,
+            "section_count": 2,
+            "labels": [
+              {
+                "label_id": "LBL-0004",
+                "object_number": "PAHM-1934.112",
+                "attribution_version": 3,
+                "display_order": 1,
+                "is_featured": true,
+                "label_heading": "The dredge at work",
+                "interpretive_text": "Crews cleared the channel each spring.",
+                "source_line": "Skaret, Harbor Work (Port Agnes Library, 2nd ed.)",
+                "title": "Dredging the harbor channel",
+                "maker": "Oline Skaret",
+                "attribution_qualifier": null,
+                "date_display": "1934",
+                "place_name": "Port Agnes, Minnesota",
+                "materials_and_technique": "gelatin silver print on paper",
+                "dimensions": "20.3 x 25.4 cm (8 x 10 in.)",
+                "credit_line": "Lent by the Port Agnes Longshoremen's Association",
+                "rights_statement_uri": "http://rightsstatements.org/vocab/InC/1.0/",
+                "loan_reference": "LOAN-2026-018",
+                "gallery_section_code": "HARBOR_WORK"
+              }
+            ],
+            "sections": [
+              {
+                "section_id": "SEC-0003",
+                "gallery_section_code": "HARBOR_WORK",
+                "heading": "Working the channel",
+                "body": "Dredging kept the harbor open to lake traffic.",
+                "display_order": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "GUIDE_VERSION_NOT_FOUND",
+              "message": "No guide version has been issued with that number.",
+              "field": "guide_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the exhibition editor the fixed exhibition context, the desk clock and every closed code list this desk validates against, before any selection handoff is recorded or any draft is started.",
+      "behavior": "Pure read; changes nothing. Returns the ExhibitionContext (with exhibition_reference still null until the first selection version is recorded), the current instant as both current_time in UTC and local_time in America/Chicago, the current draft and guide version counters, and the closed value lists for supersession reasons, withdrawal reasons, selection standing, release status, loan standing, draft status, guide version status and readiness blocker codes. Never refuses.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_time": "2026-07-20T14:00:00+00:00",
+            "local_time": "2026-07-20T09:00:00-05:00",
+            "exhibition": {
+              "exhibition_reference": null,
+              "title": "Working Water: Port Agnes Harbor Trades",
+              "gallery_name": "River Gallery",
+              "opens_on": "2026-10-03",
+              "closes_on": "2027-01-10",
+              "guide_freeze_on": "2026-09-18",
+              "timezone": "America/Chicago",
+              "museum_open_hours": "Tue-Sun 10:00-17:00"
+            },
+            "counters": {
+              "next_draft_number": 1,
+              "next_guide_version_number": 1
+            },
+            "supersession_reason_codes": [
+              "ATTRIBUTION_CORRECTED",
+              "LOAN_STANDING_CHANGED",
+              "SELECTION_VERSION_SUPERSEDED",
+              "OBJECT_ADDED",
+              "OBJECT_REMOVED",
+              "GALLERY_SECTION_CHANGED",
+              "EDITORIAL_CORRECTION"
+            ],
+            "withdrawal_reason_codes": [
+              "ISSUED_IN_ERROR",
+              "CITED_WRONG_SELECTION_VERSION",
+              "SELECTION_RELEASE_WITHDRAWN",
+              "OBJECT_NOT_ON_DISPLAY",
+              "SUPERSEDED_BEFORE_PUBLICATION"
+            ],
+            "selection_standing_values": [
+              "current",
+              "superseded",
+              "withdrawn",
+              "evidence_stale"
+            ],
+            "release_status_values": [
+              "released",
+              "withdrawn"
+            ],
+            "loan_standing_values": [
+              "approved",
+              "pending",
+              "refused",
+              "withdrawn"
+            ],
+            "draft_status_values": [
+              "open",
+              "issued",
+              "discarded"
+            ],
+            "guide_version_status_values": [
+              "issued",
+              "superseded",
+              "withdrawn"
+            ],
+            "readiness_blocker_codes": [
+              "SELECTION_NOT_CITABLE",
+              "MISSING_LABEL",
+              "MISSING_INTERPRETIVE_TEXT",
+              "MISSING_SOURCE_LINE",
+              "MISSING_SECTION",
+              "MISSING_GUIDE_TITLE"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_selection_version",
+      "goal": "Reads back the full frozen snapshot of one recorded selection version, item by item, so the editor can write labels from exactly the object, attribution, credit, rights, library and loan facts the curator approved.",
+      "behavior": "Pure read. Requires selection_reference and version_number of a record already created by record_selection_version; otherwise refuses SELECTION_VERSION_NOT_RECORDED. Returns the record with all items, the record's standing and citable flag, and every guide version bound to it with that version's status. Changes nothing, so reading a superseded or withdrawn record remains possible.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Selection identifier of the recorded read.",
+          "name": "selection_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number of the recorded read.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "selection_reference": "SEL-2026-WW",
+            "version_number": 2,
+            "release_reference": "REL-WW-0002",
+            "release_status": "released",
+            "exhibition_reference": "EXH-WORKING-WATER",
+            "approved_at": "2026-07-27T15:20:00-05:00",
+            "rationale": "Harbor trades core selection after attribution review.",
+            "standing": "current",
+            "citable": true,
+            "read_number": 1,
+            "read_at": "2026-07-28T09:12:00-05:00",
+            "standing_read_at": null,
+            "items": [
+              {
+                "item_id": "SI-014",
+                "object_number": "PAHM-1934.112",
+                "attribution_version": 3,
+                "display_order": 1,
+                "gallery_section_code": "HARBOR_WORK",
+                "selection_role_code": "PRIMARY",
+                "label_note": "Pair with the dredge photograph",
+                "citation_check_reference": "CHK-0007",
+                "library_work_id": "W-0042",
+                "library_author_id": "A-0011",
+                "library_edition_id": "E-0003",
+                "loan_reference": "LOAN-2026-018",
+                "loan_standing": "approved",
+                "credit_line_required": true,
+                "object_name": "Photograph",
+                "title": "Dredging the harbor channel",
+                "maker": "Oline Skaret",
+                "attribution_qualifier": null,
+                "date_display": "1934",
+                "place_name": "Port Agnes, Minnesota",
+                "culture_or_period": null,
+                "production": "Gelatin silver print",
+                "materials_and_technique": "gelatin silver print on paper",
+                "dimensions": "20.3 x 25.4 cm (8 x 10 in.)",
+                "credit_line": "Lent by the Port Agnes Longshoremen's Association",
+                "rights_statement_uri": "http://rightsstatements.org/vocab/InC/1.0/",
+                "ownership_basis": "loan",
+                "department_code": "PHOTOGRAPHS"
+              }
+            ],
+            "item_count": 3,
+            "gallery_section_codes": [
+              "HARBOR_WORK",
+              "ICE_AND_TRADE"
+            ],
+            "bound_guide_versions": [
+              {
+                "guide_version_number": 1,
+                "status": "issued",
+                "selection_standing": "current"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SELECTION_VERSION_NOT_RECORDED",
+              "message": "No local read exists for that selection reference and version number.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_guide_version",
+      "goal": "Runs the readiness gate for real and, if it passes, mints the next numbered guide version with frozen label and section snapshots bound to the exact selection reference, version and release, which is what the publications coordinator then publishes.",
+      "behavior": "Requires an open draft (else DRAFT_NOT_FOUND / DRAFT_NOT_OPEN). Refuses SELECTION_NOT_CITABLE when the bound selection version's standing is not 'current' or its release is no longer 'released'. Refuses SUPERSESSION_REQUIRED when another guide version is still 'issued' and the draft claims no supersedes_guide_version, so at most one version is current; refuses SUPERSEDES_ALREADY_SUPERSEDED when the claimed predecessor is already superseded or withdrawn; refuses MISSING_SUPERSESSION_REASON when a supersedes link has no reference-list reason code. Refuses with READINESS_FAILED and the blocker list when a selection item has no label, a label's interpretive_text is empty, an item citing a library work has no source_line, a gallery_section_code used by the labels has no section, or guide_title is empty. On success mints guide_version_number from next_guide_version_number, stamps issued_at from the desk clock in America/Chicago with issued_at_utc, renders gallery_name, opens_on and closes_on from ExhibitionContext, copies every label and section as immutable snapshots, sets status 'issued', marks the claimed predecessor 'superseded' with superseded_by_version, sets the draft to 'issued', sets issued_after_freeze when the local issue date is after guide_freeze_on, appends a guide_version_issued event and returns the issued version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft to issue; it must pass the gate and, when another guide version is still 'issued', it must claim supersedes_guide_version with a reference-list reason code.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_version_number": 2,
+            "exhibition_reference": "EXH-WORKING-WATER",
+            "gallery_name": "River Gallery",
+            "opens_on": "2026-10-03",
+            "closes_on": "2027-01-10",
+            "guide_title": "Working Water: A Harbor at Work",
+            "guide_subtitle": "Harbor trades of Port Agnes",
+            "introduction": "For three generations the harbor shaped how Port Agnes worked.",
+            "selection_reference": "SEL-2026-WW",
+            "selection_version_number": 3,
+            "release_reference": "REL-WW-0003",
+            "issued_at": "2026-08-19T11:20:00-05:00",
+            "issued_at_utc": "2026-08-19T16:20:00+00:00",
+            "issued_after_freeze": false,
+            "status": "issued",
+            "supersedes_version": 1,
+            "supersession_reason_code": "ATTRIBUTION_CORRECTED",
+            "superseded_by_version": null,
+            "withdrawal_reason_code": null,
+            "withdrawn_at": null,
+            "selection_standing": "current",
+            "label_count": 3,
+            "section_count": 2,
+            "labels": [
+              {
+                "label_id": "LBL-0004",
+                "object_number": "PAHM-1934.112",
+                "attribution_version": 3,
+                "display_order": 1,
+                "is_featured": true,
+                "label_heading": "The dredge at work",
+                "interpretive_text": "Crews cleared the channel each spring.",
+                "source_line": "Skaret, Harbor Work (Port Agnes Library, 2nd ed.)",
+                "object_name": "Photograph",
+                "title": "Dredging the harbor channel",
+                "maker": "Oline Skaret",
+                "attribution_qualifier": null,
+                "date_display": "1934",
+                "place_name": "Port Agnes, Minnesota",
+                "culture_or_period": null,
+                "production": "Gelatin silver print",
+                "materials_and_technique": "gelatin silver print on paper",
+                "dimensions": "20.3 x 25.4 cm (8 x 10 in.)",
+                "credit_line": "Lent by the Port Agnes Longshoremen's Association",
+                "rights_statement_uri": "http://rightsstatements.org/vocab/InC/1.0/",
+                "loan_reference": "LOAN-2026-018",
+                "gallery_section_code": "HARBOR_WORK",
+                "selection_role_code": "PRIMARY",
+                "citation_check_reference": "CHK-0007",
+                "library_work_id": "W-0042",
+                "library_author_id": "A-0011",
+                "library_edition_id": "E-0003"
+              }
+            ],
+            "sections": [
+              {
+                "section_id": "SEC-0003",
+                "gallery_section_code": "HARBOR_WORK",
+                "heading": "Working the channel",
+                "body": "Dredging kept the harbor open to lake traffic.",
+                "display_order": 1
+              }
+            ],
+            "superseded_predecessor": {
+              "guide_version_number": 1,
+              "status": "superseded",
+              "superseded_by_version": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "READINESS_FAILED",
+              "message": "The draft does not pass the issue gate; see blockers.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_guide_drafts",
+      "goal": "Lists this desk's drafts, newest first, so the editor can find an open draft to continue or confirm which drafts were already issued or discarded.",
+      "behavior": "Pure read. Optional status filter ('open', 'issued' or 'discarded'). Returns summary rows with the bound selection reference and version, the supersession link and label/section counts; get_guide_draft returns the full text. Never refuses; an empty result is an empty array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one draft status: 'open', 'issued' or 'discarded'. Omit for all.",
+          "enum": [
+            "open",
+            "issued",
+            "discarded",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_reference": "DRAFT-0002",
+                "selection_reference": "SEL-2026-WW",
+                "selection_version_number": 3,
+                "release_reference": "REL-WW-0003",
+                "supersedes_guide_version": 1,
+                "supersession_reason_code": "ATTRIBUTION_CORRECTED",
+                "status": "open",
+                "label_count": 1,
+                "section_count": 1,
+                "created_at": "2026-08-19T10:02:00-05:00",
+                "updated_at": "2026-08-19T10:41:00-05:00",
+                "issued_guide_version": null
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_guide_events",
+      "goal": "Returns the append-only audit trail of this desk, for the whole case or one guide version, so the curator can trace how an approved selection became the issued guide and why a later version replaced or withdrew it.",
+      "behavior": "Pure read over GuideEvents in ascending event order. Optional filters: guide_version_number (events of one version) and draft_reference (events of one draft). Returns each event with its timestamp in America/Chicago, type, related draft, guide version, object number, selection reference and version, and a generated detail string. Never refuses; an empty result is an empty array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Restrict to events concerning this guide version (an integer).",
+          "nullable": true,
+          "name": "guide_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to events concerning this draft, e.g. DRAFT-0001.",
+          "nullable": true,
+          "name": "draft_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_id": 7,
+                "occurred_at": "2026-08-19T11:20:00-05:00",
+                "event_type": "guide_version_issued",
+                "draft_reference": "DRAFT-0002",
+                "guide_version_number": 2,
+                "object_number": null,
+                "selection_reference": "SEL-2026-WW",
+                "selection_version_number": 3,
+                "detail": "Issued guide version 2 from selection SEL-2026-WW version 3; superseded guide version 1 (ATTRIBUTION_CORRECTED)."
+              },
+              {
+                "event_id": 6,
+                "occurred_at": "2026-08-19T10:02:00-05:00",
+                "event_type": "draft_started",
+                "draft_reference": "DRAFT-0002",
+                "guide_version_number": null,
+                "object_number": null,
+                "selection_reference": "SEL-2026-WW",
+                "selection_version_number": 3,
+                "detail": "Opened draft DRAFT-0002 from guide version 1: 1 label carried, 1 dropped, 1 item left unlabelled."
+              }
+            ],
+            "count": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_guide_versions",
+      "goal": "Lists issued guide versions newest first, filterable by status and by the bound selection version, so the editor can show which version is current, which one superseded which, and why an earlier one is no longer citable.",
+      "behavior": "Pure read over GuideVersions, newest guide_version_number first. Optional filters: status ('issued', 'superseded' or 'withdrawn') and the bound selection pair selection_reference + version_number (either may be omitted; supplying one alone still filters). Returns summary rows without label bodies; get_guide_version returns the full frozen version. Never refuses; an empty result is an empty array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one guide version status: 'issued', 'superseded' or 'withdrawn'. Omit for all.",
+          "enum": [
+            "issued",
+            "superseded",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to versions bound to this selection identifier.",
+          "nullable": true,
+          "name": "selection_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Restrict to versions bound to this selection version number (an integer); combine with selection_reference for an exact bound pair.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_versions": [
+              {
+                "guide_version_number": 2,
+                "status": "issued",
+                "guide_title": "Working Water: A Harbor at Work",
+                "selection_reference": "SEL-2026-WW",
+                "selection_version_number": 3,
+                "release_reference": "REL-WW-0003",
+                "selection_standing": "current",
+                "issued_at": "2026-08-19T11:20:00-05:00",
+                "issued_after_freeze": false,
+                "supersedes_version": 1,
+                "supersession_reason_code": "ATTRIBUTION_CORRECTED",
+                "superseded_by_version": null,
+                "withdrawal_reason_code": null,
+                "label_count": 3,
+                "section_count": 2
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_selection_versions",
+      "goal": "Lets the editor find every selection read this desk holds, and see at a glance which version is citable now and which earlier read was superseded, before starting or rebinding a draft.",
+      "behavior": "Pure read over recorded SelectionVersionRecords, newest read first. Optional filters: selection_reference (exact), standing (one of current/superseded/withdrawn/evidence_stale), citable_only (when true, returns only records with standing 'current' and release_status 'released'). Returns summary rows without items; get_selection_version returns the full frozen snapshot. Never refuses; an empty filter result is an empty array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one selection identifier (exact match).",
+          "nullable": true,
+          "name": "selection_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one recorded standing: 'current', 'superseded', 'withdrawn' or 'evidence_stale'.",
+          "enum": [
+            "current",
+            "superseded",
+            "withdrawn",
+            "evidence_stale",
+            null
+          ],
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only reads that may bind a new draft (standing 'current' with a 'released' release). Defaults to false.",
+          "name": "citable_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "selection_versions": [
+              {
+                "selection_reference": "SEL-2026-WW",
+                "version_number": 2,
+                "release_reference": "REL-WW-0002",
+                "release_status": "released",
+                "exhibition_reference": "EXH-WORKING-WATER",
+                "standing": "current",
+                "citable": true,
+                "read_number": 1,
+                "read_at": "2026-07-28T09:12:00-05:00",
+                "standing_read_at": null,
+                "item_count": 3,
+                "bound_guide_versions": [
+                  1
+                ]
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_selection_standing",
+      "goal": "Records a later upstream read of an already-recorded selection version, which is what makes bound guide versions non-citable and lets the editor explain a superseding or withdrawing revision.",
+      "behavior": "Requires an existing SelectionVersionRecord for selection_reference + version_number; otherwise refuses SELECTION_VERSION_NOT_RECORDED. Accepts standing 'superseded', 'withdrawn' or 'evidence_stale'. Refuses 'current' with STANDING_NOT_CALLER_ASSERTABLE because standing may not be declared good by the editor, refuses STANDING_UNCHANGED when the value already recorded is identical, and refuses STANDING_TERMINAL when the record is already 'withdrawn'. On success sets standing and standing_read_at from the desk clock, refreshes selection_standing on every guide version bound to this record (whatever its status, so an already-issued version visibly stops being citable), appends a selection_standing_recorded event, and returns the updated record summary with the affected guide version numbers.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Selection identifier of the recorded read whose standing changed upstream.",
+          "name": "selection_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number of that recorded read.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New upstream standing: 'superseded', 'withdrawn' or 'evidence_stale'; 'current' is refused because the editor may not declare a selection version good.",
+          "enum": [
+            "current",
+            "superseded",
+            "withdrawn",
+            "evidence_stale"
+          ],
+          "name": "standing",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "selection_reference": "SEL-2026-WW",
+            "version_number": 2,
+            "standing": "superseded",
+            "citable": false,
+            "standing_read_at": "2026-08-18T11:05:00-05:00",
+            "affected_guide_versions": [
+              {
+                "guide_version_number": 1,
+                "status": "issued",
+                "selection_standing": "superseded"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STANDING_NOT_CALLER_ASSERTABLE",
+              "message": "The editor cannot record a selection version as current; only a newly released upstream version restores citability.",
+              "field": "standing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_selection_version",
+      "goal": "Obtains the curator's released selection version as an already-supplied SelectionDesk handoff payload and transcribes it into this desk as the frozen snapshot every label must be written from; it is the editor's only route to object, attribution, credit, rights, library and loan facts.",
+      "behavior": "Creates a SelectionVersionRecord with standing 'current' and read_number one higher than any earlier read of the same selection_reference. Refuses DUPLICATE_SELECTION_VERSION when selection_reference + version_number is already recorded; refuses SELECTION_RELEASE_WITHDRAWN when release_status is 'withdrawn' or release_reference is blank; refuses EXHIBITION_MISMATCH when exhibition_reference differs from the value already fixed on ExhibitionContext (the first accepted handoff fixes it); refuses VALIDATION_ERROR when items is empty, when two items share object_number, or when an item lacks object_number, attribution_version, gallery_section_code or loan_standing; refuses LOAN_STANDING_NOT_APPROVED when any item's loan_standing is pending, refused or withdrawn, because SelectionDesk releases only loan-cleared objects; refuses MISSING_REQUIRED_CREDIT_LINE when an item sets credit_line_required true but carries no credit_line, since the editor may not write a lender credit. On success every earlier local read of the same selection_reference becomes standing 'superseded', and every guide version bound to such an earlier read has its selection_standing refreshed to 'superseded'. Appends a selection_version_recorded event and returns the stored record including all frozen items.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SelectionDesk's stable selection identifier, carried by value from the handoff.",
+          "name": "selection_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The curator's numbered selection version (integer).",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Release identifier SelectionDesk minted when it released this version; must not be blank.",
+          "name": "release_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer-declared release state at handoff; 'released' or 'withdrawn' (withdrawn is refused).",
+          "enum": [
+            "released",
+            "withdrawn"
+          ],
+          "name": "release_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exhibition identifier on the handoff; the first accepted handoff fixes it.",
+          "name": "exhibition_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "At least one frozen selection item. Each requires item_id, object_number, attribution_version, display_order, gallery_section_code, selection_role_code, loan_standing ('approved' only), credit_line_required and the tombstones object_name, title, date_display, rights_statement_uri, ownership_basis and department_code; it may also carry label_note, citation_check_reference, library_work_id, library_author_id, library_edition_id, loan_reference, maker, attribution_qualifier, place_name, culture_or_period, production, materials_and_technique, dimensions and credit_line as strings or null.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "items",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Upstream curatorial approval instant, ISO 8601 with offset; stored as given.",
+          "nullable": true,
+          "name": "approved_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Curatorial rationale text from the handoff, kept for the editor's context.",
+          "nullable": true,
+          "name": "rationale",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "selection_reference": "SEL-2026-WW",
+            "version_number": 2,
+            "release_reference": "REL-WW-0002",
+            "release_status": "released",
+            "exhibition_reference": "EXH-WORKING-WATER",
+            "approved_at": "2026-07-27T15:20:00-05:00",
+            "rationale": "Harbor trades core selection after attribution review.",
+            "standing": "current",
+            "citable": true,
+            "read_number": 1,
+            "read_at": "2026-07-28T09:12:00-05:00",
+            "recorded_at": "2026-07-28T09:12:00-05:00",
+            "standing_read_at": null,
+            "item_count": 3,
+            "items": [
+              {
+                "item_id": "SI-014",
+                "object_number": "PAHM-1934.112",
+                "attribution_version": 3,
+                "display_order": 1,
+                "gallery_section_code": "HARBOR_WORK",
+                "selection_role_code": "PRIMARY",
+                "label_note": "Pair with the dredge photograph",
+                "citation_check_reference": "CHK-0007",
+                "library_work_id": "W-0042",
+                "library_author_id": "A-0011",
+                "library_edition_id": "E-0003",
+                "loan_reference": "LOAN-2026-018",
+                "loan_standing": "approved",
+                "credit_line_required": true,
+                "object_name": "Photograph",
+                "title": "Dredging the harbor channel",
+                "maker": "Oline Skaret",
+                "attribution_qualifier": null,
+                "date_display": "1934",
+                "place_name": "Port Agnes, Minnesota",
+                "culture_or_period": null,
+                "production": "Gelatin silver print",
+                "materials_and_technique": "gelatin silver print on paper",
+                "dimensions": "20.3 x 25.4 cm (8 x 10 in.)",
+                "credit_line": "Lent by the Port Agnes Longshoremen's Association",
+                "rights_statement_uri": "http://rightsstatements.org/vocab/InC/1.0/",
+                "ownership_basis": "loan",
+                "department_code": "PHOTOGRAPHS"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SELECTION_RELEASE_WITHDRAWN",
+              "message": "The handoff declares release_status 'withdrawn'; a withdrawn release cannot be recorded or cited.",
+              "field": "release_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_guide_section",
+      "goal": "Removes a section panel from an open draft, which is how the editor drops a carried-over section whose gallery_section_code the newer selection version no longer uses.",
+      "behavior": "Requires an open draft (else DRAFT_NOT_FOUND / DRAFT_NOT_OPEN) and an existing section on it (else SECTION_NOT_FOUND). Deletes only the draft's section record; labels are unaffected. Appends a section_removed event and returns the removed section identifier with the draft's remaining section codes. Removal never touches an issued guide version's frozen sections.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft that owns the section.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Section identifier returned by write_guide_section or get_guide_draft.",
+          "name": "section_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "section_id": "SEC-0004",
+            "draft_reference": "DRAFT-0002",
+            "gallery_section_code": "ICE_AND_TRADE",
+            "removed": true,
+            "remaining_section_codes": [
+              "HARBOR_WORK"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SECTION_NOT_FOUND",
+              "message": "No section with that identifier exists on this draft.",
+              "field": "section_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "start_guide_draft",
+      "goal": "Opens the next unsent guide draft against one recorded, currently citable selection version, optionally pre-populated from an earlier guide version so a revision starts from approved wording instead of a blank page.",
+      "behavior": "Requires a recorded SelectionVersionRecord for selection_reference + version_number (else SELECTION_VERSION_NOT_RECORDED) with standing 'current' and release_status 'released' (else SELECTION_NOT_CITABLE). Refuses DUPLICATE_OPEN_DRAFT when an open draft is already bound to that same selection version, and SUPERSEDES_TARGET_UNKNOWN or SUPERSEDES_ALREADY_SUPERSEDED when supersedes_guide_version does not exist or is already superseded or withdrawn. When supersedes_guide_version is given, supersession_reason_code must be a reference-list code (else MISSING_SUPERSESSION_REASON); the draft is then pre-populated with the predecessor's guide_title, guide_subtitle and introduction and with one label per predecessor label whose object_number still appears in the bound selection version. Each carried label gets a newly minted label_id and takes every tombstone (maker, attribution_version, date_display, materials, dimensions, credit_line, rights, loan reference, section and role codes, library and citation references) fresh from that item of the bound selection version, so a corrected attribution arrives through the new selection version rather than through an edit; labels for objects the curator removed are dropped. Sections carry over only for gallery_section_code values still present in the bound selection version, with new section_ids. Items of the bound version with no carried label stay unlabelled and block issue. Without supersedes_guide_version the draft starts empty. Mints DRAFT-000N from next_draft_number, appends a draft_started event and returns the draft with the carry-over summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Selection identifier of the recorded read to bind the draft to.",
+          "name": "selection_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number of that recorded read; the draft writes only from this snapshot.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Existing issued guide version this draft will replace; omit for a first issue.",
+          "nullable": true,
+          "name": "supersedes_guide_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reason from get_reference_data's supersession_reason_codes (ATTRIBUTION_CORRECTED, LOAN_STANDING_CHANGED, SELECTION_VERSION_SUPERSEDED, OBJECT_ADDED, OBJECT_REMOVED, GALLERY_SECTION_CHANGED, EDITORIAL_CORRECTION); required exactly when supersedes_guide_version is given.",
+          "nullable": true,
+          "name": "supersession_reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DRAFT-0002",
+            "exhibition_reference": "EXH-WORKING-WATER",
+            "selection_reference": "SEL-2026-WW",
+            "selection_version_number": 3,
+            "release_reference": "REL-WW-0003",
+            "guide_title": "Working Water",
+            "guide_subtitle": "Harbor trades of Port Agnes",
+            "introduction": "For three generations the harbor shaped how Port Agnes worked.",
+            "supersedes_guide_version": 1,
+            "supersession_reason_code": "ATTRIBUTION_CORRECTED",
+            "status": "open",
+            "created_at": "2026-08-19T10:02:00-05:00",
+            "updated_at": "2026-08-19T10:02:00-05:00",
+            "labels": [
+              {
+                "label_id": "LBL-0004",
+                "object_number": "PAHM-1934.112",
+                "attribution_version": 3,
+                "display_order": 1,
+                "is_featured": true,
+                "label_heading": "The dredge at work",
+                "interpretive_text": "Crews cleared the channel each spring.",
+                "source_line": "Skaret, Harbor Work (Port Agnes Library, 2nd ed.)",
+                "maker": "Oline Skaret",
+                "gallery_section_code": "HARBOR_WORK"
+              }
+            ],
+            "sections": [
+              {
+                "section_id": "SEC-0003",
+                "gallery_section_code": "HARBOR_WORK",
+                "heading": "Working the channel",
+                "body": "Dredging kept the harbor open to lake traffic.",
+                "display_order": 1
+              }
+            ],
+            "carry_over": {
+              "labels_carried": 1,
+              "labels_dropped": [
+                "PAHM-1951.007"
+              ],
+              "items_without_label": [
+                "PAHM-1962.031"
+              ],
+              "sections_carried": 1,
+              "sections_dropped": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SELECTION_NOT_CITABLE",
+              "message": "The recorded selection version is not citable: standing must be 'current' and its release 'released'.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_guide_draft",
+      "goal": "Corrects an open draft's front matter or its supersession link before issue, including removing a supersession the editor no longer wants to claim.",
+      "behavior": "Requires an existing open draft (else DRAFT_NOT_FOUND or DRAFT_NOT_OPEN). Applies only the supplied fields: guide_title, guide_subtitle, introduction, and the supersession pair supersedes_guide_version + supersession_reason_code. Both supersession fields must be supplied together to set or change the link, and the reason must be a reference-list code (else MISSING_SUPERSESSION_REASON); passing both as explicit null clears the link. Refuses SUPERSEDES_TARGET_UNKNOWN when the named guide version does not exist and SUPERSEDES_ALREADY_SUPERSEDED when it is withdrawn. Refreshes updated_at, appends a draft_updated event, and returns the draft summary. Refuses EMPTY_UPDATE when no field is supplied. Object identity, attribution and loan facts cannot be changed here.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to amend.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New front-matter title; non-blank text is required before issue. Omit to leave unchanged.",
+          "nullable": true,
+          "name": "guide_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New front-matter subtitle. Omit to leave unchanged.",
+          "nullable": true,
+          "name": "guide_subtitle",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New front-matter overview panel text. Omit to leave unchanged.",
+          "nullable": true,
+          "name": "introduction",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Guide version this draft replaces; supply together with supersession_reason_code to set or change the link, or omit both to leave the link as it stands.",
+          "nullable": true,
+          "name": "supersedes_guide_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reason from get_reference_data's supersession_reason_codes; required exactly when supersedes_guide_version names a version.",
+          "nullable": true,
+          "name": "supersession_reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DRAFT-0002",
+            "guide_title": "Working Water: A Harbor at Work",
+            "guide_subtitle": "Harbor trades of Port Agnes",
+            "introduction": "For three generations the harbor shaped how Port Agnes worked.",
+            "supersedes_guide_version": 1,
+            "supersession_reason_code": "ATTRIBUTION_CORRECTED",
+            "status": "open",
+            "updated_at": "2026-08-19T10:55:00-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAFT_NOT_OPEN",
+              "message": "Only an open draft may be amended; this draft is already issued.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_object_label",
+      "goal": "Changes only the editorial fields of a label on an open draft — heading, body copy, source line, display order and featured flag — leaving every copied tombstone untouched.",
+      "behavior": "Requires a label on an open draft (else LABEL_NOT_FOUND / DRAFT_NOT_OPEN). Applies only the supplied editorial fields, refreshes the draft's updated_at, appends a label_updated event listing the changed fields and returns the label with those fields. Refuses EMPTY_UPDATE when no field is supplied. The tool accepts no parameter for maker, attribution, date, materials, dimensions, credit line, rights URI, loan reference, section code or library references, so a changed attribution or loan fact can only arrive through a newly recorded selection version; issued guide versions are unaffected because their snapshots are frozen.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Label identifier returned by write_object_label or get_guide_draft.",
+          "name": "label_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New optional headline; an explicit null clears it.",
+          "nullable": true,
+          "name": "label_heading",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New body copy; must be non-empty before issue.",
+          "nullable": true,
+          "name": "interpretive_text",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New citation rendering; must be non-empty at issue when the item cites a library work.",
+          "nullable": true,
+          "name": "source_line",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "New position of the label in the guide (integer).",
+          "nullable": true,
+          "name": "display_order",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "New editorial featured flag.",
+          "nullable": true,
+          "name": "is_featured",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "label_id": "LBL-0005",
+            "draft_reference": "DRAFT-0002",
+            "object_number": "PAHM-1962.031",
+            "attribution_version": 3,
+            "display_order": 2,
+            "is_featured": true,
+            "label_heading": "Ice for the summer trade",
+            "interpretive_text": "Ice harvest crews cut and stored river ice for the summer trade.",
+            "source_line": "Lindqvist, Ice and Trade on the Upper River (Port Agnes Library, 1st ed.)",
+            "changed_fields": [
+              "label_heading",
+              "is_featured"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EMPTY_UPDATE",
+              "message": "Supply at least one editorial field to change.",
+              "field": "label_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_guide_version",
+      "goal": "Terminally retracts an issued guide version with a coded reason, keeping the version, its labels and its event trail readable so the curator can see why an earlier guide is no longer citable.",
+      "behavior": "Requires an existing GuideVersion (else GUIDE_VERSION_NOT_FOUND) that is not already withdrawn (else GUIDE_VERSION_ALREADY_WITHDRAWN). reason_code must be one of the reference-list withdrawal codes: ISSUED_IN_ERROR, CITED_WRONG_SELECTION_VERSION, SELECTION_RELEASE_WITHDRAWN, OBJECT_NOT_ON_DISPLAY or SUPERSEDED_BEFORE_PUBLICATION (else INVALID_REASON_CODE). Sets status 'withdrawn', withdrawal_reason_code and withdrawn_at from the desk clock; the version keeps its number, labels, sections and binding and is never reissued under the same number. Appends a guide_version_withdrawn event and returns the version summary. Withdrawing does not touch GuidePress; the publications coordinator acts on the returned status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Number of the guide version to retract.",
+          "name": "guide_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of ISSUED_IN_ERROR, CITED_WRONG_SELECTION_VERSION, SELECTION_RELEASE_WITHDRAWN, OBJECT_NOT_ON_DISPLAY, SUPERSEDED_BEFORE_PUBLICATION.",
+          "enum": [
+            "ISSUED_IN_ERROR",
+            "CITED_WRONG_SELECTION_VERSION",
+            "SELECTION_RELEASE_WITHDRAWN",
+            "OBJECT_NOT_ON_DISPLAY",
+            "SUPERSEDED_BEFORE_PUBLICATION"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_version_number": 1,
+            "status": "withdrawn",
+            "withdrawal_reason_code": "CITED_WRONG_SELECTION_VERSION",
+            "withdrawn_at": "2026-08-19T09:40:00-05:00",
+            "selection_reference": "SEL-2026-WW",
+            "selection_version_number": 2,
+            "release_reference": "REL-WW-0002",
+            "selection_standing": "current",
+            "supersedes_version": null,
+            "superseded_by_version": null,
+            "label_count": 3,
+            "section_count": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REASON_CODE",
+              "message": "The reason code is not one of this desk's withdrawal codes.",
+              "field": "reason_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_guide_section",
+      "goal": "Writes or replaces the gallery-section panel for one gallery_section_code used by the bound selection version, so a heading or narrative can be corrected before issue.",
+      "behavior": "Requires an open draft (else DRAFT_NOT_FOUND / DRAFT_NOT_OPEN). The gallery_section_code must be used by at least one item of the bound selection version (else SECTION_CODE_NOT_IN_SELECTION). Creates a new section, or replaces the heading, body and display_order of the existing section for that code on this draft while keeping its section_id. heading and body must be non-empty (else VALIDATION_ERROR). display_order defaults to the code's first-appearance order among the selection items on create and is kept unchanged on replace when omitted. Appends a section_written event and returns the section.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft that owns the section.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Section code exactly as it appears on the bound selection items, e.g. HARBOR_WORK.",
+          "name": "gallery_section_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Editorial section heading; must not be blank.",
+          "name": "heading",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Editorial section narrative; must not be blank.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Position of the panel; defaults to the code's first appearance order among the selection items on create, and is kept unchanged when omitted on replace.",
+          "nullable": true,
+          "name": "display_order",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "section_id": "SEC-0004",
+            "draft_reference": "DRAFT-0002",
+            "gallery_section_code": "ICE_AND_TRADE",
+            "heading": "Ice, trade and the river",
+            "body": "Winter ice kept the harbor's summer trade alive.",
+            "display_order": 2,
+            "created": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SECTION_CODE_NOT_IN_SELECTION",
+              "message": "The bound selection version uses no item in that gallery section.",
+              "field": "gallery_section_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_object_label",
+      "goal": "Creates the label for one selection item on an open draft, copying every identity, attribution, credit, rights, library and loan fact verbatim from the bound selection version so the editor supplies only wording.",
+      "behavior": "Requires an open draft (else DRAFT_NOT_FOUND / DRAFT_NOT_OPEN). The object_number must appear in the bound selection version (else OBJECT_NOT_IN_SELECTION) with exactly the supplied attribution_version (else ATTRIBUTION_VERSION_MISMATCH, since a revised attribution requires a new selection version rather than a label edit). Refuses DUPLICATE_LABEL when that object already has a label on this draft. The tool accepts no parameter for maker, date, materials, dimensions, credit_line, rights_statement_uri, loan_reference, loan_standing, gallery_section_code, selection_role_code, citation_check_reference or any library identifier: those are copied from the selection item and cannot be supplied or overridden here. Stores the optional editorial values, defaulting display_order to the item's display_order, is_featured to false and label_heading to null. Appends a label_written event and returns the created label with all copied fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft that will own the label.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Object identifier as it appears in the bound selection version.",
+          "name": "object_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Attribution version the label must match; must equal the item's value in the bound selection version, because a revised attribution arrives only through a new selection version.",
+          "name": "attribution_version",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Editorial body copy; must be non-empty before the draft can be issued.",
+          "nullable": true,
+          "name": "interpretive_text",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional editorial headline above the body copy.",
+          "nullable": true,
+          "name": "label_heading",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Editorial rendering of the cited printed source naming work, author and edition actually checked; required before issue when the item cites a library work.",
+          "nullable": true,
+          "name": "source_line",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Position of the label in the guide; defaults to the selection item's display_order.",
+          "nullable": true,
+          "name": "display_order",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Editorial featured flag; defaults to false.",
+          "name": "is_featured",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "label_id": "LBL-0005",
+            "draft_reference": "DRAFT-0002",
+            "object_number": "PAHM-1962.031",
+            "attribution_version": 3,
+            "display_order": 2,
+            "is_featured": false,
+            "label_heading": null,
+            "interpretive_text": "Ice harvest crews cut and stored river ice for the summer trade.",
+            "source_line": "Lindqvist, Ice and Trade on the Upper River (Port Agnes Library, 1st ed.)",
+            "object_name": "Photograph",
+            "title": "Cutting ice above the lift bridge",
+            "maker": "Unknown",
+            "attribution_qualifier": "attributed to",
+            "date_display": "1911",
+            "place_name": "Port Agnes, Minnesota",
+            "culture_or_period": null,
+            "production": "Gelatin silver print",
+            "materials_and_technique": "gelatin silver print on paper",
+            "dimensions": "12.7 x 17.8 cm (5 x 7 in.)",
+            "credit_line": "CityMuseum collection, gift of the Nystrom family",
+            "rights_statement_uri": "http://rightsstatements.org/vocab/NoC-US/1.0/",
+            "loan_reference": null,
+            "loan_standing": "approved",
+            "gallery_section_code": "ICE_AND_TRADE",
+            "selection_role_code": "SUPPORTING",
+            "citation_check_reference": "CHK-0009",
+            "library_work_id": "W-0051",
+            "library_author_id": "A-0019",
+            "library_edition_id": "E-0004"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ATTRIBUTION_VERSION_MISMATCH",
+              "message": "The bound selection version records a different attribution version for this object; a revised attribution requires a new selection version, not a label edit.",
+              "field": "attribution_version"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
