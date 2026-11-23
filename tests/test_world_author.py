@@ -1,5 +1,6 @@
 from copy import deepcopy
 from dataclasses import asdict
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -17,13 +18,15 @@ from src.tools.world_author import (
 
 PORTAL = "CPCCandidatePortal"
 SCHEDULER = "AAPCCPCMeazureScheduler"
+TEST_ENVS = Path(__file__).resolve().parent / "fixtures" / "envs"
 
 
 @pytest.fixture(scope="module")
 def manager():
     tm = ToolManager(builtin_config_path="")
     for env in (PORTAL, SCHEDULER, "Author"):
-        assert tm.register_server(env, f"envs/tools/{env}.py")
+        folder = Path("envs/tools") if env == "Author" else TEST_ENVS
+        assert tm.register_server(env, str(folder / f"{env}.py"))
     return tm
 
 
@@ -110,7 +113,7 @@ def test_authoring_compatibility_preflight_checks_real_consumer(manager):
 
 
 def _counter_manager(mutate):
-    from envs.tools.CommunityMediationPortal import CommunityMediationState, AUTHORING_POLICY
+    from fixtures.envs.CommunityMediationPortal import CommunityMediationState, AUTHORING_POLICY
 
     class FakeManager:
         def default_world(self, _env):
@@ -425,7 +428,7 @@ def test_type_only_deltas_obey_permissions_and_appear_in_receipts(before, after,
 
 def test_hex_last_issued_counter_is_reconciled_without_collision():
     tm = ToolManager(builtin_config_path="")
-    assert tm.register_server("AccessRequests", "envs/tools/AccessRequests.py")
+    assert tm.register_server("AccessRequests", str(TEST_ENVS / "AccessRequests.py"))
     baseline = tm.default_world("AccessRequests")
     author = WorldAuthor(tm, {"AccessRequests": baseline}, ["AccessRequests"], "seed")
     row = deepcopy(baseline["audit_entries"][
@@ -449,7 +452,7 @@ def test_hex_last_issued_counter_is_reconciled_without_collision():
 
 def test_random_uuid_rows_do_not_inflate_deterministic_counters():
     tm = ToolManager(builtin_config_path="")
-    assert tm.register_server("AccessRequests", "envs/tools/AccessRequests.py")
+    assert tm.register_server("AccessRequests", str(TEST_ENVS / "AccessRequests.py"))
     baseline = tm.default_world("AccessRequests")
     author = WorldAuthor(tm, {"AccessRequests": baseline}, ["AccessRequests"], "seed")
     row = deepcopy(next(iter(baseline["audit_entries"].values())))
@@ -468,7 +471,7 @@ def test_random_uuid_rows_do_not_inflate_deterministic_counters():
 
 def test_access_requests_clock_boundary_applies_lazy_escalations_once():
     tm = ToolManager(builtin_config_path="")
-    assert tm.register_server("AccessRequests", "envs/tools/AccessRequests.py")
+    assert tm.register_server("AccessRequests", str(TEST_ENVS / "AccessRequests.py"))
     baseline = tm.default_world("AccessRequests")
 
     advanced = tm.advance_state(

@@ -128,10 +128,10 @@ The maintained library uses `configs/environment_config.json` and
 creating versioned or per-run config copies. Saved task folders own their frozen
 environment bindings, so library updates do not change previous tasks. An ecosystem
 is a shared setting with independent operator roles; a lifecycle need not use every member.
-The canonical profiles select the curated `envs_new` library (7 environments in 2
-ecosystems). Its source paths and provenance are retained; `_new` and versioned launch
-configs and previous registry snapshots are removed. EcoGen uses the live canonical
-ecosystem registry as catalog context.
+The canonical profiles select the verified `envs_new` library (257 environments in
+22 ecosystems). Source paths and provenance are retained; `_new` and versioned
+launch configs and previous registry snapshots are removed. EcoGen uses the live
+canonical ecosystem registry as catalog context.
 
 Plan normally builds each phase's core work around 2–3 complementary systems. A new Plan
 must open at least two environments when its supplied scope and lifecycle cap allow two;
@@ -364,17 +364,23 @@ python -m pytest -q tests
 ## Published environment library
 
 The canonical registries `configs/environment_config.json` and
-`configs/ecosystem_config.json` contain 264 environments and 24 ecosystems.
-The 2026-11-23 devbox publication adds 257 environments and 22 ecosystems;
-the previous seven environments and two ecosystem definitions remain unchanged.
-Each new environment ships its source, sketch, research and source-bound Judge
-record. Each new ecosystem ships a current-protocol native replay receipt under
-`envs_new/verification/ecosystems/`, referenced by its registry entry.
+`configs/ecosystem_config.json` contain 257 environments and 22 ecosystems.
+Every retained environment ships its source, sketch, research and source-bound
+Judge record. Every retained ecosystem ships a current-protocol native replay
+receipt under `envs_new/verification/ecosystems/`, referenced by its registry entry.
+Research and sketches are contract evidence, not unfinished candidates.
 
-`envs_new/publication_manifest.json` records the included source/asset hashes,
-replayed public-call counts, and withheld candidates. These proofs cover their
-recorded business scenarios, not all possible inputs, concurrency or training
-yield. Raw logs, temporary candidates, evidence archives and `envs_v2` are not
-published. The older KestrelLift receipt was not refreshed: its per-member
-`advance_time` ledger does not replay under the current shared-clock driver.
+`envs_new/publication_manifest.json` records asset hashes, replayed public-call
+counts and exclusions. The strict cleanup removes the seven previously preserved
+members of KestrelLift and DonorHospitalStandalone: their old receipts do not
+provide complete current-protocol replay proofs. This does not classify a
+proof-driver incompatibility as a source-code defect.
+
+The legacy `envs` root retains only Author, Clock and interface templates. Four
+legacy environments required by regression tests live in `tests/fixtures/envs`,
+not in the registered library. Unused legacy sources, research-only/sketch-only
+entries and evolution artifacts are removed. Untracked development files are
+left untouched and are not part of this publication. Raw logs, temporary
+candidates, evidence archives and `envs_v2` remain unpublished. Proofs cover the
+recorded business scenarios, not all inputs, concurrency or training yield.
 

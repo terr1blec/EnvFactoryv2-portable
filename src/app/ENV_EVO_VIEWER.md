@@ -31,13 +31,13 @@ python src/app/env_evo_viewer.py \
 则回退到注册表与 `envs` 的同名后缀约定。
 启动参数指定的组合为默认项；其他自定义路径显示为 Custom。
 展开 **Registry & History** 可查看所选路径。URL 的 `source` 参数保留数据源，
-例如 `?source=envs_new&env=KestrelBuildings`。
+例如 `?source=envs_new&env=AccountsPayable`。
 Refresh Project Data 重新读取当前组合；Import JSON 仅保存在当前页面，
 浏览器前进/后退可恢复导入的步骤，刷新整页不会保留导入数据。
 
 页面支持搜索环境名或 reason、按 action 筛选、只看有演进的环境、
 点击版本节点、上一步/下一步及播放。选中的环境和 step 保存在 URL 中，
-例如 `?env=ConsumerCreditCardServicingDesk&step=2`。
+例如 `?env=AccountsPayable&step=2`。
 
 “导入 JSON”支持一个注册表、一个或多个历史文件，或选择历史目录。
 文件通过同一套后端逻辑解析，结果只存在当前页面，不写入项目。
