@@ -6,9 +6,10 @@ from copy import deepcopy
 from dataclasses import asdict
 from typing import TYPE_CHECKING
 
+from src.gen import past_soft_deadline
 from src.gen.task_contract import MAX_CHECKS
 from src.utils.parser import truncate
-from src.gen.query_gen.complexity import difficulty_level, reference_profile
+from src.gen.query_gen.complexity import canonical_arguments, difficulty_level, reference_profile, state_check_count
 from src.gen.query_gen.query import Task
 
 from . import design, execute, propose
@@ -17,12 +18,37 @@ if TYPE_CHECKING:
     from .run import QueryGenContext
 
 
+def _write_call_signature(task: Task) -> str:
+    """Resolved write calls, so changing call IDs or $from spelling is not additional work."""
+    from src.gen.env_gen.checks import is_read_tool
+    calls = [call for step in task.reference.trajectory if step.get("role") == "assistant"
+             for call in step.get("tools") or []]
+    writes = [
+        {"tool": call["name"], "arguments": canonical_arguments(call.get("arguments"))}
+        for call in calls
+        if not is_read_tool(call["name"].split("_", 1)[-1])
+    ]
+    return json.dumps(writes, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
 async def _witness(gen, context: QueryGenContext, parent: Task, child: Task, operator: dict, witness: dict) -> str:
     """The first failed witness (W3 more work, then W2 the parent's own solution), else empty."""
     before, after = parent.construction["evolution"]["profile"], child.construction["evolution"]["profile"]
-    # A derived value may rewrite an existing write after new reads (smoke446_0002); one extra read is no harder task
-    witness["W3"] = (after["writes"] > before["writes"] or after["write_values"] > before["write_values"]
-                     or after["calls"] >= before["calls"] + 2)
+    # Require substantive write/env/decision growth; pure read padding without a write rewrite or new state check fails W3.
+    write_growth = (
+        after["writes"] > before["writes"]
+        or after.get("write_envs", 0) > before.get("write_envs", 0)
+        or after.get("unique_write_tools", 0) > before.get("unique_write_tools", 0)
+        or after.get("capped_write_values", after["write_values"]) > before.get("capped_write_values", before["write_values"])
+    )
+    derived_rewrite = (
+        after["calls"] >= before["calls"] + 2
+        and (
+            state_check_count(child.spec.checks) > state_check_count(parent.spec.checks)
+            or _write_call_signature(child) != _write_call_signature(parent)
+        )
+    )
+    witness["W3"] = write_growth or derived_rewrite
     if not witness["W3"]:
         return "W3"
     # W2: the parent's calls, executed under the child request, fail a named check and pass the rest
@@ -50,9 +76,43 @@ async def _witness(gen, context: QueryGenContext, parent: Task, child: Task, ope
     return "" if kept and any(labels.get(check_id) is False for check_id in named) else "W2"
 
 
+def repaired_witness(context: QueryGenContext, task: Task) -> bool:
+    """Recheck the saved parent's outcome against repaired bindings without another execution or judge."""
+    record = task.construction.get("evolution") or {}
+    if record.get("role") != "child":
+        return True
+    witness = record.get("witness") or {}
+    attempt = witness.get("parent_attempt")
+    operator = record.get("operator") or {}
+    named = operator.get("check_ids")
+    if (not isinstance(attempt, dict) or attempt.get("termination_reason") != "assistant_final"
+            or not isinstance(attempt.get("trajectory"), list) or not isinstance(attempt.get("final_state"), dict)
+            or not isinstance(named, list) or not named or any(not isinstance(check_id, str) for check_id in named)):
+        return False
+    from src.rewards.grade_runtime import GRADE_TIMEOUT, compile_grade_fcn
+    from src.utils.hashing import sha256_text
+
+    report = compile_grade_fcn(task.grade_fcn, execution_timeout=GRADE_TIMEOUT).evaluate(
+        attempt["trajectory"], context.current_turn.init_state, attempt["final_state"],
+    )
+    labels = {item["id"]: item["passed"] for item in [*report.constraints, *report.subgoals]}
+    witness["binding_repair"] = {"grade_fcn_sha256": sha256_text(task.grade_fcn), "report": report.to_dict()}
+    named = set(named)
+    check_ids = {check.id for check in task.spec.checks}
+    return (not report.error and report.collateral.get("passed", True)
+            and set(labels) == check_ids and named <= check_ids
+            and all(type(passed) is bool for passed in labels.values())
+            and all(passed for check_id, passed in labels.items() if check_id not in named)
+            and any(labels.get(check_id) is False for check_id in named))
+
+
 async def evolve(gen, context: QueryGenContext, task: Task) -> Task:
-    """Up to `max_task_evolve` rounds; an evolved child is the next round's parent, and a kept parent ends them."""
-    for _ in range(gen.config.max_task_evolve):
+    """Up to `max_task_evolve` rounds (capped at 1 when starting at medium); a kept parent ends them."""
+    initial_level = difficulty_level(reference_profile(task.reference.trajectory), task.spec.checks)
+    rounds = gen.config.max_task_evolve
+    if initial_level == "medium":
+        rounds = min(rounds, 1)
+    for _ in range(rounds):
         child = await evolve_round(gen, context, task)
         if child is task:
             break
@@ -60,12 +120,22 @@ async def evolve(gen, context: QueryGenContext, task: Task) -> Task:
     return task
 
 
+def _latest_child_rejection(turn, start_count: int) -> str:
+    for candidate in reversed(turn.tasks[start_count:]):
+        rej = (candidate.construction or {}).get("rejection")
+        if rej:
+            return truncate(json.dumps(rej, ensure_ascii=False), 800)
+        if candidate.validity_evidence:
+            return truncate(str(candidate.validity_evidence), 800)
+    return "Child construction failed Review/Judges or conflicted with host-preserved parent bindings."
+
+
 async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
     """One evolution round for a gated parent; the parent stays selected unless a child passes every witness."""
     turn = context.current_turn
     profile = reference_profile(parent.reference.trajectory)
     record = parent.construction.setdefault("evolution", {"role": "parent"})
-    record.update(profile=profile, level=difficulty_level(profile, len(parent.spec.checks)))
+    record.update(profile=profile, level=difficulty_level(profile, parent.spec.checks))
     if record["level"] not in gen.config.task_evolve_levels:
         return parent
     headroom = {"checks": MAX_CHECKS - len(parent.spec.checks), "calls": gen.config.max_plan_calls - profile["calls"]}
@@ -75,33 +145,47 @@ async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
         return parent
     chosen = parent
     try:
-        proposal = await design.evolve_design(
-            gen, context, parent,
-            headroom=json.dumps({
-                "level": record["level"], **profile, "max_plan_calls": gen.config.max_plan_calls,
-                "calls_left": headroom["calls"], "checks": len(parent.spec.checks), "max_checks": MAX_CHECKS,
-                "checks_left": headroom["checks"],
-                **({"note": "No check can be added: use breadth."} if headroom["checks"] < 1 else {}),
-            }, ensure_ascii=False),
-            sub_id=f"{gen.design_agent.name}:{len(context.turns)}:{len(turn.tasks)}:evolve",
-        )
-        if proposal is None:
-            record["outcome"] = "no_supported_change"
-            return parent
-        spec, operator = proposal
-        record["child_operator"] = operator
-        named = set(operator["check_ids"])
-        preserved_evidence = {
-            check_id: deepcopy(entry)
-            for check_id, entry in parent.construction["evidence"].items() if check_id not in named
-        }
-        child = await gen.construct_task(
-            context, spec=spec, start_plan=propose.start_plan(parent, operator),
-            preserved_evidence=preserved_evidence,
-        )
-        if child is None:
-            record["outcome"] = "child_failed"
-            return parent
+        rejected_attempt = ""
+        for design_attempt in range(2):
+            evolve_kwargs = {
+                "headroom": json.dumps({
+                    "level": record["level"], **profile, "max_plan_calls": gen.config.max_plan_calls,
+                    "calls_left": headroom["calls"], "checks": len(parent.spec.checks), "max_checks": MAX_CHECKS,
+                    "checks_left": headroom["checks"],
+                    **({"note": "No check can be added: use breadth."} if headroom["checks"] < 1 else {}),
+                }, ensure_ascii=False),
+                "sub_id": f"{gen.design_agent.name}:{len(context.turns)}:{len(turn.tasks)}:evolve"
+                          + (f"_r{design_attempt}" if design_attempt else ""),
+            }
+            if rejected_attempt:
+                evolve_kwargs["rejected_attempt"] = rejected_attempt
+            proposal = await design.evolve_design(gen, context, parent, **evolve_kwargs)
+            if proposal is None:
+                record["outcome"] = "no_supported_change"
+                return parent
+            spec, operator = proposal
+            record["child_operator"] = operator
+            named = set(operator["check_ids"])
+            preserved_evidence = {
+                check_id: deepcopy(entry)
+                for check_id, entry in parent.construction["evidence"].items() if check_id not in named
+            }
+            tasks_before = len(turn.tasks)
+            child = await gen.construct_task(
+                context, spec=spec, start_plan=propose.start_plan(parent, operator),
+                preserved_evidence=preserved_evidence,
+            )
+            if child is None:
+                if design_attempt == 0 and not past_soft_deadline():
+                    rejected_attempt = (
+                        f"Operator {json.dumps(operator, ensure_ascii=False)} failed: "
+                        + _latest_child_rejection(turn, tasks_before)
+                    )
+                    record["retry_after_child_failed"] = True
+                    continue
+                record["outcome"] = "child_failed"
+                return parent
+            break
         record["child"] = child.candidate_index
         # Construction may relabel noop-satisfied subgoals after Design validation.
         # Unnamed inherited checks must keep their reward kind and evidence contract.
@@ -117,7 +201,7 @@ async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
         child.construction.setdefault("evolution", {}).update({
             "role": "child", "parent": parent.candidate_index, "round": record.get("round", 0) + 1,
             "operator": operator, "profile": child_profile,
-            "level": difficulty_level(child_profile, len(child.spec.checks)), "witness": witness,
+            "level": difficulty_level(child_profile, child.spec.checks), "witness": witness,
         })
         failed = await _witness(gen, context, parent, child, operator, witness)
         record["outcome"] = f"witness_failed:{failed}" if failed else "evolved"

@@ -59,7 +59,8 @@ EVIDENCE_RULES = """# Evidence Selection and Meaning
 CHECK_KINDS = ("subgoal", "constraint")
 EVIDENCE_KINDS = ("state", "report", "preservation") # "report" loads legacy packets only
 AUTHORED_EVIDENCE_KINDS = ("state", "preservation") # Graders read tool use and state, never the reply
-MAX_CHECKS = 6 # Authoring bound; raised from 5 on Oct 16 for difficulty (early it1 six-check specs qualified 2/7)
+MAX_INITIAL_CHECKS = 5 # Initial Design cap; leaves headroom for depth evolution up to MAX_CHECKS
+MAX_CHECKS = 7 # Evolution ceiling (fits inside GradeGen MAX_SUBGOALS = 8)
 # A prohibition a do-nothing attempt satisfies rewards no work; Oct 17 easy specs had 3 of 4
 MAX_PRESERVATION_CHECKS = 2
 MIN_LEVERS = 2
@@ -168,7 +169,9 @@ def _snake_id(value, label: str) -> str:
     return value
 
 
-def parse_task_spec(value, *, authoring: bool = False, max_preservation: int = MAX_PRESERVATION_CHECKS) -> TaskSpec:
+def parse_task_spec(
+    value, *, authoring: bool = False, max_preservation: int = MAX_PRESERVATION_CHECKS, max_checks: int = MAX_CHECKS,
+) -> TaskSpec:
     """Validate the one Design artifact; Propose cannot amend it. Size bounds apply when authoring."""
     raw = json_payload(value)
     allowed_spec = _SPEC_FIELDS if authoring else _SPEC_FIELDS | _LEGACY_SPEC_FIELDS
@@ -196,8 +199,8 @@ def parse_task_spec(value, *, authoring: bool = False, max_preservation: int = M
             "realization": _text(item["realization"], f"{item['lever']}.realization"),
         })
     checks_raw = raw["checks"]
-    if not isinstance(checks_raw, list) or not checks_raw or (authoring and len(checks_raw) > MAX_CHECKS):
-        raise ModelOutputValidationError(f"Design needs 1-{MAX_CHECKS} checks." if authoring else "Design needs checks.")
+    if not isinstance(checks_raw, list) or not checks_raw or (authoring and len(checks_raw) > max_checks):
+        raise ModelOutputValidationError(f"Design needs 1-{max_checks} checks." if authoring else "Design needs checks.")
     checks = []
     seen = set()
     for item in checks_raw:
@@ -354,8 +357,14 @@ def validate_evidence(value, spec: TaskSpec, request: str, *, authoring: bool = 
     """Ground every Design check in a request quote, a public basis, or both."""
     check_ids = {check.id for check in spec.checks}
     if not isinstance(value, dict) or set(value) != check_ids:
+        got = set(value) if isinstance(value, dict) else set()
+        detail = ""
+        if isinstance(value, dict):
+            missing, extra = sorted(check_ids - got), sorted(got - check_ids)
+            parts = [*(f"missing={missing}" for _ in (1,) if missing), *(f"unexpected={extra}" for _ in (1,) if extra)]
+            detail = f" ({', '.join(parts)})" if parts else ""
         raise ModelOutputValidationError(
-            f"evidence must contain exactly Design goal IDs {sorted(check_ids)}."
+            f"evidence must contain exactly Design goal IDs {sorted(check_ids)}{detail}."
         )
     result = {}
     unquoted = []
@@ -466,8 +475,14 @@ def validate_check_results(value, spec: TaskSpec, decision: bool) -> dict:
     results = json_payload(value)
     expected = {check.id for check in spec.checks}
     if not isinstance(results, dict) or set(results) != expected:
+        detail = ""
+        if isinstance(results, dict):
+            got = set(results)
+            missing, extra = sorted(expected - got), sorted(got - expected)
+            parts = [*(f"missing={missing}" for _ in (1,) if missing), *(f"unexpected={extra}" for _ in (1,) if extra)]
+            detail = f" ({', '.join(parts)})" if parts else ""
         raise ModelOutputValidationError(
-            f"check_results must contain exactly these IDs: {sorted(expected)}."
+            f"check_results must contain exactly these IDs: {sorted(expected)}{detail}."
         )
     if any(type(result) is not bool for result in results.values()):
         raise ModelOutputValidationError("Every check_results value must be boolean.")

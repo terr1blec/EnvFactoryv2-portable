@@ -10,6 +10,8 @@ and Review accepts or reports only lever leaks. A skipped Backward is recorded a
 with no verdict or check labels, never as a proposal defect; accepted and leaks-only candidates
 still receive full reference and no-op judging. Provider failure kinds and cancellation propagate
 without being recast as backward findings.
+Cancellation and programming errors cancel and join the other staged judge immediately;
+an unrelated pending provider call cannot delay propagation.
 
 Once these leave only lever leaks or no findings, Backward also labels a do-nothing attempt.
 Already-satisfied subgoals become preservation constraints when other work remains; if every
@@ -63,6 +65,9 @@ After acceptance, GradeGen constructs executed near-misses and permitted variati
 Grade's `unsupported_contract` and Audit's `contract_finding` both use a validated request quote and
 concrete problem, preserving QueryGen-owned `contract_defect` feedback for at most `max_repairs`
 binding repairs. The host keeps the request, reference reply and reference calls exactly fixed.
+Binding-only repair also preserves the complete Design spec and unnamed inherited bindings.
+It reuses the accepted execution while rerunning field disposition and candidate judges;
+earlier exploratory writes are not carried into a reset world.
 Each changed binding must pass Review, both Judges and the no-op gate again before fresh Contrast
 and GradeGen qualification. The original candidate and audit findings remain in construction
 diagnostics. A rejected rebinding passes its latest judge findings to the next attempt within
@@ -135,6 +140,10 @@ folders that hold only a Plan. Resuming a task folder (`QueryGen.gen(ckpt_path=.
 starts a new task branched from that phase. Data conversion, reference replay and ToolAgent
 Evaluation accept these paths, and the conversion CLIs default to `tasks`. Train/validation
 splitting keeps all phases of one task together.
+Loaded folder turns retain their filesystem `phase` identity independently of the planned
+phase IDs in `best_task.covered`. Curation exclusions use that saved identity; checkpoint
+deserialization still restores the authored `Turn` fields, ignoring transport metadata.
+
 
 The later phase keeps the frozen reference dialogue and the opening state after Advance;
 a Solver running a whole lifecycle would instead carry its own messages and world state.
@@ -178,16 +187,20 @@ round that keeps its parent ends evolution:
    child request spans, preserving assertion IDs and request-source order; Review still vets their
    authority. Named changes receive ordinary validation and judging. Reauthored unnamed prose or
    semantics cannot override the parent, and no late `unchanged_binding_drift` prose gate remains.
-4. Witness, cheapest first: W3 more work (more writes or write values, or at least two more calls: a
-   derived value can rewrite an existing write after new reads, but one extra read is no harder task);
-   W2 the parent's own calls, executed once under the child request, pass every unnamed check and fail
-   a named one (one Backward Judge call; a rerun on disagreement rescued 0 of 3 and was removed).
+4. Witness, cheapest first: W3 more capped write work, more state checks, or at least two
+   extra calls plus a material change in resolved write arguments. Merely spelling a
+   literal as `$from`, or padding JSON above a per-write cap, earns no witness. W2 executes
+   the parent's calls once under the child request: every unnamed check passes and a named
+   check fails, using one Backward Judge call without a disagreement rerun.
 5. The child is selected only if every witness holds; otherwise, or on any error, the parent is
    graded. A selected child GradeGen cannot qualify (other than a provider failure) falls back to grading
    the parent (`child_not_qualified`). Past the batch's soft deadline evolution is skipped and the parent
    records `skipped_soft_deadline`. `construction.evolution` records role, profile and level; a parent its outcome,
    headroom and `child_operator`; a child its parent, round, operator and witness. Every child
    candidate is tagged, so EnvGen's evidence skips them.
+A qualified binding repair of an evolved child regrades the saved parent attempt against
+the exact final child grader. Missing, incomplete or contradictory labels retain the prior
+selection; the witness records that grader's hash without another model call or public replay.
 
 **Older folders.** Batches from Oct 12–16 may hold `construction.json` `assessments` (solver
 trial runs) and `assessment_review` (`{verdict: keep|drop, note, at, grade_fcn_sha256?}`; with the hash, a

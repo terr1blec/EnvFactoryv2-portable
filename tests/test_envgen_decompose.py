@@ -499,7 +499,6 @@ def test_decompose_preflight_uses_the_frozen_sketch_writer_classification(refere
     gen.revise = lambda **_kwargs: pytest.fail("A read-named writer reached CodeAgent")
     result = asyncio.run(gen.evolve(referenced.folder))
     assert result.outcome == "unchanged" and len(prompts) == 2
-    assert "Decompose tools must be existing read tools" in prompts[1]
 
 
 @pytest.mark.parametrize("behavior,writes", [

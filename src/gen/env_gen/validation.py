@@ -160,20 +160,24 @@ def revision_scope(env: str, baseline: bytes, decision) -> set | None:
     if decision.action not in ("extend", "decompose"):
         return None
     tree, tools, methods = tool_methods(env, baseline.decode("utf-8"))
-    # Tools, dunders and other decorated methods are entry points; a method none of them reaches has no behavior
+    # Module lifecycle hooks also call private methods; those methods are not dead or owned by one read tool.
+    owner = next((node.name for node in tree.body if isinstance(node, ast.ClassDef)
+                  and any(method in node.body for method in methods.values())), "")
     entries = [name for name, node in methods.items() if name.startswith("__") or node.decorator_list]
+    hooks = [node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    hook_reached = set(reach(tree, methods, hooks, owner))
     # Dispatch by name (getattr, string literals) hides callees from reach, so it makes nothing dead
     named = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
     dynamic = any(isinstance(node, ast.Call) and getattr(node.func, "id", "") == "getattr" and len(node.args) > 1
                   and getattr(node.args[0], "id", "") == "self" and not isinstance(node.args[1], ast.Constant)
                   for node in ast.walk(tree))
-    dead = set() if dynamic else set(methods) - set(reach(tree, methods, entries)) - named
+    dead = set() if dynamic else set(methods) - set(reach(tree, methods, entries, owner)) - hook_reached - named
     if decision.action == "extend":
         return dead
     targets = set(decision.decompose["tools"])
     reached = {name: set(reach(tree, methods, [method])) for name, method in tools.items()}
     # A helper other tools also reach changes their results too (evo439 AirCargo changed create_shipment)
-    shared = set().union(*(names for tool, names in reached.items() if tool not in targets))
+    shared = hook_reached | set().union(*(names for tool, names in reached.items() if tool not in targets))
     return dead | set().union(*(reached[tool] for tool in targets if tool in reached)) - shared
 
 

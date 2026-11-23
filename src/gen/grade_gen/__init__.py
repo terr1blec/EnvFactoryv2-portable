@@ -37,17 +37,21 @@ from src.gen.grade_gen.state import (
     audit_cases_used,
     audited,
     development_trials,
+    diagnostic_probes,
     evaluate_trials,
     implementation_feedback,
     parse_audit,
     parse_audit_contract_finding,
     parse_json_object,
+    priority_hazards,
     record_contract_finding,
     render_attempts,
+    render_changed_records,
     render_json,
     render_mismatch_rationales,
     render_outcomes,
     request_correct_route_gaps,
+    truncate_value,
     uncovered_checks,
     unwrap_payload,
     validate_audit_labels,
@@ -98,6 +102,7 @@ class GradeGenContext:
     audit_case_runner: Optional[Callable[[dict, str], Awaitable[dict]]] = None
     reference_plan: List[dict] = field(default_factory=list) # public call IDs and result dependencies
     public_tool_names: List[str] = field(default_factory=list)
+    env_refused_checks: List[str] = field(default_factory=list)
 
     grade_spec: GradeSpec | None = None
     grade_fcn: str = ""
@@ -165,7 +170,10 @@ class GradeGen(Gen):
         ) if feedback is not None else ""
 
         def full_prompt(source: str = "", defect: str = "") -> str:
-            prompt = GRADE_AGENT_USER_PROMPT.format(attempts=render_attempts(context))
+            prompt = GRADE_AGENT_USER_PROMPT.format(
+                changed_records=render_changed_records(context),
+                attempts=render_attempts(context),
+            )
             if source:
                 prompt += "\n\n# Current Implementation\n" + source
             if revision:
@@ -270,11 +278,18 @@ class GradeGen(Gen):
         uncovered_ids = uncovered_checks(context)
 
         def build_prompt() -> str:
+            ref_trial = next((t for t in context.trials if t.get("provenance") == "reference"), None)
             return AUDIT_AGENT_USER_PROMPT.format(
                 implementation=implementation_source(context.grade_fcn),
                 outcomes=render_outcomes(context, grade_fcn),
                 rejections=render_json(context.audit_rejections),
                 uncovered=render_json(uncovered_ids) if uncovered_ids else "None",
+                diagnostics=diagnostic_probes(context, grade_fcn),
+                hazards=priority_hazards(
+                    context.spec, context.evidence,
+                    ref_trial.get("trajectory") if ref_trial else None,
+                    env_refused_checks=getattr(context, "env_refused_checks", None),
+                ),
                 attempts=render_attempts(context),
                 remaining=remaining,
                 reference_plan=render_json(context.reference_plan),
@@ -319,12 +334,20 @@ class GradeGen(Gen):
             except ValueError as exc:
                 if provider_failure_kind(exc):
                     raise
-                # Spend the budget; an invalid case is not evidence
+                # Spend the budget; an invalid case is not evidence, but retain Judge rationale
+                # when execution reached judging so AuditAgent can avoid repeating the same mistake.
                 rejection = {
                     "kind": "audit_case_invalid", "trial_id": case_id,
                     "check_id": challenge["check_id"], "problem": str(exc),
                     "audit_grade_fcn_sha256": source_hash,
                 }
+                if isinstance(trial, dict):
+                    if "judge_decision" in trial:
+                        rejection["judge_decision"] = trial["judge_decision"]
+                    if isinstance(trial.get("check_results"), dict):
+                        rejection["check_results"] = trial["check_results"]
+                    if trial.get("judge_evidence"):
+                        rejection["judge_evidence"] = truncate_value(trial["judge_evidence"], 600)
                 context.audit_rejections.append(rejection)
                 # One replacement of an unexecutable final-source test, never a waiver of
                 # executed attempts, failed labels, duplicates or replay divergence.

@@ -206,6 +206,24 @@ async def _hpc4_deltas(stream):
             await close()
 
 
+def _strip_reasoning_items(items):
+    """Copy `items` without replayed reasoning items; returns `(items, removed)`."""
+    if not isinstance(items, list):
+        return items, False
+    stripped = [
+        item for item in items
+        if not ((isinstance(item, dict) and item.get("type") == "reasoning")
+                or getattr(item, "type", None) == "reasoning")
+    ]
+    return stripped, len(stripped) < len(items)
+
+
+def _is_reasoning_content_rejection(exc: BaseException) -> bool:
+    """Whether a gateway compliance policy rejected replayed `reasoning_content`."""
+    message = str(exc)
+    return "unauthorized_access_rejected" in message and "reasoning_content" in message
+
+
 class DegenGuardLitellmModel(_DegenGuard, LitellmModel):
     hpc4_sse = False
 
@@ -217,25 +235,37 @@ class DegenGuardLitellmModel(_DegenGuard, LitellmModel):
         settings = replace(model_settings, include_usage=True)
         try:
             _, chunks = await super()._fetch_response(system_instructions, input, settings, *args, stream=True, **kwargs)
-        except litellm.BadRequestError as exc:
+        except litellm.APIError as exc:
             # A bounded-context server rejects prompt plus max_tokens; shrink the completion to the room left
-            usage = _context_usage(str(exc))
-            if usage is None or not settings.max_tokens:
+            usage = _context_usage(str(exc)) if isinstance(exc, litellm.BadRequestError) and settings.max_tokens else None
+            if usage is not None:
+                limit, prompt_tokens = usage
+                room = limit - prompt_tokens - 512
+                if room >= settings.max_tokens:
+                    raise
+                if room < _MIN_COMPLETION:
+                    # Resending the same history fails identically; the caller must shorten it
+                    raise ContextOverflowError(
+                        f"Context limit reached: the conversation is {prompt_tokens} tokens of a "
+                        f"{limit}-token context, leaving no room to answer."
+                    ) from exc
+                logging.getLogger(__name__).warning("Context nearly full; completion limited to %d tokens", room)
+                _, chunks = await super()._fetch_response(
+                    system_instructions, input, replace(settings, max_tokens=room), *args, stream=True, **kwargs,
+                )
+            elif _is_reasoning_content_rejection(exc):
+                stripped, removed = _strip_reasoning_items(input)
+                if not removed:
+                    raise
+                logging.getLogger(__name__).warning(
+                    "Gateway rejected replayed reasoning_content on %s; retrying once without prior reasoning",
+                    self.model,
+                )
+                _, chunks = await super()._fetch_response(
+                    system_instructions, stripped, settings, *args, stream=True, **kwargs,
+                )
+            else:
                 raise
-            limit, prompt_tokens = usage
-            room = limit - prompt_tokens - 512
-            if room >= settings.max_tokens:
-                raise
-            if room < _MIN_COMPLETION:
-                # Resending the same history fails identically; the caller must shorten it
-                raise ContextOverflowError(
-                    f"Context limit reached: the conversation is {prompt_tokens} tokens of a "
-                    f"{limit}-token context, leaving no room to answer."
-                ) from exc
-            logging.getLogger(__name__).warning("Context nearly full; completion limited to %d tokens", room)
-            _, chunks = await super()._fetch_response(
-                system_instructions, input, replace(settings, max_tokens=room), *args, stream=True, **kwargs,
-            )
         collected = []
         iterator = chunks.__aiter__()
         try:

@@ -22,6 +22,8 @@ producer/receiver endpoint names: the effective Draft ceiling is
 environments retain their configured ceiling. Prompt and host validation use the same limit.
 The curated profile disables automatic evolution; `--evolve` enables it explicitly,
 with the existing scope and publication checks.
+Source and admission artifacts commit before optional raw-log attachment. A later log I/O
+failure is reported but does not turn a durable admission into a failed requested build.
 
 ```bash
 python scripts/gen/run_envgen.py \
@@ -388,6 +390,10 @@ only after an L1 PASS and with the same default-world hash. Changes to models, m
 code, construction or dynamic dispatch conservatively invalidate mixed reuse. The Judge
 still reviews indirect business effects; aliases, indirect method references and repeated
 method definitions also fall back to fresh coverage. Mixed L1 never exempts fresh L3/L5 probes.
+Host-preverified reads may supplement operability coverage, but mixed L1 still requires
+a successful public call by the current Judge. A fresh overflow finalizer receives complete
+calls, results and state hashes; evidence that cannot fit its existing budget leaves the
+audit incomplete and cannot publish a source.
 Ecosystem builds pass their relevant shared handoffs internally as `handoff_contracts`.
 Every admitted audit, including a rejudge, needs fresh producer calls or a recipient's
 fresh receipt, full public readback and an exact repeat with no write in the original
@@ -558,6 +564,9 @@ require `--evolve`.
 | extend | tasks need state no tool reads, or a step the real system supports that no tool performs | new read or write tools over existing state fields | fails before, passes after (calls the new tool) |
 | request | a whole system is missing | builds a new environment through full EnvGen checks and Judge admission | normal EnvGen admission |
 | decompose | every phase qualified and read tools embed a related record the reference used | those tools return the record's id, through definitions no other tool reaches; a resolver read tool may be added | explicit field projections checked on the saved worlds (below) |
+
+Private helpers reached by module lifecycle or authoring hooks remain preserved dependencies;
+they are not dead code or exclusively owned by a decomposed public read.
 
 **Decompose** replaces embedded related data with a reference hop (A→B, B→C); whether later
 tasks need the hop is a separate measurement. Critique validates the decision structure,

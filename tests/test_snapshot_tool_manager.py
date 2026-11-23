@@ -352,3 +352,29 @@ def test_released_and_failed_env_modules_leave_sys_modules(tmp_path):
     with pytest.raises(ToolValidationError):
         validate_env_file("Example", str(source))
     assert set(sys.modules) == before
+
+
+def test_constructor_owned_config_cannot_change_frozen_opening_or_other_clients(tmp_path):
+    source = SOURCE.replace(
+        b"        self.config = State(**config)",
+        b"        config['count'] = config.get('count', 0) + 10\n"
+        b"        self.raw = config\n"
+        b"        self.config = State(**config)",
+    ).replace(
+        b"        self.config.count += amount * 1",
+        b"        self.raw['count'] += amount\n"
+        b"        self.config.count = self.raw['count']",
+    )
+    entry = binding(tmp_path / "Desk.py", source)
+    manager = ToolManager(check_determinism=False, builtin_config_path="")
+    try:
+        assert manager.register_server("Desk", entry["path"])
+        opening = {"count": 7}
+        assert increment(manager, "first", opening) == 18
+        assert opening == {"count": 7}
+        assert increment(manager, "second", opening) == 18
+        assert increment(manager, "first") == 19
+        assert manager.get_config("Desk-second") == {"count": 18}
+        assert opening == {"count": 7}
+    finally:
+        manager.shutdown()

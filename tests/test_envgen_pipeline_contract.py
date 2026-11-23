@@ -1221,6 +1221,39 @@ class TestPublication:
         assert dumped and context.code_path.exists()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("failure", ["dump", "attach"])
+    async def test_raw_log_failure_does_not_hide_a_committed_admission(self, tmp_path, monkeypatch, failure):
+        generator = _generator(tmp_path)
+        generator.revision_only = False
+
+        async def drive(context):
+            context.env_name = "Portal"
+            context.sketch = {"name": "Portal"}
+            context.code = _PUBLICATION_CODE
+            context.state = EnvGenState.Terminated
+
+        async def dump(*_args):
+            if failure == "dump":
+                raise OSError("raw log unavailable")
+            return "raw.json"
+
+        generator._drive, generator.dump_log = drive, dump
+        atomic = envgen_module.atomic_bytes
+
+        def attach(path, content):
+            if json.loads(content).get("agent_log"):
+                raise OSError("cannot attach raw log")
+            return atomic(path, content)
+
+        if failure == "attach":
+            monkeypatch.setattr(envgen_module, "atomic_bytes", attach)
+        assert await generator.gen(research_report="saved report") == "Portal"
+        entry = json.loads(generator.config.environment_config_path.read_bytes())["Portal"]
+        assert Path(entry["path"]).read_text() == _PUBLICATION_CODE
+        assert json.loads(Path(generator.last_report).read_bytes())["registered"] is True
+        assert not generator.context_manager.sessions
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("offline", [False, True])
     async def test_reused_research_keeps_provenance_and_conflict_is_not_admitted(self, tmp_path, offline):
         from src.gen.env_gen import ContractConflictError, _judge_contract
@@ -1813,6 +1846,18 @@ def test_pre_verified_tools_count_toward_l1_without_waiving_live_calls():
         pre_verified_tools={"demo_list"},
     )
     assert decision is True
+
+
+def test_host_coverage_cannot_supply_the_fresh_part_of_mixed_l1():
+    from src.gen.env_gen.state import JudgeEvidenceError, validate_judge_output
+
+    results = [{"id": "L1", "decision": True, "evidence": "Fresh+Reused: coverage reviewed."}]
+    ledger = [{"tool_name": "demo_write", "outcome": "rejected",
+               "before_state_hash": "same", "after_state_hash": "same"}]
+    with pytest.raises(JudgeEvidenceError, match="fresh successful public tool call"):
+        validate_judge_output({"results": results}, ["L1"], tool_ledger=ledger,
+            expected_tool_names=["demo_write", "demo_list"], pre_verified_tools={"demo_list"},
+            mixed_l1_tool_names={"demo_write"})
 
 
 def test_default_world_coverage_and_rejudge_replay_use_isolated_clients(tmp_path):

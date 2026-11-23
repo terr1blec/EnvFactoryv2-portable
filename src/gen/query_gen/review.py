@@ -123,7 +123,7 @@ def parse_review(value: object, spec, request: str, evidence: dict) -> dict:
     assert [item["sentence"] for item in clauses] == list(range(1, len(sentences) + 1)), (
         f"Review.clauses must list every numbered request sentence once, in order: 1 to {len(sentences)}."
     )
-    feedback, unquoted = [], []
+    feedback, unquoted, review_format_errors = [], [], []
     from src.gen.grade_gen.bindings import clause_binding_problems
     coverage_problems = [
         clause_binding_problems(item["assertions"], item["mandatory_fields"], evidence)
@@ -159,13 +159,19 @@ def parse_review(value: object, spec, request: str, evidence: dict) -> dict:
         })
     for item, binding_problems in zip(clauses, coverage_problems):
         sentence = sentences[item["sentence"] - 1]
+        # Citation/format mistakes by Review itself (e.g. naming fields absent from frozen
+        # projections) must retry ReviewAgent instead of rejecting a valid Propose candidate.
+        format_issues = [p for p in binding_problems if p.startswith(("Review ", "Review."))]
+        contract_problems = [p for p in binding_problems if not p.startswith(("Review ", "Review."))]
+        if format_issues:
+            review_format_errors.extend(f"Clause {item['sentence']}: {p}" for p in format_issues)
         # Only unrelated, unselected final records receive this host protection.
         host_covered = (item["kind"] == "prohibition" and not item["assertions"]
                         and not item["mandatory_fields"] and bool(item["why"].strip())
                         and not item["problem"].strip() and not item["violation"].strip())
         ungraded = item["kind"] != "context" and not item["assertions"] and not host_covered
         unexplained = not item["why"].strip()
-        if not (ungraded or unexplained or binding_problems or item["problem"].strip() or item["violation"].strip()):
+        if not (ungraded or unexplained or contract_problems or item["problem"].strip() or item["violation"].strip()):
             continue
         feedback.append({
             "check_id": ",".join(item["assertions"]) or "task", "owner": "propose",
@@ -173,7 +179,7 @@ def parse_review(value: object, spec, request: str, evidence: dict) -> dict:
                        + ("graded by no check" if ungraded else
                           "not explained by its frozen assertions" if unexplained else "only partly graded")
                        + (f": {item['problem'].strip()}" if item["problem"].strip() else ".")
-                       + (" " + " ".join(binding_problems) if binding_problems else "")
+                       + (" " + " ".join(contract_problems) if contract_problems else "")
                        + (f" A solver could {item['violation'].strip()} and still pass every check."
                           if item["violation"].strip() else ""),
             "suggestion": (
@@ -182,6 +188,11 @@ def parse_review(value: object, spec, request: str, evidence: dict) -> dict:
                 "unobservable, return to Design; do not delete a legitimate obligation merely to pass Review."
             ),
         })
+    if review_format_errors:
+        raise ModelOutputValidationError(
+            "Fix these Review clause citation errors using exact frozen assertion IDs and field names: "
+            + " ".join(review_format_errors)
+        )
     if unquoted:
         raise ModelOutputValidationError(
             "Each leak quote must be an exact span of the request. These are not: "
@@ -235,8 +246,7 @@ async def review(gen, context, task: Task, *, sub_id: str) -> dict:
         # Outcomes, state and phase scope belong to Backward; Review owns clause field coverage and asks.
         tools=render_tools(gen.tool_manager.filter_tools(active), mode="md"),
         previous=previous_findings(context, task),
-        preserved_check_ids=(task.construction.get("evolution", {}).get("preserved_check_ids", [])
-                             if "contract_repair" not in task.construction else []),
+        preserved_check_ids=task.construction.get("evolution", {}).get("preserved_check_ids", []),
     )
     result = await gen._run_stage(
         gen.review_agent,

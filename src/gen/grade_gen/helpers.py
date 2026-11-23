@@ -342,9 +342,22 @@ def _gg_unclaimed(claims, drift, initial, final):
 
     Volatile bookkeeping fields, append-only logs and what the env changes merely on opening
     (drift {env: {collection: {key: [fields]}}}; "*new" for added records) are exempt.
+    A payload-level claim with env=None is valid only when that collection/id has one owner
+    across both snapshots; otherwise require table(..., env=...) to avoid cross-env claims.
     """
+    unscoped = {(name, key) for env, name, key in claims if env is None}
+    if unscoped:
+        owners = {ref: set() for ref in unscoped}
+        for state in (initial, final):
+            for env, payload in (state or {}).items():
+                records = _gg_records(payload)
+                for name, key in unscoped:
+                    if key in records.get(name, {}):
+                        owners[name, key].add(env)
+        claims = claims | {(next(iter(envs)), name, key) for (name, key), envs in owners.items() if len(envs) == 1}
+
     def claimed(env, name, key):
-        return (env, name, key) in claims or (None, name, key) in claims
+        return (env, name, key) in claims
 
     unclaimed = []
     for env, collections in _gg_touched(initial, final).items():
@@ -363,28 +376,57 @@ def _gg_unclaimed(claims, drift, initial, final):
     return unclaimed
 
 
+def inactive_claims(rows, *, status_field, allowed, check=None):
+    """Return "@record" claims for verified inactive records (e.g. voided/superseded self-correction drafts).
+
+    Pass a table() mapping or iterable of record dicts, the exact status field name, a nonempty
+    collection of allowed inactive status values, and an optional predicate check(row) -> bool.
+    Active or unverified records are never claimed. For stored version lists (or flattened
+    versions sharing one claim), only the last version can establish inactivity.
+    """
+    if not isinstance(status_field, str) or not status_field:
+        raise ValueError("status_field must be a nonempty field name")
+    if isinstance(allowed, (str, bytes)) or not isinstance(allowed, (set, frozenset, list, tuple)) or not allowed:
+        raise ValueError("allowed must be a nonempty collection of status values")
+    if check is not None and not callable(check):
+        raise ValueError("check must be callable when provided")
+    items = rows.values() if isinstance(rows, dict) else (rows or ())
+    latest = {}
+    for entry in items:
+        row = entry[-1] if isinstance(entry, list) and entry else entry
+        if not isinstance(row, dict) or "@record" not in row:
+            continue
+        ref = row["@record"]
+        key = tuple(ref) if isinstance(ref, (list, tuple)) else ref
+        latest[key] = row
+    return [row["@record"] for row in latest.values()
+            if status_field in row and any(_gg_same(row[status_field], value) for value in allowed)
+            and (check is None or bool(check(row)))]
+
+
 def delta(initial, final, name, env=None):
     """{"added": {id: record}, "removed": {id: record}, "changed": {id: {field: (old, new)}}}.
 
     Field-presence changes are retained even for missing versus null: the pair is (None, None).
+    Record ids and changed fields are ordered lexically, independent of process hash seeds.
     """
     before, after = table(initial, name, env), table(final, name, env)
     changed = {}
-    for key in before.keys() & after.keys():
+    for key in sorted(before.keys() & after.keys()):
         old, new = before[key], after[key]
         if _gg_same(old, new):
             continue
         if isinstance(old, dict) and isinstance(new, dict):
             changed[key] = {
                 field: (old.get(field), new.get(field))
-                for field in set(old) | set(new)
+                for field in sorted(set(old) | set(new))
                 if field not in old or field not in new or not _gg_same(old[field], new[field])
             }
         else:
             changed[key] = {"": (old, new)}
     return {
-        "added": {key: after[key] for key in after.keys() - before.keys()},
-        "removed": {key: before[key] for key in before.keys() - after.keys()},
+        "added": {key: after[key] for key in sorted(after.keys() - before.keys())},
+        "removed": {key: before[key] for key in sorted(before.keys() - after.keys())},
         "changed": changed,
     }
 

@@ -24,12 +24,12 @@ if TYPE_CHECKING:
 
 # Definite code defects are repaired first; non-target label disputes need independent resolution.
 BLOCKING_KINDS = {"evaluation_error", "reproducibility_mismatch", "check_mismatch", "noop_dispute",
-                  "noop_mismatch", "collateral_mismatch"}
+                  "noop_mismatch", "collateral_mismatch", "bulk_claim_defect"}
 
 CONTRAST_PROVENANCE = {"reference", "near_miss", "alternative"}
 MAX_AUDIT_CASES = 3 # Base Audit budget per task; each check without a near-miss adds one
-QUALIFICATION_POLICY_VERSION = 4 # Realized negatives, resolved vectors, and admitted final-source Audit
-BOUND_POLICY_VERSION = 11 # Exact/keyed comparisons, full-request checks, bounded CPU reproducibility
+QUALIFICATION_POLICY_VERSION = 5 # Realized negatives, resolved vectors, admitted final-source Audit, CPU probes
+BOUND_POLICY_VERSION = 12 # Exact/keyed comparisons, full-request checks, bounded CPU reproducibility + bulk-claim probe
 
 
 def development_trials(context: "GradeGenContext") -> list[dict]:
@@ -441,6 +441,377 @@ def _runtime_outcome(report: GradeReport) -> dict:
     }
 
 
+def render_changed_records(context: "GradeGenContext") -> str:
+    """Exact non-drift changed/added/removed records per admitted positive attempt."""
+    from src.gen.grade_gen.bindings import bound_evidence
+    from src.gen.grade_gen.helpers import _gg_unclaimed
+
+    drift = context.collateral_seed if bound_evidence(getattr(context, "evidence", None) or {}) else {}
+    inventory = {}
+    for index, trial in enumerate(development_trials(context)):
+        if trial.get("judge_decision") is not True:
+            continue
+        unclaimed = _gg_unclaimed(set(), drift, context.initial_state, trial.get("final_state", {}))
+        if unclaimed:
+            inventory[trial_key(trial, index)] = unclaimed[:40]
+    if not inventory:
+        return "None"
+    return str(truncate_value(render_json(inventory), 4000))
+
+
+_MAX_BULK_CLAIM_COLLECTIONS = 12
+_MAX_SENSITIVITY_PROBES = 16
+_PROBE_ROGUE_ID = "__gg_probe_rogue_999__"
+
+
+def _initial_string_tokens(value: object, out: set[str]) -> None:
+    if isinstance(value, str):
+        if 1 <= len(value) <= 120:
+            out.add(value)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _initial_string_tokens(item, out)
+    elif isinstance(value, list):
+        for item in value:
+            _initial_string_tokens(item, out)
+
+
+def _sample_record(collection_obj: object, rec_id: str) -> Optional[dict]:
+    if isinstance(collection_obj, dict):
+        item = collection_obj.get(rec_id)
+        if isinstance(item, dict):
+            return item
+        if isinstance(item, list) and item and isinstance(item[-1], dict):
+            return item[-1]
+        for candidate in collection_obj.values():
+            if isinstance(candidate, dict):
+                return candidate
+            if isinstance(candidate, list) and candidate and isinstance(candidate[-1], dict):
+                return candidate[-1]
+    elif isinstance(collection_obj, list):
+        for candidate in collection_obj:
+            if isinstance(candidate, dict) and str(candidate.get("id", "")) == rec_id:
+                return candidate
+        for candidate in collection_obj:
+            if isinstance(candidate, dict):
+                return candidate
+    return None
+
+
+def _build_rogue_row(
+    template: Optional[dict], *, rec_id: str, rogue_id: str, initial_tokens: set[str],
+) -> dict:
+    """Build a corrupt active sibling record preserving opening foreign keys to catch both collection-wide and subject-scoped bulk claims."""
+    if not isinstance(template, dict):
+        return {"id": rogue_id, "status": "active", "probe": "__gg_probe_val__"}
+    row = {}
+    for key, val in template.items():
+        if key == "id" or (isinstance(val, (str, int)) and str(val) == rec_id):
+            row[key] = rogue_id
+        elif key == "status" or key.endswith("_status"):
+            row[key] = "active"
+        elif key.endswith("_id") and isinstance(val, str) and val in initial_tokens:
+            row[key] = val
+        elif isinstance(val, bool):
+            row[key] = not val
+        elif isinstance(val, (int, float)):
+            row[key] = val + 99991
+        elif isinstance(val, str):
+            row[key] = "__gg_probe_val__"
+        elif isinstance(val, list):
+            row[key] = []
+        elif isinstance(val, dict):
+            row[key] = {}
+        else:
+            row[key] = "__gg_probe_val__"
+    if "id" not in row and not any(v == rogue_id for v in row.values()):
+        row["id"] = rogue_id
+    return row
+
+
+def _inject_rogue_record(
+    final_state: dict, env: str, collection: str, rogue_id: str, rogue_row: dict,
+) -> Optional[dict]:
+    payload = final_state.get(env)
+    if not isinstance(payload, dict) or collection not in payload:
+        return None
+    coll = payload[collection]
+    if isinstance(coll, dict):
+        mutated_coll = deepcopy(coll)
+        key = rogue_id
+        while key in mutated_coll:
+            key += "_x"
+        is_versioned = bool(mutated_coll) and all(
+            isinstance(v, list) and v and all(isinstance(item, dict) for item in v)
+            for v in mutated_coll.values()
+        )
+        mutated_coll[key] = [rogue_row] if is_versioned else rogue_row
+    elif isinstance(coll, list):
+        mutated_coll = deepcopy(coll)
+        mutated_coll.append(rogue_row)
+    else:
+        return None
+    return {**final_state, env: {**payload, collection: mutated_coll}}
+
+
+def _rows_include_absorbed(ref_report: GradeReport, mutated_report: GradeReport, evidence: dict) -> bool:
+    """True if injecting the rogue row only grew observed rows on a legitimate rows_include assertion."""
+    include_ids = {
+        (check_id, assertion["id"])
+        for check_id, entry in (evidence or {}).items()
+        if isinstance(entry, dict) and isinstance(entry.get("binding"), dict)
+        for assertion in entry["binding"].get("assertions") or ()
+        if isinstance(assertion, dict) and assertion.get("op") == "rows_include"
+    }
+    if not include_ids:
+        return False
+
+    def observed_len(report: GradeReport, check_id: str, assertion_id: str) -> int:
+        for item in (*report.constraints, *report.subgoals):
+            if item.get("id") == check_id:
+                obs = (item.get("evidence") or {}).get(assertion_id, {}).get("observed")
+                return len(obs) if isinstance(obs, list) else 0
+        return 0
+
+    return any(
+        observed_len(mutated_report, check_id, assertion_id) > observed_len(ref_report, check_id, assertion_id)
+        for check_id, assertion_id in include_ids
+    )
+
+
+def bulk_claim_findings(
+    context: "GradeGenContext", grade_fcn: GradeFCN, attempts: list[dict],
+) -> list[dict]:
+    """Blocking CPU probe: inject an unrequested active rogue sibling into reference-written collections.
+
+    A faithful bound grader must reject the mutated state (via unclaimed collateral or assertion
+    failure) unless a legitimate rows_include assertion explicitly includes the extra row.
+    """
+    from src.gen.grade_gen.bindings import bound_evidence
+    from src.gen.grade_gen.helpers import _gg_added, _gg_unclaimed
+
+    evidence = getattr(context, "evidence", None) or {}
+    if not bound_evidence(evidence) or any(report.error for report in context.grade_reports.values()):
+        return []
+    reference = next((attempt for attempt in attempts if attempt.get("provenance") == "reference"), None)
+    if reference is None:
+        return []
+    ref_report = context.grade_reports.get(reference["id"])
+    if ref_report is None or not ref_report.success or ref_report.collateral.get("passed") is False:
+        return []
+
+    ref_final = reference.get("final_state") or {}
+    ref_traj = reference.get("trajectory") or []
+    changed_entries = _gg_unclaimed(set(), context.collateral_seed or {}, context.initial_state, ref_final)
+    if not changed_entries:
+        return []
+
+    targets: list[tuple[str, str, str]] = []
+    seen_targets: set[tuple[str, str]] = set()
+    for entry in changed_entries:
+        pair = (entry["env"], entry["collection"])
+        if pair not in seen_targets:
+            seen_targets.add(pair)
+            targets.append((entry["env"], entry["collection"], str(entry["id"])))
+        if len(targets) >= _MAX_BULK_CLAIM_COLLECTIONS:
+            break
+
+    initial_tokens: set[str] = set()
+    _initial_string_tokens(context.initial_state, initial_tokens)
+    findings = []
+    for env, collection, sample_id in targets:
+        coll_obj = (ref_final.get(env) or {}).get(collection)
+        rogue_row = _build_rogue_row(
+            _sample_record(coll_obj, sample_id),
+            rec_id=sample_id, rogue_id=_PROBE_ROGUE_ID, initial_tokens=initial_tokens,
+        )
+        mutated_final = _inject_rogue_record(ref_final, env, collection, _PROBE_ROGUE_ID, rogue_row)
+        if mutated_final is None or collection not in (_gg_added(context.initial_state, mutated_final).get(env) or {}):
+            continue
+        report = grade_fcn.evaluate(ref_traj, context.initial_state, mutated_final)
+        if (not report.error and report.success and report.collateral.get("passed", True)
+                and not _rows_include_absorbed(ref_report, report, evidence)):
+            findings.append({
+                "kind": "bulk_claim_defect",
+                "trial_id": reference["id"],
+                "env": env,
+                "collection": collection,
+                "probe": "subject_rogue",
+                "problem": (
+                    f"{reference['id']}: injecting an unrequested active rogue record into "
+                    f"{env}.{collection} still passed with success=True and collateral=True. "
+                    "Your grader is blindly claiming uninspected records; claim only records "
+                    "selected and substantively verified by each assertion (or use "
+                    "inactive_claims(...) for verified voided/superseded drafts)."
+                ),
+            })
+    return findings
+
+
+def _perturb_scalar(value: object) -> object:
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, int):
+        return value + 1
+    if isinstance(value, float):
+        return value + 1.0
+    if isinstance(value, str):
+        return value + "__gg_probe"
+    if value is None:
+        return "__gg_probe"
+    if isinstance(value, list):
+        return [*value, "__gg_probe"]
+    if isinstance(value, dict):
+        return {**value, "__gg_probe": 1}
+    return "__gg_probe"
+
+
+def _declared_unbound_fields(evidence: dict) -> set[tuple[str, str, str]]:
+    declared: set[tuple[str, str, str]] = set()
+    for entry in (evidence or {}).values():
+        binding = entry.get("binding") if isinstance(entry, dict) else None
+        if not isinstance(binding, dict):
+            continue
+        for path in binding.get("unbound_fields") or {}:
+            parts = path.split(".")
+            if len(parts) == 3:
+                declared.add(tuple(parts))
+    return declared
+
+
+def diagnostic_probes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
+    """Zero-LLM CPU diagnostics for AuditAgent: single-field sensitivity and call-order sensitivity."""
+    from src.gen.grade_gen.bindings import bound_evidence
+    from src.gen.grade_gen.helpers import _GG_READ_FLAGS, _GG_VOLATILE, _gg_records, _gg_unclaimed
+
+    reference = next((trial for trial in development_trials(context) if trial.get("provenance") == "reference"), None)
+    if reference is None:
+        return "None"
+    ref_report = context.grade_reports.get(reference["id"])
+    if ref_report is None or ref_report.error or not ref_report.success:
+        return "None"
+
+    ref_final = reference.get("final_state") or {}
+    ref_traj = reference.get("trajectory") or []
+    drift = context.collateral_seed if bound_evidence(getattr(context, "evidence", None) or {}) else {}
+    unbound = _declared_unbound_fields(getattr(context, "evidence", None) or {})
+    changed_entries = _gg_unclaimed(set(), drift, context.initial_state, ref_final)
+
+    insensitive: list[str] = []
+    probes_run = 0
+    for entry in changed_entries:
+        if probes_run >= _MAX_SENSITIVITY_PROBES:
+            break
+        env, collection, rec_id = entry["env"], entry["collection"], str(entry["id"])
+        payload = ref_final.get(env)
+        if not isinstance(payload, dict) or collection not in payload:
+            continue
+        coll = payload[collection]
+        keyed = _gg_records(payload).get(collection, {})
+        record = keyed.get(rec_id)
+        if not isinstance(record, dict):
+            continue
+        candidate_fields = entry.get("fields") if entry.get("fields") else sorted(record.keys())
+        for field in candidate_fields:
+            if probes_run >= _MAX_SENSITIVITY_PROBES:
+                break
+            if field in ("*", "id") or str(field).endswith(_GG_VOLATILE) or field in _GG_READ_FLAGS:
+                continue
+            if (env, collection, field) in unbound or field not in record:
+                continue
+            if isinstance(record[field], (str, int)) and str(record[field]) == rec_id:
+                continue
+            mutated_coll = deepcopy(coll)
+            if isinstance(mutated_coll, dict) and rec_id in mutated_coll and isinstance(mutated_coll[rec_id], dict):
+                mutated_coll[rec_id][field] = _perturb_scalar(mutated_coll[rec_id][field])
+            elif isinstance(mutated_coll, list):
+                idx = None
+                for pos, item in enumerate(mutated_coll):
+                    if isinstance(item, dict) and str(item.get("id", pos)) == rec_id:
+                        idx = pos
+                        break
+                if idx is None or not isinstance(mutated_coll[idx], dict):
+                    continue
+                mutated_coll[idx][field] = _perturb_scalar(mutated_coll[idx][field])
+            else:
+                continue
+            mutated_final = {**ref_final, env: {**payload, collection: mutated_coll}}
+            probes_run += 1
+            report = grade_fcn.evaluate(ref_traj, context.initial_state, mutated_final)
+            if not report.error and report.success:
+                insensitive.append(f"{env}.{collection}[{rec_id}].{field}")
+
+    lines = []
+    if insensitive:
+        shown = ", ".join(insensitive[:15])
+        extra = f" (+{len(insensitive) - 15} more)" if len(insensitive) > 15 else ""
+        lines.append(
+            f"- Insensitive written fields (mutating these alone on reference still passed): {shown}{extra}. "
+            "Check whether any of these carry required business meaning missing from the grader."
+        )
+    spec = getattr(context, "spec", None)
+    evidence = getattr(context, "evidence", None) or {}
+    has_order_signal = (
+        any(
+            isinstance(a, dict) and a.get("trajectory") is True
+            for entry in evidence.values() if isinstance(entry, dict)
+            for a in (entry.get("binding") or {}).get("assertions") or ()
+        )
+        or any(
+            isinstance(item, dict) and item.get("lever") in {"ordering", "prerequisite"}
+            for item in (getattr(spec, "levers", None) or ())
+        )
+    )
+    norm_traj = normalize_trajectory(ref_traj)
+    tool_events = [e for e in norm_traj if e.get("name") != FINAL_REPLY]
+    final_events = [e for e in norm_traj if e.get("name") == FINAL_REPLY]
+    if has_order_signal and len(tool_events) >= 2:
+        rev_report = grade_fcn.evaluate([*reversed(tool_events), *final_events], context.initial_state, ref_final)
+        if not rev_report.error and rev_report.success:
+            lines.append(
+                "- Order sensitivity: reversing the reference tool-call order with identical final_state "
+                "still passed all checks (no call-order sensitivity detected). If the request imposes "
+                "before/after or no-touch ordering rules, test an out-of-order case."
+            )
+    return "\n".join(lines) if lines else "None"
+
+
+def priority_hazards(
+    spec, evidence: dict, reference_trajectory: list | None = None,
+    *, env_refused_checks: list[str] | None = None,
+) -> str:
+    """Zero-LLM task-specific hazard summary for Contrast and Audit (emits None when no special hazard applies)."""
+    hazards: list[str] = []
+    traj_checks = []
+    recovery_checks = []
+    for check_id, entry in (evidence or {}).items():
+        binding = entry.get("binding") if isinstance(entry, dict) else None
+        if not isinstance(binding, dict):
+            continue
+        if any(isinstance(a, dict) and a.get("trajectory") is True for a in binding.get("assertions") or []):
+            traj_checks.append(check_id)
+        variation = str(binding.get("allowed_variation") or "").lower()
+        if any(tok in variation for tok in ("void", "supersed", "cancel", "correct", "reissue", "recover")):
+            recovery_checks.append(check_id)
+    if traj_checks:
+        hazards.append(
+            f"- Trajectory/ordering checks ({', '.join(traj_checks)}): test an out-of-order or premature-write "
+            "negative that still achieves the final state."
+        )
+    if recovery_checks:
+        hazards.append(
+            f"- Permitted self-correction ({', '.join(recovery_checks[:4])}): prefer a positive variation "
+            "exercising documented void/supersede/correct recovery (verify the grader does not over-pin "
+            "version numbers or ban valid recovery)."
+        )
+    if env_refused_checks:
+        hazards.append(
+            f"- Contrast env-refused checks ({', '.join(env_refused_checks)}): direct tool violations were "
+            "already refused by environment guards; test a reachable semantic/wrong-target/omission failure instead."
+        )
+    return "\n".join(hazards) if hazards else "None"
+
+
 def reproducibility_findings(
     context: "GradeGenContext", grade_fcn: GradeFCN, attempts: list[dict],
 ) -> list[dict]:
@@ -585,6 +956,7 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
             })
     findings.extend(request_correct_route_gaps(context, trials))
     findings.extend(reproducibility_findings(context, grade_fcn, attempts))
+    findings.extend(bulk_claim_findings(context, grade_fcn, attempts))
     context.validation_findings = findings
 
 

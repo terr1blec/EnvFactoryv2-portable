@@ -89,7 +89,7 @@ class Snapshot:
                 or any(_read(path) != content for path, content in self.files.items()))
 
 
-def grade_inputs(spec, entries, sketches, judges, research, *, source_root=Path(".")):
+def grade_inputs(spec, entries, sketches, judges, research, *, source_root=Path("."), interface_folder=None):
     snapshot = Snapshot(deepcopy(spec), deepcopy(entries))
     for member, entry in entries.items():
         if entry is not None:
@@ -100,6 +100,8 @@ def grade_inputs(spec, entries, sketches, judges, research, *, source_root=Path(
             snapshot.read(Path(judges) / f"{member}.json")
             if research:
                 snapshot.read(Path(research) / f"{member}.md")
+    if spec.get("workflow") and interface_folder is not None:
+        snapshot.read(Path(interface_folder) / f"{spec['name']}.md")
     return snapshot
 
 
@@ -113,7 +115,8 @@ def _capture(generator, base, name, folder, *, members=None, for_grade=False):
         members_registry = json.loads(base.environment_config_path.read_text())
         snapshot = grade_inputs(registry[name],
             {member: members_registry.get(member) for member in (members or registry[name]["environments"])},
-            generator.config.sketch_folder, base.judge_folder, getattr(base, "research_folder", None))
+            generator.config.sketch_folder, base.judge_folder, getattr(base, "research_folder", None),
+            interface_folder=getattr(generator.config, "interface_folder", None) if for_grade else None)
         if for_grade and snapshot.spec.get("workflow"):
             folder = getattr(generator.config, "interface_folder", None)
             if folder:
@@ -354,6 +357,11 @@ async def grade(generator, name, *, member_grades=None):
                 # 作者的源码只用于装载环境。验收 agent 仅使用文档和这些成员的公开工具。
                 with WorkflowRunner(sources) as runtime:
                     report["tool_ledger"] = runtime.ledger
+                    if snapshot.spec.get("initial_time"):
+                        for member in sources:
+                            problem = generator._initial_time_problem(runtime._manager, member, snapshot.spec["initial_time"])
+                            if problem:
+                                raise ValueError(problem)
                     report.update(await assess_workflow(generator, name, workflow, snapshot.spec["environments"], runtime))
                 return report
             assessed = await judge(generator, "ecosystem", {

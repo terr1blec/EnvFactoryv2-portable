@@ -342,6 +342,7 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         review={"accepted": task.validity_status == "valid"},
         reference_plan=deepcopy(task.construction["tool_calls"]),
         public_tool_names=[tool["function"]["name"] for tool in context.assistant_tools],
+        env_refused_checks=list(task.construction.get("env_refused_checks") or ()),
     )
     grade_context.audit_case_runner = partial(run_audit_case, gen, context, task, grade_context)
     grade_context.collateral_seed = open_drift(

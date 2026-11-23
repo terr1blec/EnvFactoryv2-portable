@@ -32,3 +32,13 @@ def test_report_counts_missing_members_and_expires_stale_evidence(tmp_path):
     assert row() == (2, 2, "passed", "passed")
     path.write_bytes(b"revised")
     assert row() == (2, 2, "pending", "unassessed")
+
+
+def test_atlas_reports_whole_ecosystem_repair_without_a_member_field(tmp_path):
+    from src.analysis.ecosystem_atlas import add_delivery_progress
+
+    row = {"name": "Linked", "state": "complete"}
+    direct = {"linked_repair": {"ecosystem": "Linked", "purpose": "ecosystem_repair", "state": "RUNNING", "pid": 42}}
+    add_delivery_progress(row, direct, {"state": "COMPLETED"}, {}, tmp_path, {}, {})
+    assert row["state"] == "checking" and row["state_detail"] == "repairing"
+    assert row["repair"]["member"] == "Linked" and row["job"] == "42"

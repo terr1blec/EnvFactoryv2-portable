@@ -105,6 +105,21 @@ def refusal_calls(case):
         or (a["path"] == ["status"] and a["equals"] == "error"))}
 
 
+def _matching_handoff(index, calls, edges):
+    args = calls[index]["arguments"]
+    for edge in edges:
+        producer = edge["producer"].lower() + "_" + edge["produce_tool"]
+        refs = [(args, edge["payload_path"])] if "$result" in args else [
+            (args.get(key), edge["payload_path"] + [key]) for key in edge["payload"]]
+        if (all(isinstance(ref, dict) and set(ref) == {"$result", "path"}
+                and type(ref["$result"]) is int and 0 <= ref["$result"] < index
+                and calls[ref["$result"]]["tool"] == producer and ref["path"] == path
+                for ref, path in refs)
+                and len({ref["$result"] for ref, _ in refs}) == 1):
+            return edge
+    return None
+
+
 def validate_case_routes(cases, handoffs):
     """Check the source of each positive transfer before building either member."""
     receivers = {}
@@ -121,44 +136,32 @@ def validate_case_routes(cases, handoffs):
             # 显式的拒收反例可以有意传错值；正常交接必须使用真实上游结果。
             if index in refusals:
                 continue
-            args = call["arguments"]
-            for edge in edges:
-                producer = edge["producer"].lower() + "_" + edge["produce_tool"]
-                if "$result" in args:
-                    ref = args["$result"]
-                    if calls[ref]["tool"] == producer and args["path"] == edge["payload_path"]:
-                        break
-                else:
-                    # 可选的本地参数不属于传输字段；所有传输字段须来自同一次导出。
-                    refs = [args.get(key) for key in edge["payload"]]
-                    if all(isinstance(ref, dict) and "$result" in ref and
-                           calls[ref["$result"]]["tool"] == producer and ref["path"] == edge["payload_path"] + [key]
-                           for key, ref in zip(edge["payload"], refs)) and len({ref["$result"] for ref in refs}) == 1:
-                        break
-            else:
+            if _matching_handoff(index, calls, edges) is None:
                 raise ValueError(f"{case['id']} call {index} ({call['tool']}): forward the declared "
                                  "producer output at its payload_path; use a separate export step if needed.")
 
 
 def has_handoff_readback(cases, handoffs):
     """At least one design case must forward a real wire and assert a later recipient read."""
-    recipients = {h["recipient"].lower() + "_" + h["receive_tool"]: h["recipient"].lower() + "_"
-                  for h in handoffs}
-    routes = {(h["producer"].lower() + "_" + h["produce_tool"], h["recipient"].lower() + "_" + h["receive_tool"],
-               tuple(h["payload_path"])) for h in handoffs}
+    receivers = {}
+    for edge in handoffs:
+        name = edge["recipient"].lower() + "_" + edge["receive_tool"]
+        receivers.setdefault(name, []).append(edge)
     for case in cases:
         calls = case["calls"]
+        refusals = refusal_calls(case)
         for i, call in enumerate(calls):
-            name, ref = call["tool"], call["arguments"]
-            if name not in recipients or "$result" not in ref:
+            name = call["tool"]
+            if i in refusals or name not in receivers:
                 continue
-            if (calls[ref["$result"]]["tool"], name, tuple(ref["path"])) not in routes:
+            edge = _matching_handoff(i, calls, receivers[name])
+            if edge is None:
                 continue
-            for check in case["assertions"]:
-                if check["target"] == "result" and check["call"] > i:
-                    read = calls[check["call"]]["tool"]
-                    if read != name and read.startswith(recipients[name]):
-                        return True
+            prefix = edge["recipient"].lower() + "_"
+            if any(check["target"] == "result" and check["call"] > i
+                   and calls[check["call"]]["tool"] != name
+                   and calls[check["call"]]["tool"].startswith(prefix) for check in case["assertions"]):
+                return True
     return False
 
 

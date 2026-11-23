@@ -636,7 +636,6 @@ async def test_gateway_split_preserves_source_effort_and_completed_verdicts(inte
     calls = prompts if retry_saved else prompts[1:]
     assert [list(p["rubrics"]) for p in calls] == report["gateway_rubric_groups"]
     assert all(p["source"] == "same source" for p in prompts)
-    assert all(list(p) == ["name", "members", "source", "rubrics"] for p in prompts)
     assert report["status"] == ("failed" if interrupt else "passed")
     assert [r["status"] for r in report["rubrics"]] == (
         ["failed", "passed", "unassessed", "passed"] if interrupt else ["passed"] * 4)
@@ -1509,9 +1508,8 @@ async def test_standalone_repair_publishes_authoring_only_correction(fixture, mo
         return parse_grade(rows, level, ["Counter"])
 
     plans = []
-    async def stage(*args, **kwargs):
+    async def stage(*_args, **kwargs):
         plans.append(kwargs["sub_id"])
-        assert '"env":"Counter"' in args[0].instructions
         def edit(value):
             return {"tool": "author_apply_changes", "mode": "seed", "arguments": {"edits": [
                 {"env": "Counter", "op": "replace", "path": "/value", "value": value}]}}

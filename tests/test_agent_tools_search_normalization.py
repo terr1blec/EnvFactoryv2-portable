@@ -116,3 +116,48 @@ def test_plaintext_extract_is_bounded_without_claiming_to_be_complete(monkeypatc
     assert "https://example.com/page" in result and "full page" in result
     assert "[Truncated:" in result
     assert len(result) < 50200
+
+
+@pytest.mark.parametrize("arguments,domains", [
+    ({"domain": "finance"}, ["finance"]),
+    ({"domains": ["finance", "legal"]}, ["finance", "legal"]),
+])
+def test_domain_discovery_accepts_single_or_batch_routes(monkeypatch, arguments, domains):
+    async def call_api(_tool, selected, **_kwargs):
+        names = selected.get("domains") or [selected["domain"]]
+        return json.dumps({"code": 0, "data": {
+            name: {"sub_domains": [f"{name}_records"], "params": {"limit": 5}}
+            for name in names
+        }})
+
+    monkeypatch.setattr(agent_tools, "_call_api", call_api)
+    encoded = json.dumps(arguments)
+    tool = agent_tools.get_sub_domains
+    context = ToolContext(context=None, tool_name=tool.name, tool_call_id="domains", tool_arguments=encoded)
+    result = json.loads(asyncio.run(tool.on_invoke_tool(context, encoded)))
+    assert set(result) == set(domains)
+    assert all(result[name]["sub_domains"] == [f"{name}_records"] for name in domains)
+
+
+def test_rpc_search_keeps_sources_from_every_text_content_block(monkeypatch):
+    chunks = [
+        f"## Query {query}: query {query}\n\n## Search Results (1 result)\n\n"
+        f"### 1. Source {query}\n- **URL**: https://example.com/{query}\n" + "page " * 1000
+        for query in (1, 2)
+    ]
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"result": {"content": [{"type": "text", "text": part} for part in chunks]}}
+
+    monkeypatch.setattr(agent_tools.requests, "post", lambda *_args, **_kwargs: Response())
+    encoded = json.dumps({"queries": [{"query": "query 1"}, {"query": "query 2"}]})
+    tool = agent_tools.batch_search
+    context = ToolContext(context=None, tool_name=tool.name, tool_call_id="rpc-search", tool_arguments=encoded)
+    result = asyncio.run(tool.on_invoke_tool(context, encoded))
+    assert "https://example.com/1" in result and "https://example.com/2" in result
+    assert result.count("[Truncated: search excerpt") == 2
+    assert len(result) < 3000

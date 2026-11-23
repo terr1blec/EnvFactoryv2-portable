@@ -63,9 +63,9 @@ async def _call_api(tool_name: str, arguments: dict, timeout: float = 15.0) -> s
         raise Exception(data["error"].get("message", str(data["error"])))
     result = data.get("result", {})
     content = result.get("content", [])
-    for item in content:
-        if item.get("type") == "text":
-            return item.get("text", "")
+    texts = [item.get("text", "") for item in content if item.get("type") == "text"]
+    if texts:
+        return "\n\n".join(texts)
     return json.dumps(result, indent=2, ensure_ascii=False)
 
 def _excerpt(text: str, limit: int, note: str) -> str:
@@ -230,10 +230,10 @@ async def extract(
 
 @function_tool(timeout=10.0, strict_mode=False)
 async def get_sub_domains(
-    domain: Annotated[str, Field(
+    domain: Annotated[Optional[str], Field(
         description="Filter by a single domain. Mutually exclusive with domains array. "
                     f"Available: {', '.join(AVAILABLE_DOMAINS)}"
-    )],
+    )] = None,
     domains: Annotated[List[str], Field(
         description="Batch query for multiple domains in a single call (max 5). Takes priority over domain. "
                     "Each item must be a valid domain value."
@@ -269,7 +269,6 @@ async def get_sub_domains(
     except Exception as e:
         return f"Get sub-domains failed: {e}"
 
-get_sub_domains.params_json_schema.setdefault("required", [])
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Environment Sketch Tools

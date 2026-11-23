@@ -162,20 +162,20 @@ def _without_tool_docstrings(code: str) -> str:
 
 
 def _ledger_digest(tool_ledger: List[Dict[str, Any]], budget: int = LEDGER_DIGEST_CHARS) -> str:
-    """The Judge's calls as compact JSON lines, newest kept when the whole ledger does not fit."""
-    lines = [
-        json.dumps({"tool": entry["tool_name"], "arguments": entry["arguments"], "outcome": entry["outcome"],
-                    "result": truncate(str(entry["result"]), 600)}, ensure_ascii=False, default=str)
-        for entry in tool_ledger
-    ]
-    kept, size = [], 0
-    for line in reversed(lines):
-        if size + len(line) > budget:
-            kept.append(f"... {len(lines) - len(kept)} earlier calls omitted")
-            break
-        kept.append(line)
-        size += len(line) + 1
-    return "\n".join(reversed(kept))
+    """Complete call evidence for a fresh finalizer; an excerpt cannot certify the whole audit."""
+    lines, size = [], 0
+    for entry in tool_ledger:
+        line = json.dumps({"tool": entry["tool_name"], "arguments": entry["arguments"],
+                           "outcome": entry["outcome"], "result": entry["result"],
+                           **{key: entry[key] for key in ("before_state_hash", "after_state_hash", "current_time",
+                                                         "duplicate_probe") if key in entry}},
+                          ensure_ascii=False, default=str)
+        size += len(line) + bool(lines)
+        if size > budget:
+            raise ValueError("The complete Judge tool ledger does not fit the finalization budget; "
+                             "omitted calls or truncated results cannot support admission.")
+        lines.append(line)
+    return "\n".join(lines)
 
 
 class EnvGenState(Enum):
@@ -942,8 +942,13 @@ class EnvGen(EnvEvolution, Gen):
                     self.logger.logger.warning("⚠️  %s overflowed after %d steps (%s); finalizing from its tool ledger", sub_id, step, overflow)
                     final_session = self.context_manager.get_session(id=context.id, sub_id=f"{sub_id}:final")
                     audit = trajectory[0]["content"]
-                    budget = min(LEDGER_DIGEST_CHARS, max(10000, PROMPT_CHARS - len(audit)))
-                    prompt = audit + JUDGE_OVERFLOW_NOTE.format(evidence=_ledger_digest(tool_ledger, budget))
+                    budget = min(LEDGER_DIGEST_CHARS, max(0, PROMPT_CHARS - len(audit)))
+                    try:
+                        evidence = _ledger_digest(tool_ledger, budget)
+                    except ValueError as exc:
+                        error = exc
+                        break
+                    prompt = audit + JUDGE_OVERFLOW_NOTE.format(evidence=evidence)
                 try:
                     output_json = await self._finalize(
                         trajectory, agent, prompt,
@@ -1903,6 +1908,9 @@ class EnvGen(EnvEvolution, Gen):
                 if log_name and artifacts_written:
                     operation["agent_log"] = str(self.config.log_folder / log_name)
                     atomic_bytes(operation_path, json_bytes(operation))
+            except Exception:
+                # Publication is already settled; a raw-log failure must not hide its durable outcome.
+                self.logger.logger.exception("Could not flush or attach EnvGen logs for %s", context.id)
             finally:
                 # 5. Close sessions even if the filesystem rejects the log write.
                 self.context_manager.close_session(context.id)

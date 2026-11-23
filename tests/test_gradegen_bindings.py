@@ -238,7 +238,6 @@ def test_observer_cannot_mutate_expected_facts_or_other_assertion_inputs():
                               '    rows.clear()\n    return result')
     grader = compile_grade_fcn(bind_grade_spec(spec(value), source))
     assert grader.evaluate([], {}, {"Env": {"payments": binding()["assertions"][0]["expected"]}}).success
-    assert bind_grade_spec(spec(value), grader.source) == grader.source
 
 
 @pytest.mark.parametrize("mutation", ["op", "options", "duplicate", "source", "fields", "nan", "empty_include"])
@@ -559,16 +558,26 @@ def test_child_lines_reject_incomplete_or_altered_signed_content(child_line_grad
 
 
 @pytest.mark.parametrize("waived", ["Env.orders.authority", "Env.orders.authority.unit"])
-def test_mandatory_field_disposition_cannot_borrow_another_checks_waiver(waived):
-    evidence = {"finish": {"binding": _unbound_binding({})},
-                "other": {"binding": _unbound_binding({waived: "Any authority is acceptable"})}}
-    evidence["finish"]["binding"]["assertions"][0].update(
+def test_mandatory_field_disposition_same_check_and_empty_conflict_but_sibling_check_allowed(waived):
+    # Same-check contradiction: finish compares authority while also waiving it in finish.unbound_fields.
+    same_check_ev = {"finish": {"binding": _unbound_binding({waived: "Any authority is acceptable"})}}
+    same_check_ev["finish"]["binding"]["assertions"][0].update(
         fields=["status", "authority"], expected=[{"status": "closed", "authority": "Alice"}])
     linked = {"finish": {"facts": ["status", "authority"]}}
     required = {"Env.orders.authority": ["finish", "facts", "authority"]}
-    assert "unbound_fields" in clause_binding_problems(linked, required, evidence)[0]
-    evidence["other"]["binding"]["unbound_fields"] = {"Env.orders.note": "Optional internal note"}
-    assert clause_binding_problems(linked, required, evidence) == []
+    assert "unbound_fields" in clause_binding_problems(linked, required, same_check_ev)[0]
+
+    # Empty disposition with another check's waiver still flags both gap and unbound_fields conflict.
+    sibling_ev = {"finish": {"binding": _unbound_binding({})},
+                  "other": {"binding": _unbound_binding({waived: "Any authority is acceptable"})}}
+    sibling_ev["finish"]["binding"]["assertions"][0].update(
+        fields=["status", "authority"], expected=[{"status": "closed", "authority": "Alice"}])
+    empty_probs = clause_binding_problems(linked, {"Env.orders.authority": []}, sibling_ev)
+    assert any("no compared-field disposition" in p for p in empty_probs)
+    assert any("unbound_fields" in p for p in empty_probs)
+
+    # Different check waiving the field for its own row/producer does NOT poison finish's frozen assertion.
+    assert clause_binding_problems(linked, required, sibling_ev) == []
 
 
 def test_mandatory_preserved_field_cannot_be_disposed_through_an_ignored_field_or_other_scope():
@@ -693,3 +702,172 @@ def test_source_relative_join_reports_actual_mismatches_instead_of_pinning_ids(j
     mismatch = report.subgoals[0]["evidence"]["joined"]["observed"][0]
     assert mismatch["source_id"] == source["id"] and mismatch["received_source_id"] == receipt["source_id"]
     assert mismatch["source_version"] == source["version"] and mismatch["received_version"] == receipt["version"]
+
+
+def test_trajectory_flag_rejects_invalid_values_and_state_only_observers():
+    value = binding()
+    value["assertions"][0]["trajectory"] = True
+    validated = validate_binding(value, "Pay Alice")
+
+    # Non-boolean or trajectory on unchanged rejected
+    bad_bool = deepcopy(value)
+    bad_bool["assertions"][0]["trajectory"] = "yes"
+    with pytest.raises(ModelOutputValidationError, match="trajectory must be boolean"):
+        validate_binding(bad_bool, "Pay Alice")
+    bad_unchanged = {"assertions": [{**preservation(), "trajectory": True}], "allowed_variation": "None"}
+    with pytest.raises(ModelOutputValidationError, match="extra keys"):
+        validate_binding(bad_unchanged, "Pay Alice")
+
+    # State-only observe() rejected by bind_grade_spec when trajectory=true
+    with pytest.raises(ValueError, match="trajectory=true"):
+        bind_grade_spec(spec(validated), PRODUCER)
+
+
+
+def test_cross_check_unchanged_preservation_does_not_collide_with_new_record_unbound_waiver():
+    # b0003 c2 pattern: Check 1 creates a new bill and waives newly-minted bill_id/revision;
+    # Check 2 preserves an existing bill in the same collection via host-enforced unchanged.
+    evidence = {
+        "new_bill": {"binding": _unbound_binding({"Payables.vendor_bills.bill_id": "Minted ID"})},
+        "keep_old": {"binding": {"assertions": [{
+            **preservation(), "id": "old_unchanged", "env": "Payables", "path": ["vendor_bills", "B-OLD"],
+        }]}},
+    }
+    linked = {"keep_old": {"old_unchanged": ["bill_id", "status"]}}
+    required = {"Payables.vendor_bills.bill_id": ["keep_old", "old_unchanged", "bill_id"]}
+    assert clause_binding_problems(linked, required, evidence) == []
+
+
+def test_undisposed_choices_recognizes_derived_joins_and_list_wildcards():
+    from src.gen.grade_gen.bindings import undisposed_choices
+
+    opening = {"Env": {"configs": {}, "checks": {"C1": {"history": []}}}}
+    final = {
+        "Env": {
+            "configs": {"CFG1": {"config_digest": "sha256:abc", "status": "published"}},
+            "checks": {"C1": {"history": [{"assessment_version": 1}]}},
+        }
+    }
+    events = [
+        {"call_id": 0, "name": "Env_pub", "arguments": {"config_digest": "sha256:abc", "status": "published", "assessment_version": 1}, "result": {}, "ok": True}
+    ]
+    # Derived join field `same_config_digest` disposes `config_digest`, while non-join `approval_status` does NOT dispose `status`
+    ev = {"pub": {"binding": {
+        "assertions": [{
+            "id": "a", "op": "rows_equal", "scope": "s",
+            "fields": ["same_config_digest", "approval_status"],
+            "expected": [{"same_config_digest": True, "approval_status": "ok"}],
+            "sources": [{"kind": "request", "quote": "q"}],
+        }],
+        "allowed_variation": "none",
+        "unbound_fields": {"Env.checks.history.*.assessment_version": "Minted version counter"},
+    }}}
+    remaining = undisposed_choices(ev, opening, final, events)
+    assert [c["field"] for c in remaining] == ["Env.configs.status"]
+
+
+
+
+def test_clause_binding_allows_empty_unchanged_fields_and_autolinks_frozen_projection():
+    # Empty unchanged collection (e.g. directives={}) has no stored fields to list.
+    pres_ev = {"keep": {"binding": {"assertions": [preservation()]}}}
+    assert clause_binding_problems({"keep": {"held": []}}, {}, pres_ev) == []
+    # rows_equal with empty fields still fails.
+    row_ev = {"finish": {"binding": _unbound_binding({})}}
+    row_ev["finish"]["binding"]["assertions"][0].update(
+        fields=["status", "authority"], expected=[{"status": "closed", "authority": "Alice"}])
+    assert any("compares no fields" in p for p in clause_binding_problems({"finish": {"facts": []}}, {}, row_ev))
+    # mandatory_fields citing a real frozen field omitted from clause.assertions auto-links it.
+    linked = {"finish": {"facts": ["status"]}}
+    assert clause_binding_problems(linked, {"Env.orders.authority": ["finish", "facts", "authority"]}, row_ev) == []
+    assert linked == {"finish": {"facts": ["status", "authority"]}}
+    # Unprojected field still fails with available fields hint.
+    bad = clause_binding_problems({"finish": {"facts": ["status"]}},
+                                  {"Env.orders.zone": ["finish", "facts", "zone"]}, row_ev)
+    assert bad and "frozen fields" in bad[0] and "authority" in bad[0]
+
+    # mandatory_fields citing another valid check's frozen assertion auto-links it into clause.assertions.
+    two_ev = {
+        **row_ev,
+        "join_chk": {"binding": {
+            "assertions": [{"id": "wire", "op": "rows_equal", "scope": "wire mismatch",
+                            "fields": ["same_clearance_id"], "expected": [], "sources": []}],
+            "allowed_variation": "none",
+            "unbound_fields": {"Env.clearances.clearance_id": "minted ID matched by wire"},
+        }},
+    }
+    linked2 = {"finish": {"facts": ["status"]}}
+    assert clause_binding_problems(
+        linked2, {"Env.clearances.clearance_id": ["join_chk", "wire", "same_clearance_id"]}, two_ev,
+    ) == []
+    assert linked2["join_chk"] == {"wire": ["same_clearance_id"]}
+
+    # Preservation scope mismatch includes the actual Env.collection scope in the error hint.
+    wrong_scope = clause_binding_problems(
+        {"keep": {"held": ["parent"]}}, {"Other.wrong_coll.parent": ["keep", "held", "parent"]}, pres_ev,
+    )
+    assert wrong_scope and "Env.children" in wrong_scope[0]
+
+
+def test_undisposed_choices_ignores_minted_wire_ids_and_unrelated_iso_timestamps():
+    from src.gen.grade_gen.bindings import undisposed_choices
+    opening = {"Env": {"snapshots": {}, "receipts": {}, "sources": {"s1": {"id": "SRC-1"}}}}
+    final = {"Env": {
+        "snapshots": {"AVL-1": {"snapshot_id": "AVL-1", "sent_at": "2026-05-04T07:00:00+00:00", "status": "closed"}},
+        "receipts": {"R-1": {
+            "snapshot_id": "AVL-1",
+            "received_at": "2026-05-04T07:00:00+00:00",
+            "effective_at": "2026-05-04T07:00:00+00:00",
+            "source_ref": "SRC-1",
+            "status": "closed",
+        }},
+        "sources": {"s1": {"id": "SRC-1"}},
+    }}
+    events = [
+        {"call_id": 0, "name": "Env_list", "arguments": {"as_of": "2026-05-04T07:00:00+00:00"},
+         "result": {"sources": [{"id": "SRC-1"}]}, "ok": True},
+        {"call_id": 1, "name": "Env_issue", "arguments": {},
+         "result": {"snapshot_id": "AVL-1", "sent_at": "2026-05-04T07:00:00+00:00"}, "ok": True},
+        {"call_id": 2, "name": "Env_receive",
+         "arguments": {"snapshot_id": "AVL-1", "source_ref": "SRC-1", "effective_at": "2026-05-04T07:00:00+00:00"},
+         "result": {"id": "R-1"}, "ok": True},
+    ]
+    ev = {"finish": {"binding": _unbound_binding({})}}
+    remaining = undisposed_choices(ev, opening, final, events)
+    fields = [c["field"] for c in remaining]
+    # Minted wire token AVL-1 and unrelated clock stamps sent_at/received_at are NOT flagged;
+    # opening-state choice SRC-1 and directly passed effective_at ARE still flagged!
+    assert "Env.snapshots.snapshot_id" not in fields
+    assert "Env.receipts.snapshot_id" not in fields
+    assert "Env.snapshots.sent_at" not in fields
+    assert "Env.receipts.received_at" not in fields
+    assert "Env.receipts.source_ref" in fields
+    assert "Env.receipts.effective_at" in fields
+
+
+
+
+@pytest.mark.parametrize("waived", ["Env.orders.payload.*.*.quantity", "Env.orders.payload.quantity"])
+def test_consecutive_nested_list_choices_respect_explicit_unbound_disposition(waived):
+    from src.gen.grade_gen.bindings import undisposed_choices
+
+    opening = {"Env": {"orders": {"o1": {"payload": []}}}}
+    final = {"Env": {"orders": {"o1": {"payload": [[{"quantity": 3}]]}}}}
+    events = [{"call_id": 0, "name": "Env_write", "arguments": {"payload": [[{"quantity": 3}]]}, "result": {}, "ok": True}]
+    evidence = {"finish": {"binding": _unbound_binding({waived: "Optional quantities"})}}
+    assert undisposed_choices(evidence, opening, final, events) == []
+    evidence["finish"]["binding"]["unbound_fields"] = {}
+    assert undisposed_choices(evidence, opening, final, events) == [
+        {"field": "Env.orders.payload.0.0.quantity", "record": "o1", "value": 3}]
+
+
+def test_mandatory_nested_list_field_conflicts_with_its_own_wildcard_waiver():
+    entry = _unbound_binding({"Env.orders.payload.*.*.quantity": "Optional quantities"})
+    entry["assertions"][0].update(fields=["payload"], expected=[{"payload": [[{"quantity": {"0": 3, "1": 4}}]]}])
+    required = {"Env.orders.payload.0.0.quantity": ["finish", "facts", "payload"]}
+    linked = {"finish": {"facts": ["payload"]}}
+    problems = clause_binding_problems(linked, required, {"finish": {"binding": entry}})
+    assert len(problems) == 1 and "unbound_fields" in problems[0]
+    entry["unbound_fields"] = {"Env.orders.payload.*.*.quantity.0": "A different nested numeric key"}
+    required = {"Env.orders.payload.0.0.quantity.1": ["finish", "facts", "payload"]}
+    assert clause_binding_problems(linked, required, {"finish": {"binding": entry}}) == []

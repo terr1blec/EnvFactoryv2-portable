@@ -92,11 +92,96 @@ def json_object(value):
     return decoded if isinstance(decoded, dict) else value
 
 
-_JSON_TAILS = ("}", "]}", "}]}", "}}")
+def _json_bracket_stack(prefix: str) -> tuple[list[str], bool] | None:
+    """Open JSON container stack (`[` / `{`) and string state across `prefix`; None on mismatch."""
+    stack: list[str] = []
+    in_string = False
+    escaped = False
+    for ch in prefix:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in ("{", "["):
+            stack.append(ch)
+        elif ch == "}":
+            if not stack or stack[-1] != "{":
+                return None
+            stack.pop()
+        elif ch == "]":
+            if not stack or stack[-1] != "[":
+                return None
+            stack.pop()
+    return stack, in_string
+
+
+def _eof_json_tail(head: str, *, max_depth: int = 5) -> str:
+    """Closing brackets for open objects/arrays at EOF; empty if unclosed string or deeper than max_depth."""
+    state = _json_bracket_stack(head)
+    if state is None:
+        return ""
+    stack, in_string = state
+    if in_string or not stack or len(stack) > max_depth:
+        return ""
+    return "".join("}" if ch == "{" else "]" for ch in reversed(stack))
+
+
+def _strip_trailing_json_string(text: str) -> str | None:
+    """If `text` ends with a JSON string literal, return the prefix before its opening quote."""
+    if not text.endswith('"'):
+        return None
+    i = len(text) - 2
+    while i >= 0:
+        if text[i] == '"':
+            slashes = 0
+            j = i - 1
+            while j >= 0 and text[j] == "\\":
+                slashes += 1
+                j -= 1
+            if slashes % 2 == 0:
+                return text[:i]
+        i -= 1
+    return None
+
+
+def _repair_missing_array_object_closer(text: str, exc: json.JSONDecodeError) -> str | None:
+    """Insert a single missing `}` for an object inside an array (e.g. `}}}` vs `}}}}` after `$from`)."""
+    ch = text[exc.pos:exc.pos + 1]
+    if exc.msg == "Expecting ',' delimiter" and ch == "]":
+        head = text[:exc.pos].rstrip()
+    elif exc.msg == "Expecting property name enclosed in double quotes" and ch == "{":
+        before = text[:exc.pos].rstrip()
+        if not before.endswith(","):
+            return None
+        head = before[:-1].rstrip()
+    elif exc.msg == "Expecting ':' delimiter" and ch in (",", "]", "}"):
+        before_key = _strip_trailing_json_string(text[:exc.pos].rstrip())
+        if before_key is None:
+            return None
+        before = before_key.rstrip()
+        if not before.endswith(","):
+            return None
+        head = before[:-1].rstrip()
+    else:
+        return None
+    if not head.endswith("}"):
+        return None
+    state = _json_bracket_stack(head)
+    if state is None:
+        return None
+    stack, in_string = state
+    if in_string or len(stack) < 2 or stack[-2:] != ["[", "{"]:
+        return None
+    return head + "}" + text[len(head):]
 
 
 def loads_lenient(text: str, *, object_pairs_hook=None):
-    """json.loads that also accepts raw line breaks in strings, a comma lost at a line break, and lost closers.
+    """json.loads that also accepts raw line breaks in strings, lost line-break commas, and missing closers.
 
     A failure raises the error of the original text, so its context quotes what the model wrote.
     """
@@ -106,15 +191,18 @@ def loads_lenient(text: str, *, object_pairs_hook=None):
             return json.loads(repaired, strict=False, object_pairs_hook=object_pairs_hook)
         except json.JSONDecodeError as exc:
             original = original or exc
+            if patched := _repair_missing_array_object_closer(repaired, exc):
+                repaired = patched
+                continue
             if exc.msg != "Expecting ',' delimiter":
                 break
             head = repaired[:exc.pos].rstrip()
             if not repaired[exc.pos:].strip(): # The text ended inside an open object or list
-                for tail in _JSON_TAILS:
+                if tail := _eof_json_tail(head):
                     try:
                         return json.loads(head + tail, strict=False, object_pairs_hook=object_pairs_hook)
                     except json.JSONDecodeError:
-                        continue
+                        pass
                 break
             if "\n" not in repaired[len(head):exc.pos]: # Only a line break marks where a comma was lost
                 break

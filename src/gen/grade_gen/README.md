@@ -79,6 +79,10 @@ Generated unchosen fields are not automatic obligations; required values cannot 
    ordinary task-specific Python. Use inclusion instead when extras are permitted. `delta` retains
    missing/null and Boolean/numeric changes; executed tool errors may also have changed state.
    `table` indexes list rows by ID, or by position when IDs are missing or repeat.
+   `delta` emits deterministic record/field order across workers. A payload-only `table`
+   claim (`env=None`) resolves only when the collection/ID has one environment owner across
+   both snapshots. `inactive_claims` checks the latest version and its current subject;
+   an inactive historical version cannot authorize an active current record.
 3. **Deterministic validation** compiles the code, validates the fixed check contract,
    and runs it on the visible evidence and the no-op attempt. A module that fails to
    compile, breaks the contract or crashes on visible evidence is returned to GradeAgent
@@ -183,9 +187,9 @@ Error-returning calls retain their environment state in the fixed evidence scope
 must be complete; changed state outside that scope is rejected rather than silently removed.
 Unchanged outside state may be narrowed while retaining the full tool trajectory.
 
-Bound qualifications use `policy_version: 11`; unbound regeneration retains version 4.
-Version 11 retains reproducibility, exact comparisons, semantic case uniqueness, field-linked
-Review and independently verified whole-request verdicts.
+Bound qualifications use `policy_version: 12`; unbound regeneration uses version 5.
+Version 12 retains reproducibility, exact comparisons, semantic case uniqueness, field-linked
+Review, whole-request verdicts and the bounded bulk-claim probe.
 Existing embedded helpers and receipts are not retagged or silently repaired:
 - **Closed world.** Any record an attempt adds, changes or removes must be claimed by an observed
   row of some `rows_*` assertion (its `"@record"`); otherwise it fails the attempt like a violated
@@ -215,6 +219,9 @@ certify a replacement source. Policy versions are provenance, not a version whit
 A hash-valid receipt cannot certify checks that reject an admitted whole-request-correct case
 (`overrestrictive_contract`). Both Contrast and Audit evidence are checked offline; this adds no
 reward-time inference or policy-version whitelist.
+Tool schemas are part of the frozen input identity. A host schema-generation change can
+invalidate historical export receipts even when their sources still replay and grade
+identically; those receipts require fresh qualification, not a hash waiver.
 Pass `--source_exclusions_path` to consume a source-bound quarantine report; original task and
 reward files remain unchanged. Exported metadata and the manifest preserve identity and curation.
 

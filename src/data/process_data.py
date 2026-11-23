@@ -179,9 +179,10 @@ def _task_and_attempts(
 class ExportLog:
     """Filter counts and the dropped (task folder, phase, reason) of one export."""
 
-    def __init__(self, *, source_exclusions: set[str] | None = None):
+    def __init__(self, *, source_exclusions: set[str] | None = None, task_exclusions=None):
         self.counts, self.excluded = Counter(), []
         self.source_exclusions = frozenset(source_exclusions or ())
+        self.task_exclusions = dict(task_exclusions or {})
 
     def reject(self, sample: dict, turn: dict, reason: str) -> None:
         self.counts[f"rejected_{reason.partition(':')[0]}"] += 1
@@ -190,17 +191,26 @@ class ExportLog:
 
     @classmethod
     def from_source_exclusions(cls, path):
-        """Consume the existing source-bound quarantine report, never cohort IDs."""
+        """Consume source-wide quarantine and exact task-phase quality exclusions."""
         if path is None:
             return cls()
-        records = json.loads(Path(path).read_text(encoding="utf-8"))["sources"]
-        sources = set()
-        for record in records:
+        report = json.loads(Path(path).read_text(encoding="utf-8"))
+        sources, tasks = set(), {}
+        for record in report.get("sources", []):
             digest = record.get("grade_fcn_sha256")
             if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
                 raise ValueError("Source exclusions require lowercase SHA256 identities")
             sources.add(digest)
-        return cls(source_exclusions=sources)
+        for record in report.get("tasks", []):
+            identity, phase = record.get("lifecycle_id"), record.get("phase")
+            if not isinstance(identity, str) or not identity or not isinstance(phase, str) or not phase:
+                raise ValueError("Task exclusions require lifecycle_id and phase")
+            digest = record.get("grade_fcn_sha256")
+            if digest is not None and (not isinstance(digest, str) or len(digest) != 64
+                                      or any(c not in "0123456789abcdef" for c in digest)):
+                raise ValueError("Task exclusion hashes must be lowercase SHA256 identities")
+            tasks[(identity, phase)] = digest
+        return cls(source_exclusions=sources, task_exclusions=tasks)
 
 
 def _task_folder(sample: dict) -> str | None:
@@ -222,6 +232,10 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log
             source = admitted[0]["construction"]["qualification"]["grade_fcn_sha256"]
             if source in log.source_exclusions:
                 reject("source_exclusion")
+                admitted = None
+            task_key = (sample.get("id"), turn.get("phase"))
+            if task_key in log.task_exclusions and log.task_exclusions[task_key] in {None, source}:
+                reject("task_quality_exclusion")
                 admitted = None
         task = turn.get("best_task") or {}
         reference = task.get("reference")
@@ -321,9 +335,10 @@ def _task_difficulty(task: dict, reference: dict) -> dict:
     """One difficulty label for curricula, from the work the judged reference does."""
     trajectory = reference.get("trajectory") or []
     profile = reference_profile(trajectory)
-    checks = len((task.get("spec") or {}).get("checks") or [])
+    raw_checks = (task.get("spec") or {}).get("checks") or []
+    checks = len(raw_checks)
     return {
-        "level": difficulty_level(profile, checks), "source": "structure", **profile, "checks": checks,
+        "level": difficulty_level(profile, raw_checks), "source": "structure", **profile, "checks": checks,
         "reference_calls": len(_gold_tool_calls(trajectory)),
         "levers": [lever.get("lever") for lever in (task.get("spec") or {}).get("levers") or []],
     }

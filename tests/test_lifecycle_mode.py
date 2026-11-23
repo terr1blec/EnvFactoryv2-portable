@@ -298,27 +298,6 @@ def test_active_envs_unlock_progressively(tmp_path):
     assert generator._active_envs(bare_context) == bare_context.envs
 
 
-@pytest.mark.asyncio
-async def test_querygen_enters_only_the_decision_first_controller(tmp_path):
-    generator = _query_gen(tmp_path)
-    context = _lifecycle_context(tmp_path)
-    calls = []
-
-    async def construct(current):
-        calls.append("construct")
-        current.current_scenario.block_pending("test complete")
-
-    async def terminate(*_args, **_kwargs):
-        calls.append("terminate")
-
-    generator.construct = construct
-    generator.terminate = terminate
-
-    await generator.gen(context=context)
-
-    assert calls == ["construct", "terminate"]
-
-
 def test_discard_blocks_the_whole_ladder(tmp_path):
     generator = _query_gen(tmp_path)
     context = _lifecycle_context(tmp_path, _ladder(statuses=("done", "pending", "pending", "pending")))

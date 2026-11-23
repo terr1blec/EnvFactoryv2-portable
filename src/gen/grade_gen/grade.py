@@ -72,7 +72,7 @@ def validate_grade_implementation(spec: GradeSpec, grade_fcn: GradeFCN) -> None:
         raise ValueError("SUBGOALS must exactly match the frozen GradeSpec")
 
 
-HELPER_NAMES = ("calls", "table", "same_records", "delta", "day", "moment", "verdict")
+HELPER_NAMES = ("calls", "table", "same_records", "delta", "day", "moment", "verdict", "inactive_claims")
 TEXT_MATCHING_MODULES = {"re", "regex", "fnmatch", "difflib"} # Graders compare structured values, never solver prose
 _HOST_START = "# --- Host-provided helpers and frozen checks (injected; do not edit) ---"
 
@@ -147,6 +147,23 @@ def bind_grade_spec(spec: GradeSpec, code: str, drift: dict | None = None) -> st
             observer.args.vararg or observer.args.kwarg or observer.args.kwonlyargs
         ):
             raise ValueError("Define observe(check_id, assertion_id, trajectory, initial_state, final_state)")
+        needs_trajectory = any(
+            assertion.get("trajectory") is True
+            for binding in bindings.values()
+            for assertion in binding.get("assertions", [])
+        )
+        if needs_trajectory:
+            traj_arg = observer.args.args[2].arg
+            uses_trajectory = any(
+                (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "calls")
+                or (isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id == traj_arg)
+                for node in ast.walk(tree)
+            )
+            if not uses_trajectory:
+                raise ValueError(
+                    "At least one bound assertion sets trajectory=true; observe() must inspect "
+                    "trajectory / calls(trajectory, ...) to verify call order or tool execution."
+                )
     tree.body = [node for node in tree.body if not defined_names(node) & replaced]
     future = [
         node for node in tree.body

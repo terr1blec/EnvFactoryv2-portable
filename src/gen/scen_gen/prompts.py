@@ -35,9 +35,11 @@ tasks, goals, answers, tool sequences, or success criteria.
    - State which internal records the event already updated and which follow-up work remains
      undone. Work described as already posted is complete and cannot be the next task.
    - Give the realistic complications that make the remaining work require judgment: a set of
-     five or more members that need different handling (describe the set, do not fix a smaller
-     count), an exception or threshold a documented tool rule enforces, sources that disagree
-     or went stale, or a prerequisite a direct action would fail without.
+     five or more members that fall into at least two distinct decision branches requiring
+     different handling (describe the set, do not fix a smaller count), an exception or threshold
+     a documented tool rule enforces, sources that disagree or went stale, or a prerequisite a
+     direct action would fail without. Express complications in concrete structured facts (join
+     keys, statuses, amounts, dates, thresholds), never prose-only contradictions.
    - Ground every complication in the supplied tool capabilities and describe it in business
      terms without record ids. Do not invent a defect the setting would not plausibly have or
      restate the event.
@@ -46,11 +48,19 @@ tasks, goals, answers, tool sequences, or success criteria.
      lifecycle cap permit two. Use one only when that scope or cap permits just one. More than
      three is allowed when the business situation genuinely needs them, within the lifecycle cap.
    - In `situation`, explain each core system's concrete contribution and the public information
-     handoff or coordinated action that makes it relevant. A system may supply evidence without
-     being mutated. Mere background membership or a redundant lookup is not a contribution.
+     handoff or coordinated action that makes it relevant. Whenever >= 2 environments in the
+     phase have writable public tools, prefer a coupled cross-system write dependency (for
+     example: reconcile/create/export in system A -> downstream receipt, adjustment, or escalation
+     in system B linked by structured business keys, version/instant, and copied values) rather
+     than read-only lookups on the second system. A system may still supply read-only evidence
+     when its tools are read-only or the business thread only needs its records. Mere background
+     membership or a redundant lookup is not a contribution.
      Ground handoffs in supported tools and records; do not invent integration or operator authority.
      An import tool does not expose its source. If the receiver cannot discover the incoming
      wire, include the producer's public read/export tools; private author context is not evidence.
+   - For later phases, ensure the event introduces genuinely new writable state changes within
+     the existing environments' later-event change scope (or in a newly added environment) so
+     Advance creates real follow-up work rather than a no-op boundary.
    - `envs` is the cumulative available set, not a requirement to repeat work in every old system.
      Each later phase retains every earlier environment and may add zero or one new environment
      when its new event needs that capability. Do not add systems merely to make adjacent lists differ.
@@ -143,9 +153,12 @@ do not describe edits, and do not preserve or patch a default fixture.
    records the situation describes (5-9 when it gives no size) falling into at least two
    classes that need different handling, one boundary case near a documented threshold or
    rule, and look-alike records (similar names, earlier or superseded versions) beside any
-   record the user would refer to by description. Fill other collections the public tools
-   list to a realistic size with settled, closed history, never left empty. Add no open work
-   outside the affected set and no work that belongs to a later event.
+   record the user would refer to by description. Fill other collections the public tools list to a realistic size with settled, closed history,
+   never left empty. You may also plant 1-2 tightly related adjacent open records or downstream
+   pending handoffs on the SAME business thread (tagged explicitly in `<manifest>` with their
+   concrete structured join keys and paths) to support richer multi-step workflows and task
+   evolution, while adding no unrelated open work outside the business thread and no work that
+   belongs to a later event.
 3. Materialize the current phase event and situation exactly: every complication it states
    (a stale or conflicting source, a tight limit, a prerequisite, a disputed fact) exists as
    concrete field values the public tools can reach, and the work it says remains undone stays

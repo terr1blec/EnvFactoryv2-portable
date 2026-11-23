@@ -713,9 +713,8 @@ def test_contract_conflict_does_not_enter_the_next_stage(monkeypatch, stage_name
     generator.config = SimpleNamespace(environment_config_path="unused", sketch_folder="unused")
     generator.research_agent = SimpleNamespace(name="ResearchAgent")
     generator.draft_agent = SimpleNamespace(name="DraftAgent")
-    context = SimpleNamespace(
-        id="r1", offline_research=False, research_report="local research",
-        config=SimpleNamespace(mode=EnvGenMode.Real, environment_guidance=None), sketch={},
+    context = module.EnvGenContext(
+        config=module.EnvGenConfig(mode=EnvGenMode.Real), id="r1", research_report="local research",
     )
     monkeypatch.setattr(module, "load_sketches_from_config", lambda *_: "")
     monkeypatch.setattr(module, "web_enabled", lambda: True)

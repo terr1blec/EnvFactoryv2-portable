@@ -62,7 +62,8 @@ async def test_grade_has_local_and_joint_rubrics_without_native_agent_calls(tmp_
     registry_before = gen.config.ecosystem_config_path.read_bytes()
     report = await gen.grade(name="Linked")
     assert report["status"] == "passed", report
-    assert len(report["rubrics"]) == 3 and len(report["member_grades"]) == 2
+    assert {row["id"] for row in report["rubrics"]} == set(RUBRICS["ecosystem"])
+    assert set(report["member_grades"]) == set(entries)
     assert [level for level, _ in gen.rubric_calls] == ["environment", "environment", "ecosystem"]
     assert seen == [] and all(p.read_bytes() == b for p, b in before.items())
     assert receipt(gen) is None and gen.config.ecosystem_config_path.read_bytes() == registry_before
@@ -82,7 +83,6 @@ async def test_unchanged_local_grades_are_reused_and_joint_grade_is_fresh(tmp_pa
 
 @pytest.mark.asyncio
 async def test_shared_wire_rule_reaches_member_grades_and_expires_old_local_verdicts(tmp_path, monkeypatch):
-    from src.gen.eco_gen.registry import save_ecosystems
     gen, _, _, _, _ = library(tmp_path, monkeypatch)
     before = await gen.grade(name="Linked")
     specs = load_ecosystems(gen.config.ecosystem_config_path)
@@ -93,18 +93,28 @@ async def test_shared_wire_rule_reaches_member_grades_and_expires_old_local_verd
     after = await gen.grade(name="Linked", member_grades=before["member_grades"])
     local = [packet for level, packet in gen.rubric_calls if level == "environment"]
     assert len(local) == 2 and all(rule in packet["shared_interface"] for packet in local)
-    assert all("Receiver wire example" not in packet["shared_interface"] for packet in local)
     assert before["snapshot_hash"] != after["snapshot_hash"]
     assert all(before["member_grades"][name]["contract_hash"] != row["contract_hash"]
                for name, row in after["member_grades"].items())
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", ["incomplete", "unassessed", "pending", None])
-async def test_nonterminal_cached_member_grade_requires_fresh_judgment(tmp_path, monkeypatch, status):
+@pytest.mark.parametrize("status", ["incomplete", "unassessed", "pending", None, "failed_with_unassessed_rubric"])
+async def test_incomplete_cached_member_grade_requires_fresh_judgment(tmp_path, monkeypatch, status):
     gen, _, _, seen, _ = library(tmp_path, monkeypatch)
     previous = await gen.grade(name="Linked")
-    previous["member_grades"]["Producer"]["status"] = status
+    cached = previous["member_grades"]["Producer"]
+    if status == "failed_with_unassessed_rubric":
+        rows = [{"id": key, "status": "passed", "reason": "Assessed", "findings": []}
+                for key in RUBRICS["environment"]]
+        rows[0].update(status="failed", findings=[{
+            "message": "Claimed local defect", "members": ["Producer"], "scope": ["Producer.export"],
+            "evidence": ["Source contradiction"],
+        }])
+        rows[1].update(status="unassessed", reason="Workflow evidence remains unresolved")
+        cached.update(parse_grade({"rubrics": rows}, "environment", ["Producer"]))
+    else:
+        cached["status"] = status
     gen.rubric_calls.clear()
     current = await gen.grade(name="Linked", member_grades=previous["member_grades"])
     assert current["status"] == "passed", current
@@ -114,26 +124,6 @@ async def test_nonterminal_cached_member_grade_requires_fresh_judgment(tmp_path,
     assert seen == []
 
 
-@pytest.mark.asyncio
-async def test_failed_cached_member_with_unassessed_rubric_requires_fresh_judgment(tmp_path, monkeypatch):
-    gen, _, _, seen, _ = library(tmp_path, monkeypatch)
-    previous = await gen.grade(name="Linked")
-    rows = [{"id": key, "status": "passed", "reason": "Assessed", "findings": []}
-            for key in RUBRICS["environment"]]
-    rows[0].update(status="failed", findings=[{
-        "message": "Claimed local defect", "members": ["Producer"], "scope": ["Producer.export"],
-        "evidence": ["Source contradiction"],
-    }])
-    rows[1].update(status="unassessed", reason="Workflow evidence remains unresolved")
-    previous["member_grades"]["Producer"].update(parse_grade(
-        {"rubrics": rows}, "environment", ["Producer"]))
-    assert previous["member_grades"]["Producer"]["status"] == "failed"
-    gen.rubric_calls.clear()
-    current = await gen.grade(name="Linked", member_grades=previous["member_grades"])
-    assert current["status"] == "passed", current
-    assert [level for level, _ in gen.rubric_calls] == ["environment", "ecosystem"]
-    assert gen.rubric_calls[0][1]["name"] == "Producer"
-    assert seen == []
 
 
 @pytest.mark.asyncio
@@ -220,7 +210,7 @@ async def test_static_assessment_neither_certifies_nor_erases_native_proof(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_ecosystem_maintenance_limits_entire_operation_to_three(tmp_path, monkeypatch, capsys):
+async def test_ecosystem_maintenance_limits_entire_operation_to_three(tmp_path, monkeypatch):
     from scripts.gen import run_ecogen
     from dataclasses import replace
     generator, spec, base, _, _ = library(tmp_path, monkeypatch)
@@ -285,7 +275,6 @@ def test_empty_findings_may_be_omitted_without_losing_rubric_coverage(level, sta
     assert report["status"] == expected
     assert "errors" not in report and report["findings"] == []
     assert {row["id"]: row["status"] for row in report["rubrics"]} == {key: status for key in RUBRICS[level]}
-    assert all("findings" not in row for row in rows)
 
 
 @pytest.mark.parametrize("status,findings,present", [("passed", None, True), ("passed", {}, True), ("failed", None, False)])

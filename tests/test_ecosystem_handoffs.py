@@ -355,17 +355,6 @@ def test_each_design_transfer_uses_its_own_export_and_member_view_hides_answers(
         validate_case_routes([bad], design["handoffs"])
 
 
-def test_only_original_receipt_contracts_invalidate_older_audits():
-    from src.gen.eco_gen.registry import handoff_validation_version
-    design = with_design_cases(spec())
-    edge = design["handoffs"][0]
-    assert handoff_validation_version(design) == 4
-    edge["terminal_replay"] = {}
-    assert handoff_validation_version(design) == 5
-    edge["duplicate"] = {"mode": "return_existing", "receipt_path": ["id"]}
-    assert handoff_validation_version(design) == 6
-    edge["payload"]["terms"] = {"diet_codes": ["vegan"]}
-    assert handoff_validation_version(design) == 8
 
 
 @pytest.mark.parametrize("expected,actual,equal", [
@@ -1207,8 +1196,16 @@ def test_failed_missing_or_stale_handoff_receipt_cannot_be_selected():
     current["handoff_validation"]["passed"] = True
     assert "Port" in usable_ecosystems(*args)
     assert usable_ecosystems(*args[:3], {"Lab": "c" * 64, "Plant": "b" * 64}) == {}
-    current["handoffs"][0]["payload"]["revision"] = 2
-    assert usable_ecosystems(*args) == {}
+    edge = current["handoffs"][0]
+    for change in (
+        {"payload": {**edge["payload"], "revision": 2}},
+        {"terminal_replay": {}},
+        {"duplicate": {"mode": "return_existing", "receipt_path": ["id"]}},
+        {"payload": {**edge["payload"], "terms": {"diet_codes": ["vegan"]}}},
+    ):
+        current["handoff_validation"]["contract_hash"] = handoff_fingerprint(current)
+        edge.update(change)
+        assert usable_ecosystems(*args) == {}
 
 
 @pytest.mark.asyncio
@@ -1413,14 +1410,23 @@ async def test_replay_native_contradiction_cannot_be_replaced_by_simpler_fresh_s
 
 
 @pytest.mark.asyncio
-async def test_passing_partial_native_regression_is_not_complete_joint_proof(tmp_path, monkeypatch):
+@pytest.mark.parametrize("complete", [False, True])
+async def test_passing_partial_native_regression_is_not_complete_joint_proof(tmp_path, monkeypatch, complete):
+    from src.gen.eco_gen.repair_evidence import regressions_passed
     from tests.test_ecosystem_development import _joint_generator
     gen, current, base, _, seen, *_ = _joint_generator(tmp_path, monkeypatch, [])
-    case = {"id": "producer_only", "calls": [{"tool": "producer_emit", "arguments": {"quantity": 3}}],
-            "assertions": [{"target": "result", "call": 0, "path": ["value"], "equals": 6}]}
-    audit = await gen._operation(gen.audit_handoffs, current, base, regression_cases=[case])
-    assert audit["status"] == "passed" and audit["regressions"][0]["passed"]
+    if complete:
+        from tests.test_ecosystem_repair import witness
+        case = witness()
+    else:
+        case = {"id": "producer_only", "calls": [{"tool": "producer_emit", "arguments": {"quantity": 3}}],
+                "assertions": [{"target": "result", "call": 0, "path": ["value"], "equals": 6}]}
+    cases = [case]
+    audit = await gen._operation(gen.audit_handoffs, current, base, regression_cases=cases)
+    assert audit["status"] == "passed" and regressions_passed(cases, audit)
     assert audit["ledger"] and seen == []
+    if complete:
+        assert audit["checks"] and all(check["passed"] for check in audit["checks"])
     assert not native_handoff_passed(current, audit)
 
 
@@ -1551,3 +1557,23 @@ def test_terminal_replay_reads_same_identity_and_leaves_main_world_alone(tmp_pat
         assert manager.get_config(client)["rows"]["R"]["value"] == "closed"
     finally:
         manager.shutdown()
+
+
+def test_named_live_wire_fields_and_optional_hint_establish_design_readback():
+    from src.gen.eco_gen.repair_evidence import has_handoff_readback, validate_case_routes
+    design = {"name": "Linked", "description": "Two independent offices.", "keywords": ["offices"],
+              "environments": {"Producer": "Issues results", "Recipient": "Receives results"},
+              "handoffs": [{"producer": "Producer", "recipient": "Recipient", "produce_tool": "emit",
+                            "receive_tool": "receive", "payload_path": [], "payload": {"record_id": "R", "value": 0}}],
+              "acceptance_cases": [quantity_case(6)]}
+    case = design["acceptance_cases"][0]
+    case["calls"][2]["arguments"] = {
+        "record_id": {"$result": 0, "path": ["record_id"]}, "value": {"$result": 0, "path": ["value"]},
+        "operator_note": "Documented optional local hint"}
+    validate_case_routes([case], design["handoffs"])
+    assert has_handoff_readback([case], design["handoffs"])
+    assert validate_ecosystem(design)["acceptance_cases"] == [case]
+    case["assertions"].append({"target": "result", "call": 2, "path": ["error", "code"], "equals": "REFUSED"})
+    assert not has_handoff_readback([case], design["handoffs"])
+    with pytest.raises(ValueError, match="An acceptance case must pass"):
+        validate_ecosystem(design)

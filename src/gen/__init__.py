@@ -236,9 +236,15 @@ class GenLogger:
         # pending bucket instead of being deleted when this write completes.
         payload = self.logs.pop(id)
         folder = self.folder(id)
-        folder.mkdir(parents=True, exist_ok=True)
-        async with aiofiles.open(folder / name, 'w', encoding='utf-8') as f:
-            await f.write(json.dumps(payload, ensure_ascii=True, indent=2))
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            async with aiofiles.open(folder / name, 'w', encoding='utf-8') as f:
+                await f.write(json.dumps(payload, ensure_ascii=True, indent=2))
+        except BaseException:
+            queued = self.logs.setdefault(id, {})
+            for sub_id, entries in payload.items():
+                queued.setdefault(sub_id, [])[:0] = entries
+            raise
         if id not in self.logs:
             # A Plan snapshot taken before the task folder existed sits in log_folder
             for stale in {folder, self.log_folder}:
@@ -1002,7 +1008,7 @@ class Gen(ABC):
 
     async def _advance_world(
         self, agent: Agent, *, id: str, sub_id: str, context, system_prompt: str, prompt: str,
-        state: Dict[str, dict], envs: list, max_steps: int,
+        state: Dict[str, dict], envs: list, max_steps: int, manifest_out: Optional[list] = None,
     ) -> Tuple[str, Dict[str, dict], list]:
         """Apply one later Event as replayable edits; return its summary, state and calls."""
         mode = "advance"
@@ -1074,6 +1080,10 @@ class Gen(ABC):
             raise ValueError("World authoring replay diverged")
         # A reply without <summary> still describes what it realized
         summary = str(output_json.get("summary") or "").strip() or str(output.final_output or "").strip()[:4000]
+        if manifest_out is not None and "manifest" in output_json:
+            from src.gen.scen_gen import _seed_manifest
+            checked_manifest, _ = _seed_manifest(output_json.get("manifest"), author.state)
+            manifest_out[:] = checked_manifest
         return summary, author.state, calls
 
     async def dump_log(self, id: str, *tags: str) -> Optional[str]:

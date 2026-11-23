@@ -22,9 +22,14 @@ def count_tool_calls(trajectory: list[dict]) -> int:
     return sum(len(step.get("tools") or []) for step in trajectory if step.get("role") == "assistant")
 
 
-# Fitted on the Oct 15 ToolAgent evaluation outcomes (docs/2026-10-16/plan/task_evolution_before_gradegen.md §6)
-EASY_CALLS, EASY_WRITE_VALUES, HARD_WRITE_VALUES = 5, 6, 21
-MANY_CHECKS = 3 # Three or more checks add one point; declared levers made the order worse (Oct 16 implementation plan)
+# Composite structural complexity thresholds (v2: eliminates calls<=5 cliff, caps per-write JSON bloat,
+# counts only state checks, and requires multi-write breadth/cross-env depth for hard)
+MIN_WORK_WRITES = 2
+MIN_WORK_CAPPED_VALUES = 7
+HARD_WRITES = 3
+HARD_CAPPED_VALUES = 14
+PER_WRITE_VALUE_CAP = 6
+MANY_CHECKS = 3
 DIFFICULTY_LEVELS = ("easy", "medium", "hard")
 
 
@@ -39,25 +44,64 @@ def leaves(value: Any):
         yield value
 
 
+def state_check_count(checks) -> int:
+    """Count non-preservation checks; accepts an int or a sequence of TaskCheck/dict objects."""
+    if isinstance(checks, int):
+        return checks
+    count = 0
+    for check in checks or ():
+        kind = check.get("evidence_kind") if isinstance(check, dict) else getattr(check, "evidence_kind", None)
+        if kind != "preservation":
+            count += 1
+    return count
+
+
 def reference_profile(trajectory: list[dict]) -> dict:
-    """The work a reference does: calls, write calls, and the substantive values those writes carry."""
+    """Structural work of a reference: calls, writes, write_values, capped_write_values, unique_write_tools, write_envs."""
     from src.gen.env_gen.checks import is_read_tool  # env_gen imports query_gen, so import lazily
     from src.utils.parser import json_object
 
     calls = [call for step in trajectory or [] if step.get("role") == "assistant" for call in step.get("tools") or []]
     writes = [call for call in calls if not is_read_tool(str(call.get("name") or "").split("_", 1)[-1])]
-    values = [
-        value for call in writes for value in leaves(json_object(call.get("arguments")) or {})
-        if isinstance(value, (str, int, float)) and not isinstance(value, bool) and len(str(value)) >= 3
-    ]
-    return {"calls": len(calls), "writes": len(writes), "write_values": len(values)}
+    total_values = 0
+    capped_values = 0
+    unique_write_tools: set[str] = set()
+    write_envs: set[str] = set()
+    for call in writes:
+        name = str(call.get("name") or "")
+        if name:
+            unique_write_tools.add(name)
+            if "_" in name:
+                write_envs.add(name.split("_", 1)[0])
+        call_vals = [
+            value for value in leaves(json_object(call.get("arguments")) or {})
+            if isinstance(value, (str, int, float)) and not isinstance(value, bool) and len(str(value)) >= 3
+        ]
+        total_values += len(call_vals)
+        capped_values += min(len(call_vals), PER_WRITE_VALUE_CAP)
+    return {
+        "calls": len(calls),
+        "writes": len(writes),
+        "write_values": total_values,
+        "capped_write_values": capped_values,
+        "unique_write_tools": len(unique_write_tools),
+        "write_envs": len(write_envs),
+    }
 
 
-def difficulty_level(profile: dict, checks: int) -> str:
-    """Write work (0-2 points) plus one point for many checks: at most 1 is easy, 3 is hard."""
-    if profile["calls"] <= EASY_CALLS or profile["write_values"] <= EASY_WRITE_VALUES:
+def difficulty_level(profile: dict, checks) -> str:
+    """Composite structural difficulty: write work (0-2) plus state-check bonus (0-1); <=1 easy, 2 medium, 3 hard."""
+    writes = profile.get("writes", 0)
+    capped = profile.get("capped_write_values", profile.get("write_values", 0))
+    unique_tools = profile.get("unique_write_tools", writes)
+    write_envs = profile.get("write_envs", 1 if writes else 0)
+    if writes < MIN_WORK_WRITES or capped < MIN_WORK_CAPPED_VALUES:
         work = 0
+    elif writes >= HARD_WRITES and capped >= HARD_CAPPED_VALUES and (
+        write_envs >= 2 or unique_tools >= 3 or writes >= 5
+    ):
+        work = 2
     else:
-        work = 2 if profile["write_values"] >= HARD_WRITE_VALUES else 1
-    score = work + (checks >= MANY_CHECKS)
-    return "easy" if score <= 1 else "hard" if score == 3 else "medium"
+        work = 1
+    score = work + (state_check_count(checks) >= MANY_CHECKS)
+    return "easy" if score <= 1 else "hard" if score >= 3 else "medium"

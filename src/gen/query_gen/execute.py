@@ -788,6 +788,51 @@ async def run_public_tool_loop(
     return trajectory, final_state, termination_reason, output_json
 
 
+def _render_backward_records(
+    evidence: dict, initial_state: dict, final_state: dict, *, max_chars: int = 6000,
+) -> str:
+    """Compact full post-execution records for changed/added entries plus resolved opening sources."""
+    from src.gen.grade_gen.bindings import resolved_binding_sources
+    from src.gen.grade_gen.helpers import _gg_added, _gg_records, _gg_touched
+
+    changed: dict[str, dict[str, dict[str, object]]] = {}
+    touched = _gg_touched(initial_state, final_state)
+    added = _gg_added(initial_state, final_state)
+    all_envs = sorted(set(touched) | set(added))
+    for env in all_envs:
+        records = _gg_records((final_state or {}).get(env))
+        collections = sorted(set(touched.get(env, {})) | set(added.get(env, {})))
+        for coll in collections:
+            keys = sorted(set((touched.get(env, {}).get(coll) or {})) | set(added.get(env, {}).get(coll) or ()))
+            coll_records = records.get(coll, {})
+            for key in keys[:20]:
+                if key in coll_records:
+                    changed.setdefault(env, {}).setdefault(coll, {})[key] = coll_records[key]
+                else:
+                    changed.setdefault(env, {}).setdefault(coll, {})[key] = "<removed>"
+
+    sources = {}
+    if initial_state and any(isinstance(entry, dict) and "binding" in entry for entry in (evidence or {}).values()):
+        try:
+            sources = resolved_binding_sources(evidence, initial_state)
+        except Exception:
+            sources = {}
+
+    sections = []
+    if changed:
+        raw_changed = json.dumps(changed, ensure_ascii=False, separators=(",", ":"))
+        if len(raw_changed) > max_chars:
+            raw_changed = raw_changed[:max_chars] + f"...[truncated {len(raw_changed) - max_chars} chars]"
+        sections.append("# Changed & Referenced Full Records (final_state)\n" + raw_changed)
+    if sources:
+        raw_sources = json.dumps(sources, ensure_ascii=False, separators=(",", ":"))
+        source_cap = max(1500, max_chars // 2)
+        if len(raw_sources) > source_cap:
+            raw_sources = raw_sources[:source_cap] + f"...[truncated {len(raw_sources) - source_cap} chars]"
+        sections.append("# Resolved Opening Sources (initial_state)\n" + raw_sources)
+    return "\n\n".join(sections)
+
+
 @retry("backward_judge_agent", fresh_session=True)
 async def judge_backward(
     gen, context: QueryGenContext, *, sub_id: str, task: Task, attempt: Attempt,
@@ -833,6 +878,11 @@ async def judge_backward(
             + "\nFor state and preservation checks, a claim in the final reply is not proof of a state change. "
               "Judge each check against its entire frozen scope and relationships, even when another check also fails.\n"
         )
+        opening_state = getattr(getattr(context, "current_turn", None), "init_state", None) or {}
+        if records_block := _render_backward_records(
+            task.construction.get("evidence") or {}, opening_state, attempt.final_state or {},
+        ):
+            prompt += "\n" + records_block + "\n"
     gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
 
     trajectory = [{"role": "user", "content": prompt}]
@@ -1012,11 +1062,21 @@ async def judge_candidate(
         task,
         sub_id=f"{gen.forward_judge_agent.name}:{prefix}",
     )
-    review_result, forward = await asyncio.gather(
-        review_job, forward_job, return_exceptions=True,
-    )
-    for result in (review_result, forward):
-        _raise_unless_unverified(result)
+    async def verdict(job):
+        try:
+            return await job
+        except BaseException as exc:
+            _raise_unless_unverified(exc)
+            return exc
+
+    jobs = [asyncio.create_task(verdict(job)) for job in (review_job, forward_job)]
+    try:
+        review_result, forward = await asyncio.gather(*jobs)
+    except BaseException:
+        for job in jobs:
+            job.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
+        raise
     backward_error = None
     backward_ran = (
         isinstance(review_result, dict)

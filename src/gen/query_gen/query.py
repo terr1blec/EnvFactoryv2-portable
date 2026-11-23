@@ -40,6 +40,7 @@ class AdvanceRecord:
     seeded_state_sha256: Dict[str, str] = field(default_factory=dict)
     summary: str = "" # Advance's own account, including situation parts it could not materialize
     seed_manifest: List[dict] = field(default_factory=list) # Seed's checked complications in new environments
+    advance_manifest: List[dict] = field(default_factory=list) # Advance's checked complications in existing environments
 
 
 @dataclass
@@ -192,8 +193,8 @@ def load_event(data: dict) -> Event:
 
 
 def _load_advance(data: dict) -> AdvanceRecord:
-    # Checkpoints from before the Seed manifest carry no seed_manifest
-    return AdvanceRecord(**_checkpoint_values({"seed_manifest": [], **data}, AdvanceRecord))
+    # Checkpoints from before the Seed/Advance manifest carry neither field
+    return AdvanceRecord(**_checkpoint_values({"seed_manifest": [], "advance_manifest": [], **data}, AdvanceRecord))
 
 
 def _load_judge(data: dict) -> Judge:

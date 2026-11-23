@@ -52,7 +52,7 @@ def _load_task(folder: Path, phase: str | None = None) -> dict:
 
 def _load_phase(folder: Path) -> dict:
     turn = _read(folder / "task.json")
-    for key in ("task_id", "phase", "previous_phase"):
+    for key in ("task_id", "previous_phase"):
         turn.pop(key)
     turn.update(_read(folder / "state.json"))
     diagnostics = _read(folder / "construction.json")

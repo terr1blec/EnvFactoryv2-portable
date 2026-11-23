@@ -18,7 +18,9 @@ from src.gen.grade_gen.prompts import (
     CONTRAST_USER_PROMPT,
     EDIT_TAG,
 )
-from src.gen.grade_gen.state import parse_edits, validate_contrast_labels, validate_contrast_unique
+from src.gen.grade_gen.state import (
+    parse_edits, priority_hazards, validate_contrast_labels, validate_contrast_unique,
+)
 from src.gen.query_gen import execute
 from src.gen.query_gen.query import Attempt, Task, render_turns
 from src.gen.task_contract import render_checks
@@ -123,6 +125,8 @@ async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: 
             history=render_turns(context.turns), query=task.query,
             spec=render_checks(task.spec) + "\n# Frozen bindings\n"
                  + json.dumps(task.construction.get("evidence", {}), ensure_ascii=False),
+            hazards=priority_hazards(task.spec, task.construction.get("evidence", {}),
+                                     reference_case.get("trajectory")),
             plan=json.dumps(executed, ensure_ascii=False, indent=2),
             reply=task.construction["reference_reply"],
             retry=CONTRAST_EDIT_RETRY.format(failures=json.dumps(failures, ensure_ascii=False, indent=2))
@@ -309,6 +313,19 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
         elif not refused and check_id in listed:
             listed.remove(check_id)
 
+    def _retry_hint(error_text: str, edit: dict) -> str:
+        """Append compact tool parameter names when an edited call hits a pre-judge schema/argument error."""
+        tool_params = {
+            t["function"]["name"]: sorted((t["function"].get("parameters", {}).get("properties") or {}).keys())
+            for t in (getattr(context, "assistant_tools", None) or [])
+            if isinstance(t, dict) and isinstance(t.get("function"), dict) and t["function"].get("name")
+        }
+        hints = []
+        for step in (edit or {}).get("tool_calls") or []:
+            if isinstance(step, dict) and step.get("tool") in tool_params and step["tool"] in error_text:
+                hints.append(f"{step['tool']} params={tool_params[step['tool']]}")
+        return f"{error_text} | Schema hint: {'; '.join(hints[:3])}" if hints else error_text
+
     async def near_miss(check_id: str, edit: dict) -> Optional[dict]:
         case_id, case = f"near_miss_{check_id}", None
         try:
@@ -321,7 +338,7 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
             if provider_failure_kind(exc):
                 raise
             failed = {**record_failure(case_id, exc, case), "executor": "edit"}
-            failures[check_id] = failed["error"]
+            failures[check_id] = _retry_hint(failed["error"], edit)
             set_refused(check_id, getattr(exc, "env_refused", False))
             task.construction.setdefault("contrast_repairs", []).append(failed)
             return None

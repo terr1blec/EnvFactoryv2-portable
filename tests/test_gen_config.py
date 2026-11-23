@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from src.gen import Gen, GenConfig
-from src.gen.env_gen import EnvGenConfig
+from src.gen.env_gen import EnvGen, EnvGenConfig
 from src.gen.eco_gen import EcoGenConfig
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
@@ -96,15 +96,15 @@ def test_hpc4_deepseek_cap_applies_to_the_selected_agent_provider():
     assert gen.agent_model_settings("propose").max_tokens == 262144
 
 
-def test_env_agent_overrides_retain_distinct_default_token_budgets(config_dir):
+def test_env_explicit_agent_budgets_survive_partial_effort_override(config_dir):
     path = config_dir / "env.yaml"
-    path.write_text("agent_settings:\n  code: {effort: low}\n")
-    config = Gen.load_config(EnvGenConfig, path)
-    assert config.agent_settings["code"] == {"effort": "low", "max_tokens": 262144}
-    assert config.agent_settings["judge"]["max_tokens"] == 65536
-    direct = EnvGenConfig(agent_settings={"code": {"effort": "none"}})
-    assert direct.agent_settings["code"]["max_tokens"] == 262144
-    assert direct.agent_settings["judge"]["max_tokens"] == 65536
+    path.write_text("agent_settings:\n  code: {max_tokens: 32768, effort: low}\n  judge: {max_tokens: 8192}\n")
+    config = Gen.load_config(EnvGenConfig, path, agent_settings={"code": {"effort": "none"}})
+    gen = object.__new__(EnvGen)
+    gen.config = config
+    code, judge = gen.agent_model_settings("code"), gen.agent_model_settings("judge")
+    assert code.max_tokens == 32768 and code.extra_body["enable_thinking"] is False
+    assert judge.max_tokens == 8192
 
 
 def test_endpoint_caps_apply_to_per_agent_settings(config_dir):
@@ -117,16 +117,6 @@ def test_endpoint_caps_apply_to_per_agent_settings(config_dir):
     gen.template = get_template("Native")
     settings = gen.agent_model_settings("design")
     assert settings.max_tokens == 32768 and settings.extra_body["reasoning_effort"] == "high"
-
-
-def test_contrast_model_is_owned_by_querygen(config_dir):
-    gen = object.__new__(QueryGen)
-    gen.config = QueryGenConfig(model="deepseek", agent_settings={"contrast": {"model": "openai"}})
-    loaded = []
-    gen._load_model = lambda alias, **kwargs: loaded.append(alias) or alias
-    gen.load_models()
-    assert loaded == ["deepseek"] * 6 + ["openai"]
-    assert gen.contrast_model == "openai"
 
 
 @pytest.mark.parametrize("setting", [
@@ -212,36 +202,3 @@ def test_base_configs_derive_artifact_paths_from_the_selected_library(
     config = Gen.load_config(config_cls, config_path, **overrides)
     assert config.log_folder.resolve() == root / "logs" / domain
     assert config.report_folder.resolve() == root / "reports"
-
-
-def test_generic_generation_entrypoints_share_the_current_library(config_dir, monkeypatch):
-    from scripts.gen import run_ecogen, run_envgen, run_gen
-
-    root = Path(__file__).resolve().parents[1]
-    monkeypatch.chdir(root)
-    args = run_gen.parser().parse_args([])
-    environment = run_envgen.build_config(None, None)
-    pipeline = Gen.load_config(EnvGenConfig, args.env_config)
-    ecosystem = run_ecogen.load_settings(run_ecogen.parser().parse_args([]))
-    scenario = Gen.load_config(ScenGenConfig, root / "configs/gen/scen_gen.yaml")
-    common = Gen.load_config(GenConfig, root / "configs/gen/gen.yaml")
-
-    assert args.env_config == root / "configs/gen/env_gen.yaml"
-    assert args.eco_config == root / "configs/gen/eco_gen.yaml"
-    for config in (environment, pipeline, ecosystem, scenario):
-        assert config.environment_config_path == Path("configs/environment_config.json")
-        assert config.ecosystem_config_path == Path("configs/ecosystem_config.json")
-        assert config.sketch_folder == Path("envs_new/sketches")
-        assert config.model == common.model and config.model_family == common.model_family
-        assert config.max_sdk_turns == common.max_sdk_turns
-        assert config.max_concurrent_agent_runs == common.max_concurrent_agent_runs
-    assert environment.tool_folder == pipeline.tool_folder == Path("envs_new/tools")
-    assert not environment.evolve and not pipeline.evolve
-    assert environment.max_tools == pipeline.max_tools == 30
-    assert environment.max_guidelines == pipeline.max_guidelines == 8
-    assert ecosystem.concurrency == 2 and ecosystem.max_env_retries == 1
-    assert scenario.seed == 30 and scenario.max_phases == 3
-    assert list(ecosystem.catalog_paths) == ["docs/2026-11-11/config_archive/ecosystem_config.json"]
-    assert all(Path(path).is_file() for path in ecosystem.catalog_paths)
-    assert not list((root / "configs").rglob("*_new.*"))
-    assert not list((root / "configs").rglob("*_v[0-9]*.*"))

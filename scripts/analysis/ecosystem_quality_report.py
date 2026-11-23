@@ -13,13 +13,14 @@ from src.gen.eco_gen.grade import grade_inputs, matching_grades
 from src.gen.eco_gen.registry import load_ecosystems, usable_ecosystems
 
 
-def quality_rows(ecosystems, environments, library):
+def quality_rows(ecosystems, environments, library, *, interface_folder=None):
     config = SimpleNamespace(report_folder=library / "reports")
+    interface_folder = library / "interface" if interface_folder is None else Path(interface_folder)
     rows = []
     for name, spec in ecosystems.items():
         entries = {m: environments.get(m) for m in spec["environments"]}
         snapshot = grade_inputs(spec, entries, library / "sketches", library / "judges",
-                                library / "research", source_root=library.parent)
+                                library / "research", source_root=library.parent, interface_folder=interface_folder)
         hashes = {}
         for member, entry in entries.items():
             if entry is not None:
@@ -41,10 +42,12 @@ def main():
     parser.add_argument("--ecosystem-config", type=Path, default=ROOT / "configs/ecosystem_config.json")
     parser.add_argument("--environment-config", type=Path, default=ROOT / "configs/environment_config.json")
     parser.add_argument("--envs-new-path", type=Path, default=ROOT / "envs_new")
+    parser.add_argument("--interface-folder", type=Path, default=ROOT / "envs/interface",
+                        help="Published workflow guides; use the same folder as EcoGen.")
     parser.add_argument("--output", type=Path, default=ROOT / "reports/ecosystem_quality_report.md")
     args = parser.parse_args()
     rows = quality_rows(load_ecosystems(args.ecosystem_config), json.loads(args.environment_config.read_bytes()),
-                        args.envs_new_path.resolve())
+                        args.envs_new_path.resolve(), interface_folder=args.interface_folder.resolve())
     lines = ["# Ecosystem quality", "", "| Ecosystem | Registered / planned | Handoffs | Current grade |",
              "|---|---:|---|---|"]
     lines.extend(f"| {name} | {count}/{planned} | {handoff} | {grade} |"

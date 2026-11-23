@@ -8,7 +8,9 @@ from agents import Agent, RunContextWrapper
 
 from src.gen.grade_gen.prompts import (
     AUDIT_AGENT_PROMPT,
-    GRADE_AGENT_PROMPT,
+    GRADE_AGENT_INTERFACE,
+    GRADE_AGENT_ROLE,
+    GRADE_AGENT_RULES,
     TRAJECTORY_CONTRACT,
 )
 from src.gen.grade_gen.state import render_json
@@ -105,18 +107,19 @@ look valid: the host cannot fix a wrong selector or predicate. Never override fr
 Claims: keep a stored record's "@record" (table() supplies it) when constructing observed rows.
 A multi-record row lists every contributing "@record", including intended recipients for receipt.
 Claim only records selected and substantively checked by that assertion; never attach a whole
-collection to silence collateral failures. Reading a record does not authorize changing it.
+collection or uninspected siblings to silence collateral failures. For verified inactive
+self-correction drafts (e.g. voided/superseded/cancelled), attach inactive_claims(rows,
+status_field=..., allowed=..., check=...) instead of claiming active siblings. Check the current
+version's inactivity and subject, not an old inactive version. Reading a record does not authorize
+changing it.
 The host fails unclaimed added/changed/deleted records. Compare each required value on its
 actual subject, including nulls, supplied identities and complete nested children; declare only
 genuinely arbitrary fields unbound. Correct dynamic mismatch predicates may return no rows.
 Claims never replace substantive compared fields or independent source/relationship predicates.
 Return the complete module inside <grade>; the same interface applies during repair.
 """
-    prompt = GRADE_AGENT_PROMPT
-    if bound_evidence(ctx.evidence):
-        head, _, rest = prompt.partition("# Interface")
-        _, _, rules = rest.partition("# Implement each check")
-        prompt = head + interface + "\n# Implement each check" + rules
+    interface = interface if bound_evidence(ctx.evidence) else GRADE_AGENT_INTERFACE
+    prompt = "\n\n".join((GRADE_AGENT_ROLE, interface, GRADE_AGENT_RULES))
     return f"""{shared_task_context(ctx)}
 
 {query_block(ctx)}

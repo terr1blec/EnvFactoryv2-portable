@@ -1,5 +1,6 @@
 """Ecosystem registries, selection, binding, and concurrency-safe merges."""
 
+import hashlib
 import json
 import logging
 import random
@@ -88,7 +89,6 @@ def test_ecosystem_facts_and_initial_time_round_trip(tmp_path, initial_time):
     save_ecosystems(path, {"Fair": original})
     saved = load_ecosystems(path)["Fair"]
     assert saved == original
-    assert "facts" not in validate_ecosystem(spec("Plain", "Gate"))
 
 
 @pytest.mark.parametrize("version", [None, 2, 3])
@@ -195,7 +195,6 @@ async def test_batch_creation_covers_all_unbound_and_may_reuse_old_members(gen):
     report = await gen.bind()
     assert report["unbound"] == []
     assert report["bindings"]["EnvA"] == ["Campus", "Partner"]
-    gen.match.assert_awaited()
 
 
 @pytest.mark.asyncio
@@ -315,7 +314,7 @@ def test_selection_respects_explicit_name_and_isolation():
                                   name=None, rng=random.Random(30))
     assert target in chosen["environments"]
     chosen["environments"]["Another"] = "local edit"
-    assert "Another" not in registry["Two"]["environments"]
+    assert "Another" not in registry[chosen["name"]]["environments"]
     chosen, _ = EcoGen.select(registry, ["EnvA", "EnvB"], max_envs=16,
                               name="One", rng=random.Random(30))
     assert chosen["name"] == "One"
@@ -402,7 +401,8 @@ async def test_binding_keeps_a_validated_handoff_ecosystem_usable(tmp_path, inco
     for name, path in paths.items():
         path.write_text(f"# {name}\n")
     registry = tmp_path / "environments.json"
-    registry.write_text(json.dumps({name: {"path": str(path)} for name, path in paths.items()}))
+    registry.write_text(json.dumps({name: {"path": str(path), "code_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                                    for name, path in paths.items()}))
     generator = object.__new__(EcoGen)
     generator.config = SimpleNamespace(environment_config_path=registry, max_ecosystem_envs=16,
                                        ecosystem_config_path=tmp_path / "ecosystems.json")
@@ -464,3 +464,23 @@ async def test_incoming_member_with_wrong_clock_is_not_matched_into_timed_ecosys
     assert (await gen._match_environment("NewDesk", ["EnvA", "NewDesk"]))[0] == []
     gen.match.assert_not_awaited()
     assert load_ecosystems(gen.config.ecosystem_config_path)["Campus"] == old
+
+
+@pytest.mark.parametrize("registered_hash", [None, "0" * 64])
+def test_current_review_requires_disk_and_registry_source_identity(tmp_path, registered_hash):
+    source = tmp_path / "Desk.py"
+    source.write_bytes(b"# fixed reviewed source\n")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    entry = {"path": str(source), "code_sha256": digest}
+    registry = tmp_path / "environments.json"
+    registry.write_text(json.dumps({"Desk": entry}))
+    generator = object.__new__(EcoGen)
+    generator.config = SimpleNamespace(environment_config_path=registry, max_ecosystem_envs=16)
+    current = {**spec("Office", "Desk"), "workflow": "Desk records a request."}
+    current["workflow_grade"] = {"passed": True, "contract_hash": handoff_fingerprint(current),
+                                 "source_hashes": {"Desk": digest}}
+    assert generator._usable({"Office": current}, ["Desk"])
+    entry["code_sha256"] = registered_hash
+    registry.write_text(json.dumps({"Desk": entry}))
+    assert generator._library_hashes(["Desk"]) == {}
+    assert generator._usable({"Office": current}, ["Desk"]) == {}

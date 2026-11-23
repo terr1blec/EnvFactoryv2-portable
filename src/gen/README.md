@@ -21,8 +21,8 @@ agent_settings:
 
 Unknown fields and agent names fail validation. Unlisted agents inherit
 `reasoning_effort` and `max_tokens`; EnvGen Code retains a 262144 default budget,
-while Judge and static Grade retain 65536. `effort_cap` and `max_tokens_cap` apply to all agents,
-including overrides.
+its interactive Judge uses 16384, and static Grade retains 65536. `effort_cap` and
+`max_tokens_cap` apply to all agents, including overrides.
 
 Static environment/ecosystem rubric grading uses `agent_settings.grade` in its stage
 YAML. Move any grade-specific overrides previously placed under `judge` or `ecosystem`
@@ -199,10 +199,16 @@ embedded examples intact. Known gateway content refusals are not resent.
 so mutating hooks cannot overwrite committed history. Tool-result classification
 distinguishes native refusal envelopes from failed business records; tracing IDs
 are envelope metadata, not business identities.
+`get_or_create_client` isolates config before validation and generated construction, so
+constructors cannot mutate frozen openings or share caller-owned state across candidates.
+Failed or cancelled log writes restore detached records ahead of concurrently arriving
+records; the original error still propagates and billed usage is not lost.
 
 Web search preserves query headings and source URLs while bounding each scraped
 excerpt to 1,200 characters. Unknown response previews use 12,000 characters;
 extracted pages use 50,000 characters and explicitly mark truncation.
+MCP text blocks are combined before excerpting so later queries and sources remain visible.
+Domain discovery accepts either a single `domain` or a `domains` batch through the SDK.
 
 Shared handoff evidence requires finite JSON wire values, type-preserving public
 readback, and native duplicate refusal without writes. Missing evidence is not an
@@ -346,10 +352,14 @@ performance from the actual traces and report the scope of any reproduced defect
 Keep all maintained Python test scripts directly under `tests/`; do not create
 nested test directories such as `tests/gen/`.
 
-Tests are organized by subsystem rather than individual fixes. Keep behavioral,
-boundary, publication and qualification regressions in those suites; do not add
-separate wording, forwarding or duplicated sample suites. After changing shared
-test fixtures, run the complete suite:
+Regression suites follow subsystem ownership, not individual fixes. Retain state,
+boundary, publication, replay and qualification coverage; remove prose/source pins,
+actor-wiring/default echoes and duplicate cases. Reuse local fixtures.
+
+Keep parser recovery in `tests/test_tool_parsers.py` and contract-bound stage-output
+and retry recovery in `tests/test_retry_contract.py`. After changing shared fixtures,
+run every consuming suite. For changes spanning the whole test harness, run the
+complete suite:
 
 ```bash
 python -m pytest -q tests

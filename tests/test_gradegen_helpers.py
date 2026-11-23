@@ -43,6 +43,7 @@ def test_table_delta_and_day_are_total():
     assert changed["status"] == ("open", "closed")
     assert "approved" in changed and "new_field" in changed
     assert set(changes["added"]) == {"T3"} and set(changes["removed"]) == {"T2"}
+    assert table(None, "rows", env="Env") == {}
     assert table(final, "missing") == {} and table({"Env": {"rows": [{"id": "a"}]}}, "rows") == {"a": {"id": "a", "@record": ["Env", "rows", "a"]}}
     assert day("2026-10-03T09:00:00Z") == date(2026, 10, 3) and day("2026-10-03") == date(2026, 10, 3)
     assert day("soon") is None and day(None) is None and day(date(2026, 1, 2)) == date(2026, 1, 2)
@@ -88,36 +89,28 @@ def test_grader_cannot_pattern_match_text(source):
         bind_grade_spec(_spec(), f"{source}\ndef evaluate(t, i, f):\n    pass\n")
 
 
-def test_helpers_accept_list_pairs_and_missing_state():
-    assert table(None, "rows", env="Env") == {}
+def test_verdict_accepts_list_pairs():
     code = bind_grade_spec(_spec(), "def evaluate(t, i, f):\n    return verdict({'finish': [False, {}], 'keep': True})\n")
     report = compile_grade_fcn(code, execution_timeout=5).evaluate([], {}, {})
     assert report.subgoals[0]["passed"] is False and report.constraints[0]["passed"] is True
 
 
 @pytest.mark.parametrize("value", [0, 1, 1.0, None, "true", [], {"truth": True}])
-@pytest.mark.parametrize("paired", [False, True])
-def test_verdict_does_not_coerce_non_boolean_result_flags(value, paired):
-    outcome = (value, {}) if paired else value
-    code = bind_grade_spec(_spec(), f'''
-def evaluate(t, i, f):
-    return verdict({{"finish": {outcome!r}, "keep": True}})
-''')
-    report = compile_grade_fcn(code).evaluate([], {}, {})
-    assert "passed must be boolean" in report.error
-    assert not report.success and report.reward == 0.0
-    assert report.subgoals == [] and not report.timed_out
-
-
-@pytest.mark.parametrize("value", [0, 1, 1.0, None, "true", []])
-def test_runtime_rejects_non_boolean_raw_result_flags(value):
-    code = bind_grade_spec(_spec(), f'''
-def evaluate(t, i, f):
-    return {{"constraints": [{{"id": "keep", "passed": True}}],
-            "subgoals": [{{"id": "finish", "passed": {value!r}}}]}}
-''')
+@pytest.mark.parametrize("result_format", ["verdict", "tuple", "raw"])
+def test_grader_rejects_non_boolean_result_flags(value, result_format):
+    if result_format == "raw":
+        result = {"constraints": [{"id": "keep", "passed": True}],
+                  "subgoals": [{"id": "finish", "passed": value}]}
+        expression = repr(result)
+    else:
+        outcome = (value, {}) if result_format == "tuple" else value
+        expression = f"verdict({{'finish': {outcome!r}, 'keep': True}})"
+    code = bind_grade_spec(_spec(), f"def evaluate(t, i, f):\n    return {expression}\n")
     report = compile_grade_fcn(code).evaluate([], {}, {})
     assert report.error and not report.success and report.reward == 0.0
+    if result_format != "raw":
+        assert "passed must be boolean" in report.error
+        assert report.subgoals == [] and not report.timed_out
 
 
 def test_moment_compares_zulu_offset_and_naive_times():
@@ -317,3 +310,158 @@ def test_a_failed_client_open_is_not_registered():
     result = _call_public_tool(manager, clients, {"Env": {}}, {"Env"}, "p", "Env_get", "{}")
     assert result.startswith("Error calling Env_get") and "invalid state" in result
     assert clients == {}
+
+
+def test_inactive_claims_claims_only_verified_inactive_records():
+    from src.gen.grade_gen.helpers import inactive_claims
+
+    state = {"Env": {"decisions": {
+        "D1": {"id": "D1", "credit_id": "CRD-1", "status": "approved"},
+        "D2": {"id": "D2", "credit_id": "CRD-1", "status": "superseded"},
+        "D3": {"id": "D3", "credit_id": "CRD-1", "status": "voided"},
+        "D4": {"id": "D4", "credit_id": "CRD-2", "status": "voided"},
+        "D5": {"id": "D5", "credit_id": "CRD-1", "status": "active"},
+    }}}
+    rows = table(state, "decisions", env="Env")
+    claims = inactive_claims(
+        rows, status_field="status", allowed={"superseded", "voided"},
+        check=lambda r: r.get("credit_id") == "CRD-1",
+    )
+    assert claims == [["Env", "decisions", "D2"], ["Env", "decisions", "D3"]]
+    with pytest.raises(ValueError, match="allowed"):
+        inactive_claims(rows, status_field="status", allowed="voided")
+    with pytest.raises(ValueError, match="status_field"):
+        inactive_claims(rows, status_field="", allowed={"voided"})
+    with pytest.raises(ValueError, match="callable"):
+        inactive_claims(rows, status_field="status", allowed={"voided"}, check="nope")
+
+    # End-to-end bound grader: claims primary + voided self-correction draft, rejects active rogue sibling
+    binding = {"assertions": [{
+        "id": "approved", "op": "rows_equal", "scope": "approved decision for CRD-1",
+        "fields": ["credit_id", "status"],
+        "expected": [{"credit_id": "CRD-1", "status": "approved"}],
+        "sources": [{"kind": "request", "quote": "Approve CRD-1"}],
+    }], "allowed_variation": "voided self-correction draft"}
+    spec = GradeSpec(subgoals=[CheckSpec(id="approve", description="Approve CRD-1", binding=binding)])
+    observer = """
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    rows = [r for r in table(final_state, "decisions", env="Env").values() if r.get("credit_id") == "CRD-1"]
+    active = [r for r in rows if r.get("status") == "approved"]
+    inactive = inactive_claims(rows, status_field="status", allowed={"voided", "superseded"})
+    return [{**r, "@record": [r["@record"], *inactive]} for r in active]
+"""
+    grader = compile_grade_fcn(bind_grade_spec(spec, observer, drift={}))
+    opening = {"Env": {"decisions": {}}}
+    variation = {"Env": {"decisions": {
+        "D1": {"id": "D1", "credit_id": "CRD-1", "status": "approved"},
+        "D2": {"id": "D2", "credit_id": "CRD-1", "status": "voided"},
+    }}}
+    rogue = {"Env": {"decisions": {
+        **variation["Env"]["decisions"],
+        "D9": {"id": "D9", "credit_id": "CRD-1", "status": "active"},
+    }}}
+    assert grader.evaluate([], opening, variation).success
+    bad = grader.evaluate([], opening, rogue)
+    assert not bad.success and not bad.collateral["passed"]
+    assert bad.collateral["evidence"]["unrequested_changes"] == [
+        {"env": "Env", "collection": "decisions", "id": "D9", "added": True}
+    ]
+
+
+
+@pytest.mark.parametrize("operation", ["change", "add", "remove"])
+def test_payload_claim_cannot_authorize_another_environment_with_the_same_record_id(operation):
+    opening = {"Env": {"invoices": {"in_1": {"id": "in_1", "status": "open"}}},
+               "Other": {"invoices": {} if operation == "add" else {
+                   "in_1": {"id": "in_1", "status": "open"}}}}
+    final = deepcopy(opening)
+    final["Env"]["invoices"]["in_1"]["status"] = "paid"
+    if operation == "remove":
+        final["Other"]["invoices"].pop("in_1")
+    else:
+        final["Other"]["invoices"]["in_1"] = {"id": "in_1", "status": "paid"}
+    observer = '''
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    return list(table(final_state["Env"], "invoices").values())
+'''
+    grader = compile_grade_fcn(bind_grade_spec(_collateral_spec(), observer, drift={}))
+    report = grader.evaluate([], opening, final)
+    assert not report.error and not report.success and report.reward == 0
+    assert any(change["env"] == "Other" for change in report.collateral["evidence"]["unrequested_changes"])
+    explicit = compile_grade_fcn(bind_grade_spec(_collateral_spec(), OBSERVER, drift={}))
+    assert not explicit.evaluate([], opening, final).success
+    final["Other"] = deepcopy(opening["Other"])
+    assert explicit.evaluate([], opening, final).success
+
+
+@pytest.mark.parametrize("flattened", [False, True])
+@pytest.mark.parametrize("current", ["active", "voided", None])
+def test_inactive_version_claim_uses_current_status_and_current_predicate(flattened, current):
+    from src.gen.grade_gen.helpers import inactive_claims
+
+    versions = [{"status": "voided", "subject": "Alice"}, {"subject": "Alice"}]
+    if current is not None:
+        versions[-1]["status"] = current
+    rows = table({"Env": {"drafts": {"D1": versions}}}, "drafts", env="Env")
+    selected = rows["D1"] if flattened else rows
+    claims = inactive_claims(selected, status_field="status", allowed={"voided"},
+                             check=lambda row: row["subject"] == "Alice")
+    assert claims == ([["Env", "drafts", "D1"]] if current == "voided" else [])
+    versions[-1].update(status="voided", subject="Bob")
+    rows = table({"Env": {"drafts": {"D1": versions}}}, "drafts", env="Env")
+    assert inactive_claims(rows["D1"] if flattened else rows, status_field="status", allowed={"voided"},
+                           check=lambda row: row["subject"] == "Alice") == []
+
+
+def test_inactive_history_does_not_hide_a_new_active_sibling_from_bound_collateral():
+    observer = '''
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    rows = table(final_state, "invoices", env="Env")
+    paid = rows["in_1"][-1]
+    inactive = inactive_claims(rows, status_field="status", allowed={"voided"})
+    return [{**paid, "@record": [paid["@record"], *inactive]}]
+'''
+    grader = compile_grade_fcn(bind_grade_spec(_collateral_spec(), observer, drift={}))
+    opening = {"Env": {"invoices": {}}}
+    final = {"Env": {"invoices": {
+        "in_1": [{"id": "in_1", "status": "paid"}],
+        "draft": [{"id": "draft", "status": "voided"}, {"id": "draft", "status": "active"}],
+    }}}
+    report = grader.evaluate([], opening, final)
+    assert not report.error and not report.success and report.reward == 0
+    assert report.collateral["evidence"]["unrequested_changes"] == [
+        {"env": "Env", "collection": "invoices", "id": "draft", "added": True}]
+    final["Env"]["invoices"]["draft"][-1]["status"] = "voided"
+    assert grader.evaluate([], opening, final).success
+
+
+def test_delta_inventory_is_reproducible_across_process_hash_seeds():
+    import os
+    import subprocess
+    import sys
+
+    source = bind_grade_spec(_spec(), '''
+def evaluate(trajectory, initial_state, final_state):
+    changes = delta(initial_state, final_state, "rows", env="Env")
+    evidence = {"added": list(changes["added"]), "removed": list(changes["removed"]),
+                "changed": {key: list(fields) for key, fields in changes["changed"].items()}}
+    return verdict({"finish": (True, evidence), "keep": True})
+''')
+    initial = {"Env": {"rows": {
+        **{key: {"z": 0, "a": 0} for key in ("z", "a", "m")},
+        **{key: {"v": 0} for key in ("gone_z", "gone_a", "gone_m")},
+    }}}
+    final = {"Env": {"rows": {
+        **{key: {"z": 1, "a": 1} for key in ("z", "a", "m")},
+        **{key: {"v": 1} for key in ("new_z", "new_a", "new_m")},
+    }}}
+    script = (source + "\nprint(_gg_json.dumps(evaluate([], " + repr(initial) + ", " + repr(final)
+              + ")[\"subgoals\"][0][\"evidence\"]))\n")
+    expected = {"added": ["new_a", "new_m", "new_z"], "removed": ["gone_a", "gone_m", "gone_z"],
+                "changed": {key: ["a", "z"] for key in ("a", "m", "z")}}
+    for seed in ("1", "2", "3"):
+        result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                                check=True, timeout=10, env={**os.environ, "PYTHONHASHSEED": seed})
+        inventory = json.loads(result.stdout)
+        assert inventory == expected
+        assert list(inventory["changed"]) == ["a", "m", "z"]

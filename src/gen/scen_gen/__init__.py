@@ -618,6 +618,11 @@ class ScenGen(Gen):
             try:
                 if env not in self.tool_manager.servers:
                     raise ValueError("Not registered; build this system with run_envgen.py first.")
+                recorded_hash = registry[env].get("code_sha256")
+                if recorded_hash is not None and recorded_hash != hashlib.sha256(
+                    self.tool_manager._servers[env]["source_code"],
+                ).hexdigest():
+                    raise ValueError("Registered source hash does not match the loaded implementation.")
                 validate_authoring_compatibility(self.tool_manager, env)
             except Exception as exc:
                 # Isolate broken modules, without retrying them as model output.

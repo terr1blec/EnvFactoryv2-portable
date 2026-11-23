@@ -595,13 +595,15 @@ class ToolManager:
         return client_id.split("-")[0]
 
     def get_or_create_client(self, client_id: str, config: Dict = {}) -> Dict[str, Any]:
-        """Get or create a client instance."""
+        """Get or create a client whose validation and constructor own an isolated config."""
         if client_id in self._clients:
             return self._clients[client_id]
 
         # Parse server name from client_id
         server_name = self._client_server(client_id)
         server_info = self._servers[server_name]
+
+        config = deepcopy(config)
 
         # Validate config
         result = self.validate_config(server_name, config)

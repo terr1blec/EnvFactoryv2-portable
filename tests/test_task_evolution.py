@@ -106,13 +106,18 @@ def _run(gen, context, parent):
 
 
 def test_a_parent_outside_the_task_evolve_levels_makes_no_model_call(monkeypatch):
-    calls = tuple(("Shop_refund_line", {"line_id": f"LN-{index}", "reason": "late delivery"}) for index in range(8))
-    # Medium write work and three checks make a medium parent
+    calls = tuple(("Shop_refund_line", {"line_id": f"LN-{index}", "reason": "late delivery"}) for index in range(4))
+    # Medium write work and three state checks make a medium parent (outside levels=("easy",))
     gen, context, parent = _setup(calls, spec=_spec(_check("a"), _check("b"), _check("c")))
     monkeypatch.setattr(design_stage, "evolve_design", AsyncMock(side_effect=AssertionError("no model call")))
     assert _run(gen, context, parent) is parent
     assert parent.construction["evolution"] == {
-        "role": "parent", "profile": {"calls": 8, "writes": 8, "write_values": 16}, "level": "medium",
+        "role": "parent",
+        "profile": {
+            "calls": 4, "writes": 4, "write_values": 8,
+            "capped_write_values": 8, "unique_write_tools": 1, "write_envs": 1,
+        },
+        "level": "medium",
     }
 
 
@@ -174,7 +179,10 @@ def test_a_harder_child_the_parents_solution_fails_is_selected(monkeypatch):
     assert parent.construction["evolution"]["outcome"] == "evolved"
     assert child.construction["evolution"] == {
         "role": "child", "parent": 0, "round": 1, "operator": DEPTH, "level": "easy",
-        "profile": {"calls": 4, "writes": 3, "write_values": 6},
+        "profile": {
+            "calls": 4, "writes": 3, "write_values": 6,
+            "capped_write_values": 6, "unique_write_tools": 2, "write_envs": 1,
+        },
         "witness": {"W3": True, "W2": {"refund": True, "notify": False},
                     "parent_attempt": asdict(Attempt(termination_reason="assistant_final",
                                                    judge=Judge(check_results={"refund": True, "notify": False})))},
@@ -411,14 +419,18 @@ def test_child_spec_keeps_the_parent_and_changes_only_what_its_operator_names():
     spec, operator = design_stage._child_spec(_answer(DEPTH, _check("refund"), keep, _check("notify", "Credit")), parent)
     assert [check.id for check in spec.checks] == ["refund", "keep", "notify"] and operator == DEPTH
     widened = _check("refund", "Refund every late line, the damaged one at its own rate")
-    assert design_stage._child_spec(_answer({"name": "breadth", "check_ids": ["refund"]}, widened, keep), parent)
+    widened_spec, _ = design_stage._child_spec(
+        _answer({"name": "breadth", "check_ids": ["refund"]}, widened, keep), parent,
+    )
+    assert widened_spec.checks[0].intent == widened["intent"]
+    assert widened_spec.checks[1] == parent.checks[1]
     for answer, message in (
         (_answer(DEPTH, _check("refund"), _check("notify")), "keep every parent check"),
         (_answer(DEPTH, _check("refund"), keep), "depth adds new checks"),
         (_answer({"name": "breadth", "check_ids": ["refund"]}, widened, keep, _check("notify")), "breadth widens"),
         (_answer(DEPTH, _check("refund"), _check("keep", "Changed"), _check("notify")), "keep their intent"),
         (_answer({"name": "rewrite", "check_ids": ["refund"]}, _check("refund"), keep), "<operator> must be"),
-        (_answer(DEPTH, _check("refund"), keep, *(_check(f"n{i}") for i in range(5))), "at most|checks"),
+        (_answer(DEPTH, _check("refund"), keep, *(_check(f"n{i}") for i in range(6))), "at most|checks"),
     ):
         with pytest.raises(ModelOutputValidationError, match=message):
             design_stage._child_spec(answer, parent)
@@ -426,7 +438,11 @@ def test_child_spec_keeps_the_parent_and_changes_only_what_its_operator_names():
     held = [_check(f"keep{i}", "Leave paid lines alone", "preservation") for i in range(3)]
     relabeled = parse_task_spec({"goal": "Settle the order", "rationale": "r", "levers": _LEVERS,
                                  "checks": [_check("refund"), *held]})
-    assert design_stage._child_spec(_answer(DEPTH, _check("refund"), *held, _check("notify", "Credit")), relabeled)
+    held_spec, _ = design_stage._child_spec(
+        _answer(DEPTH, _check("refund"), *held, _check("notify", "Credit")), relabeled,
+    )
+    assert held_spec.checks[:-1] == relabeled.checks
+    assert held_spec.checks[-1].id == "notify"
     with pytest.raises(ModelOutputValidationError, match="at most 3 preservation"):
         design_stage._child_spec(_answer(DEPTH, _check("refund"), *held, _check("n", "x", "preservation")), relabeled)
 
@@ -525,8 +541,6 @@ def test_review_routes_frozen_child_conflicts_without_blocking_repairable_reques
         review_context = context
         reviewed.append(review_context)
         assert review_context.preserved_check_ids == ["refund"]
-        prompt = review_stage.get_review_agent_instructions(SimpleNamespace(context=review_context), None)
-        assert '# Inherited Checks With Host-Preserved Bindings\n["refund"]' in prompt
         first = len(reviewed) == 1
         output = {
             "checks": [{"check_id": check.id, "verdict": "ok", "problem": ""} for check in child_spec.checks],
@@ -589,12 +603,12 @@ def test_review_routes_frozen_child_conflicts_without_blocking_repairable_reques
         if finding == "mixed_clause":
             assert child.construction["evidence"]["notify"]["binding"]["assertions"][0]["fields"] == ["amount", "line_id"]
 
-    # A later GradeGen binding repair copies evolution provenance but does not restore bindings.
+    # GradeGen repairs retain the same inherited authority boundary as child construction.
     rebound = deepcopy(context.current_turn.current_task)
     rebound.construction["contract_repair"] = {"parent": rebound.candidate_index}
 
     async def rebind_review(agent, *, context, **kwargs):
-        assert context.preserved_check_ids == []
+        assert context.preserved_check_ids == ["refund"]
         return {"review": outputs[-1]}
 
     gen._run_stage = rebind_review
@@ -1109,3 +1123,194 @@ def test_noop_relabel_of_inherited_check_keeps_parent_even_when_both_witnesses_p
     assert context.current_turn.best_task is parent
     assert parent.construction["evolution"]["outcome"] == "inherited_check_drift"
     assert parent.spec.checks[0].kind == "subgoal" and parent.spec.checks[0].evidence_kind == "state"
+
+
+
+
+def test_evolve_round_retries_once_on_child_failed_and_caps_medium_to_one_round(monkeypatch):
+    gen, context, parent = _setup(rounds=2)
+    child = _child()
+    attempts = []
+
+    async def construct_task(context, *, spec, start_plan, preserved_evidence):
+        attempts.append(spec)
+        if len(attempts) == 1:
+            failed = _task(1, spec, PARENT_CALLS)
+            failed.construction["rejection"] = {"reason": "defect", "evidence": "collides with preserved unchanged"}
+            context.current_turn.tasks.append(failed)
+            return None
+        context.current_turn.tasks.append(child)
+        context.current_turn.best_task = child
+        return child
+
+    gen.construct_task = construct_task
+    design_mock = AsyncMock(side_effect=[(child.spec, DEPTH), (child.spec, DEPTH), None])
+    monkeypatch.setattr(design_stage, "evolve_design", design_mock)
+    monkeypatch.setattr(execute_stage, "execute_calls", lambda *args: (Attempt(termination_reason="assistant_final"), ""))
+    monkeypatch.setattr(execute_stage, "judge_backward", _labels({"refund": True, "notify": False})[0])
+
+    assert _run(gen, context, parent) is child
+    assert parent.construction["evolution"]["retry_after_child_failed"] is True
+    assert "collides with preserved unchanged" in design_mock.await_args_list[1].kwargs["rejected_attempt"]
+
+    # Medium parent capped at 1 round even when config.max_task_evolve == 2
+    med_calls = tuple(("Shop_refund_line", {"line_id": f"LN-{i}", "reason": "late delivery"}) for i in range(4))
+    gen2, ctx2, med_parent = _setup(med_calls, levels=("easy", "medium"),
+                                    spec=_spec(_check("a"), _check("b"), _check("c")), rounds=2)
+    med_child = _task(1, _spec(_check("a"), _check("b"), _check("c"), _check("d")),
+                      (*med_calls, ("Shop_create_credit", {"order_id": "ORD-1", "amount": "12.50"})), "Extended.")
+    gen2.construct_task = AsyncMock(return_value=med_child)
+    design_mock2 = AsyncMock(return_value=(med_child.spec, {"name": "depth", "check_ids": ["d"]}))
+    monkeypatch.setattr(design_stage, "evolve_design", design_mock2)
+    monkeypatch.setattr(execute_stage, "judge_backward", _labels({"a": True, "b": True, "c": True, "d": False})[0])
+    assert _run(gen2, ctx2, med_parent) is med_child
+    assert design_mock2.await_count == 1
+
+
+def test_w3_blocks_pure_read_padding_without_write_or_check_growth(monkeypatch):
+    monkeypatch.setattr(execute_stage, "execute_calls", lambda *args: pytest.fail("no replay"))
+    monkeypatch.setattr(execute_stage, "judge_backward", AsyncMock(side_effect=AssertionError("no judge")))
+    gen, context, parent = _setup()
+    # Breadth child with identical writes & state checks, only adding 9 read calls -> fails W3
+    child = _task(1, _spec(_check("refund", "Refund late line after extra reads")), PARENT_CALLS)
+    parent.construction["evolution"] = {
+        "profile": {"calls": 5, "writes": 2, "write_values": 6, "capped_write_values": 6,
+                    "unique_write_tools": 1, "write_envs": 1},
+    }
+    child.construction["evolution"] = {
+        "profile": {"calls": 14, "writes": 2, "write_values": 6, "capped_write_values": 6,
+                    "unique_write_tools": 1, "write_envs": 1},
+    }
+    witness = {}
+    assert asyncio.run(evolve_stage._witness(gen, context, parent, child, {"name": "breadth", "check_ids": ["refund"]}, witness)) == "W3"
+    assert witness["W3"] is False
+
+
+@pytest.mark.parametrize("padding", ["reference_rewire", "json_bloat"])
+def test_w3_ignores_reference_spelling_and_values_above_the_per_write_cap(monkeypatch, padding):
+    gen, context, parent = _setup()
+    if padding == "reference_rewire":
+        child = _task(1, parent.spec, (("Shop_list_orders", {}), ("Shop_get_policy", {}), *PARENT_CALLS))
+        child.construction["tool_calls"][-1]["arguments"] = {
+            "line_id": {"$from": {"call": "c2", "path": ["line_id"]}},
+        }
+        for step in child.reference.trajectory:
+            if step.get("role") == "tool" and step["tools"][0]["name"] == "Shop_get_order":
+                step["tools"][0]["result"] = '{"line_id":"LN-1"}'
+    else:
+        arguments = {"line_id": "LN-1", **{f"value_{index}": "existing" for index in range(6)}}
+        parent = _task(0, parent.spec, (("Shop_refund_line", arguments),))
+        child = _task(1, parent.spec, (("Shop_refund_line", {**arguments, "memo": "optional note"}),))
+    for task in (parent, child):
+        task.construction["evolution"] = {"profile": evolve_stage.reference_profile(task.reference.trajectory)}
+    monkeypatch.setattr(execute_stage, "execute_calls", lambda *args: pytest.fail("padding must not replay"))
+    witness = {}
+    assert asyncio.run(evolve_stage._witness(gen, context, parent, child,
+                                           {"name": "breadth", "check_ids": ["refund"]}, witness)) == "W3"
+    assert witness == {"W3": False}
+
+
+@pytest.mark.asyncio
+async def test_binding_repair_cannot_relabel_a_design_check(monkeypatch):
+    gen, context, original, packet, qualified = _binding_repair_setup()
+    monkeypatch.setattr(propose_stage, "propose", AsyncMock(return_value=packet))
+
+    async def judge(_gen, _context, candidate):
+        candidate.spec.checks[0].kind = "constraint"
+        candidate.spec.checks[0].evidence_kind = "preservation"
+        return {"accepted": True}
+
+    monkeypatch.setattr(execute_stage, "judge_candidate", judge)
+    assert await gen._grade_for_commit(context, original) is original
+    assert qualified == [original] and context.current_turn.best_task is original
+    assert original.spec.checks[0].kind == "subgoal"
+    assert context.current_turn.current_task.construction["rejection"]["reason"] == "contract_repair_drift"
+
+
+@pytest.mark.asyncio
+async def test_binding_repair_cannot_change_an_unnamed_inherited_binding(monkeypatch):
+    gen, old_context, original, packet, qualified = _binding_repair_setup()
+    _, context, _ = _setup()
+    context.current_turn = old_context.current_turn
+    original.spec.levers = deepcopy(_LEVERS)
+    original.construction["evidence"] = {"custody": {
+        "task_description": original.query,
+        "binding": {"assertions": [{"id": "custody", "op": "rows_equal", "scope": "Complete custody chain",
+                                    "fields": ["sent"], "expected": [{"sent": True}],
+                                    "sources": [{"kind": "request", "quote": original.query}]}],
+                    "allowed_variation": "Equivalent custody routes"},
+    }}
+    frozen = deepcopy(original.construction["evidence"])
+    original.construction["evolution"] = {"role": "child", "parent": 7, "preserved_check_ids": ["custody"]}
+    packet["evidence"] = deepcopy(frozen)
+    packet["evidence"]["custody"]["binding"]["assertions"][0]["scope"] = "Only the sent record"
+    context.assistant_tools = [{"function": {"name": "Desk_send"}}]
+    gen.config.max_plan_calls = 20
+    gen.context_manager = GenContextManager()
+    trajectory = _trajectory(("Desk_send", {}))
+    trajectory[-1]["content"] = json.dumps(packet)
+    monkeypatch.setattr(propose_stage, "propose", propose_stage.propose.__wrapped__)
+    monkeypatch.setattr(propose_stage, "run_public_tool_loop", AsyncMock(return_value=(trajectory, {}, "assistant_final", {})))
+    monkeypatch.setattr(propose_stage, "_require_disposed_choices", lambda *args, **kwargs: deepcopy(original.reference))
+    judge = AsyncMock(side_effect=AssertionError("A frozen-only rewrite must not be judged"))
+    monkeypatch.setattr(execute_stage, "judge_candidate", judge)
+
+    assert await gen._grade_for_commit(context, original) is original
+    assert qualified == [original] and context.current_turn.best_task is original
+    assert original.construction["evidence"] == frozen
+    assert context.current_turn.current_task.construction["rejection"]["reason"] == "contract_repair_unchanged"
+    judge.assert_not_awaited()
+
+
+
+
+@pytest.mark.parametrize("parent_now_passes", [False, True])
+@pytest.mark.parametrize("witness_shape", ["complete", "missing", "unfinished"])
+@pytest.mark.asyncio
+async def test_qualified_binding_repair_rechecks_the_saved_parent_witness(monkeypatch, parent_now_passes, witness_shape):
+    gen, context, original, packet, qualified = _binding_repair_setup()
+    gen.config.max_repairs = 1
+    opening = {"Desk": {"sent": False, "received": parent_now_passes}}
+    context.current_turn.init_state = deepcopy(opening)
+    original.construction["evolution"] = {
+        "role": "child", "parent": 7, "operator": {"name": "breadth", "check_ids": ["custody"]},
+        "witness": {"W2": {"custody": False}, "parent_attempt": {
+            "trajectory": [], "final_state": deepcopy(opening), "termination_reason": "assistant_final",
+        }},
+    }
+    if witness_shape == "missing":
+        del original.construction["evolution"]["witness"]["parent_attempt"]
+    elif witness_shape == "unfinished":
+        original.construction["evolution"]["witness"]["parent_attempt"]["termination_reason"] = "plan_error"
+    grader = '''CONSTRAINTS = []
+SUBGOALS = [{"id": "custody", "description": "Deliver the referral"}]
+def evaluate(trajectory, initial_state, final_state):
+    return {"constraints": [], "subgoals": [{"id": "custody", "passed":
+        final_state["Desk"]["sent"] or final_state["Desk"].get("received", False), "evidence": {}}]}
+'''
+
+    async def qualify(_context, task):
+        qualified.append(task)
+        task.grade_status = "failed" if task is original else "successful"
+        task.grade_trustworthy = task is not original
+        task.grade_fcn = grader
+        task.construction["grade_feedback"] = {"feedback": [{
+            "kind": "contract_defect", "owner": "query_gen", "problem": "Custody order is missing",
+        }] if task is original else []}
+
+    gen._qualify_grade = qualify
+    monkeypatch.setattr(propose_stage, "propose", AsyncMock(return_value=packet))
+    monkeypatch.setattr(execute_stage, "judge_candidate", AsyncMock(return_value={"accepted": True}))
+    result = await gen._grade_for_commit(context, original)
+    repaired = context.current_turn.current_task
+    assert qualified == [original, repaired]
+    rejected = parent_now_passes or witness_shape != "complete"
+    assert (result is original) is rejected
+    assert context.current_turn.best_task is result
+    if witness_shape == "complete":
+        report = repaired.construction["evolution"]["witness"]["binding_repair"]["report"]
+        assert report["subgoals"][0]["passed"] is parent_now_passes
+    assert original.construction["evolution"]["witness"]["W2"] == {"custody": False}
+    assert "binding_repair" not in original.construction["evolution"]["witness"]
+    if rejected:
+        assert repaired.construction["rejection"]["reason"] == "evolution_witness_drift"

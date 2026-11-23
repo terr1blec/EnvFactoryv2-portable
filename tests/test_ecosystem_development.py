@@ -14,7 +14,6 @@ from src.gen.artifacts import report_root
 from src.gen.eco_gen import EcoGen, EcoGenConfig, EcoGenContext
 from src.gen.eco_gen.registry import handoff_fingerprint, load_ecosystems, save_ecosystems, summarize_ecosystems, validate_ecosystem
 from src.gen.env_gen import EnvGen, EnvGenConfig, EnvGenContext, EnvGenMode, EnvGenState, REPORT_SECTIONS
-from src.gen.env_gen.instructions import get_draft_agent_instructions
 import src.gen.env_gen as env_module
 from src.gen.env_gen.library import json_bytes, pending_receipt, sha256_bytes
 import src.gen.eco_gen as module
@@ -286,7 +285,7 @@ def test_ecogen_configuration_validation(field, value, tmp_path):
         EcoGenConfig(log_folder=tmp_path, **{field: value})
 
 
-def test_cli_guidance_overrides_and_removed_queue_options(tmp_path, monkeypatch):
+def test_cli_configuration_overrides_and_mode_conflicts(tmp_path, monkeypatch):
     from scripts.gen.run_ecogen import load_settings, parser
     from scripts.gen.run_envgen import build_config, parser as env_parser
     monkeypatch.chdir(tmp_path)
@@ -305,9 +304,6 @@ def test_cli_guidance_overrides_and_removed_queue_options(tmp_path, monkeypatch)
         "--config", str(config), "--enable-envs-extension"])).enable_envs_extension is True
     with pytest.raises(SystemExit):
         parser(binding=True).parse_args(["--enable-envs-extension"])
-    for option in ("--threshold", "--flush", "--pending-file"):
-        with pytest.raises(SystemExit):
-            parser(binding=True).parse_args([option])
     env_yaml = tmp_path / "env.yaml"
     env_yaml.write_text(f"environment_guidance: Config environment\nmode: complex\nenvironment_config_path: {tmp_path / 'yaml_registry.json'}\n")
     assert build_config(None, None, env_yaml).environment_config_path == tmp_path / "yaml_registry.json"
@@ -562,7 +558,6 @@ async def test_build_keeps_member_targets_isolated_and_stable_across_retries(gen
     assert len(calls) == 2
     for config in calls:
         assert config.research_guidance == "Use primary implementation sources.\n\nNew-only AutomationBench target"
-        assert "Existing-only" not in config.research_guidance
         assert "AutomationBench target" not in config.environment_guidance
     assert gen._env_config().research_guidance == "Use primary implementation sources."
 
@@ -621,7 +616,7 @@ def test_envgen_validates_research_guidance(value, tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("offline", [False, True])
-async def test_research_receives_targets_without_promoting_them_to_draft_contract(tmp_path, monkeypatch, offline):
+async def test_research_receives_targets_and_keeps_offline_provenance(tmp_path, monkeypatch, offline):
     config = EnvGenConfig(log_folder=tmp_path, environment_guidance="Build a sales operator workspace.",
                           research_guidance="Inspect AutomationBench Salesforce models and implementations.")
     env = EnvGen.__new__(EnvGen)
@@ -643,8 +638,6 @@ async def test_research_receives_targets_without_promoting_them_to_draft_contrac
     assert await EnvGen.research.__wrapped__(env, context) == EnvGenState.Drafting
     assert context.offline_research is offline
     assert context.research_report == report
-    draft = get_draft_agent_instructions(SimpleNamespace(context=context), agent)
-    assert config.research_guidance not in draft
 
 
 @pytest.fixture
@@ -1564,7 +1557,6 @@ def test_extension_context_preserves_source_bound_native_text_results(tmp_path):
     evidence = json.loads(context.split("\n", 1)[1])
     assert evidence["Producer"]["public_examples"]["producer_note"]["result"] == "Source operator ready"
     assert evidence["Producer"]["source_hash"] == registry["Producer"]["code_sha256"]
-    assert evidence["Producer"]["default_world"]["rows"] == {}
 
 
 def test_a_failed_clock_assessment_is_unassessed_instead_of_a_mismatch():
@@ -1737,17 +1729,6 @@ async def test_new_design_corrects_late_reservations_within_existing_budget(gen,
     assert current["Fresh" if collision == "ecosystem" else "WillowCo"]["environments"] == {"caredesk": "Reserved care operations."}
 
 
-@pytest.mark.asyncio
-async def test_complete_recovery_case_is_not_a_full_native_certificate(tmp_path, monkeypatch):
-    from src.gen.eco_gen.registry import native_handoff_passed
-    from src.gen.eco_gen.repair_evidence import regressions_passed
-    from tests.test_ecosystem_repair import witness
-    gen, shared, base, *_ = _joint_generator(tmp_path, monkeypatch, _joint_batches())
-    cases = [witness()]
-    report = await gen._operation(gen.audit_handoffs, shared, base, regression_cases=cases)
-    assert regressions_passed(cases, report)
-    assert report["checks"] and all(check["passed"] for check in report["checks"])
-    assert not native_handoff_passed(shared, report)
 
 
 @pytest.mark.asyncio

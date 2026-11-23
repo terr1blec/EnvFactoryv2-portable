@@ -76,7 +76,6 @@ async def test_reuse_makes_no_model_calls(tmp_path, requested):
 
 @pytest.mark.asyncio
 async def test_interrupted_batch_is_not_recorded_as_failed(tmp_path):
-    import asyncio, json
     gen = generator(tmp_path)
 
     def cancel():
@@ -96,7 +95,6 @@ async def test_invalid_plan_scalar_retries_before_committing_any_scenario(tmp_pa
     gen.plan_agent = SimpleNamespace(name="PlanAgent")
     gen.tool_manager = SimpleNamespace(filter_tools=lambda _: [])
     gen._planning_catalog = lambda _: "Available system A."
-    from src.gen.query_gen import QueryGenContext
 
     chain = QueryGenContext(config=gen.query_gen.config, id="chain", persona="Previous", planning_envs=["A"])
     gen._run_agent = AsyncMock(return_value={
@@ -400,3 +398,34 @@ def test_prior_storylines_list_newest_other_plans_on_the_target(tmp_path):
     lines = read_prior_storylines(tmp_path, "A", tmp_path / "batch_3")
     assert lines == ["Persona 2 is an operator | second", "Persona 0 is an operator | first"]
     assert read_prior_storylines(tmp_path, "A", tmp_path / "batch_3", limit=1) == lines[:1]
+
+
+@pytest.mark.asyncio
+async def test_scenario_selection_rejects_loaded_source_with_stale_registered_hash(tmp_path):
+    import hashlib
+
+    source = tmp_path / "Tiny.py"
+    source.write_text(_WORLD_SOURCE)
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    registry = tmp_path / "environments.json"
+    entries = {name: {"path": str(source), "code_sha256": digest} for name in ("A", "B")}
+    entries["B"]["code_sha256"] = "0" * 64
+    registry.write_text(json.dumps(entries))
+    gen = generator(tmp_path, ecosystem_name="Requests", environment_config_path=registry)
+    tools = ToolManager(check_determinism=False, builtin_config_path="")
+    gen.tool_manager = tools
+    try:
+        assert tools.register_server("A", str(source)) and tools.register_server("B", str(source))
+        gen._validate_setup()
+        assert gen._admitted_envs == ["A"]
+        assert "source hash" in gen._admission_errors["B"]
+        with pytest.raises(ValueError, match="unavailable members"):
+            await gen._prepare_ecosystem(ScenGenContext(gen.config, "batch"), {"Requests": ecosystem()})
+
+        entries["B"]["code_sha256"] = digest
+        registry.write_text(json.dumps(entries))
+        gen._validate_setup()
+        await gen._prepare_ecosystem(ScenGenContext(gen.config, "batch"), {"Requests": ecosystem()})
+        assert set(gen.ecosystem["environments"]) == {"A", "B"}
+    finally:
+        tools.shutdown()

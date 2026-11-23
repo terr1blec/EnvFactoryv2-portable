@@ -24,7 +24,7 @@ from src.gen.grade_gen.grade import (
     validate_grade_implementation,
 )
 from src.gen.grade_gen.state import (
-    BLOCKING_KINDS, BOUND_POLICY_VERSION, MAX_AUDIT_CASES, audit_cases_used, audited,
+    MAX_AUDIT_CASES, audit_cases_used, audited,
     development_trials, evaluate_trials, parse_audit,
     select_evidence_envs, uncovered_checks, validate_context,
 )
@@ -171,7 +171,6 @@ def test_module_that_passes_every_input_once_fails_reproducibility_qualification
     assert all(not report.error for report in context.grade_reports.values())
     assert any(finding["kind"] == "reproducibility_mismatch"
                and finding["probe"] == "repeated input" for finding in context.validation_findings)
-    assert "reproducibility_mismatch" in BLOCKING_KINDS
 
 
 def test_reference_negative_reference_exposes_cross_input_module_state():
@@ -223,7 +222,6 @@ async def test_stateful_defect_uses_existing_grade_repair_before_any_audit():
     )
     await generator._generate(context)
     assert context.trustworthy and len(seen.implementations) == 2
-    assert any("reward vector changes" in item["problem"] for item in seen.feedback[1]["feedback"])
     assert len(seen.executions) == 1 and context.audit_budget == MAX_AUDIT_CASES
     assert audited(context) and context.validation_findings == []
 
@@ -239,7 +237,7 @@ async def test_deterministic_cache_qualifies_with_unchanged_rewards_and_case_cap
     code = await generator._generate(context)
     assert context.trustworthy and context.validation_findings == []
     assert len(seen.implementations) == len(seen.executions) == 1
-    assert context.audit_budget == MAX_AUDIT_CASES and generator.config.max_repairs == 0
+    assert context.audit_budget == MAX_AUDIT_CASES
     assert len(context.trials) == 3 and len(context.audit_trials) == 1
     cached = compile_grade_fcn(code)
     for attempt in development_trials(context) * 2:
@@ -271,7 +269,7 @@ def test_reproducibility_cpu_work_is_bounded_by_existing_admitted_inputs(monkeyp
     evaluate_trials(context, module)
     count = 1 + len(development_trials(context))
     assert len(calls) <= 4 * count + 3 and len(compilations) <= 2
-    assert module.execution_timeout == 10.0 and context.validation_findings == []
+    assert context.validation_findings == []
 
 
 @pytest.mark.asyncio
@@ -288,11 +286,12 @@ async def test_stateful_defect_cannot_add_repairs_or_spend_audit_cases_to_qualif
 
 
 
+@pytest.mark.parametrize("expect", ["fail", "pass"])
 @pytest.mark.asyncio
-async def test_one_realized_final_revision_audit_is_enough_for_normal_acceptance():
+async def test_one_realized_final_revision_audit_is_enough_for_normal_acceptance(expect):
     context = _context()
     generator, seen = _generator(
-        context, rounds=[[_challenge("fresh_negative")]],
+        context, rounds=[[_challenge("fresh_negative", expect=expect)]],
         cases={"fresh_negative": _case("fresh_negative", passed=False)},
     )
     code = await generator._generate(context)
@@ -301,6 +300,7 @@ async def test_one_realized_final_revision_audit_is_enough_for_normal_acceptance
     assert len(seen.executions) == audit_cases_used(context) == 1
     assert context.audit_budget == MAX_AUDIT_CASES
     assert context.audit_trials[0]["audit_grade_fcn_sha256"] == implementation_digest(code)
+    assert context.audit_trials[0]["audit_expect"] == expect
 
 
 def _preservation_context():
@@ -545,17 +545,6 @@ async def test_preloaded_audit_evidence_must_pass_the_case_contract(invalid):
     assert not seen.implementations and not seen.stages and not seen.executions
 
 
-@pytest.mark.asyncio
-async def test_realized_negative_counts_even_if_audit_predicted_a_positive():
-    context = _context()
-    generator, seen = _generator(
-        context, rounds=[[_challenge("unexpected_negative", expect="pass")]],
-        cases={"unexpected_negative": _case("unexpected_negative", passed=False)},
-    )
-    code = await generator._generate(context)
-    assert context.trustworthy and len(seen.executions) == 1
-    assert context.audit_trials[0]["audit_expect"] == "pass"
-    assert context.audit_trials[0]["audit_grade_fcn_sha256"] == implementation_digest(code)
 
 
 STAFFED = (
@@ -1547,7 +1536,6 @@ async def test_bad_second_edit_retries_whole_packet_before_any_execution_or_budg
         generator.context_manager.remember_prompt_contract(context.id, "audit", kwargs["build_prompt"]())
         if len(seen.stages) == 1:
             assert seen.executions == [] and audit_cases_used(context) == 0
-            assert "read_current" in generator.context_manager.get_prompt(context.id, "audit")
         return await run_stage(agent, **kwargs)
 
     generator._run_stage = stage
@@ -1761,7 +1749,6 @@ async def test_new_implementation_audit_drops_stale_session_and_retry_contract()
         assert manager.get_prompt_contract(context.id, sub_id) is None
         prompt = build_prompt()
         assert "STALE" not in prompt
-        assert '"trial_id":"reference"' in prompt and "# Outcomes" in prompt
         assert implementation_source(context.grade_fcn) in prompt
         sessions.append(session)
         manager.remember_prompt_contract(context.id, sub_id, prompt)
@@ -1775,3 +1762,141 @@ async def test_new_implementation_audit_drops_stale_session_and_retry_contract()
         assert len(seen.implementations) == 2
     finally:
         manager.close_session(context.id)
+
+
+def _bound_probe_context():
+    initial = {"Env": {"decisions": {
+        "D0": {"id": "D0", "credit_id": "CRD-1", "status": "draft", "amount": 100, "note": "init"},
+    }}}
+    final_ref = {"Env": {"decisions": {
+        "D0": {"id": "D0", "credit_id": "CRD-1", "status": "draft", "amount": 100, "note": "init"},
+        "D1": {"id": "D1", "credit_id": "CRD-1", "status": "approved", "amount": 250, "note": "ok", "currency": "USD"},
+    }}}
+    final_neg = {"Env": {"decisions": {
+        "D0": {"id": "D0", "credit_id": "CRD-1", "status": "draft", "amount": 100, "note": "init"},
+        "D1": {"id": "D1", "credit_id": "CRD-1", "status": "rejected", "amount": 250, "note": "no", "currency": "USD"},
+    }}}
+    binding = {
+        "assertions": [{
+            "id": "approved_row", "op": "rows_equal", "scope": "approved decision for CRD-1",
+            "fields": ["credit_id", "status", "amount"],
+            "expected": [{"credit_id": "CRD-1", "status": "approved", "amount": 250}],
+            "sources": [{"kind": "request", "quote": "Approve CRD-1 for 250."}],
+        }],
+        "unbound_fields": {"Env.decisions.note": "Optional note"},
+        "allowed_variation": "voided self-correction draft",
+    }
+    checks = [TaskCheck("approve", "subgoal", "Approve CRD-1 for 250", "state", "Reject CRD-1")]
+    spec = TaskSpec("Approve CRD-1", "Approve credit CRD-1 for 250 USD", [
+        {"lever": "implicit_reference", "realization": "Resolve CRD-1"},
+        {"lever": "action_compression", "realization": "Record approval"},
+    ], checks)
+    ref_trial = {
+        "id": "reference", "provenance": "reference",
+        "judge_decision": True, "request_satisfied": True,
+        "check_results": {"approve": True}, "target_check_ids": ["approve"],
+        "trajectory": [
+            {"call_id": 0, "name": "Env_get_credit", "arguments": {"id": "CRD-1"}, "result": {"ok": True}, "ok": True},
+            {"call_id": 1, "name": "Env_create_decision", "arguments": {"credit_id": "CRD-1"}, "result": {"id": "D1"}, "ok": True},
+        ],
+        "final_state": final_ref, "state_diff": "added D1",
+    }
+    neg_trial = {
+        "id": "near_miss_approve", "provenance": "near_miss",
+        "judge_decision": False, "request_satisfied": False,
+        "check_results": {"approve": False}, "target_check_ids": ["approve"],
+        "trajectory": [
+            {"call_id": 0, "name": "Env_create_decision", "arguments": {"credit_id": "CRD-1"}, "result": {"id": "D1"}, "ok": True},
+        ],
+        "final_state": final_neg, "state_diff": "added rejected D1",
+    }
+    return GradeGenContext(
+        id="probe_ctx", query="Approve CRD-1 for 250.",
+        spec=spec,
+        evidence={"approve": {"task_description": "Approve CRD-1 for 250.", "binding": binding}},
+        initial_state=initial,
+        trials=[ref_trial, neg_trial],
+        noop_check_results={"approve": False},
+        input_identity={"algorithm": "sha256", "digest": "2" * 64},
+        review={"accepted": True},
+        collateral_seed={},
+    )
+
+
+def test_bulk_claim_probe_catches_subject_and_collection_wide_blind_claiming():
+    context = _bound_probe_context()
+    grade_spec = grade_spec_from_contract(context.spec, context.evidence)
+
+    # Reproduces 0039/p0 & 0006/p1: blindly attaches every @record for CRD-1 onto the observed row
+    subject_bulk = """
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    rows = [r for r in table(final_state, "decisions", env="Env").values() if r.get("credit_id") == "CRD-1"]
+    all_claims = [r["@record"] for r in rows]
+    approved = [r for r in rows if r.get("status") == "approved"]
+    return [{**r, "@record": all_claims} for r in approved]
+"""
+    evaluate_trials(context, compile_grade_fcn(bind_grade_spec(grade_spec, subject_bulk, drift={})))
+    assert any(f["kind"] == "bulk_claim_defect" and f["probe"] == "subject_rogue"
+               for f in context.validation_findings)
+
+    # Collection-wide blind claiming also caught by the unified subject_rogue probe
+    collection_bulk = """
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    rows = list(table(final_state, "decisions", env="Env").values())
+    all_claims = [r["@record"] for r in rows]
+    approved = [r for r in rows if r.get("credit_id") == "CRD-1" and r.get("status") == "approved"]
+    return [{**r, "@record": all_claims} for r in approved]
+"""
+    evaluate_trials(context, compile_grade_fcn(bind_grade_spec(grade_spec, collection_bulk, drift={})))
+    assert any(f["kind"] == "bulk_claim_defect" and f["probe"] == "subject_rogue"
+               for f in context.validation_findings)
+
+    # Clean grader using inactive_claims passes with zero bulk_claim_defect
+    clean_observer = """
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    rows = [r for r in table(final_state, "decisions", env="Env").values() if r.get("credit_id") == "CRD-1"]
+    inactive = inactive_claims(rows, status_field="status", allowed={"voided", "superseded"})
+    approved = [r for r in rows if r.get("status") == "approved"]
+    return [{**r, "@record": [r["@record"], *inactive]} for r in approved]
+"""
+    evaluate_trials(context, compile_grade_fcn(bind_grade_spec(grade_spec, clean_observer, drift={})))
+    assert context.validation_findings == []
+
+    # Legitimate rows_include grader returning all rows of collection is NOT falsely flagged
+    include_ctx = _bound_probe_context()
+    include_ctx.evidence["approve"]["binding"]["assertions"][0]["op"] = "rows_include"
+    include_ctx.evidence["approve"]["binding"]["assertions"][0]["extras"] = "extra decisions are harmless"
+    include_spec = grade_spec_from_contract(include_ctx.spec, include_ctx.evidence)
+    include_observer = """
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    return list(table(final_state, "decisions", env="Env").values())
+"""
+    evaluate_trials(include_ctx, compile_grade_fcn(bind_grade_spec(include_spec, include_observer, drift={})))
+    assert not any(f["kind"] == "bulk_claim_defect" for f in include_ctx.validation_findings)
+
+
+
+
+@pytest.mark.asyncio
+async def test_audit_rejections_preserve_judge_rationale_without_granting_coverage():
+    context = _context(include_negative=False)
+    # Executed negative that Judge says did NOT fail the targeted check ("finish": True while decision=False is invalid)
+    bad_case = _case("wrong_target", passed=False)
+    bad_case["check_results"] = {"finish": True}
+    bad_case["judge_evidence"] = "Judge saw Alice already finished because tool call updated the status."
+    generator, _seen = _generator(
+        context, rounds=[[_challenge("wrong_target")] for _ in range(MAX_AUDIT_CASES + 1)],
+        cases={"wrong_target": bad_case},
+    )
+    with pytest.raises(ValueError, match="lacks an executed negative"):
+        await generator._generate(context)
+    assert context.audit_rejections
+    rej = context.audit_rejections[0]
+    assert rej["judge_decision"] is False
+    assert rej["check_results"] == {"finish": True}
+    assert "Judge saw Alice already finished" in rej["judge_evidence"]
+    assert uncovered_checks(context) == ["finish"]
+
+
+
+

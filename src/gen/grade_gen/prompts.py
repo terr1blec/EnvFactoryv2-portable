@@ -30,7 +30,9 @@ The host injects these standard-library helpers into the module; call them, neve
   (or of one env's payload); ids are strings, and an int lookup of the same id also matches.
   table() and delta() index list rows by ID, or by position when IDs are missing or repeat; use
   original lists when multiplicity matters. Each record is a copy carrying "@record":
-  [env, collection, record_id], the claim the host needs (see Interface).
+  [env, collection, record_id], the claim the host needs (see Interface). For payload-level
+  lookups the env=None claim is usable only when that collection/id has one environment owner;
+  use table(whole_state, name, env=...) when the same record identity exists on several desks.
 - same_records(actual, expected, fields) -> bool: unordered multiset of row dictionaries
   projected onto nonempty unique field names. Pass lists/tuples already selected to the requested
   scope; unexpected multiplicity, missing rows/fields and extra rows fail. Unlisted fields are ignored.
@@ -42,25 +44,33 @@ The host injects these standard-library helpers into the module; call them, neve
   Choose this helper only when the obligation requires exact membership, not mere inclusion.
 - delta(initial_state, final_state, name, env=None) -> {"added", "removed", "changed"}: added and
   removed map ids to records; changed maps ids to {field: (old, new)}. A missing/null field
-  transition is retained as (None, None); Boolean/numeric changes are retained too.
+  transition is retained as (None, None); Boolean/numeric changes are retained too. Ids and
+  changed fields iterate lexically, independent of the process hash seed.
 - day(value) -> date or None: the calendar date of an ISO date or datetime.
 - moment(value) -> aware UTC datetime or None: an ISO datetime ("Z", offset or naive, read as UTC);
   compare and subtract times only through moment() or day().
+- inactive_claims(rows, *, status_field, allowed, check=None) -> [claim_ref, ...]: return "@record"
+  claims only for records in rows whose status_field matches an allowed inactive status (e.g.
+  voided/superseded/cancelled self-correction drafts) and satisfies check(row) when given. Use this
+  instead of claiming whole collections or uninspected active siblings. For version lists (or
+  flattened versions sharing one claim), only the last version establishes inactivity.
 - verdict({check_id: (passed, evidence_dict)}) -> the exact evaluate() return value; a check
   missing from the mapping fails.
 """
 
 
-GRADE_AGENT_PROMPT = """# Role
-Implement the frozen business outcomes as a small deterministic Python grader.
+GRADE_AGENT_ROLE = """# Role
+Implement the frozen business outcomes as a small deterministic Python grader."""
 
-# Interface
+
+GRADE_AGENT_INTERFACE = """# Interface
 Define evaluate(trajectory, initial_state, final_state), returning verdict({...}) with one
 (passed, evidence) per check. Evidence is a small dict of decisive expected/observed facts.
 CONSTRAINTS, SUBGOALS and helpers are injected; do not define them. Use only the standard
-library: no network, files, hidden trial labels or execution of tool code.
+library: no network, files, hidden trial labels or execution of tool code."""
 
-# Implement each check
+
+GRADE_AGENT_RULES = """# Implement each check
 Use ordinary Python to derive expected facts, select observed facts and compare them. Reuse
 host helpers, not another rule engine; each check is independent of other checks' success.
 Identical inputs must give the same complete reward vector across repeats, other attempts and
@@ -108,7 +118,10 @@ reference. Do not invent observations, substitute text proxies or weaken require
 """
 
 
-GRADE_AGENT_USER_PROMPT = """# Attempts
+GRADE_AGENT_USER_PROMPT = """# Changed Records in Positive Attempts (must be claimed by observed rows)
+{changed_records}
+
+# Attempts
 {attempts}
 """
 
@@ -130,9 +143,13 @@ fields declared arbitrary still need disposition. Passing visible cases cannot p
 For a concrete missing obligation, unobservable essential meaning or excluded supported route,
 return contract_finding with request quote, binding mismatch and public evidence. This stops
 qualification for existing QueryGen review; it is not a counterexample or negative coverage.
-Do not add checks, rewrite bindings or narrow the request. Syntax/selector/predicate defects need
-executable cases, not binding review; neither label disagreement, corrupt world/reference, absent
-testing nor a preferred extra restriction establishes a contract defect.
+Do not add checks, rewrite bindings or narrow the request. A field or rule grounded in cited
+public tool documentation (kind "tool") or an opening source (kind "initial") in basis/sources
+is authoritative even when the query states only the broad user goal; do not emit
+contract_finding solely because the query avoids dictating tool-documented fields. Syntax/
+selector/predicate defects need executable cases, not binding review; neither label disagreement,
+corrupt world/reference, absent testing nor a preferred extra restriction establishes a contract
+defect.
 
 # Choose Useful Cases Within the Allowance
 - First cover each "Checks without a failing case" ID with a reachable "fail" case. Choose an
@@ -198,6 +215,12 @@ AUDIT_AGENT_USER_PROMPT = """# Visible Attempts (including executed audit cases)
 
 # Checks without a failing case
 {uncovered}
+
+# Diagnostic Probes (CPU)
+{diagnostics}
+
+# Priority Hazards
+{hazards}
 
 Propose at most {remaining} executable cases.{required}
 """
@@ -304,6 +327,9 @@ CONTRAST_EDIT_USER_PROMPT = """# Public tools
 
 ## Frozen task spec
 {spec}
+
+# Priority Hazards
+{hazards}
 
 # Reference plan with executed results
 {plan}

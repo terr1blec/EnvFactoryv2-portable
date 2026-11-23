@@ -120,7 +120,7 @@ def add_delivery_progress(row, direct, worker, audit, root, spec, environments):
                                          v.get("finished") or v.get("started") or ""), default={})
     if repair:
         label = {"output": "AnalysisBench · 输出确定性", "function": "AnalysisBench · 函数显示",
-                 "advice_member_repairs": "PreferenceBook / ShiftLog"}.get(repair.get("purpose"), repair["member"])
+                 "advice_member_repairs": "PreferenceBook / ShiftLog"}.get(repair.get("purpose"), repair.get("member") or name)
         probes = {"advice_member_repairs": ["PreferenceBook · 停用历史", "ShiftLog · 预约时间", "ShiftLog · 重送时间"],
                   "ecosystem_repair": []}.get(repair.get("purpose"), [repair.get("probe") or label])
         checks = [audit.get("probes", {}).get(key, {}) for key in probes]

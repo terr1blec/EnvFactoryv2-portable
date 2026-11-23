@@ -6,6 +6,8 @@ import json
 from typing import TYPE_CHECKING, Optional, Sequence, Tuple
 
 from src.gen.task_contract import (
+    MAX_CHECKS,
+    MAX_INITIAL_CHECKS,
     MAX_PRESERVATION_CHECKS,
     TaskSpec,
     json_payload,
@@ -82,11 +84,13 @@ def render_opening_inventory(state: dict) -> str:
 
 
 def _phase_manifest(context: QueryGenContext) -> list:
-    """Complications Seed planted and the host checked for this phase's environments."""
+    """Complications Seed or Advance planted and the host checked for this phase's environments."""
     if not context.turns:
         return list(context.current_scenario.seed_receipt.get("manifest") or [])
     advance = context.turns[-1].advance
-    return list(advance.seed_manifest) if advance else []
+    if not advance:
+        return []
+    return list(getattr(advance, "seed_manifest", None) or ()) + list(getattr(advance, "advance_manifest", None) or ())
 
 
 def _manifest_line(item: dict) -> str:
@@ -160,7 +164,7 @@ async def design(
         bare_json_tag="spec",
         build_prompt=build_prompt,
     )
-    spec = parse_task_spec(last_payload(output_json["spec"]), authoring=True)
+    spec = parse_task_spec(last_payload(output_json["spec"]), authoring=True, max_checks=MAX_INITIAL_CHECKS)
     gen.logger.logger.info("✏️ Design | %s", spec.goal)
     return spec
 
@@ -209,6 +213,40 @@ def _marked_manifest(context: QueryGenContext, parent: Task) -> str:
     return "\n".join(lines) or "None"
 
 
+def _parent_locked_summary(parent: Task) -> str:
+    """Compact summary of each parent check's host-preserved scopes, unchanged paths, and unbound_fields."""
+    evidence = (parent.construction or {}).get("evidence") or {}
+    if not evidence:
+        return "None"
+    rows = []
+    for check in parent.spec.checks:
+        entry = evidence.get(check.id) or {}
+        binding = entry.get("binding") if isinstance(entry, dict) else None
+        if not isinstance(binding, dict):
+            continue
+        unchanged = []
+        scopes = []
+        for assertion in binding.get("assertions") or []:
+            if assertion.get("op") == "unchanged":
+                unchanged.append({
+                    "env": assertion.get("env"),
+                    "path": assertion.get("path"),
+                    "where": assertion.get("where") or {},
+                })
+            else:
+                scopes.append(truncate(str(assertion.get("scope") or ""), 140))
+        row = {
+            "check_id": check.id,
+            "evidence_kind": check.evidence_kind,
+            **({"unchanged_targets": unchanged} if unchanged else {}),
+            **({"scopes": scopes[:3]} if scopes else {}),
+            **({"unbound_fields": sorted((binding.get("unbound_fields") or {}).keys())}
+               if binding.get("unbound_fields") else {}),
+        }
+        rows.append(row)
+    return json.dumps(rows, ensure_ascii=False, indent=2) if rows else "None"
+
+
 def _child_spec(output_json: dict, parent: TaskSpec) -> Tuple[TaskSpec, dict]:
     """Parse an evolve answer and check the child keeps the parent and changes only what its operator names."""
     operator = json_payload(last_payload(output_json["operator"]))
@@ -221,7 +259,8 @@ def _child_spec(output_json: dict, parent: TaskSpec) -> Tuple[TaskSpec, dict]:
     # The noop judge may relabel idle subgoals past the cap; a child keeps every parent check as it is
     preserved = sum(check.evidence_kind == "preservation" for check in parent.checks)
     spec = parse_task_spec(last_payload(output_json["spec"]), authoring=True,
-                           max_preservation=max(MAX_PRESERVATION_CHECKS, preserved))
+                           max_preservation=max(MAX_PRESERVATION_CHECKS, preserved),
+                           max_checks=MAX_CHECKS)
     before = {check.id: check for check in parent.checks}
     after = {check.id: check for check in spec.checks}
     named = set(operator["check_ids"])
@@ -255,6 +294,7 @@ async def evolve_design(
     *,
     headroom: str,
     sub_id: str,
+    rejected_attempt: str = "",
 ) -> Optional[Tuple[TaskSpec, dict]]:
     """Ask Design for a child of a judged parent and its operator; None when the world supports no change."""
     agent = gen.design_agent.clone(instructions=DESIGN_EVOLVE_PROMPT)
@@ -263,7 +303,14 @@ async def evolve_design(
         return DESIGN_EVOLVE_USER_PROMPT.format(
             **_context_fields(gen, context, _marked_manifest(context, parent)),
             parent_spec=_spec_json(parent.spec), parent_request=parent.query,
-            parent_calls=_parent_calls(parent), headroom=headroom,
+            parent_calls=_parent_calls(parent),
+            parent_locked=_parent_locked_summary(parent),
+            headroom=headroom,
+            rejected_attempt=(
+                f"\n# Prior Failed Evolution Attempt (avoid this conflict; choose a non-colliding operator/scope)\n"
+                f"{rejected_attempt}\n"
+                if rejected_attempt else ""
+            ),
         )
 
     output_json = await gen._run_stage(

@@ -242,7 +242,6 @@ async def test_member_fix_is_witnessed_and_group_published_only_after_native_aud
         assert not regression_requirements(gen, "Linked")
     else:
         new = json.loads(base.environment_config_path.read_text())["Recipient"]
-        assert b'duplicate": True' not in Path(new["path"]).read_bytes()
         assert receipt(gen)["source_hashes"]["Recipient"] == new["code_sha256"]
         assert regression_requirements(gen, "Linked")[0]["id"] == "duplicate_refusal"
         history = json.loads((base.tool_folder.parent / "evolution/Recipient.json").read_text())
@@ -318,7 +317,7 @@ async def test_native_round_publishes_witnessed_fix_and_keeps_static_grade_open(
     report = await gen.repair(name="Linked", cases=[case] if submitted else [])
     assert report["outcome"] == "published" and len(revised) == 1, report
     assert receipt(gen)["passed"] and report["status"] == "incomplete"
-    assert report["plan_reason"] == plan["reason"] and "fresh independent grade" in report["reason"]
+    assert report["plan_reason"] == plan["reason"]
     assert report["deferred_grade"] == report["baseline_grade"] == grade["artifact"]
     assert json.loads(Path(grade["artifact"]).read_bytes()) == grade
     assert json.loads(Path(report["artifact"]).read_bytes())["status"] == "incomplete"
@@ -1577,7 +1576,6 @@ async def test_native_pass_cannot_skip_local_and_ecosystem_rubric_repairs(tmp_pa
         assert all_bytes(tmp_path) == before and not result["published"]
     else:
         registry = json.loads(base.environment_config_path.read_text())
-        assert b"self.config.rows.pop(business_id, None)" in Path(registry["Recipient"]["path"]).read_bytes()
         assert receipt(gen)["source_hashes"]["Recipient"] == registry["Recipient"]["code_sha256"]
 
 

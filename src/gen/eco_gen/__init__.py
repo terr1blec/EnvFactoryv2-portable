@@ -543,8 +543,17 @@ class EcoGen(Gen):
 
     def _library_hashes(self, names):
         registry = json.loads(self.config.environment_config_path.read_text())
-        return {name: hashlib.sha256(Path(registry[name]["path"]).read_bytes()).hexdigest()
-                for name in names if name in registry and Path(registry[name]["path"]).is_file()}
+        hashes = {}
+        for name in names:
+            entry = registry.get(name)
+            if entry is None or not entry.get("code_sha256"):
+                continue
+            path = Path(entry["path"])
+            if path.is_file():
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                if digest == entry["code_sha256"]:
+                    hashes[name] = digest
+        return hashes
 
     async def _record_handoff_validation(self, spec, audit, *, snapshot, base, invalidated_spec=None, regression_cases=()):
         """Publish only the executed snapshot; incomplete reassessment preserves current proof."""

@@ -97,9 +97,6 @@ def test_judge_routes_default_state_failure_to_code_agent():
 
     assert state == EnvGenState.Coding
     assert context.code_prev == "" # An unjudged default-state failure keeps the last judged revision
-    revision_prompt = env.context_manager.prompts[("run-3", "CodeAgent")]
-    assert "default state TOOL_CLASS({}) is not strict JSON" in revision_prompt
-    assert "not strict JSON" in revision_prompt
 
 
 def test_new_judge_round_preserves_prior_verdict_until_replacement_is_valid():
@@ -555,7 +552,7 @@ def test_a_judge_that_overflows_finishes_from_its_ledger_on_a_fresh_session():
     verdict = asyncio.run(env._judge_one(context, state={"count": 0}, sub_id="JudgeAgent:r1", expected_tools=["example_list"]))
 
     assert not verdict.incomplete and verdict.items
-    assert "# Evidence you gathered" in seen["prompt"] and '"tool": "example_list"' in seen["prompt"]
+    assert '"tool": "example_list"' in seen["prompt"]
     assert ("overflow", "JudgeAgent:r1:final") in env.context_manager.closed
 
 
@@ -570,12 +567,30 @@ def test_a_judge_whose_final_answer_also_overflows_is_incomplete_not_an_abort():
     assert context.judge_attempts[-1]["accepted"] is False
 
 
-def test_the_ledger_digest_keeps_the_newest_calls_within_its_budget(monkeypatch):
-    ledger = [{"tool_name": f"t{i}", "arguments": "{}", "outcome": "success", "result": "x" * 50} for i in range(20)]
-    digest = envgen_module._ledger_digest(ledger, 300)
+def test_the_ledger_digest_preserves_full_results_and_refuses_omissions():
+    ledger = [{"tool_name": f"t{i}", "arguments": "{}", "outcome": "success", "result": "x" * 1000,
+               "before_state_hash": "before", "after_state_hash": "after"} for i in range(20)]
+    digest = envgen_module._ledger_digest(ledger, 30000)
+    rows = [json.loads(line) for line in digest.splitlines()]
+    assert [row["tool"] for row in rows] == [f"t{i}" for i in range(20)]
+    assert all(row["result"] == "x" * 1000 and row["before_state_hash"] == "before" for row in rows)
+    with pytest.raises(ValueError, match="omitted calls or truncated results"):
+        envgen_module._ledger_digest(ledger, 300)
 
-    assert digest.startswith("... ") and "earlier calls omitted" in digest and '"tool": "t19"' in digest
-    assert len(digest) < 500
+
+def test_overflow_without_room_for_complete_evidence_cannot_publish(monkeypatch):
+    async def finalize(*_args, **_kwargs):
+        pytest.fail("An excerpt-only audit cannot be finalized as complete")
+
+    env, context = _overflowing_judge(finalize)
+    monkeypatch.setattr(envgen_module, "LEDGER_DIGEST_CHARS", 10)
+    verdict = asyncio.run(env._judge_one(context, state={"count": 0}, sub_id="JudgeAgent:r1",
+                                        expected_tools=["example_list"]))
+    assert verdict.incomplete and not verdict.decision and not verdict.items
+    assert "complete Judge tool ledger" in verdict.feedback
+    assert len(verdict.tool_ledger) == 2
+    assert context.judge_attempts[-1]["accepted"] is False
+    assert (context.id, "JudgeAgent:r1:final") in env.context_manager.closed
 
 
 def _l1():

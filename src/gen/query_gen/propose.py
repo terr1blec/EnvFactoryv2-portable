@@ -58,58 +58,82 @@ async def propose(
         ),
         max_plan_calls=gen.config.max_plan_calls,
     )
-    trajectory, _, reason, _ = await run_public_tool_loop(
-        gen, context, agent, prompt, sub_id=sub_id,
-        use_mailbox=True, raise_on_error=True, budget_hint=True,
-        reset_note=(
-            "The disposable world was reset to the opening state for this retry: earlier writes "
-            "no longer exist. Previously observed opening-state facts remain usable. Recheck only "
-            "facts dependent on those writes or evidence you still lack. A format correction alone "
-            "needs no further exploration; preserve valid calls and evidence bindings."
-        ),
+    reset_note = (
+        "The disposable world was reset to the opening state for this retry: earlier writes "
+        "no longer exist. Previously observed opening-state facts remain usable. Recheck only "
+        "facts dependent on those writes or evidence you still lack. A format correction alone "
+        "needs no further exploration; preserve valid calls and evidence bindings."
     )
-    # Recorded on the task so a kept-session retry keeps the exploration of its earlier run
-    exploration = task.construction.setdefault("exploration", {"tools": []})
-    exploration["tools"] += [
-        call["name"]
-        for step in trajectory if step.get("role") == "assistant"
-        for call in step.get("tools", [])
-    ]
-    exploration["tool_calls"] = len(exploration["tools"])
-    # Distinct calls with their arguments, so the host can reuse a read that exposed a record id
-    seen = exploration.setdefault("calls", [])
-    for step in trajectory:
-        for call in step.get("tools", []) if step.get("role") == "assistant" else []:
-            entry = {"tool": call["name"], "arguments": call.get("arguments") or {}}
-            if isinstance(entry["arguments"], dict) and entry not in seen:
-                seen.append(entry)
-    # The host re-executes tool_calls from the opening, so a packet forced by the futility fuse loses nothing
-    if reason not in ("assistant_final", "repeated_failure"):
-        raise ModelOutputValidationError(f"Propose did not finish a valid final reply ({reason}).")
-    final_text = trajectory[-1].get("content", "")
-    payload = _proposal_payload(final_text)
-    if preserved_evidence:
-        _preserve_evidence(payload, preserved_evidence)
-    tool_names = {tool["function"]["name"] for tool in context.assistant_tools}
-    proposal = parse_proposal(
-        payload,
-        design=task.spec,
-        tool_names=tool_names,
-        max_steps=gen.config.max_plan_calls,
-        require_bindings=True,
-    )
-    if "rejection" not in proposal and not tool_names.intersection(exploration["tools"]):
-        raise ModelOutputValidationError(
-            "A proposal needs at least one exploratory public tool call."
+    for repair_attempt in range(3):
+        trajectory, _, reason, _ = await run_public_tool_loop(
+            gen, context, agent, prompt, sub_id=sub_id,
+            use_mailbox=True, raise_on_error=True, budget_hint=True,
+            reset_note=(
+                "Format/binding fix only: do not re-explore tools; reply directly with the corrected "
+                "<proposal> (preserve valid task and tool_calls)."
+                if repair_attempt else reset_note
+            ),
         )
-    if "rejection" not in proposal:
-        from src.gen.grade_gen.bindings import validate_binding_paths
-        validate_binding_paths(proposal["evidence"], context.current_turn.init_state)
-        reference = _require_disposed_choices(gen, context, proposal, sub_id)
+        # Recorded on the task so a kept-session retry keeps the exploration of its earlier run
+        exploration = task.construction.setdefault("exploration", {"tools": []})
+        exploration["tools"] += [
+            call["name"]
+            for step in trajectory if step.get("role") == "assistant"
+            for call in step.get("tools", [])
+        ]
+        exploration["tool_calls"] = len(exploration["tools"])
+        # Distinct calls with their arguments, so the host can reuse a read that exposed a record id
+        seen = exploration.setdefault("calls", [])
+        for step in trajectory:
+            for call in step.get("tools", []) if step.get("role") == "assistant" else []:
+                entry = {"tool": call["name"], "arguments": call.get("arguments") or {}}
+                if isinstance(entry["arguments"], dict) and entry not in seen:
+                    seen.append(entry)
+        # The host re-executes tool_calls from the opening, so a packet forced by the futility fuse loses nothing
+        if reason not in ("assistant_final", "repeated_failure"):
+            raise ModelOutputValidationError(f"Propose did not finish a valid final reply ({reason}).")
+        final_text = trajectory[-1].get("content", "")
+        tool_names = {tool["function"]["name"] for tool in context.assistant_tools}
+        try:
+            payload = _proposal_payload(final_text)
+            if preserved_evidence:
+                _preserve_evidence(payload, preserved_evidence)
+            proposal = parse_proposal(
+                payload,
+                design=task.spec,
+                tool_names=tool_names,
+                max_steps=gen.config.max_plan_calls,
+                require_bindings=True,
+            )
+            if "rejection" not in proposal and not tool_names.intersection(exploration["tools"]):
+                raise ModelOutputValidationError(
+                    "A proposal needs at least one exploratory public tool call."
+                )
+            reference = None
+            if "rejection" not in proposal:
+                from src.gen.grade_gen.bindings import validate_binding_paths
+                validate_binding_paths(proposal["evidence"], context.current_turn.init_state)
+                if (task.construction.get("contract_repair")
+                        and proposal["task"] == {"request": task.query, "reference_reply": task.construction["reference_reply"]}
+                        and proposal["tool_calls"] == task.construction["tool_calls"]):
+                    reference = _require_disposed_choices(gen, context, proposal, sub_id, reference=task.reference)
+                else:
+                    reference = _require_disposed_choices(gen, context, proposal, sub_id)
+        except ModelOutputValidationError as exc:
+            # Up to two lightweight 1-step in-session repairs per candidate once tools were explored (never multiplied by @retry)
+            used = int(task.construction.get("_binding_retries_used") or 0)
+            cm = getattr(gen, "context_manager", None)
+            if (repair_attempt < 2 and used < 2 and tool_names.intersection(exploration["tools"])
+                    and cm is not None and cm.get_prompt_contract(context.id, sub_id)):
+                task.construction["_binding_retries_used"] = used + 1
+                cm.set_prompt(context.id, sub_id, str(exc))
+                continue
+            raise
         if reference is not None:
             task.reference = reference
             task.construction["execution"] = {"termination_reason": reference.termination_reason, "error": ""}
-    return proposal
+        return proposal
+    raise ModelOutputValidationError("Propose failed binding validation.")
 
 
 def _preserve_evidence(payload: dict, preserved: dict) -> None:
@@ -159,24 +183,29 @@ def _preserve_evidence(payload: dict, preserved: dict) -> None:
         entries[check_id] = frozen
 
 
-def _require_disposed_choices(gen, context: QueryGenContext, proposal: dict, sub_id: str) -> Attempt | None:
-    """Validate reference choices and retain the successful, already replay-validated execution."""
-    from src.gen.grade_gen.bindings import undisposed_choices
+def _require_disposed_choices(
+    gen, context: QueryGenContext, proposal: dict, sub_id: str, *, reference: Attempt | None = None,
+) -> Attempt | None:
+    """Validate choices on the replay-verified reference; binding-only repairs reuse that exact execution."""
+    from src.gen.grade_gen.bindings import format_undisposed_choices, undisposed_choices
     from .execute import execute_calls
-    attempt, error = execute_calls(
-        gen, context, proposal["task"]["request"], proposal["tool_calls"],
-        proposal["task"]["reference_reply"], f"{context.id}-{sub_id}:choices",
-    )
-    if error: # The host's own plan execution reports a failing plan
-        return
+    attempt = reference
+    if attempt is None:
+        attempt, error = execute_calls(
+            gen, context, proposal["task"]["request"], proposal["tool_calls"],
+            proposal["task"]["reference_reply"], f"{context.id}-{sub_id}:choices",
+        )
+        if error: # The host's own plan execution reports a failing plan
+            return
     choices = undisposed_choices(proposal["evidence"], context.current_turn.init_state,
                                  attempt.final_state, attempt.trajectory)
     if choices:
         raise ModelOutputValidationError(
-            "Your reference calls set these stored values, but no assertion compares them and no binding "
-            f"declares them unbound: {json.dumps(choices[:20], ensure_ascii=False)}. For each field, either "
-            "compare it in the assertion that selects that record (add it to fields and to expected rows), "
-            'or, when the request and public rules leave its value open, add it to that check\'s binding as '
+            "Your reference calls set these stored values (grouped by Env.collection[record_id]), "
+            f"but no assertion compares them and no binding declares them unbound: "
+            f"{format_undisposed_choices(choices)}. For each field, either compare it in the assertion "
+            "that selects that record (add it to fields and to expected rows), or, when the request and "
+            "public rules leave its value open, add it to that check's binding as "
             '"unbound_fields": {"Env.collection.field": "why any value is acceptable"}. A value the request '
             "or a public rule determines (a destination, time, amount, status, party or link) must be compared."
         )

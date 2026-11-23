@@ -16,7 +16,7 @@ from src.tools.tool_manager import BUILTIN_ENVS, ENVIRONMENT_NAME
 from src.utils.parser import parse_iso_time
 from src.utils.hashing import sha256_json
 
-WORKFLOW_GRADE_VERSION = 7
+WORKFLOW_GRADE_VERSION = 8
 
 
 def requires_joint_validation(spec):

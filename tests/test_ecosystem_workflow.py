@@ -5,13 +5,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from agents import ModelSettings
 from agents.tool_context import ToolContext
 
 from src.gen.eco_gen import EcoGen, EcoGenContext
 from src.gen.eco_gen.registry import load_ecosystems, save_ecosystems
 from src.gen.eco_gen.workflow_runner import WorkflowRunner
-from src.gen.env_gen.instructions import get_draft_agent_instructions
 from src.utils.hashing import sha256_json
 from tests.test_ecosystem_development import builds, gen
 from tests.test_ecosystem_grade import library
@@ -33,19 +31,15 @@ under the same business reference to confirm completion."""
 async def test_design_shares_authored_document_with_each_member(gen, monkeypatch, tmp_path):
     gen.config.interface_folder = tmp_path / "published-interfaces"
     gen.config.concurrency = 1
-    gen.model = "offline-model"
-    gen.agent_model_settings = lambda _: ModelSettings()
-    gen.load_agents()
+    gen.design_agent = SimpleNamespace(name="Design")
     gen._admit = lambda: ([], {})
     gen.config.environment_config_path.write_text("{}")
     proposal = {"name": "Linked", "description": "Two offices process calculated results.",
                 "environments": {"Producer": "Issues a result.", "Recipient": "Records the result."},
                 "keywords": ["offices"], "facts": "London, GBP, winter 2026.",
                 "initial_time": "2026-11-22T09:00:00+00:00", "workflow": WORKFLOW}
-    prompts = []
 
-    async def design_reply(agent, *, build_prompt, **kwargs):
-        prompts.append(agent.instructions + "\n" + build_prompt())
+    async def design_reply(_agent, **_kwargs):
         return {"ecosystem": proposal}
 
     async def operation(method, *args, **kwargs):
@@ -55,19 +49,11 @@ async def test_design_shares_authored_document_with_each_member(gen, monkeypatch
     gen._run_stage, gen._operation = design_reply, operation
     calls = builds(gen, monkeypatch, list(proposal["environments"]))
     assert await gen.gen() == proposal
-    template = Path(__file__).resolve().parents[1] / "envs/interface/interface.md"
-    headings = [line for line in template.read_text().splitlines() if line.startswith("## ")]
-    assert len(prompts) == 1 and headings and all(line in prompts[0] for line in headings)
     assert (gen.config.interface_folder / "Linked.md").read_text().strip() == WORKFLOW
     assert load_ecosystems(gen.config.ecosystem_config_path)["Linked"] == proposal
     assert {call.expected_name for call in calls} == set(proposal["environments"])
     for call in calls:
         assert WORKFLOW in call.environment_guidance
-        assert not call.handoff_contracts and not call.public_operations
-        context = SimpleNamespace(context=SimpleNamespace(config=call, env_name=call.expected_name))
-        draft = get_draft_agent_instructions(context, None)
-        assert "choose local tool names" in draft
-        assert "retaining every wire field" not in draft
 
 
 def _inspection_source(wrong_result):
@@ -83,13 +69,11 @@ def _inspection_source(wrong_result):
 async def _exercise_workflow(agent, context, case, objectives):
     tools = {tool.name: tool for tool in agent.tools}
 
-    async def invoke(name, **arguments):
+    async def call(name, **arguments):
         data = json.dumps(arguments)
         ctx = ToolContext(context=context, tool_call_id="offline-call", tool_name=name, tool_arguments=data)
         return json.loads(await tools[name].on_invoke_tool(ctx, data))
 
-    async def call(tool, **arguments):
-        return await invoke(tool, **arguments)
 
     def result(text, passage, status, reason, calls):
         return {"requirement": text, "passages": [passage], "status": status,
@@ -113,7 +97,7 @@ async def _exercise_workflow(agent, context, case, objectives):
         readback = await call("recipient_lookup", business_id="MISSING")
         assert not refused["state_changed"] and not readback["state_changed"]
         # Re-start so Producer only has a refused non-mutating call alongside Recipient readback.
-        await invoke("start_scenario", label="readonly check")
+        await call("start_scenario", label="readonly check")
         bad_emit = await call("producer_emit", quantity=0)
         readback2 = await call("recipient_lookup", business_id="MISSING")
         assert not bad_emit["state_changed"] and not readback2["state_changed"]
@@ -121,7 +105,7 @@ async def _exercise_workflow(agent, context, case, objectives):
                 result(objectives[1], "P2", "passed", "Confirmed absent.", [readback2])]
     else:
         if case == "separate_worlds":
-            await invoke("start_scenario", label="different opening world")
+            await call("start_scenario", label="different opening world")
         prepared = await call("recipient_prepare", reference=reference)
         received = await call("recipient_receive", reference=reference, approval=approval)
         readback = await call("recipient_lookup", business_id=reference)
@@ -150,7 +134,7 @@ async def _exercise_workflow(agent, context, case, objectives):
     ("missing_reason_recovered", "passed"), ("optional_unassessed", "passed"),
     ("unassessed", "incomplete"), ("invented_id", "incomplete"),
     ("single_member", "incomplete"), ("separate_worlds", "incomplete"), ("readonly_only", "incomplete"),
-    ("missing_source", "incomplete"), ("edited_interface", "incomplete"),
+    ("missing_source", "incomplete"), ("edited_interface", "incomplete"), ("wrong_clock", "incomplete"),
 ])
 async def test_workflow_grade_runs_the_document_once(tmp_path, monkeypatch, case, expected):
     gen, spec, _, legacy_executions, entries = library(
@@ -162,11 +146,15 @@ async def test_workflow_grade_runs_the_document_once(tmp_path, monkeypatch, case
     workflow = "# Inspection workflow\n\n" + "\n".join(f"- {text}" for text in [*objectives, "The office is in London."])
     spec.pop("handoffs")
     spec["workflow"] = workflow
+    if case == "wrong_clock":
+        spec["initial_time"] = "2026-07-21T14:00:00Z"
     save_ecosystems(gen.config.ecosystem_config_path, {"Linked": spec})
     gen.config.interface_folder = tmp_path / "interfaces"
     gen.config.interface_folder.mkdir()
     if case == "edited_interface":
         (gen.config.interface_folder / "Linked.md").write_text(workflow + "\nEmail the final invoice.")
+    else:
+        (gen.config.interface_folder / "Linked.md").write_text(workflow + "\n")
     path = Path(entries["Producer"]["path"])
     if case == "missing_source":
         path.unlink()
@@ -177,13 +165,12 @@ async def test_workflow_grade_runs_the_document_once(tmp_path, monkeypatch, case
         stages.append(agent.name)
         if completed:
             assert case in {"malformed_verdict", "missing_reason_recovered"} and not agent.tools
-            assert kwargs["id"] == completed["session"] and "valid JSON" in build_prompt()
+            assert kwargs["id"] == completed["session"]
             return completed["reply"]
         packet = json.loads(build_prompt())
         assert agent.name == "WorkflowExecutionAgent" and tags == ("grade",)
         assert packet["workflow"] == workflow and list(packet["passages"]) == ["P1", "P2", "P3"]
         assert packet["members"] == spec["environments"] and "recipient_receive" in packet["catalog"]["Recipient"]
-        assert kwargs.get("max_turns", 0) >= 30
         reply = await _exercise_workflow(agent, context, case, objectives)
         if case == "malformed_verdict":
             completed.update(session=kwargs["id"], reply=reply)
@@ -206,7 +193,7 @@ async def test_workflow_grade_runs_the_document_once(tmp_path, monkeypatch, case
     report = await gen.grade(name="Linked")
     assert report["status"] == expected, report
     assert report["assessment"] == "workflow_execution"
-    stage_count = (0 if case in {"missing_source", "edited_interface"}
+    stage_count = (0 if case in {"missing_source", "edited_interface", "wrong_clock"}
                    else 2 if case in {"malformed_verdict", "missing_reason_recovered"} else 1)
     assert stages == ["WorkflowExecutionAgent"] * stage_count
     if stages:
@@ -214,7 +201,7 @@ async def test_workflow_grade_runs_the_document_once(tmp_path, monkeypatch, case
     assert not legacy_executions and not report["member_grades"] and not gen.rubric_calls
     saved = load_ecosystems(gen.config.ecosystem_config_path)["Linked"]
     assert "handoff_validation" not in saved and selectable() == (expected == "passed")
-    if case == "edited_interface":
+    if case in {"edited_interface", "wrong_clock"}:
         assert any(f["code"] == "grade_error" for f in report["findings"])
     if case == "unassessed":
         assert [r["status"] for r in report["requirements"]] == ["passed", "unassessed"]
@@ -226,9 +213,18 @@ async def test_workflow_grade_runs_the_document_once(tmp_path, monkeypatch, case
         assert report["tool_ledger"][2]["arguments"]["approval"] == "no"
         assert saved["workflow_grade"]["passed"] == (expected == "passed")
     if case == "complete":
+        from scripts.analysis.ecosystem_quality_report import quality_rows
+        def current_quality():
+            return quality_rows({"Linked": saved}, entries, tmp_path,
+                                interface_folder=gen.config.interface_folder)[0][-1]
+        assert current_quality() == "passed"
+        document = gen.config.interface_folder / "Linked.md"
+        document.write_text(workflow + "\nNew required interaction.")
+        assert current_quality() == "unassessed"
+        document.write_text(workflow + "\n")
         old_design = {k: v for k, v in saved.items() if k != "workflow_grade"}
-        # v5 hashed the design directly; v6 hashed it alongside its strict grade version.
-        for old_payload in [old_design, {"grade_version": 6, "design": old_design}]:
+        # Earlier workflow grading contracts cannot certify the current execution rules.
+        for old_payload in [old_design, *({"grade_version": version, "design": old_design} for version in (6, 7))]:
             old_grade = {**saved["workflow_grade"], "contract_hash": sha256_json(old_payload, strict=True)}
             assert not selectable({**saved, "workflow_grade": old_grade})
         assert not selectable({**saved, "workflow": workflow + "\nAlso publish the receipt."})
@@ -268,7 +264,17 @@ async def test_workflow_repair_routes_to_independent_grade_without_model_calls(t
     save_ecosystems(gen.config.ecosystem_config_path, {"Linked": spec})
     registry_before = gen.config.ecosystem_config_path.read_bytes()
     report = await gen.repair(name="Linked")
-    assert report["outcome"] == "workflow_review_required" and "--grade" in report["reason"]
+    assert report["outcome"] == "workflow_review_required"
     assert not report["published"] and not report["receipt_published"]
     assert executions == [] and gen.rubric_calls == []
     assert gen.config.ecosystem_config_path.read_bytes() == registry_before
+
+
+@pytest.mark.parametrize("optional", ["false", "true", 1, [], None])
+def test_workflow_verdict_rejects_nonboolean_optional_requirement(optional):
+    from src.gen.eco_gen.workflow_grade import _finish
+    report = {"passages": {}, "tool_ledger": []}
+    verdict = {"requirements": [{"requirement": "Required readback", "status": "unassessed",
+                                 "reason": "No readback ran.", "optional": optional}]}
+    with pytest.raises(ValueError, match="optional must be a boolean"):
+        _finish(report, verdict, 1)

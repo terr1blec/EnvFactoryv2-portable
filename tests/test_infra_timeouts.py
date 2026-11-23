@@ -391,3 +391,47 @@ async def test_request_gate_bounds_case_fanout(monkeypatch):
     gen = SimpleNamespace(config=SimpleNamespace(connection_max_retries=0), _request_gate=asyncio.Semaphore(2))
     assert await asyncio.gather(*(Gen._run_agent_attempts(gen, None, None) for _ in range(7))) == ["done"] * 7
     assert maximum == 2
+
+
+@pytest.mark.asyncio
+async def test_gateway_reasoning_content_policy_rejection_retries_once_without_prior_reasoning(monkeypatch):
+    seen_inputs = []
+
+    async def fetch(self, system_instructions, inp, settings, *args, stream=False, **kwargs):
+        seen_inputs.append(inp)
+        if any(isinstance(item, dict) and item.get("type") == "reasoning" for item in inp):
+            raise litellm.APIError(
+                403,
+                '{"code":"4003","result":"unauthorized_access_rejected: ","rejected_fields":["ReqBody.messages.<#>7.reasoning_content"]}',
+                model="m", llm_provider="deepseek",
+            )
+        return None, _Chunks([0.0])
+
+    monkeypatch.setattr(LitellmModel, "_fetch_response", fetch)
+    monkeypatch.setattr(litellm, "stream_chunk_builder", lambda collected: SimpleNamespace(usage=SimpleNamespace(prompt_tokens=1), n=len(collected)))
+    model = DegenGuardLitellmModel(model="m")
+    original = [
+        {"role": "user", "content": "hi"},
+        {"type": "reasoning", "summary": [{"type": "summary_text", "text": "a@example.com"}]},
+        {"type": "function_call", "name": "f", "arguments": "{}"},
+    ]
+    response = await model._fetch_response(None, original, ModelSettings())
+    assert response.n == 1 and len(seen_inputs) == 2
+    assert len(original) == 3  # caller's list is never mutated in place
+    assert all(item.get("type") != "reasoning" for item in seen_inputs[1])
+
+    # Without reasoning items in input, the 4003 rejection propagates immediately (no blind resend).
+    seen_inputs.clear()
+    async def always_reject(self, system_instructions, inp, settings, *args, stream=False, **kwargs):
+        seen_inputs.append(inp)
+        raise litellm.APIError(
+            403,
+            '{"code":"4003","result":"unauthorized_access_rejected: ","rejected_fields":["ReqBody.messages.<#>1.content"]}',
+            model="m", llm_provider="deepseek",
+        )
+
+    monkeypatch.setattr(LitellmModel, "_fetch_response", always_reject)
+    with pytest.raises(litellm.APIError):
+        await model._fetch_response(None, original, ModelSettings())
+    assert len(seen_inputs) == 1
+

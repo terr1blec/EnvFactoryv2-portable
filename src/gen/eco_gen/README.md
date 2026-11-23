@@ -11,7 +11,7 @@ an available ecosystem before Plan → Seed → QueryGen.
 
 Design writes the main business workflow using the [English template](../../../envs/interface/interface.md). It names who supplies a fact, who acts on it and where the outcome can be observed. Document essential anti-shortcut rules under `Mandatory guardrails` and separate optional branches. The registry stores the Markdown in `workflow` and exports it to `envs/interface/<ecosystem>.md`. Each member's author receives the shared guide and its own role. [Room booking example](../../../envs/interface/examples/room-booking.md)
 
-Run `python scripts/gen/run_ecogen.py --ecosystem NAME --grade` to grade the published version independently. The judge uses public tools. Admission requires a verified main workflow, all explicit guardrails tested and at least one downstream state change with independent readback. Untested secondary branches appear in warnings. A reproduced contradiction fails the grade. Missing essential evidence leaves it incomplete. Batch admission can run a targeted repair on a reproduced, localized failure before passing verified business scope to ScenGen. Older structured-handoff definitions keep their existing evaluation and repair path.
+Run `python scripts/gen/run_ecogen.py --ecosystem NAME --grade` to grade the published version independently. The judge uses public tools to assess the main workflow and stated guardrails. The host requires cross-member participation and a demonstrated state change; business meaning and requirement coverage remain the agent's judgment, not universal correctness proof. A current failed or incomplete grade stops task generation. New workflows require explicit maintenance and regrading; older structured-handoff definitions retain their existing automatic repair path.
 
 ## 生成与评分流程图
 
@@ -68,25 +68,22 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    CLI["单独复评当前生态<br/>run_ecogen.py · grade_saved"] --> Freeze
-    Batch["批量生成或出题前检查本版成绩<br/>grade.py · admit_workflow"] -->|缺少本版成绩| Freeze
+    CLI["单独复评当前生态<br/>run_ecogen.py · main"] --> Freeze
+    Batch["出题前检查本版成绩<br/>run_gen.py · require_workflow_grade"] -->|缺少或过期| Freeze
     Batch -->|本版已通过| Tasks
-    Batch -->|本版已失败| Repair
-    Freeze["固定工作流和全部成员源码<br/>grade.py · _capture"] --> Run["agent 读文档、自选工具并操作<br/>workflow_grade.py · assess_workflow"]
-    Run --> Ledger["记录公开实参、返回及状态有无变化<br/>workflow_runner.py · WorkflowRunner.call"]
-    Ledger --> Decide{"核对业务结论和写入后的独立读回<br/>workflow_grade.py · _assess / _result"}
-    Decide -->|主流程和明定底线均验证| Pass["passed，可带未测次要分支的 warnings<br/>grade.py · grade"]
-    Decide -->|缺少主流程或底线证据| Stop["incomplete，保留记录并跳过<br/>grade.py · grade"]
-    Decide -->|实测与文档矛盾| Fail["failed，保留真实断点<br/>workflow_grade.py · _result"]
-    Fail -->|批量或显式 --repair| Repair["只修证据指向的 1–2 个成员<br/>workflow_repair.py · repair_workflow"]
-    Repair -->|隔离候选，全生态重新评分| Run
-    Repair -->|无法定位或用完两轮| Skip["跳过并保留原版和报告<br/>workflow_repair.py · repair_workflow"]
-    Pass -->|原版，或修后重放原失败并通过发布检查| Tasks["仅把验证过的业务范围交给 Plan 和 Seed<br/>scen_gen/__init__.py · _workflow_task_scope"]
+    Batch -->|本版已失败| Stop
+    Freeze["固定工作流和全部成员源码<br/>grade.py · _capture"] --> Clock["核对已发布的开局时间<br/>grade.py · grade"]
+    Clock -->|一致| Run["agent 读文档并操作公开工具<br/>workflow_grade.py · assess_workflow"]
+    Clock -->|不一致| Stop
+    Run --> Ledger["记录实参、返回和状态变化<br/>workflow_runner.py · WorkflowRunner.call"]
+    Ledger --> Decide["核对判词、参与成员和实际写入<br/>workflow_grade.py · _finish"]
+    Decide -->|passed| Tasks["进入 Plan 和 Seed<br/>run_gen.py · _generate"]
+    Decide -->|failed 或 incomplete| Stop["停止本批，保留原环境和报告<br/>run_gen.py · require_workflow_grade"]
 ```
 
 Grade 的总项为 `collaboration`。举例来说，审核返回 `fail`，登记端接受 `no`。agent 应自主传递相同业务事实，在接收方写入并独立读回。宿主核对同一场景的实际状态变化和调用顺序，两套参数及取值可以不同。两端各读一次无法获得训练准入。
 
-在 `grade.json` 中，`requirements` 引用文档段落和 `tool_ledger` 的调用编号。`core` 和明确的 `guardrail` 缺证会阻断入库，未测 `detail` 留在 `warnings`。实测证伪文档要求判 `failed`。写错 JSON 或漏填判词理由时可用原会话关掉工具补一次。`verified_core` 和 `verified_guardrails` 供 ScenGen 限定出题范围。v8 会重新核对注册表成绩、设计、当前源码与报告。[评分与证据校验](./workflow_grade.py) · [公开工具执行器](./workflow_runner.py)
+`grade.json` 的 `requirements` 保留业务判词和公开调用 E ID，`tool_ledger` 保留真实实参、结果与状态变化。`optional` 必须是布尔值；未验证的必要结果使评分 incomplete，实测矛盾使评分 failed。宿主检查跨成员参与和实际写入，业务含义与需求覆盖仍由 agent 判断。v8 将开局时间核对纳入评分，并使旧版成绩过期。[评分与证据校验](./workflow_grade.py) · [公开工具执行器](./workflow_runner.py)
 
 ### 运行命令与结果位置
 
@@ -200,6 +197,11 @@ If no member is missing and the saved handoff receipt still matches the unchange
 contract and every current source hash, resume keeps that receipt and does not
 start another audit. A changed contract, missing member, or stale/failed receipt
 still requires joint validation.
+Readiness requires captured/on-disk source hashes to match each member's registered
+`code_sha256`, not merely a previously passing receipt. ScenGen applies the same declared
+source check before admitting a member to selection.
+The quality report accepts `--interface-folder`; its workflow snapshot includes the same
+exported interface file (or absent-file marker) as Grade, so current reports can be reused.
 New members' sources and admission metadata also stay private until publication;
 reused members are neither rewritten nor labeled as repairs. A confirmed contradiction
 on an unchanged original handoff may invalidate its old native receipt; missing evidence

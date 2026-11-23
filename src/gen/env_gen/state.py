@@ -168,6 +168,7 @@ def validate_judge_output(
             for entry in ledger
             if outcome(entry) == "success"
         }
+        fresh_successful_names = set(successful_names)
         if pre_verified_tools:
             successful_names.update(pre_verified_tools)
         if "L1" in reusable_passes:
@@ -175,7 +176,7 @@ def validate_judge_output(
             successful_names.update(prior_successful_tool_names or set())
         elif l1["evidence"].startswith("Fresh+Reused:"):
             # Mixed reuse never exempts L3/L5 or supplies a fresh call by itself.
-            if not successful_names.intersection(expected_tool_names):
+            if not fresh_successful_names.intersection(expected_tool_names):
                 evidence_errors["L1"] = "Fresh+Reused: L1 requires a fresh successful public tool call."
             successful_names.update(mixed_l1_tool_names or set())
         missing_tools = sorted(set(expected_tool_names) - successful_names)

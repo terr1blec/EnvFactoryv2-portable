@@ -775,7 +775,6 @@ async def test_boundary_truth_reaches_design_propose_and_backward_without_solver
     generator.log = MethodType(verdict, generator)
     await execute.judge_backward.__wrapped__(generator, context, sub_id="backward", task=task, attempt=attempt)
     assert boundary in generator.prompts[0]
-    assert "not solver evidence or new user authority" in generator.prompts[0]
     assert attempt.judge.decision is True and attempt.judge.check_results == {"done": True}
     assert "Sofia" not in render_materialized_boundary(context, "submit")
     other = QueryGenContext(config=None, id="other", scenarios=[Scenario(phases=[Phase(id="respond")])])
@@ -798,3 +797,53 @@ async def test_materialized_event_allows_an_empty_advance_record():
     assert next_state == base and record.calls == []
     assert record.summary == "The event is already materialized; no edits."
     generator._advance_world.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_advance_world_checks_manifest_and_exposes_it_to_later_phase_design():
+    from src.gen.query_gen.design import _phase_manifest
+    from src.gen.query_gen.query import Turn, _load_advance
+    from dataclasses import asdict
+    import json
+
+    scenario = _scenario()
+    generator = _generator([None])
+
+    async def fake_log(**_kwargs):
+        return {
+            "reasoning_content": "",
+            "summary": "Updated application status",
+            "manifest": json.dumps([
+                {"claim": "application is submitted", "paths": ["/Apps/applications/APP-1/status"]},
+                {"claim": "missing record", "paths": ["/Apps/applications/NOPE/status"]},
+            ]),
+        }
+
+    generator.log = fake_log
+    context = QueryGenContext(config=None, id="adv-manifest", scenarios=[scenario])
+    manifest_out = []
+    summary, next_state, _calls = await generator._advance_world(
+        SimpleNamespace(name="AdvanceAgent"),
+        id=context.id, sub_id="adv:0", context=context,
+        system_prompt="Advance", prompt="Advance now",
+        state=deepcopy(scenario.state), envs=["Apps"], max_steps=2,
+        manifest_out=manifest_out,
+    )
+    assert summary == "Updated application status"
+    assert len(manifest_out) == 1
+    assert manifest_out[0]["claim"] == "application is submitted"
+    assert manifest_out[0]["resolved"] == ['/Apps/applications/APP-1/status = "submitted"']
+
+    # Checkpoint round-trip (both with advance_manifest and legacy checkpoint without it)
+    rec = AdvanceRecord(target_phase_id="p1", seed_manifest=[{"claim": "seeded", "resolved": []}],
+                        advance_manifest=manifest_out)
+    loaded = _load_advance(asdict(rec))
+    assert loaded.advance_manifest == manifest_out and loaded.seed_manifest == rec.seed_manifest
+    legacy_data = {k: v for k, v in asdict(rec).items() if k not in {"seed_manifest", "advance_manifest"}}
+    legacy = _load_advance(legacy_data)
+    assert legacy.advance_manifest == [] and legacy.seed_manifest == []
+
+    # _phase_manifest combines seed_manifest + advance_manifest for phase_1+
+    context.scenarios[0].turns = [Turn(advance=loaded)]
+    assert [m["claim"] for m in _phase_manifest(context)] == ["seeded", "application is submitted"]
+

@@ -1,105 +1,49 @@
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from src.gen import Gen, GenContextManager
 from src.utils.decorator import ModelOutputValidationError, retry
+from src.utils.parser import parse_structured_output
 
 
 @pytest.mark.asyncio
-async def test_run_stage_retains_initial_contract_after_consuming_mailbox():
-
-    generator = SimpleNamespace()
-    generator.config = SimpleNamespace(max_sdk_turns=3)
-    generator.context_manager = GenContextManager()
-    received = []
-
-    async def run_agent(_agent, **kwargs):
-        received.append(kwargs["input"])
-        return object()
-
-    async def log(**_kwargs):
-        return {"result": "ok"}
-
-    generator._run_agent = run_agent
-    generator.log = log
+async def test_run_stage_retains_initial_contract_after_consuming_mailbox(generator):
+    generator._run_agent = AsyncMock(return_value=SimpleNamespace(final_output=""))
     agent = SimpleNamespace(name="PlanAgent")
-
-    result = await Gen._run_stage(
-        generator,
-        agent,
-        id="run",
-        sub_id=agent.name,
-        context=None,
+    await Gen._run_stage(
+        generator, agent, id="r", sub_id=agent.name, context=None,
         build_prompt=lambda: "full contract",
     )
-
-    assert result == {"result": "ok"}
-    assert received == ["full contract"]
-    assert generator.context_manager.get_prompt("run", agent.name) is None
-    assert generator.context_manager.get_prompt_contract("run", agent.name) == "full contract"
+    assert generator._run_agent.await_args.kwargs["input"] == "full contract"
+    assert generator.context_manager.get_prompt("r", agent.name) is None
+    assert generator.context_manager.get_prompt_contract("r", agent.name) == "full contract"
 
 
 @pytest.mark.asyncio
-async def test_run_stage_recovers_only_an_entire_bare_json_object():
+@pytest.mark.parametrize("raw", ['{"query": "Do it."}', '```json\n{"query": "Do it."}\n```'])
+async def test_run_stage_recovers_only_an_entire_bare_json_object(generator, raw):
+    generator._run_agent = AsyncMock(return_value=SimpleNamespace(final_output=raw))
+    result = await Gen._run_stage(
+        generator, SimpleNamespace(name="BindAgent"), id="r", sub_id="BindAgent", context=None,
+        build_prompt=lambda: "contract", tags=("proposal",), bare_json_tag="proposal",
+    )
+    assert result == {"proposal": {"query": "Do it."}}
 
-    generator = SimpleNamespace()
-    generator.config = SimpleNamespace(max_sdk_turns=3)
-    generator.context_manager = GenContextManager()
 
-    async def log(**_kwargs):
-        return {}
-
-    generator.log = log
-    # A ```json fence around the bare object is still the bare object
-    for raw in ('{"query": "Do it."}', '```json\n{"query": "Do it."}\n```'):
-        async def run_agent(_agent, **_kwargs):
-            return SimpleNamespace(final_output=raw)
-
-        generator._run_agent = run_agent
-        result = await Gen._run_stage(
-            generator,
-            SimpleNamespace(name="BindAgent"),
-            id="run",
-            sub_id="BindAgent",
-            context=None,
-            build_prompt=lambda: "contract",
-            tags=("proposal",),
-            bare_json_tag="proposal",
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw,error", [
+    ('Result: {"query": "Do it."}', "XML tag"),
+    ('{"reply": "first line",}', "valid JSON"),
+])
+async def test_run_stage_rejects_wrappers_and_reports_malformed_bare_json(generator, raw, error):
+    generator._run_agent = AsyncMock(return_value=SimpleNamespace(final_output=raw))
+    with pytest.raises(AssertionError, match=error):
+        await Gen._run_stage(
+            generator, SimpleNamespace(name="BindAgent"), id="r", sub_id="BindAgent", context=None,
+            build_prompt=lambda: "contract", tags=("proposal",), bare_json_tag="proposal",
         )
-        assert result == {"proposal": {"query": "Do it."}}
-
-
-@pytest.mark.asyncio
-async def test_run_stage_rejects_wrappers_and_reports_malformed_bare_json():
-
-    for raw, error in (
-        ('Result: {"query": "Do it."}', "XML tag"),
-        ('{"reply": "first line",}', "valid JSON"),
-    ):
-        generator = SimpleNamespace()
-        generator.config = SimpleNamespace(max_sdk_turns=3)
-        generator.context_manager = GenContextManager()
-
-        async def run_agent(_agent, **_kwargs):
-            return SimpleNamespace(final_output=raw)
-
-        async def log(**_kwargs):
-            return {}
-
-        generator._run_agent = run_agent
-        generator.log = log
-        with pytest.raises(AssertionError, match=error):
-            await Gen._run_stage(
-                generator,
-                SimpleNamespace(name="BindAgent"),
-                id="run",
-                sub_id="BindAgent",
-                context=None,
-                build_prompt=lambda: "contract",
-                tags=("proposal",),
-                bare_json_tag="proposal",
-            )
 
 
 class _Generator:
@@ -274,27 +218,68 @@ async def test_context_overflow_restarts_a_kept_session_with_the_contract():
         await exhausted.keep(SimpleNamespace(id="run"))
 
 
+@pytest.fixture
+def generator():
+    generator = SimpleNamespace(config=SimpleNamespace(max_sdk_turns=20), context_manager=GenContextManager())
+    generator.log = AsyncMock(side_effect=lambda **kw: parse_structured_output(kw["output"].final_output))
+    yield generator
+    generator.context_manager.close_session("r")
+
+
 @pytest.mark.asyncio
-async def test_run_stage_nudges_once_in_session_when_the_block_is_missing():
+@pytest.mark.parametrize('closing,fenced', [('', False), ('</research_report>', False), ('', True)])
+async def test_xml_report_with_missing_outer_close_is_recovered_without_model_resend(generator, closing, fenced):
+    body = '## Direction\nA museum lab.\n```xml\n<document><message>Ready</message></document>\n```'
+    text = '<research_report>\n' + body + closing
+    output = SimpleNamespace(final_output=f'```markdown\n{text}\n```' if fenced else text)
+    generator._run_agent = AsyncMock(return_value=output)
+    result = await Gen._run_stage(generator, SimpleNamespace(name='ResearchAgent'), id='r', sub_id='ResearchAgent',
+                                  context=None, tags=('research_report',), build_prompt=lambda: 'research')
+    assert result['research_report'] == body
+    assert generator._run_agent.await_count == 1
 
-    generator = SimpleNamespace()
-    generator.config = SimpleNamespace(max_sdk_turns=3)
-    generator.context_manager = GenContextManager()
-    replies = iter(["I am confident. Final output.", '<plan>{"a": 1}</plan>'])
-    inputs = []
 
-    async def run_agent(_agent, **kwargs):
-        inputs.append(kwargs["input"])
-        return SimpleNamespace(final_output=next(replies))
+@pytest.mark.asyncio
+async def test_absent_report_still_gets_a_nudge_instead_of_treating_vendor_xml_as_submission(generator):
+    generator._run_agent = AsyncMock(side_effect=[
+        SimpleNamespace(final_output='<document><message>No report</message></document>'),
+        SimpleNamespace(final_output='<research_report>Actual report</research_report>'),
+    ])
+    result = await Gen._run_stage(generator, SimpleNamespace(name='ResearchAgent'), id='r', sub_id='ResearchAgent',
+                                  context=None, tags=('research_report',), build_prompt=lambda: 'research')
+    assert result['research_report'] == 'Actual report'
+    assert generator._run_agent.await_count == 2
 
-    async def log(*, output, **_kwargs):
-        return {"plan": {"a": 1}} if "<plan>" in output.final_output else {}
 
-    generator._run_agent = run_agent
-    generator.log = log
+@pytest.mark.asyncio
+@pytest.mark.parametrize("after_nudge", [False, True])
+async def test_alternative_outcome_is_returned_without_demanding_normal_tags(generator, after_nudge):
+    conflict = SimpleNamespace(final_output=(
+        "<contract_conflict>Required approval predates its source sample.</contract_conflict>"
+    ))
+    outputs = [SimpleNamespace(final_output="Still preparing the report.")] if after_nudge else []
+    generator._run_agent = AsyncMock(side_effect=outputs + [conflict])
     result = await Gen._run_stage(
-        generator, SimpleNamespace(name="PlanAgent"), id="run", sub_id="PlanAgent", context=None,
-        build_prompt=lambda: "contract", tags=("plan",),
+        generator, SimpleNamespace(name="DraftAgent"), id="r", sub_id="DraftAgent", context=None,
+        tags=("sketch", "guidelines"), alternative_tag="contract_conflict", build_prompt=lambda: "draft",
     )
-    assert result == {"plan": {"a": 1}}
-    assert len(inputs) == 2 and "<plan>...</plan>" in inputs[1]
+    assert result == {"contract_conflict": "Required approval predates its source sample."}
+    assert generator._run_agent.await_count == 1 + int(after_nudge)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mention", [
+    "No <contract_conflict> is necessary.",
+    "No conflict is necessary. <contract_conflict>...</contract_conflict>",
+    "<contract_conflict>incomplete conflict block",
+])
+async def test_mentioned_or_unclosed_alternative_tag_cannot_override_a_valid_report(generator, mention):
+    generator._run_agent = AsyncMock(return_value=SimpleNamespace(
+        final_output=f"<research_report>Actual report</research_report>\n{mention}",
+    ))
+    result = await Gen._run_stage(
+        generator, SimpleNamespace(name="ResearchAgent"), id="r", sub_id="ResearchAgent", context=None,
+        tags=("research_report",), alternative_tag="contract_conflict", build_prompt=lambda: "research",
+    )
+    assert result == {"research_report": "Actual report"}
+    assert generator._run_agent.await_count == 1

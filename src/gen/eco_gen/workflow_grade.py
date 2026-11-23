@@ -80,7 +80,9 @@ def _finish(report, raw, member_count):
         item_passages = item.get("passages") or []
         if not _ids(item_passages, passages):
             raise ValueError(f"Row {index} has unknown passage IDs")
-        optional = bool(item.get("optional", False))
+        optional = item.get("optional", False)
+        if type(optional) is not bool:
+            raise ValueError(f"Row {index} optional must be a boolean")
         status, reason = item["status"], item["reason"]
         refs = item.get("evidence", [])
         if (not _ids(refs, ledger) or (status != "unassessed" and

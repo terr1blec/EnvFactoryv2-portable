@@ -71,16 +71,16 @@ class QueryGenConfig(GenConfig):
     max_evidence_item_chars: int = 2048 # Characters per item in rendered evidence and diagnostics
     max_tool_result_chars: int = 16000 # Characters per live tool result sent to an agent; 0 preserves the full result
     max_history_chars: int = 260000 # Session characters before old results and long messages are shortened (~85k tokens at 3.1 chars/token); 0 disables
-    max_interaction_steps: int = 32 # Tool rounds per Propose, Judge, Contrast, or Advance run
+    max_interaction_steps: int = 40 # Tool rounds per Propose, Judge, Contrast, or Advance run
     max_repeated_results: int = 3 # Identical call/result triples tolerated before the futility fuse warns; 2x hard-stops the attempt
-    max_plan_calls: int = 20 # Public calls allowed in a Propose reference plan
+    max_plan_calls: int = 28 # Public calls allowed in a Propose reference plan
 
     # Construction budget
     max_designs: int = 3 # Design drafts per phase; each gets one Propose plus max_repairs repairs
     max_repairs: int = 2 # Propose repairs per Design before it is redesigned
 
     # Task evolution before GradeGen: each round evolves the last accepted child
-    max_task_evolve: int = 1 # Evolution rounds per phase; 0 disables
+    max_task_evolve: int = 2 # Evolution rounds per phase (easy up to 2, medium capped at 1); 0 disables
     task_evolve_levels: tuple = ("easy", "medium") # Difficulty levels whose parents are evolved
 
     # File management
@@ -445,6 +445,13 @@ class QueryGen(Gen):
                 proposal = None
                 failure = f"Propose produced no valid packet: {exc}"
                 self._reject(task, "unverified", failure)
+            except Exception as exc:
+                if provider_failure_kind(exc) != "content":
+                    raise
+                # A gateway content-policy hit on one candidate must not abort the entire lifecycle.
+                proposal = None
+                failure = f"Propose rejected by gateway content policy: {exc}"
+                self._reject(task, "unverified", failure)
 
             if proposal and "rejection" in proposal:
                 rejection = proposal["rejection"]
@@ -607,6 +614,10 @@ class QueryGen(Gen):
                 packet = await propose.propose(
                     self, context, candidate,
                     sub_id=f"{self.propose_agent.name}:{len(context.turns)}:{candidate.candidate_index}:binding",
+                    preserved_evidence={
+                        check_id: deepcopy(task.construction["evidence"][check_id])
+                        for check_id in task.construction.get("evolution", {}).get("preserved_check_ids", [])
+                    },
                     feedback=propose.proposal_feedback(
                         task,
                         "Grade audit found a request-grounded contract defect:\n"
@@ -616,7 +627,8 @@ class QueryGen(Gen):
                            if previous_rejection else "")
                         + "\nRepair only evidence bindings. Keep task.request, reference_reply and tool_calls "
                           "exactly unchanged. Cover the quoted obligation and its entire relationship scope; "
-                          "use executed events for required order. Do not delete an obligation, narrow a scope, "
+                          'use executed events (with "trajectory": true on the assertion) for required order '
+                          "or no-touch rules. Do not delete an obligation, narrow a scope, "
                           "or require this reference's particular route. Reject if it cannot be observed.",
                     ),
                 )
@@ -648,11 +660,18 @@ class QueryGen(Gen):
                         break
                     previous_rejection = deepcopy(candidate.construction["rejection"])
                     continue
+                if candidate.spec != task.spec:
+                    self._reject(candidate, "contract_repair_drift", "A binding repair must preserve every Design check.")
+                    break
                 candidate.validity_status = "valid"
                 candidate.validity_evidence = "Binding repair accepted by Review, both Judges and the no-op gate."
+                await self._qualify_grade(context, candidate)
+                if candidate.grade_trustworthy is True and not evolve.repaired_witness(context, candidate):
+                    self._reject(candidate, "evolution_witness_drift", "The repaired bindings no longer preserve the parent's W2 witness.")
+                    previous_rejection = deepcopy(candidate.construction["rejection"])
+                    continue
                 task = turn.best_task = candidate
                 previous_rejection = None
-                await self._qualify_grade(context, task)
             except Exception as exc:
                 candidate.construction["contract_repair"]["error"] = f"{type(exc).__name__}: {exc}"
                 if failure_kind := provider_failure_kind(exc):
@@ -765,12 +784,14 @@ class QueryGen(Gen):
             ),
         )
         # An env whose only Advance writes are clocks advance_clocks already moved needs no agent
+        advance_manifest: list = []
         if existing_envs and not all(self._clock_only(env) for env in existing_envs):
             summary, next_state, calls = await self._advance_world(
                 agent, id=context.id, sub_id=f"{agent.name}:{turn_idx}" + (f":retry{attempt}" if attempt else ""),
                 context=context, system_prompt=ADVANCE_AGENT_PROMPT, prompt=prompt,
                 state=base,
                 envs=existing_envs, max_steps=self.config.max_interaction_steps,
+                manifest_out=advance_manifest,
             )
         else:
             summary, next_state, calls = "", base, []
@@ -795,6 +816,7 @@ class QueryGen(Gen):
             seeded_envs=new_envs,
             summary=summary,
             seed_manifest=list(seed_receipt.get("manifest") or []),
+            advance_manifest=advance_manifest,
             seeded_state_sha256={
                 env: sha256_json(state)
                 for env, state in seeded_states.items()

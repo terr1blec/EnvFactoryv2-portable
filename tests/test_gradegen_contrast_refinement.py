@@ -96,7 +96,7 @@ def test_rejected_edit_is_redone_once_then_left_to_audit(monkeypatch):
         final_state={"Env": {"done": True}}, termination_reason="assistant_final",
         judge=Judge(decision=True, request_satisfied=True, check_results={"finish": True}),
     )
-    edit_calls, attempted = [], []
+    edit_calls = []
 
     async def plan_edits(*args, failures=None, **kwargs):
         edit_calls.append(failures)
@@ -104,24 +104,11 @@ def test_rejected_edit_is_redone_once_then_left_to_audit(monkeypatch):
             "tool_calls": task.construction["tool_calls"], "reply": "Alice remains pending.",
         }}, "variations": [], "rejected": {}}
 
-    async def rollout(*args, case_id, instruction, **kwargs):
-        # Contrast runs no rollout: near-misses and variations are plan edits
-        attempted.append((case_id, instruction))
-        return Attempt(
-            trajectory=[{"role": "assistant", "content": case_id}],
-            final_state={"case": case_id, "positive": True}, termination_reason="assistant_final",
-        )
-
-    async def judge(*args, attempt, **kwargs):
-        positive = attempt.final_state["positive"]
-        attempt.judge = Judge(decision=positive, request_satisfied=positive, termination_reason="assistant_final",
-                              check_results={"finish": positive})
 
     executor = Mock()
     monkeypatch.setattr(contrast, "plan_edits", plan_edits)
-    monkeypatch.setattr(contrast, "rollout_case", rollout)
     monkeypatch.setattr(contrast.execute, "execute_calls", executor)
-    monkeypatch.setattr(contrast.execute, "judge_backward", judge)
+    monkeypatch.setattr(contrast.execute, "judge_backward", AsyncMock())
     monkeypatch.setattr(contrast.execute, "replay_attempt", lambda *args: "")
     monkeypatch.setattr(contrast.evidence, "input_identity", lambda *args: {"digest": "test"})
 
@@ -133,7 +120,6 @@ def test_rejected_edit_is_redone_once_then_left_to_audit(monkeypatch):
     assert task.construction["cases"] == []
     failed = task.construction["contrast_repairs"]
     assert len(failed) == 2 and all(item["executor"] == "edit" for item in failed)
-    assert attempted == []
 
 
 
@@ -174,14 +160,12 @@ BUSINESS_REFUSALS = [
 ]
 
 
-@pytest.mark.parametrize("result", AUTHOR_ERRORS)
-def test_argument_and_lookup_errors_are_not_environment_refusals(result):
-    assert not contrast.is_business_refusal(result)
-
-
-@pytest.mark.parametrize("result", BUSINESS_REFUSALS)
-def test_business_rule_refusals_are_identified_for_diagnostics(result):
-    assert contrast.is_business_refusal(result)
+@pytest.mark.parametrize("result, refused", [
+    *[(result, False) for result in AUTHOR_ERRORS],
+    *[(result, True) for result in BUSINESS_REFUSALS],
+])
+def test_business_refusal_classification_distinguishes_author_errors(result, refused):
+    assert contrast.is_business_refusal(result) is refused
 
 
 def _edit_attempt(result, positive=False, name="Bob"):
@@ -209,11 +193,6 @@ def _run_edits(monkeypatch, first_result, second):
     async def plan_edits(*args, **kwargs):
         return edit
 
-    async def rollout(*args, case_id, **kwargs):
-        return Attempt(
-            trajectory=[{"role": "assistant", "content": case_id}],
-            final_state={"positive": True}, termination_reason="assistant_final",
-        )
 
     async def judge(*args, attempt, **kwargs):
         positive = attempt.final_state["positive"]
@@ -221,7 +200,6 @@ def _run_edits(monkeypatch, first_result, second):
                               check_results={"finish": positive})
 
     monkeypatch.setattr(contrast, "plan_edits", plan_edits)
-    monkeypatch.setattr(contrast, "rollout_case", rollout)
     monkeypatch.setattr(contrast.execute, "execute_calls", Mock(side_effect=outcomes))
     monkeypatch.setattr(contrast.execute, "judge_backward", judge)
     monkeypatch.setattr(contrast.execute, "replay_attempt", lambda *args: "")

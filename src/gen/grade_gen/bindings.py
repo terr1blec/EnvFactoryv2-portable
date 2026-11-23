@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import difflib
+import re
 
 from src.gen.task_contract import quotes_request
 from src.utils.decorator import ModelOutputValidationError
@@ -55,13 +57,18 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
         # Inclusion lets stale and extra rows pass, so new bindings justify it; stored ones may omit it
         if op == "rows_include" and (tools is not None or "extras" in item):
             required |= {"extras"}
-        _require(set(item) == required,
-                 f"{op} assertion has extra keys {sorted(set(item) - required, key=str)} "
+        optional = {"trajectory"} if op != "unchanged" else set()
+        _require(required <= set(item) <= (required | optional),
+                 f"{op} assertion has extra keys {sorted(set(item) - (required | optional), key=str)} "
                  f"and missing keys {sorted(required - set(item))}."
                  f" Assertion id: {item.get('id')!r}. Every {op} assertion needs exactly "
-                 f"{sorted(required)}; check every assertion in the packet."
+                 f"{sorted(required)}"
+                 + (f" (optional: {sorted(optional)})" if optional else "")
+                 + "; check every assertion in the packet."
                  + (" rows_include needs extras: why extra or leftover rows in this scope are harmless; "
                     "use rows_equal when they are not." if op == "rows_include" else ""))
+        if "trajectory" in item:
+            _require(type(item["trajectory"]) is bool, f"{item.get('id')}.trajectory must be boolean.")
         if "extras" in required:
             _require(isinstance(item["extras"], str) and bool(item["extras"].strip()),
                      f"{item.get('id')}.extras must say why extra or leftover rows are harmless.")
@@ -133,11 +140,14 @@ def clause_binding_problems(assertions: dict, mandatory_fields: dict, evidence: 
     Declaring a field arbitrary anywhere cannot discharge its mandatory clause elsewhere.
     """
     _require(isinstance(assertions, dict), "Review clause assertions must map checks to assertions.")
-    problems, frozen_assertions = [], {}
+    problems = []
+    all_frozen = {
+        cid: {item["id"]: item for item in entry.get("binding", {}).get("assertions", [])}
+        for cid, entry in evidence.items()
+    }
     for check_id, linked in assertions.items():
         _require(isinstance(linked, dict), "Review clause assertions must map assertion ids to fields.")
-        frozen = {item["id"]: item for item in evidence.get(check_id, {}).get("binding", {}).get("assertions", [])}
-        frozen_assertions[check_id] = frozen
+        frozen = all_frozen.get(check_id, {})
         if not frozen or not linked:
             problems.append(f"Review clause needs an existing check and nonempty assertion ids: {check_id}.")
         for assertion_id, fields in linked.items():
@@ -146,20 +156,26 @@ def clause_binding_problems(assertions: dict, mandatory_fields: dict, evidence: 
             fields[:] = dict.fromkeys(fields)
             assertion = frozen.get(assertion_id)
             if assertion is None:
-                problems.append(f"Review must cite {check_id}'s frozen assertion ids, not {assertion_id}.")
+                problems.append(
+                    f"Review must cite {check_id}'s frozen assertion ids ({sorted(frozen)}), not {assertion_id}."
+                )
                 continue
             if not fields:
-                problems.append(f"Review.{check_id}/{assertion_id} compares no fields.")
+                if assertion["op"] != "unchanged":
+                    problems.append(f"Review.{check_id}/{assertion_id} compares no fields.")
             elif assertion["op"] == "unchanged":
                 if set(fields) & set(assertion["ignore_fields"]):
                     problems.append(f"Review.{check_id}/{assertion_id} cites ignored preservation fields.")
             elif not set(fields) <= set(assertion["fields"]):
-                problems.append(f"Review.{check_id}/{assertion_id} cites fields absent from its frozen projection.")
+                problems.append(
+                    f"Review.{check_id}/{assertion_id} cites fields absent from its frozen projection "
+                    f"(available: {assertion['fields']})."
+                )
     _require(isinstance(mandatory_fields, dict), "Review.mandatory_fields must be a field-disposition object.")
-    unbound = {
-        field: check_id for check_id, entry in evidence.items()
+    unbound = [
+        (field, check_id) for check_id, entry in evidence.items()
         for field in entry.get("binding", {}).get("unbound_fields", {})
-    }
+    ]
     environments = {source["env"] for entry in evidence.values()
                     for assertion in entry.get("binding", {}).get("assertions", [])
                     for source in [assertion, *assertion.get("sources", [])] if "env" in source}
@@ -177,21 +193,49 @@ def clause_binding_problems(assertions: dict, mandatory_fields: dict, evidence: 
         _require(isinstance(disposition, list) and (not disposition or len(disposition) == 3)
                  and all(isinstance(part, str) and part for part in disposition),
                  f"Review mandatory field {path} needs [check_id, assertion_id, compared_field] or [].")
+        disp_valid = False
+        disp_is_join = False
+        disp_check_id = None
         if disposition:
-            check_id, assertion_id, field = disposition
-            assertion = frozen_assertions.get(check_id, {}).get(assertion_id)
-            if assertion is None or field not in assertions.get(check_id, {}).get(assertion_id, []):
-                problems.append(f"Review mandatory field {path} must point to a compared field in this clause's assertions.")
+            disp_check_id, assertion_id, field = disposition
+            assertion = all_frozen.get(disp_check_id, {}).get(assertion_id)
+            if assertion is None:
+                avail = {cid: sorted(aids) for cid, aids in all_frozen.items() if aids}
+                problems.append(
+                    f"Review mandatory field {path} must cite a frozen check and assertion id "
+                    f"(available: {avail})."
+                )
             elif assertion["op"] == "unchanged":
+                scope = f"{assertion['env']}.{assertion['path'][0]}"
                 if parts[:2] != [assertion["env"], str(assertion["path"][0])]:
-                    problems.append(f"Review mandatory field {path} points to a different preservation scope.")
-                if parts[2] in assertion["ignore_fields"]:
-                    problems.append(f"Mandatory field {path} is ignored by {check_id}/{assertion_id}.")
+                    problems.append(f"Review mandatory field {path} points to a different preservation scope ({scope}).")
+                elif parts[2] in assertion["ignore_fields"] or field in assertion["ignore_fields"]:
+                    problems.append(f"Mandatory field {path} is ignored by {disp_check_id}/{assertion_id}.")
+                else:
+                    linked_fields = assertions.setdefault(disp_check_id, {}).setdefault(assertion_id, [])
+                    if field not in linked_fields:
+                        linked_fields.append(field)
+                    disp_valid = True
+            elif field not in assertion["fields"]:
+                problems.append(
+                    f"Review mandatory field {path} cites {field!r} which is not in "
+                    f"{disp_check_id}/{assertion_id}'s frozen fields ({assertion['fields']})."
+                )
+            else:
+                linked_fields = assertions.setdefault(disp_check_id, {}).setdefault(assertion_id, [])
+                if field not in linked_fields:
+                    linked_fields.append(field)
+                disp_valid = True
+                disp_is_join = assertion.get("expected") == [] or _compared_via_join(parts[-1], {field})
         else:
             problems.append(f"Mandatory field {path} has no compared-field disposition.")
-        for waived, check_id in unbound.items():
-            if canonical_path == waived or canonical_path.startswith(waived + ".") or waived.startswith(canonical_path + "."):
-                problems.append(f"Mandatory field {path} conflicts with {check_id}.unbound_fields[{waived!r}].")
+        for waived, waived_check_id in unbound:
+            # Another check's waiver (sibling row/producer) or a dynamic-join comparison
+            # (expected=[] mismatch predicate / derived join field) does not weaken this assertion.
+            if disp_valid and (waived_check_id != disp_check_id or disp_is_join):
+                continue
+            if _waived_matches(canonical_path, waived) or _waived_matches(waived, canonical_path):
+                problems.append(f"Mandatory field {path} conflicts with {waived_check_id}.unbound_fields[{waived!r}].")
     return problems
 
 
@@ -242,8 +286,20 @@ def _path_hint(initial: dict, source: dict) -> str:
             value = _gg_path(initial, source["env"], path[:depth])
         except (ValueError, KeyError, TypeError, IndexError):
             continue
-        keys = sorted(value)[:25] if isinstance(value, dict) else f"a list of {len(value)} items" if isinstance(value, list) else type(value).__name__
-        return f"{path[:depth]!r} resolves in stored state and holds {keys}; bind to stored fields, not API response fields."
+        if isinstance(value, dict):
+            keys = sorted(value)[:25]
+            nearest = ""
+            if depth < len(path):
+                missing = str(path[depth])
+                matches = difflib.get_close_matches(missing, [str(k) for k in value], n=3, cutoff=0.45)
+                if matches:
+                    nearest = f" Nearest keys for {missing!r}: {matches}."
+            return (
+                f"{path[:depth]!r} resolves in stored state and holds {keys}.{nearest} "
+                "Bind to stored fields, not API response fields."
+            )
+        summary = f"a list of {len(value)} items" if isinstance(value, list) else type(value).__name__
+        return f"{path[:depth]!r} resolves in stored state and holds {summary}; bind to stored fields, not API response fields."
     return ""
 
 
@@ -289,11 +345,31 @@ def _gg_leaves(value, path=""):
         yield path, value
 
 
+_ISO_DATETIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T")
+
+
 def _gg_choices(initial, final, trajectory):
     """Stable changed values supplied by public call arguments, not generated bookkeeping."""
-    arguments = [(path.rsplit(".", 1)[-1], value)
-                 for event in trajectory or []
-                 for path, value in _gg_leaves(_gg_decode(event.get("arguments")) or {})]
+    initial_strings = {
+        value for _, value in _gg_leaves(initial or {})
+        if isinstance(value, str) and value
+    }
+    seen_arg_strings: set[str] = set()
+    minted_strings: set[str] = set()
+    arguments = []
+    for event in trajectory or []:
+        for path, value in _gg_leaves(_gg_decode(event.get("arguments")) or {}):
+            if isinstance(value, str) and value:
+                if value in minted_strings:
+                    continue
+                seen_arg_strings.add(value)
+            arguments.append((path.rsplit(".", 1)[-1], value))
+        for _, res_val in _gg_leaves(_gg_decode(event.get("result")) or {}):
+            if (isinstance(res_val, str) and res_val
+                    and res_val not in initial_strings
+                    and res_val not in seen_arg_strings
+                    and not _ISO_DATETIME_RE.match(res_val)):
+                minted_strings.add(res_val)
     written = _gg_touched(initial, final)
     for env, collections in _gg_added(initial, final).items():
         records = _gg_records(final[env])
@@ -313,11 +389,46 @@ def _gg_choices(initial, final, trajectory):
                         continue
                     for path, value in _gg_leaves(stable[field], field):
                         leaf = path.rsplit(".", 1)[-1]
-                        if any((arg == leaf or isinstance(value, str) and bool(value))
+                        is_iso_ts = isinstance(value, str) and bool(_ISO_DATETIME_RE.match(value))
+                        if any((arg == leaf or (isinstance(value, str) and bool(value) and not is_iso_ts))
                                and _gg_same(value, supplied) for arg, supplied in arguments):
                             if isinstance(record, list):
                                 path = path.split(".", 1)[1] # Strip only an actual stored version index.
                             yield env, name, key, path, value
+
+
+_JOIN_FIELD_TOKENS = frozenset({
+    "same", "match", "matches", "matched", "equal", "equals", "eq", "aligned", "align",
+    "parity", "mirrors", "mirror", "agrees", "agree", "agreement", "consistent", "join", "joined",
+})
+_INTERIOR_INDEX_RE = re.compile(r"\.\d+(?=\.)")
+
+
+def _waived_matches(qualified: str, waived: str) -> bool:
+    """Match exact, prefix, or list-wildcard/index-elided paths without conflating trailing numeric keys."""
+    if qualified == waived or qualified.startswith(waived + "."):
+        return True
+    norm_q = _INTERIOR_INDEX_RE.sub(".*", qualified)
+    norm_w = _INTERIOR_INDEX_RE.sub(".*", waived)
+    if norm_q == norm_w or norm_q.startswith(norm_w + "."):
+        return True
+    stripped_q = _INTERIOR_INDEX_RE.sub("", qualified)
+    return stripped_q == waived or stripped_q.startswith(waived + ".")
+
+
+def _compared_via_join(leaf: str, compared: set[str]) -> bool:
+    """Whether `compared` contains a derived join field (e.g. `same_config_digest`, `plan_version_matches`)."""
+    if len(leaf) < 4:
+        return False
+    pattern = re.compile(rf"(?:^|_){re.escape(leaf)}(?:_|$)")
+    for comp in compared:
+        if comp == leaf or not pattern.search(comp):
+            continue
+        remainder = pattern.sub("_", comp).strip("_")
+        tokens = {tok for tok in remainder.split("_") if tok}
+        if tokens & _JOIN_FIELD_TOKENS:
+            return True
+    return False
 
 
 def undisposed_choices(evidence: dict, initial: dict, final: dict, trajectory: list) -> list[dict]:
@@ -341,10 +452,24 @@ def undisposed_choices(evidence: dict, initial: dict, final: dict, trajectory: l
     for env, name, key, path, value in sorted(
             _gg_choices(initial, final, normalize_trajectory(trajectory)), key=lambda row: row[:4]):
         field = path
+        leaf = field.rsplit(".", 1)[-1]
         qualified = f"{env}.{name}.{field}"
-        if (field.split(".", 1)[0] in compared or field.rsplit(".", 1)[-1] in compared
-                or any(qualified == waived or qualified.startswith(waived + ".") for waived in unbound)
+        if (field.split(".", 1)[0] in compared or leaf in compared
+                or _compared_via_join(leaf, compared)
+                or any(_waived_matches(qualified, waived) for waived in unbound)
                 or any(_gg_same(value, item) for item in expected)):
             continue
         choices.append({"field": qualified, "record": key, "value": value})
     return choices
+
+
+def format_undisposed_choices(choices: list[dict], *, limit: int = 24) -> str:
+    """Group undisposed choices by (Env, collection, record_id) for compact single-pass repair."""
+    import json
+    grouped: dict[str, dict[str, object]] = {}
+    for item in choices[:limit]:
+        parts = item["field"].split(".", 2)
+        group_key = f"{parts[0]}.{parts[1]}[{item['record']}]" if len(parts) == 3 else f"[{item['record']}]"
+        grouped.setdefault(group_key, {})[item["field"]] = item["value"]
+    suffix = f" (+{len(choices) - limit} more)" if len(choices) > limit else ""
+    return json.dumps(grouped, ensure_ascii=False) + suffix

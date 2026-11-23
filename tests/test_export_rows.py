@@ -323,6 +323,26 @@ def test_source_exclusion_report_blocks_rl_without_mutating_tasks_or_sft(qualifi
     assert result["excluded"] == log.excluded
 
 
+def test_task_exclusions_filter_exact_phase_and_current_reward_source(qualified_task, tmp_path):
+    sample = process_data.load_query_sample(qualified_task)
+    turn = sample["scenarios"][0]["turns"][0]
+    source = turn["best_task"]["construction"]["qualification"]["grade_fcn_sha256"]
+    path = tmp_path / "task-exclusions.json"
+    path.write_text(json.dumps({"sources": [], "tasks": [{"lifecycle_id": sample["id"],
+        "phase": "phase_0", "grade_fcn_sha256": source}]}))
+    log = process_data.ExportLog.from_source_exclusions(path)
+    assert process_data.convert_to_slime_format(sample, log=log) == []
+    assert log.excluded[0]["reason"] == "task_quality_exclusion"
+
+    path.write_text(json.dumps({"sources": [], "tasks": [{"lifecycle_id": sample["id"],
+        "phase": "phase_9", "grade_fcn_sha256": source}]}))
+    assert len(process_data.convert_to_slime_format(sample, log=process_data.ExportLog.from_source_exclusions(path))) == 1
+
+    path.write_text(json.dumps({"sources": [], "tasks": [{"lifecycle_id": sample["id"],
+        "phase": "phase_0", "grade_fcn_sha256": "a" * 64}]}))
+    assert len(process_data.convert_to_slime_format(sample, log=process_data.ExportLog.from_source_exclusions(path))) == 1
+
+
 @pytest.mark.parametrize("review, trials, expected", [
     ({"verdict": "keep"}, [], ""),
     ({"verdict": "drop"}, [], "drop"),
@@ -633,6 +653,7 @@ def test_difficulty_comes_from_the_references_write_work_not_the_probe():
     # The string arguments decode; the short value and the bool carry no write work
     assert _task_difficulty(task, {"trajectory": _trajectory(*reads, write)}) == {
         "level": "easy", "source": "structure", "calls": 7, "writes": 1, "write_values": 2,
+        "capped_write_values": 2, "unique_write_tools": 1, "write_envs": 1,
         "checks": 2, "reference_calls": 7, "levers": ["affected_set"],
     }
     assert _task_difficulty({"spec": spec}, {"trajectory": []})["level"] == "easy"
@@ -640,15 +661,22 @@ def test_difficulty_comes_from_the_references_write_work_not_the_probe():
 
 def test_difficulty_levels_score_write_work_and_checks():
     from src.gen.query_gen.complexity import difficulty_level
-    # Write work: a short reference or few write values scores 0, 21+ values 2, else 1
-    assert difficulty_level({"calls": 5, "write_values": 40}, 2) == "easy"
-    assert difficulty_level({"calls": 6, "write_values": 6}, 6) == "easy"
-    assert difficulty_level({"calls": 6, "write_values": 7}, 2) == "easy"
-    # Three or more checks add a point
-    assert difficulty_level({"calls": 6, "write_values": 7}, 3) == "medium"
-    assert difficulty_level({"calls": 6, "write_values": 21}, 2) == "medium"
-    assert difficulty_level({"calls": 6, "write_values": 20}, 6) == "medium"
-    assert difficulty_level({"calls": 6, "write_values": 21}, 3) == "hard"
+    # Single-write tasks stay easy even with bloated JSON payloads (capped per write)
+    assert difficulty_level({"calls": 4, "writes": 1, "write_values": 29, "capped_write_values": 6,
+                             "unique_write_tools": 1, "write_envs": 1}, 2) == "easy"
+    # Few capped write values stay easy even with many checks
+    assert difficulty_level({"calls": 6, "writes": 2, "write_values": 6, "capped_write_values": 6,
+                             "unique_write_tools": 2, "write_envs": 1}, 6) == "easy"
+    # Two-write JSON bloat (0036/p0 pattern) stays medium, not hard
+    assert difficulty_level({"calls": 8, "writes": 2, "write_values": 25, "capped_write_values": 12,
+                             "unique_write_tools": 2, "write_envs": 1}, 3) == "medium"
+    # Concise multi-env 3-write task is hard without a calls<=5 cliff
+    assert difficulty_level({"calls": 5, "writes": 3, "write_values": 15, "capped_write_values": 15,
+                             "unique_write_tools": 3, "write_envs": 2}, 3) == "hard"
+    # Preservation checks do not inflate state-check bonus
+    checks = [{"evidence_kind": "state"}, {"evidence_kind": "preservation"}, {"evidence_kind": "preservation"}]
+    assert difficulty_level({"calls": 5, "writes": 2, "write_values": 8, "capped_write_values": 8,
+                             "unique_write_tools": 2, "write_envs": 1}, checks) == "easy"
 
 
 def test_profile_counts_nested_write_values_and_skips_reads():
@@ -658,7 +686,10 @@ def test_profile_counts_nested_write_values_and_skips_reads():
         ("Desk_check_availability", {"room": "R-101"}),
         ("Desk_list_rooms", {}),
     )
-    assert reference_profile(trajectory) == {"calls": 3, "writes": 1, "write_values": 3}
+    assert reference_profile(trajectory) == {
+        "calls": 3, "writes": 1, "write_values": 3,
+        "capped_write_values": 3, "unique_write_tools": 1, "write_envs": 1,
+    }
 
 
 def test_bundled_rows_resolve_to_their_own_env_snapshots(tmp_path, monkeypatch):

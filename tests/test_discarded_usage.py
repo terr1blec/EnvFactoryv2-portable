@@ -275,3 +275,37 @@ async def test_run_agent_forwards_session_once_and_resumes_from_it(monkeypatch, 
     assert [kwargs["session"] for kwargs in seen] == [session, session]
     assert seen[0]["input"] == "prompt"
     assert seen[1]["input"] == [], "a run that persisted new turns must resume rather than resend"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [OSError, asyncio.CancelledError])
+async def test_failed_log_dump_retains_old_and_concurrent_records(tmp_path, monkeypatch, failure):
+    logger = GenLogger(tmp_path)
+    model = _FakeModel()
+    logger.track_model(model)
+    model.bill(_usage(1000, 0, 100))
+    early = {"agent": "A", "messages": [], "usage": {}}
+    late = {"agent": "B", "messages": [], "usage": {}}
+    logger.add_log("run1", "sub", early)
+
+    class FailedFile:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def write(self, _payload):
+            logger.add_log("run1", "sub", late)
+            raise failure("log write interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("src.gen.aiofiles.open", lambda *_args, **_kwargs: FailedFile())
+        with pytest.raises(failure):
+            await logger.dump_log("run1", "run1.json")
+    await logger.dump_log("run1", "run1.json")
+    saved = json.loads((tmp_path / "run1.json").read_text())
+    assert saved["sub"] == [early, late]
+    assert len(saved["_discarded"]) == 1
+    assert saved["_discarded"][0]["usage"]["requests"] == 1
+    assert "run1" not in logger.logs
