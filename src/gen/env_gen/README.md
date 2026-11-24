@@ -58,11 +58,43 @@ per-finding reason, or `unresolved`, which blocks admission. For a genuine false
 Judge may return `<check_waivers>{"exact finding string": "evidence-based reason"}</check_waivers>`
 alongside its results. Unknown findings, blank reasons and state round-trip waivers are
 invalid. Waivers apply only to the current candidate and complete audit. Reasons appear
-in the existing verdict feedback; persisted verdict and repair keys do not change.
+in verdict feedback and in the generation history's finding resolutions.
 Prior Judge ledgers survive Draft revisions and rerun independently from the canonical
 world so an omitted replay cannot look fixed. The existing Judge-round and correction
 budgets bound these ledgers and all retries. Revision baseline `accepted_findings`
 exemptions remain separate and unchanged.
+
+## Generation evidence
+
+New generation reports add `history.version: 1` and an ordered `history.events` list
+inside the published `judges/<Env>.json`. Judge events retain each round's outcome,
+checklist decisions, finding status, and source, Draft, and default-state hashes.
+Revision events retain the repair reason and its preceding Judge event. Incomplete
+rounds and errors remain distinct from completed verdicts. Draft revisions do not
+reset this history. The existing `scenarios` list still contains only the final verdict.
+Old reports without `history` remain readable. Their missing rounds are unavailable,
+not evidence that generation passed on its first try. No historical report or receipt
+is rewritten.
+
+The published `artifact` points to the published Judge file, not a private report path.
+Operation reports and raw agent logs remain local diagnostics. Credential-shaped
+arguments and their echoed values are redacted in publication copies before truncation.
+Live replay objects are unchanged. Unsafe or oversized final ledger entries are omitted
+as whole entries and counted by `tool_ledger_omitted`. A redacted or oversized trajectory
+is omitted rather than exported as a usable training trace. Diagnostic truncation is
+explicit. History has a 96 KiB UTF-8 limit. If its core metadata cannot fit, publication
+fails instead of silently dropping a round.
+
+Generation reports record `static_grade.status: unassessed` and `reason: not_run`.
+Interactive Judge admission is not a static Grade assessment. The ecosystem quality
+report likewise uses `unassessed` when no current matching Grade exists. These records
+do not start Grade or change its independent cache.
+
+With evolution disabled, `run_gen.py` still saves `tool_refusals` in batch `run.json`.
+The summary retains tool names and counts, not arguments or free-form error messages.
+It has a 16,000-character serialized limit. `tool_refusals_status` is `scanned`,
+`truncated`, or `failed`. The existing scanner can warn and skip malformed or oversized
+logs, so `scanned` does not certify complete coverage. Evolution remains disabled.
 
 ## Standalone grade and repair
 
