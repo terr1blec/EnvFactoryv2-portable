@@ -23,37 +23,24 @@ from src.utils.decorator import ContextOverflowError, provider_failure_kind
 from src.utils.litellm import DegenGuardLitellmModel
 
 
-def _overflow(prompt_tokens: int) -> litellm.BadRequestError:
-    return litellm.BadRequestError(
-        "Requested token count exceeds the model's maximum context length of 131072 tokens. "
-        f"You requested a total of {prompt_tokens + 65536} tokens: {prompt_tokens} tokens from the "
-        "input messages and 65536 tokens for the completion.",
-        model="m", llm_provider="openai",
-    )
+_OVERFLOW_TEXT = (
+    "Requested token count exceeds the model's maximum context length of 131072 tokens. "
+    "You requested a total of {total} tokens: {prompt} tokens from the input messages and 65536 tokens for the completion."
+)
 
 
-@pytest.mark.parametrize("error, tokens", [
-    (_overflow(130618), 130618),
-    (litellm.BadRequestError("The input (226491 tokens) is longer than the model's context length "
-                            "(131072 tokens).", model="m", llm_provider="openai"), 226491),
-])
-def test_context_overflow_formats_are_not_provider_failures(monkeypatch, error, tokens):
-    async def reject(*args, **kwargs):
-        raise error
-
-    monkeypatch.setattr(LitellmModel, "_fetch_response", reject)
-    with pytest.raises(ContextOverflowError, match=f"{tokens} tokens of a 131072-token context") as caught:
-        asyncio.run(DegenGuardLitellmModel(model="m")._fetch_response(None, [], ModelSettings(max_tokens=65536)))
-    assert provider_failure_kind(caught.value) == ""
+def _overflow(prompt_tokens: int, kind=litellm.BadRequestError):
+    return kind(_OVERFLOW_TEXT.format(total=prompt_tokens + 65536, prompt=prompt_tokens), model="m", llm_provider="openai")
 
 
-def test_a_prompt_with_room_left_still_shrinks_the_completion(monkeypatch):
+def _serve(monkeypatch, error, rejections):
+    """Fake the transport: the first `rejections` requests raise `error`, later ones stream nothing; returns each request's max_tokens."""
     budgets = []
 
     async def fetch(self, system, input, settings, *args, stream=False, **kwargs):
         budgets.append(settings.max_tokens)
-        if len(budgets) == 1:
-            raise _overflow(100000)
+        if len(budgets) <= rejections:
+            raise error
 
         async def chunks():
             return
@@ -63,8 +50,77 @@ def test_a_prompt_with_room_left_still_shrinks_the_completion(monkeypatch):
 
     monkeypatch.setattr(LitellmModel, "_fetch_response", fetch)
     monkeypatch.setattr(litellm, "stream_chunk_builder", lambda chunks: SimpleNamespace(usage=SimpleNamespace(prompt_tokens=1)))
-    asyncio.run(DegenGuardLitellmModel(model="m")._fetch_response(None, [], ModelSettings(max_tokens=65536)))
+    return budgets
+
+
+def _request(settings, stream):
+    return asyncio.run(DegenGuardLitellmModel(model="m")._fetch_response(None, [], settings, stream=stream))
+
+
+both_stream_modes = pytest.mark.parametrize("stream", [False, True])
+
+
+@both_stream_modes
+@pytest.mark.parametrize("error, tokens", [
+    (_overflow(130618), 130618),
+    (litellm.BadRequestError("The input (226491 tokens) is longer than the model's context length "
+                             "(131072 tokens).", model="m", llm_provider="openai"), 226491),
+    (_overflow(130618, litellm.ContextWindowExceededError), 130618),
+])
+def test_context_overflow_formats_are_not_provider_failures(monkeypatch, error, tokens, stream):
+    budgets = _serve(monkeypatch, error, 99)
+    with pytest.raises(ContextOverflowError, match=f"{tokens} tokens of a 131072-token context") as caught:
+        _request(ModelSettings(max_tokens=65536), stream)
+    assert provider_failure_kind(caught.value) == ""
+    assert budgets == [65536]
+
+
+@both_stream_modes
+def test_a_dedicated_overflow_without_token_counts_is_still_a_context_overflow(monkeypatch, stream):
+    error = litellm.ContextWindowExceededError("Prompt is too long for this model", model="m", llm_provider="openai")
+    budgets = _serve(monkeypatch, error, 99)
+    with pytest.raises(ContextOverflowError, match="Context limit reached") as caught:
+        _request(ModelSettings(max_tokens=65536), stream)
+    assert provider_failure_kind(caught.value) == ""
+    assert caught.value.__cause__ is error
+    assert budgets == [65536]
+
+
+@both_stream_modes
+@pytest.mark.parametrize("kind", [litellm.BadRequestError, litellm.ContextWindowExceededError])
+def test_a_prompt_with_room_left_still_shrinks_the_completion(monkeypatch, kind, stream):
+    budgets = _serve(monkeypatch, _overflow(100000, kind), 1)
+    settings = ModelSettings(max_tokens=65536)
+    _request(settings, stream)
     assert budgets == [65536, 131072 - 100000 - 512]
+    assert settings.max_tokens == 65536
+
+
+@both_stream_modes
+def test_the_shrunk_completion_is_retried_only_once(monkeypatch, stream):
+    budgets = _serve(monkeypatch, _overflow(100000), 99)
+    with pytest.raises(ContextOverflowError) as caught:
+        _request(ModelSettings(max_tokens=65536), stream)
+    assert provider_failure_kind(caught.value) == ""
+    assert budgets == [65536, 131072 - 100000 - 512]
+
+
+@both_stream_modes
+@pytest.mark.parametrize("error, kind", [
+    (litellm.AuthenticationError(_OVERFLOW_TEXT.format(total=165536, prompt=100000), llm_provider="openai", model="m"),
+     "provider"),
+    (litellm.RateLimitError(_OVERFLOW_TEXT.format(total=165536, prompt=100000), llm_provider="openai", model="m"),
+     "rate_limit"),
+    (litellm.BadRequestError("Invalid 'tools[0].function.name': string does not match pattern",
+                             model="m", llm_provider="openai"), "provider"),
+])
+def test_other_rejections_are_never_context_overflows(monkeypatch, error, kind, stream):
+    budgets = _serve(monkeypatch, error, 99)
+    with pytest.raises(type(error)) as caught:
+        _request(ModelSettings(max_tokens=65536), stream)
+    assert caught.value is error
+    assert provider_failure_kind(caught.value) == kind
+    assert budgets == [65536]
 
 
 def test_a_shown_result_keeps_its_head_and_says_how_much_was_cut():
