@@ -148,11 +148,16 @@ def retry_row(stage: str, agent: str, category: str) -> dict:
             "stage": stage, "agent": agent, "category": category, "at": utc_now()}
 
 
-def usage(prompt_tokens, completion_tokens, cache_hit_tokens=None, reasoning_tokens=None) -> dict:
-    """Provider-reported usage; a missing detail stays None rather than a fabricated zero."""
-    return {"prompt_tokens": int(prompt_tokens or 0), "completion_tokens": int(completion_tokens or 0),
-            "cache_hit_tokens": None if cache_hit_tokens is None else int(cache_hit_tokens),
-            "reasoning_tokens": None if reasoning_tokens is None else int(reasoning_tokens)}
+def _count(value) -> Optional[int]:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def usage(prompt_tokens, completion_tokens, cache_hit_tokens=None, reasoning_tokens=None) -> Optional[dict]:
+    """Provider-reported usage. An omitted or malformed count stays None, never a fabricated zero;
+    a reported 0 is kept. Usage with no readable count at all is None."""
+    counts = {"prompt_tokens": _count(prompt_tokens), "completion_tokens": _count(completion_tokens),
+              "cache_hit_tokens": _count(cache_hit_tokens), "reasoning_tokens": _count(reasoning_tokens)}
+    return None if all(value is None for value in counts.values()) else counts
 
 
 class Request:
@@ -164,7 +169,8 @@ class Request:
         self._row: Optional[dict] = {"request_id": uuid.uuid4().hex, "model": sanitize_model(model),
                                      "started_at": utc_now()}
 
-    def finish(self, *, usage: Optional[dict] = None, error: Optional[BaseException] = None) -> None:
+    def finish(self, *, usage: Optional[dict] = None, error: Optional[BaseException] = None,
+               usage_status: Optional[str] = None) -> None:
         if self._row is None:
             return
         row, self._row = self._row, None
@@ -174,6 +180,8 @@ class Request:
             error=None if error is None else error_category(error),
             error_type=None if error is None else type(error).__name__,
             usage=usage,
+            usage_status=usage_status or ("reported" if usage is not None and usage["prompt_tokens"] is not None and usage["completion_tokens"] is not None
+                                          else "incomplete" if usage is not None else "unreturned" if error is not None else "missing"),
         )
         if self._run is not None:
             self._run.requests.append(row)

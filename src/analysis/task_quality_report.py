@@ -620,7 +620,7 @@ def telemetry_summary(runs, requests, retry_events):
     durations = [x["duration_seconds"] for x in runs if numeric(x.get("duration_seconds"))]
     measured = [obj(x.get("usage")) for x in requests if isinstance(x.get("usage"), dict)]
     missing = [x for x in requests if not all(numeric(obj(x.get("usage")).get(name)) for name in ("prompt_tokens", "completion_tokens"))]
-    reason = f"{len(missing)} request(s) have missing or incomplete provider usage" if missing else "No request telemetry" if not runs and not requests else ""
+    reason = f"{len(missing)} request(s) have missing, incomplete or uncaptured usage" if missing else "No request telemetry" if not runs and not requests else ""
     tokens = {}
     for name in (*TOKEN_FIELDS, "total_tokens"):
         values = [(x["prompt_tokens"] + x["completion_tokens"] if all(numeric(x.get(key)) for key in ("prompt_tokens", "completion_tokens")) else None)
@@ -641,7 +641,9 @@ def telemetry_summary(runs, requests, retry_events):
         "wall_seconds": known(sum(durations), "Sum of elapsed agent-run durations including gate waiting, backoff and tool time; concurrent runs overlap") if len(durations) == len(runs) and runs else unknown("No complete agent-run durations"),
         "retries": dict(sorted(retries.items())), "requests": len(requests),
         "requests_failed": sum(x.get("outcome") != "ok" for x in requests),
-        "requests_missing_usage": len(missing), "requests_missing_usage_ok": sum(x.get("outcome") == "ok" for x in missing),
+        "requests_missing_usage": len(missing),
+        "requests_missing_usage_ok": sum(x.get("outcome") == "ok" and x.get("usage_status") != "unsupported_transport" for x in missing),
+        "requests_usage_unsupported": sum(x.get("usage_status") == "unsupported_transport" for x in requests),
         "tokens": tokens,
         "cost": {"observed_by_currency": dict(sorted(by_currency.items())), "unpriced_requests": unpriced,
                  "total": unknown(cost_gap) if cost_gap else known(dict(sorted(by_currency.items())), "Configured prices snapshotted per request")},
@@ -1061,11 +1063,11 @@ def render_markdown(report):
     for name in ("agent_wall_seconds", "retries"):
         lines.append(f"- {name}: {display(report['cost_and_speed'][name])}.")
     telemetry = report["cost_and_speed"]["telemetry"]
-    lines += ["", "### Agent-run telemetry", "", "| Stage / agent | Runs (outcomes) | Wall seconds | Retries | Requests / failed / missing usage | Total tokens | Cost |", "|---|---|---|---|---|---|---|"]
+    lines += ["", "### Agent-run telemetry", "", "| Stage / agent | Runs (outcomes) | Wall seconds | Retries | Requests / failed / unknown usage / unsupported capture | Total tokens | Cost |", "|---|---|---|---|---|---|---|"]
     for row in [*telemetry["by_stage_agent"], {"stage": "Total", "agent": "", **telemetry["totals"]}]:
         label = row["stage"] + (" / " + row["agent"] if row["agent"] else "")
         lines.append("| " + " | ".join(escape(x) for x in [label, f"{row['agent_runs']} {canonical(row['outcomes'])}", display(row["wall_seconds"]), canonical(row["retries"]),
-                                                          f"{row['requests']} / {row['requests_failed']} / {row['requests_missing_usage']}", display(row["tokens"]["total_tokens"]["total"]),
+                                                          f"{row['requests']} / {row['requests_failed']} / {row['requests_missing_usage']} / {row['requests_usage_unsupported']}", display(row["tokens"]["total_tokens"]["total"]),
                                                           display(row["cost"]["total"]) if row["cost"]["total"]["status"] != "known" else canonical(row["cost"]["total"]["value"])]) + " |")
     lines.append(f"- Usage summaries backed by telemetry rows, excluded from legacy totals: {telemetry['ledger_backed_summaries_excluded']}.")
     lines.append("- Per exported valid task: " + canonical(report["cost_and_speed"]["per_exported_valid_task"]) + ".")

@@ -228,6 +228,43 @@ async def test_missing_provider_usage_stays_unknown_although_litellm_estimates_i
     assert (request["usage"], request["cost"]) == (None, None)
 
 
+def _counts(prompt, completion, cached=None):
+    return {"prompt_tokens": prompt, "completion_tokens": completion, "cache_hit_tokens": cached, "reasoning_tokens": None}
+
+
+ZERO_CACHE = {"prompt_tokens_details": {"cached_tokens": 0}}
+
+
+@pytest.mark.parametrize("model", [MODEL, "hosted_vllm/telemetry-probe"])  # openai.AsyncStream / LiteLLM's SSE handler
+@pytest.mark.parametrize("sent,usage,cost", [
+    ({"prompt_tokens": 100}, _counts(100, None), None),
+    ({"prompt_tokens": 100, "completion_tokens": None}, _counts(100, None), None),
+    ({"completion_tokens": 7}, _counts(None, 7), None),
+    ({"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, **ZERO_CACHE}, _counts(0, 0, 0), 0.0),
+    ({"prompt_tokens": 12, "completion_tokens": 0, "total_tokens": 12, **ZERO_CACHE}, _counts(12, 0, 0), 24 / 1e6),
+    # Malformed counts LiteLLM itself tolerates: the reply still succeeds and the count stays unknown
+    ({"prompt_tokens": -5, "completion_tokens": 3}, _counts(None, 3), None),
+    ({"prompt_tokens": True, "completion_tokens": 3}, _counts(None, 3), None),
+    ({"prompt_tokens": "12", "completion_tokens": 3}, _counts(None, 3), None),
+    ({"prompt_tokens": 10, "completion_tokens": 3, "prompt_tokens_details": "x"}, _counts(10, 3), None),
+    ("garbage", None, None),
+    ([1, 2], None, None),
+])
+async def test_chat_usage_keeps_omitted_counts_unknown_and_reported_zeros(monkeypatch, tmp_path, model, sent, usage, cost):
+    Wire(monkeypatch, reply("done", sent))
+    gen = _probe(tmp_path, prices={model: PRICES[MODEL]})
+    agent = Agent(name="Probe", model=DegenGuardLitellmModel(model=model, api_key=API_KEY, base_url=BASE_URL))
+
+    output = await _run(gen, agent=agent)
+
+    assert output.final_output == "done"
+    [run] = _rows(gen, "life-1")
+    assert run["outcome"] == "ok"
+    [request] = run["requests"]
+    assert (request["outcome"], request["usage"]) == ("ok", usage)
+    assert request["cost"] == (cost if cost is None else pytest.approx(cost))
+
+
 async def test_partial_stream_failure_is_an_unmeasured_attempt(monkeypatch, tmp_path):
     Wire(monkeypatch, broken_stream, reply("done", _usage(30, 3)))
     gen = _probe(tmp_path)
@@ -319,18 +356,31 @@ async def test_concurrent_runs_on_one_model_keep_their_own_requests(monkeypatch,
     assert [r["usage"]["prompt_tokens"] for r in beta["requests"]] == [222]
 
 
-@pytest.mark.parametrize("reported", [True, False])
-async def test_responses_transport_records_reported_or_missing_usage(tmp_path, reported):
+FULL_RESPONSES_USAGE = {"input_tokens": 40, "output_tokens": 4, "total_tokens": 44,
+                        "input_tokens_details": {"cached_tokens": 8}, "output_tokens_details": {"reasoning_tokens": 2}}
+
+
+@pytest.mark.parametrize("sent,usage,cost", [
+    (FULL_RESPONSES_USAGE, {"prompt_tokens": 40, "completion_tokens": 4, "cache_hit_tokens": 8, "reasoning_tokens": 2},
+     (32 * 2.0 + 8 * 0.5 + 4 * 8.0) / 1e6),
+    (None, None, None),
+    ({"input_tokens": 40}, {"prompt_tokens": 40, "completion_tokens": None, "cache_hit_tokens": None,
+                            "reasoning_tokens": None}, None),
+    ({"input_tokens": None, "output_tokens": 4}, {"prompt_tokens": None, "completion_tokens": 4,
+                                                  "cache_hit_tokens": None, "reasoning_tokens": None}, None),
+    ({"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "input_tokens_details": {"cached_tokens": 0}},
+     {"prompt_tokens": 0, "completion_tokens": 0, "cache_hit_tokens": 0, "reasoning_tokens": None}, 0.0),
+    ({"input_tokens": -3, "output_tokens": True}, None, None),  # Malformed counts the SDK itself tolerates
+])
+async def test_responses_transport_records_usage_as_reported(tmp_path, sent, usage, cost):
     from openai import AsyncOpenAI
 
     def respond(request):
         response = {"id": "r", "object": "response", "created_at": 0, "model": "probe", "status": "completed",
                     "output": [{"type": "message", "id": "m", "role": "assistant", "status": "completed",
                                 "content": [{"type": "output_text", "text": "done", "annotations": []}]}]}
-        if reported:
-            response["usage"] = {"input_tokens": 40, "output_tokens": 4, "total_tokens": 44,
-                                 "input_tokens_details": {"cached_tokens": 8},
-                                 "output_tokens_details": {"reasoning_tokens": 2}}
+        if sent is not None:
+            response["usage"] = sent
         event = {"type": "response.completed", "sequence_number": 0, "response": response}
         return httpx.Response(200, headers={"content-type": "text/event-stream"},
                               text=f"event: response.completed\ndata: {json.dumps(event)}\n\n")
@@ -339,14 +389,12 @@ async def test_responses_transport_records_reported_or_missing_usage(tmp_path, r
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         async with AsyncOpenAI(api_key=API_KEY, base_url=BASE_URL, http_client=http, max_retries=0) as client:
             agent = Agent(name="Responder", model=DegenGuardResponsesModel(model="probe-responses", openai_client=client))
-            await _run(gen, agent=agent)
+            output = await _run(gen, agent=agent)
 
+    assert output.final_output == "done"
     [request] = _rows(gen, "life-1")[0]["requests"]
-    if reported:
-        assert request["usage"] == {"prompt_tokens": 40, "completion_tokens": 4, "cache_hit_tokens": 8, "reasoning_tokens": 2}
-        assert request["cost"] == pytest.approx((32 * 2.0 + 8 * 0.5 + 4 * 8.0) / 1e6)
-    else:
-        assert (request["usage"], request["cost"]) == (None, None)
+    assert (request["outcome"], request["usage"]) == ("ok", usage)
+    assert request["cost"] == (cost if cost is None else pytest.approx(cost))
 
 
 async def test_unconfigured_prices_leave_new_generation_unpriced(monkeypatch, tmp_path):
@@ -549,3 +597,32 @@ async def test_reasoning_replay_resend_is_its_own_request(monkeypatch, tmp_path)
     assert run["retries"] == {"reasoning_replay": 1}
     assert [r["outcome"] for r in run["requests"]] == ["error", "ok"]
     assert len(wire.bodies) == 2
+
+
+async def test_native_provider_without_raw_usage_adapter_is_not_reported_as_omitting_usage(monkeypatch, tmp_path):
+    def respond(request):
+        events = [
+            {"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant",
+              "content": [], "model": "claude-probe", "usage": {"input_tokens": 10, "output_tokens": 0}}},
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "done"}},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 2}},
+            {"type": "message_stop"},
+        ]
+        body = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=body)
+
+    Wire(monkeypatch, respond)
+    gen = _probe(tmp_path)
+    agent = Agent(name="Probe", model=DegenGuardLitellmModel(model="anthropic/claude-probe", api_key=API_KEY, base_url=BASE_URL))
+    output = await _run(gen, agent=agent)
+
+    assert output.final_output == "done"
+    [request] = _rows(gen, "life-1")[0]["requests"]
+    assert request["usage"] is None and request["usage_status"] == "unsupported_transport"
+    assert request["cost"] is None
+    gen.logger.save_progress("life-1")
+    totals = build_report(log_roots=[gen.logger.log_folder])["cost_and_speed"]["telemetry"]["totals"]
+    assert totals["requests_usage_unsupported"] == 1
+    assert totals["requests_missing_usage_ok"] == 0

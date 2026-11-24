@@ -78,7 +78,10 @@ with a random `request_id`, including context-shrink, reasoning-replay and degen
 resends. Its `usage` comes only from the provider. A stream without provider usage
 records `usage: null`, even when LiteLLM estimates tokens. Output-contract, turn-limit,
 context-overflow and missing-tag retries are separate `retry` rows. Rows hold no
-prompts, keys or URLs.
+prompts, keys or URLs. Raw usage capture supports OpenAI-compatible Chat Completions
+(including DeepSeek and hosted vLLM) and Responses. Other native provider formats
+record `usage_status: unsupported_transport` and unknown usage and cost, not a
+claim that the provider omitted usage. The report counts these separately.
 
 Costs come only from the optional `prices` table in `gen.yaml`. Keys are exact
 transport model ids as logged in `usage.model`. Prices are per million tokens:
