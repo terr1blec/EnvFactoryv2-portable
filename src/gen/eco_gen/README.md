@@ -41,7 +41,7 @@ flowchart TD
 ```
 
 - **Design 生成什么。** 模板是 `envs/interface/interface.md`。Design 在一次设计回答里先写英文业务流程，再写成员之间要传的事实、谁负责处理，以及哪里能看到结果。程序把正文存进 `configs/ecosystem_config.json` 的 `workflow` 字段，按默认配置导出 `envs/interface/<生态名>.md`。各阶段实际使用注册表中的正文；单独编辑导出文件不会传给后续 agent。[模板](../../../envs/interface/interface.md) · [设计与保存](./__init__.py#L158)
-- **怎么复用和并行。** EcoGen 给每个新成员相同的工作流与开局设定，再指出该成员的名字和职责。当前默认同时构建两个缺失成员，每个成员首次尝试失败后最多再试一次。指定已有生态时可用 `--no-enable-envs-extension` 直接续建。扩员成功后发布更新的设计和文档，新组合需重新取得 Grade。[成员构建](./__init__.py#L1033) · [配置](../../../configs/gen/eco_gen.yaml)
+- **怎么复用和并行。** EcoGen 给每个新成员相同的工作流与开局设定，再指出该成员的名字和职责。当前默认同时构建两个缺失成员，每个成员首次尝试失败后最多再试一次。指定已有生态时默认直接续建；只有 `eco_gen.enable_envs_extension: true` 时才评估扩员。扩员成功后发布更新的设计和文档，新组合需重新取得 Grade。[成员构建](./__init__.py#L1033) · [配置](../../../configs/gen/run.yaml)
 
 ### 2. 一个成员怎样写出来并入库
 
@@ -91,7 +91,7 @@ Grade 的总项为 `collaboration`。举例来说，审核返回 `fail`，登记
 
 ```bash
 # 新建指定名称的生态；已有同名设计时只续建缺失成员。
-python scripts/gen/run_ecogen.py --ecosystem CampusRooms --no-enable-envs-extension
+python scripts/gen/run_ecogen.py --ecosystem CampusRooms
 
 # 对已经建好的生态单独评分。
 python scripts/gen/run_ecogen.py --ecosystem CampusRooms --grade
@@ -113,49 +113,34 @@ python scripts/gen/run_ecogen.py --ecosystem CampusRooms --grade
 Run from the repository root:
 
 ```bash
-# Design one ecosystem and build its environments.
-python scripts/gen/run_ecogen.py \
-  --ecosystem-guidance "A university and its regular partner institutions" \
-  --environment-guidance "Keep each department's records and permissions separate"
+# Design an ecosystem and build its environments (configured in eco_gen / library / shared of run.yaml).
+python scripts/gen/run_ecogen.py --config path/to/experiment.yaml
 
 # Resume missing member builds, or create this exact ecosystem name.
-python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --no-enable-envs-extension --max-env-retries 1
-
-# Let Design optionally add systems that close gaps in a saved ecosystem's workflow.
-python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --enable-envs-extension
-
-# Design several ecosystems sequentially; a failed one does not stop the rest.
-python scripts/gen/run_ecogen.py --count 20
+python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity
 
 # Reassess an existing ecosystem without extending or building it.
 python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --grade
-
-# Bind all currently unbound environments; create settings for those that do not fit.
-python scripts/gen/bind_eco_env.py
-
-# Limit binding to selected environments.
-python scripts/gen/bind_eco_env.py --environments PayrollDesk \
-  --ecosystem-guidance "An employer and its regular service partners"
 ```
 
-`run_ecogen` creates one ecosystem by default; `--count N` designs and builds N
-sequentially and reports a failed batch if any ecosystem fails. Each design sees the
-briefs already saved by earlier iterations. Member builds retain their configured
-concurrency and share the generator's request gate; there is no second ecosystem
-worker pool or consecutive-failure breaker. Completed results remain recorded if a
-later iteration is interrupted. Saved unfinished briefs reserve new member names;
-only admitted capabilities may be reused by another design. Library scans run off
-the event loop. The EnvGen config is read once per run. `--ecosystem NAME` loads its
-saved brief and optionally extends it according to
-`enable_envs_extension`. Registered members must be loadable, lifecycle-compatible and
+`run_ecogen` uses `eco_gen.count` (default `1`) from `run.yaml`; when `count > 1`, it
+designs and builds sequentially and reports a failed batch if any ecosystem fails. Each
+design sees the briefs already saved by earlier iterations. Member builds retain their
+configured `eco_gen.concurrency` and share the generator's `max_concurrent_agent_runs`
+gate; there is no second ecosystem worker pool or consecutive-failure breaker. Completed
+results remain recorded if a later iteration is interrupted. Parallel grade/repair
+workers are cancelled and drained before interrupted provenance is finalized. Saved
+unfinished briefs reserve new member names; only admitted capabilities may be reused by another design.
+Library scans run off the event loop. `--ecosystem NAME` loads its saved brief and
+resumes missing builds by default; set `eco_gen.enable_envs_extension: true` in YAML
+to opt into extension. Registered members must be loadable, lifecycle-compatible and
 have readable capability sketches, using the same checks as binding. Broken members
-are reported rather than rebuilt. Missing members are built in parallel with
-`concurrency` from configuration. The canonical configuration uses member concurrency 2,
-a shared request cap of 4 and one additional full EnvGen retry, without guidance.
+are reported rather than rebuilt. The canonical configuration uses member concurrency 2,
+a shared agent-run cap of 4 and one additional full EnvGen retry, without guidance.
 
-`--enable-envs-extension` (configuration: `enable_envs_extension`, default true) lets
-the same Design agent assess the saved `--ecosystem NAME` before construction. It may
-add useful compatible members, or return the ecosystem unchanged; no addition is required.
+`eco_gen.enable_envs_extension` (default `false`) lets the same Design agent assess
+the saved `--ecosystem NAME` before construction. It may add useful compatible members,
+or return the ecosystem unchanged; no addition is required.
 
 ### Existing ecosystems with structured handoffs
 
@@ -488,37 +473,49 @@ an error if exclusions remain. It never creates environment implementations.
 
 ## Configuration and API
 
-Settings live in [eco_gen.yaml](../../../configs/gen/eco_gen.yaml), sharing model and
-transport defaults from `gen.yaml`. `agent_settings.ecosystem` controls the design,
-matching, binding and repair agents; `agent_settings.grade` independently controls fresh
-member and joint rubric judgments. Frozen member files do not replace EcoGen's grade
-model, effort or token settings. No model or retry budget is increased by this separation.
-Environment settings and default library paths come from
-[env_gen.yaml](../../../configs/gen/env_gen.yaml); `--env-config` selects another file.
-Explicit EcoGen registry/sketch paths override the corresponding EnvGen paths.
+Settings live in the `eco_gen`, `library`, and `shared` sections of
+[run.yaml](../../../configs/gen/run.yaml). `agent_settings.ecosystem` controls the
+design, matching, binding and repair agents; `agent_settings.grade` independently
+controls fresh member and joint rubric judgments. Frozen member files do not replace
+EcoGen's grade model, effort or token settings. No model or retry budget is increased by
+this separation. Environment settings and shared library paths come from the same YAML
+file (or `eco_gen.env_gen_config_path` when pointing to a separate file). Explicit
+`eco_gen` paths override `library` paths when both are set.
 
-`run_gen.py --env-config` selects the same library across generation and evolution;
-`--eco-config` selects EcoGen settings for creation and post-evolution binding.
-The binding command also accepts `--env-config`.
+`run_gen.py --config PATH` selects one unified YAML file across generation, extension,
+evolution, and post-evolution binding.
+An explicit `eco_gen.env_gen_config_path` still selects the member-builder settings;
+the runner's resolved library bindings take precedence over paths in that member file.
+
+All model, sampling, cap, timeout, retry, `max_concurrent_agent_runs`, `disable_web_tools`,
+and `run_id` settings are configured under `shared` (or `eco_gen` / `env_gen`) in
+`run.yaml` and propagate to nested EnvGen member builders and graders. `eco_gen.concurrency`
+bounds parallel member builds (or parallel ecosystem operations in standalone grade/repair),
+independent of `shared.max_concurrent_agent_runs`. Provider keys, concrete model
+identifiers and base URLs remain in `.env`. Member identity, opening time and
+handoff/public-operation contracts are derived build bindings supplied by builders, not
+user YAML fields. Build guidance/retries are only consumed when construction runs;
+selection/binding do not implement missing members.
 
 | Setting | Meaning |
 |---|---|
 | `ecosystem_guidance` | Short description of the desired shared setting |
-| `environment_guidance` | Short description applied to member construction; omitted values inherit EnvGen config |
-| `enable_envs_extension` | Let Design optionally add members to a saved named ecosystem; default true |
-| `max_env_retries` | Additional attempts per missing environment; shipped YAML: 1 |
-| `concurrency` | Parallel member builds; shipped YAML: 2 |
-| `max_concurrent_agent_runs` | Shared agent-run limit for EcoGen and its builders; shared YAML: 4 |
+| `environment_guidance` | Short description applied to member construction; omitted values inherit `env_gen` |
+| `enable_envs_extension` | Let Design optionally add members to a saved named ecosystem; default false |
+| `max_env_retries` | Additional attempts per missing environment; default 1 |
+| `concurrency` | Parallel member builds; default 2 |
+| `count` | Sequential ecosystems to build in `run_ecogen.py`; default 1 |
+| `max_concurrent_agent_runs` | Shared agent-run gate in `shared`; default 4, independent of member parallelism |
 | `max_ecosystem_envs` | Maximum members per ecosystem; default 16 |
-| `environment_config_path` | Canonical environment registry |
-| `ecosystem_config_path` | Ecosystem briefs and membership |
-| `env_gen_config_path` | EnvGen configuration used for member builds |
+| `environment_config_path` | Canonical environment registry in `library` |
+| `ecosystem_config_path` | Ecosystem briefs and membership in `library` |
+| `env_gen_config_path` | EnvGen configuration used for member builds (defaults to the loaded `run.yaml`) |
 
 ```python
 from src.gen import Gen
 from src.gen.eco_gen import EcoGen, EcoGenConfig
 
-config = Gen.load_config(EcoGenConfig, "configs/gen/eco_gen.yaml",
+config = Gen.load_config(EcoGenConfig, "configs/gen/run.yaml",
                          ecosystem_guidance="A university community")
 gen = EcoGen(config)
 ecosystem = await gen.gen()                    # Design and build

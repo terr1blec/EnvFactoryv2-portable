@@ -1,4 +1,4 @@
-"""Run provenance: one record per process, shared by every Gen that saves artifacts."""
+"""Run provenance: one stable record per configured identifier, or per process by default."""
 from __future__ import annotations
 
 import asyncio
@@ -27,8 +27,8 @@ _ENV_PREFIXES = (
     "GEN_", "SCENGEN_", "ENVGEN_", "QUERYGEN_", "GRADEGEN_", "DEEPSEEK_MODEL", "DEEPSEEK_BASE_URL",
     "ENVIRONMENT_CONFIG", "ECOSYSTEM_", "TOOLAGENT_", "VLLM_MODEL", "VLLM_BASE_URL",
 )
-_SECRET = re.compile(r"(KEY|_TOKEN|SECRET|PASSWORD|AUTH)$", re.IGNORECASE) # GEN_MAX_TOKENS_CAP is not a secret
-_RECORDS: dict[tuple[str, str], dict] = {} # Isolate stages and destinations within this process
+_SECRET = re.compile(r"(KEY|_TOKEN|SECRET|PASSWORD|AUTH)$", re.IGNORECASE)
+_RECORDS: dict[tuple[str, str, str], dict] = {} # Isolate stages, destinations and configured runs within this process
 _INVOCATION = ("stage", "configs", "models", "outcome", "generation_outcome", "error_type", "error_message", "finished_at")
 
 
@@ -44,12 +44,12 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-@lru_cache(maxsize=1)
-def run_record() -> dict:
-    """GEN_RUN_ID lets the EnvGen, EcosystemGen and run_gen processes of one batch share an id."""
+@lru_cache(maxsize=None)
+def _run_record(run_identifier: str | None) -> dict:
+    """An explicit YAML run_id links generation processes; otherwise assign a unique id."""
     diff = _git("diff", "HEAD") or ""
     return {
-        "run_id": os.environ.get("GEN_RUN_ID") or f"{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}",
+        "run_id": run_identifier or f"{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}",
         "started_at": utc_now(),
         "argv": list(sys.argv),
         "commit": _git("rev-parse", "HEAD"), # None outside a git checkout
@@ -62,20 +62,25 @@ def run_record() -> dict:
     }
 
 
-def run_id() -> str:
-    return run_record()["run_id"]
+def run_record(run_identifier: str | None = None) -> dict:
+    return _run_record(run_identifier)
+
+
+def run_id(run_identifier: str | None = None) -> str:
+    return run_record(run_identifier)["run_id"]
 
 
 def save_run_record(stage: str, folder: Path | str = RUN_FOLDER, *, record_path: Path | None = None,
-                    **extra) -> Path:
+                    run_identifier: str | None = None, **extra) -> Path:
     """Write `<run_id>.<stage>.json`, or merge into a batch's run.json; call again with `finished_at`/outcome to update it."""
-    path = Path(record_path) if record_path is not None else Path(folder) / f"{run_id()}.{stage}.json"
+    path = Path(record_path) if record_path is not None else Path(folder) / f"{run_id(run_identifier)}.{stage}.json"
     if record_path is not None and path.name != RUN:
         raise ValueError("Batch provenance record_path must name run.json.")
-    key = (str(path.resolve()), stage)
+    base = run_record(run_identifier)
+    key = (str(path.resolve()), stage, base["run_id"])
     fresh = key not in _RECORDS
     # A record starts when first saved: a pool's later batches do not inherit the process start
-    record = _RECORDS[key] = {**run_record(), **_RECORDS.get(key, {"started_at": utc_now()}), "stage": stage, **extra}
+    record = _RECORDS[key] = {**base, **_RECORDS.get(key, {"started_at": utc_now()}), "stage": stage, **extra}
     if record_path is None:
         atomic_write(path, record, default=str)
         return path
@@ -83,7 +88,7 @@ def save_run_record(stage: str, folder: Path | str = RUN_FOLDER, *, record_path:
     attempts = previous.get("attempts", [])
     if fresh and previous.get("started_at"):
         # A resume keeps the earlier invocation's provenance instead of overwriting it
-        attempts = [*attempts, {k: previous[k] for k in (*run_record(), *_INVOCATION) if k in previous}]
+        attempts = [*attempts, {k: previous[k] for k in (*base, *_INVOCATION) if k in previous}]
     # A running invocation carries no outcome, error or finish time from an earlier one
     merge_run_metadata(path.parent, remove=[k for k in _INVOCATION if k not in record],
                        **({"attempts": attempts} if attempts else {}), **record)
@@ -104,11 +109,14 @@ def terminate(signum, _frame):
 
 
 @contextmanager
-def recorded(stage: str, *configs, record_path: Path | None = None, **extra):
+def recorded(stage: str, *configs, record_path: Path | None = None, run_identifier: str | None = None, **extra):
     """Write the run record now and again at exit with finished_at, the summary and any error type."""
+    if run_identifier is None:
+        run_identifier = next((getattr(c, "run_id", None) for c in configs if getattr(c, "run_id", None)), None)
+
     def save(**fields) -> None:
         try:
-            save_run_record(stage, record_path=record_path, **fields)
+            save_run_record(stage, record_path=record_path, run_identifier=run_identifier, **fields)
         except Exception:
             logger.exception("Run record %s was not saved", stage)
 

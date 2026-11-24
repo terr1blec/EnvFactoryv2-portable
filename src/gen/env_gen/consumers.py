@@ -161,7 +161,7 @@ def _fresh_agent(auditor):
         from agents import Agent
         from src.gen.eco_gen.prompts import ECOSYSTEM_HANDOFF_PROMPT
         auditor.handoff_agent = Agent(name="EcosystemHandoffAgent",
-            model=auditor._load_model(auditor.config.model_alias("ecosystem"), replay_reasoning=False),
+            model=auditor._load_model(auditor.config.model_alias("ecosystem")),
             model_settings=auditor.agent_model_settings("ecosystem"), instructions=ECOSYSTEM_HANDOFF_PROMPT)
 
 

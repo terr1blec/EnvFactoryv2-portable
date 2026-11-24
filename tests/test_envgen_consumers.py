@@ -291,7 +291,7 @@ async def test_ordinary_evolution_checks_verified_consumers_before_publication(t
     (folder / "status.json").write_text('{"outcome": "failed"}')
     gen = _bare(replace(config, evolve_review=False, max_evolve_actions=1, max_evolve_repairs=0,
                         evolve_mode="dry_run" if dry_run else "publish"))
-    gen.template, gen._request_gate = native.template, native._request_gate
+    gen._request_gate = native._request_gate
     gen.log, gen.agent_model_settings = native.log, native.agent_model_settings
     gen._load_model = lambda *args, **kwargs: "offline-ecosystem-model"
     sketch = json.loads((config.sketch_folder / f"{name}.json").read_text())
@@ -355,7 +355,6 @@ async def test_peer_changed_during_independent_review_blocks_publish_and_dry_run
     (folder / "run.json").write_text(json.dumps({"environment_bindings": {
         "Recipient": {"path": "envs/Recipient.py", "source_path": entries["Recipient"]["path"]}}}))
     gen = _bare(replace(config, evolve_review=True, evolve_mode="dry_run" if dry_run else "publish"))
-    gen.template = native.template
     candidate = CandidateRevision("Recipient", source,
         json.loads((config.sketch_folder / "Recipient.json").read_text()), {"admitted": True})
 

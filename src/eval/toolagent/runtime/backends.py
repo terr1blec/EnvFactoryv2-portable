@@ -11,6 +11,7 @@ from openai import AsyncOpenAI, APIConnectionError, APIStatusError, APITimeoutEr
 from .common import (_render_messages, _render_new_messages,
                      _strip_reasoning_in_history, _map_tokens_to_ids, parse_turn)
 from src.tools.tool_parser import ToolCall, get_tool_parser
+from src.tools.native_tools import NativeToolParser
 
 
 class BudgetExhausted(Exception):
@@ -58,7 +59,7 @@ class APIBackend:
         self.reasoning_usage = {'reported_tokens': 0, 'reported_turns': 0, 'missing_turns': 0}
         self.last_response = None
         self.on_retry = None
-        self.parser = get_tool_parser(config.get('tool_format', 'deepseek_v4'))
+        self.parser = NativeToolParser()
         self.messages = []
         self.usage = {'prompt_tokens': 0, 'completion_tokens': 0}
         self.accounting = 'API completion_tokens (includes provider-counted reasoning); context checked using reported prompt usage after each response'

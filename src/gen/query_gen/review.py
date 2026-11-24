@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from src.gen.evidence import FINAL_REPLY, last_payload, normalize_trajectory
 from src.gen.task_contract import TaskSpec, quotes_request, render_design_brief
-from src.tools.tool_template import render_tools
+from src.tools.tool_documentation import render_tools
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import json_error_context, strip_code_fences, truncate
 

@@ -21,8 +21,8 @@ from src.gen.task_contract import (
 from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normalize_trajectory, render_state_diff
 from src.utils.tool_result import is_tool_crash, is_tool_error
 from src.tools.tool_manager import ToolManager
-from src.tools.tool_template import render_tools
-from src.tools.tool_parser import ResponsesToolParser
+from src.tools.tool_documentation import render_tools
+from src.tools.native_tools import parse_tool_arguments
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.parser import strip_code_fences, truncate
 from src.gen.query_gen.complexity import canonical_arguments, count_tool_calls
@@ -115,6 +115,10 @@ def _call_public_tool(
         return f"Error calling {name}: unknown tool."
     if env not in active:
         return f"Error calling {name}: unknown tool."
+    try:
+        arguments = parse_tool_arguments(arguments)
+    except (TypeError, ValueError) as exc:
+        return json.dumps({"error": str(exc)})
     if env not in clients:
         # Registered only once created, so cleanup never meets a client that does not exist
         try:
@@ -175,7 +179,7 @@ def _shrink_texts(value) -> None:
             _shrink_texts(inner)
 
 
-async def bound_history(session, parser, pending, budget: int) -> int:
+async def bound_history(session, pending, budget: int) -> int:
     """Bound old history without consuming the latest evidence or splitting native tool rounds."""
     if not budget:
         return 0
@@ -184,29 +188,14 @@ async def bound_history(session, parser, pending, budget: int) -> int:
     excess = pending_size + sum(_item_size(item) for item in items) - budget
     if excess <= 0:
         return 0
-    native = isinstance(parser, ResponsesToolParser)
-    opening = "" if native else parser.format_tool_responses(["\0"]).split("\0")[0]
-    is_result = lambda item: (
-        item.get("type") == "function_call_output" if native else
-        item.get("role") == "user" and isinstance(item.get("content"), str)
-        and item["content"].startswith(opening)
-    )
+    is_result = lambda item: item.get("type") == "function_call_output"
     # A native model response's reasoning/calls and its parallel results are one replay unit.
     # Ends are after complete result batches; the last batch and everything after it stay intact.
     ends = [index + 1 for index, item in enumerate(items)
             if is_result(item) and (index + 1 == len(items) or not is_result(items[index + 1]))]
     latest = ends[-2] if len(ends) > 1 else 0
-    newest_result = max((index for index, item in enumerate(items) if is_result(item)), default=-1)
-    protected = lambda index: index >= latest if native else index == newest_result
+    protected = lambda index: index >= latest
     changed = set()
-    # Template transports do not replay these reasoning items as part of their tool protocol.
-    for index, item in enumerate(items):
-        if excess <= 0:
-            break
-        if not native and item.get("type") == "reasoning":
-            excess -= _item_size(item)
-            items[index] = None
-            changed.add(index)
     # Only earlier results may be re-read. Never replace a fresh result with an invitation to re-read it.
     for shrink_results in (True, False):
         for index, item in enumerate(items):
@@ -216,10 +205,8 @@ async def bound_history(session, parser, pending, budget: int) -> int:
                 continue
             before = _item_size(item)
             if shrink_results and is_result(item):
-                if native and isinstance(item.get("output"), str) and len(item["output"]) > len(_ELIDED_RESULT):
+                if isinstance(item.get("output"), str) and len(item["output"]) > len(_ELIDED_RESULT):
                     item["output"] = _ELIDED_RESULT
-                elif not native and _ELIDED_RESULT not in item["content"]:
-                    item["content"] = parser.format_tool_responses([_ELIDED_RESULT] * item["content"].count(opening))
             elif not shrink_results and item.get("role") != "user" and item.get("type") != "reasoning":
                 _shrink_texts(item)
             saved = before - _item_size(item)
@@ -230,24 +217,23 @@ async def bound_history(session, parser, pending, budget: int) -> int:
     # rather than deleting their required reasoning or erasing the newest tool results.
     # A short call list remains, so the agent does not repeat writes it no longer sees.
     start, evicted, note_size = 0, [], 0
-    if native:
-        for end in ends[:-1]:
-            if excess <= 0:
-                break
-            for index in range(start, end):
-                item = items[index]
-                if item is not None and item.get("role") not in ("user", "system", "developer"):
-                    if item.get("type") == "function_call":
-                        evicted.append((index, f"{item.get('name')}({truncate(str(item.get('arguments')), 200)})"))
-                    excess -= _item_size(item)
-                    items[index] = None
-                    changed.add(index)
-            start = end
-            if evicted:
-                note = {"role": "user", "content": _EVICTED_CALLS + "; ".join(call for _, call in evicted) + "]"}
-                new_note_size = _item_size(note)
-                excess += new_note_size - note_size
-                note_size = new_note_size
+    for end in ends[:-1]:
+        if excess <= 0:
+            break
+        for index in range(start, end):
+            item = items[index]
+            if item is not None and item.get("role") not in ("user", "system", "developer"):
+                if item.get("type") == "function_call":
+                    evicted.append((index, f"{item.get('name')}({truncate(str(item.get('arguments')), 200)})"))
+                excess -= _item_size(item)
+                items[index] = None
+                changed.add(index)
+        start = end
+        if evicted:
+            note = {"role": "user", "content": _EVICTED_CALLS + "; ".join(call for _, call in evicted) + "]"}
+            new_note_size = _item_size(note)
+            excess += new_note_size - note_size
+            note_size = new_note_size
     if evicted:
         items[evicted[0][0]] = note
     if changed:
@@ -716,11 +702,13 @@ async def run_public_tool_loop(
         return _fused_result(repeat_counts, fuse_limit, tc.name, tc.arguments, result)
 
     shown_len = gen.config.max_tool_result_chars
+    final_agent = agent
+    agent = gen._bind_tools(agent, getattr(context, "assistant_tools", []), call_tool)
 
     async def fit_context(pending) -> None:
         if not gen.config.max_history_chars:
             return
-        shrunk = await bound_history(session, gen.template.tool_parser, pending, gen.config.max_history_chars)
+        shrunk = await bound_history(session, pending, gen.config.max_history_chars)
         if shrunk:
             gen.logger.logger.info("✂️ %s: shortened %d earlier items to fit the context", sub_id, shrunk)
 
@@ -730,7 +718,6 @@ async def run_public_tool_loop(
             await fit_context(prompt)
             output = await gen._run_agent(
                 agent, input=prompt, session=session, context=context, max_turns=gen.config.max_sdk_turns,
-                tool_schemas=getattr(context, "assistant_tools", []), call_tool=call_tool,
                 shown_result=lambda result: shown_tool_result(result, shown_len),
             )
             output_json = await gen.log(
@@ -738,8 +725,7 @@ async def run_public_tool_loop(
             )
             reasoning_content = output_json["reasoning_content"]
             prompt, reason = gen._handle_agent_output(
-                trajectory, output if getattr(getattr(gen, "template", None), "native_tool_calls", False) else output.final_output,
-                reasoning_content, call_tool, shown_result=lambda result: shown_tool_result(result, shown_len),
+                trajectory, output, reasoning_content,
             )
             interaction_step += 1
             if prompt is None:
@@ -756,7 +742,7 @@ async def run_public_tool_loop(
                 # The warnings went unheeded; force one final reply and stop the attempt
                 await fit_context(prompt)
                 await gen._finalize(
-                    trajectory, agent, prompt, session=session, context=context,
+                    trajectory, final_agent, prompt, session=session, context=context,
                     sub_id=sub_id, max_turns=gen.config.max_sdk_turns, aggregate=True,
                 )
                 termination_reason = "repeated_failure"
@@ -764,15 +750,14 @@ async def run_public_tool_loop(
         else:
             await fit_context(prompt)
             await gen._finalize(
-                trajectory, agent, prompt, session=session, context=context,
+                trajectory, final_agent, prompt, session=session, context=context,
                 sub_id=sub_id, max_turns=gen.config.max_sdk_turns, aggregate=True,
             )
             reply = trajectory[-1].get("content") or ""
-            parser = gen.template.tool_parser
+            parser = gen.tool_parser
             # Finalization cannot execute calls; discarded calls are not a user reply.
             termination_reason = (
                 "assistant_final" if reply.strip()
-                and not parser.extract_tool_calls(reply)
                 and not parser.is_tool_call_attempt(reply)
                 else "max_step"
             )
@@ -905,12 +890,14 @@ async def judge_backward(
             f"{context.id}-{sub_id}", tc.name, tc.arguments, on_open=record_baseline,
         )
 
+    final_agent = agent
+    agent = gen._bind_tools(agent, getattr(context, "assistant_tools", []), call_tool)
+
     # Start the tool agentic loop
     try:
         while judge_step < gen.config.max_interaction_steps:
             output = await gen._run_agent(
                 agent, input=prompt, session=session, context=context, max_turns=gen.config.max_sdk_turns,
-                tool_schemas=getattr(context, "assistant_tools", []), call_tool=call_tool,
                 shown_result=lambda result: shown_tool_result(result, gen.config.max_tool_result_chars),
             )
             output_json = await gen.log(
@@ -918,9 +905,7 @@ async def judge_backward(
             )
             reasoning_content = output_json["reasoning_content"]
             prompt, reason = gen._handle_agent_output(
-                trajectory, output if getattr(getattr(gen, "template", None), "native_tool_calls", False) else output.final_output,
-                reasoning_content, call_tool,
-                shown_result=lambda result: shown_tool_result(result, gen.config.max_tool_result_chars),
+                trajectory, output, reasoning_content,
             )
             judge_step += 1
             if prompt is None:
@@ -933,7 +918,7 @@ async def judge_backward(
                 break
         else:
             output_json = await gen._finalize(
-                trajectory, agent, prompt, session=session, context=context,
+                trajectory, final_agent, prompt, session=session, context=context,
                 sub_id=sub_id, max_turns=gen.config.max_sdk_turns, aggregate=True,
             )
             if ("decision" in output_json) and ("evidence" in output_json):

@@ -27,6 +27,7 @@ from src.gen.env_gen.consumers import capture_consumers, validate_consumers, mer
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, retry
 from src.utils.parser import truncate
 from src.utils.tool_result import is_tool_error
+from src.utils.provenance import run_id
 from types import MethodType, SimpleNamespace
 from src.gen.patch import apply_delta, same_json
 from src.tools.tool_manager import ToolManager
@@ -837,6 +838,7 @@ def _publish(generator, base, snapshot, config, spec, changed, report, cases, va
         source = validated[Path(staged[name]["path"]).resolve()]
         digest = sha256_bytes(source)
         replacements[name] = {**(entry or staged[name]), "path": str(source_path), "code_sha256": digest,
+                              "run_id": run_id(generator.config.run_id),
                               "admitted_at": _now(), **({"repair_operation": report["operation_id"]} if action == "repair" else {})}
         files[source_path] = source
         for original, target in ((config.sketch_folder, base.sketch_folder), (config.judge_folder, base.judge_folder)):
@@ -853,6 +855,7 @@ def _publish(generator, base, snapshot, config, spec, changed, report, cases, va
                 before_sha256=entry.get("code_sha256") if entry else None,
                 after_sha256=digest, edit_id=report["operation_id"], report=report["artifact"],
                 validation={"passed": True, "path": report["artifact"]}, trigger_ecosystem=spec["name"],
+                run_id=generator.config.run_id,
                 artifact_path=str(Path(report["artifact"]).parent))
             files[history_path] = json_bytes(history)
             files[Path(base.judge_folder) / f"{name}.json"] = json_bytes(admission)

@@ -24,10 +24,11 @@ from src.gen.query_gen import QueryGen
 from src.gen.query_gen.execute import bound_history
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_schema import build_schema_from_fn
-from src.tools.tool_template import NativeToolTemplate, get_template
+from src.tools.native_tools import build_tools
 from src.tools.tool_validation import _is_allowed_param_type
 from src.utils.mapping import PROVIDER_MAPPING
 from src.utils.litellm import DegenGuardLitellmModel, DegenGuardResponsesModel
+from src.utils.tool_result import is_tool_error
 
 
 SCHEMA = {"type": "function", "function": {
@@ -36,39 +37,33 @@ SCHEMA = {"type": "function", "function": {
 }}
 
 
-def _gen(family="Native"):
+def _gen(api_mode="chat_completions"):
     gen = object.__new__(QueryGen)
-    gen.config = GenConfig(model_family=family, max_tokens=65536, connection_max_retries=0)
-    gen.template = get_template(family)
+    gen.config = GenConfig(api_mode=api_mode, max_tokens=65536, connection_max_retries=0)
     gen.logger = SimpleNamespace(track_model=lambda model: None, run_in_flight=nullcontext)
     gen._request_gate = asyncio.Semaphore(1)
     return gen
 
 
-@pytest.mark.parametrize("family,provider,expected", [
-    ("Native", "deepseek", DegenGuardLitellmModel),
-    ("Native", "openai", DegenGuardLitellmModel),
-    ("DeepSeek-V4", "deepseek", DegenGuardLitellmModel),
-    ("gpt-6.1-sol", "openai", DegenGuardResponsesModel),
+@pytest.mark.parametrize("api_mode,expected", [
+    ("chat_completions", DegenGuardLitellmModel),
+    ("responses", DegenGuardResponsesModel),
 ])
-def test_native_tools_do_not_select_the_responses_transport(monkeypatch, family, provider, expected):
+@pytest.mark.parametrize("provider", ["deepseek", "openai"])
+def test_api_mode_selects_transport_independently_of_model(monkeypatch, api_mode, provider, expected):
     monkeypatch.setenv(f"{provider.upper()}_MODEL", "deepseek/fake" if provider == "deepseek" else "fake")
     monkeypatch.setenv(f"{provider.upper()}_API_KEY", "test")
     monkeypatch.setenv(f"{provider.upper()}_BASE_URL", "http://unused/v1")
-    gen = _gen(family)
-    model = gen._load_model(provider, replay_reasoning=False)
+    gen = _gen(api_mode)
+    model = gen._load_model(provider)
     assert isinstance(model, expected)
     settings = gen.agent_model_settings("propose")
     assert settings.max_tokens == 65536
-    if expected is DegenGuardLitellmModel:
+    if api_mode == "chat_completions":
         assert settings.extra_body["reasoning_effort"] == "high"
+        assert model.should_replay_reasoning_content is None
         if provider == "openai":
             assert model.model == "openai/fake"
-        if family == "Native":
-            assert model.should_replay_reasoning_content is None
-            assert gen.template.build_system("instruction", [SCHEMA]) == "instruction"
-        else:
-            assert not model.should_replay_reasoning_content(None)
     else:
         assert settings.reasoning.effort == "high"
         assert settings.parallel_tool_calls is False
@@ -119,7 +114,7 @@ async def test_sdk_serializes_dynamic_function_schemas_to_litellm_tools(monkeypa
 
     monkeypatch.setattr(litellm, "acompletion", complete)
     gen = _gen()
-    tools = gen.template.build_tools([schema], lambda call: "unused")
+    tools = build_tools([schema], lambda call: "unused")
     await LitellmModel._fetch_response(
         DegenGuardLitellmModel(model=f"{provider}/fake"), "instruction", "read", gen.agent_model_settings("propose"),
         tools, None, [], None, ModelTracing.DISABLED,
@@ -138,10 +133,10 @@ async def test_sdk_serializes_dynamic_function_schemas_to_litellm_tools(monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("family", ["Native", "gpt-6.1-sol"])
-async def test_gpt_transports_send_native_tools_and_replay_their_results(monkeypatch, family):
+@pytest.mark.parametrize("api_mode", ["chat_completions", "responses"])
+async def test_gpt_transports_send_native_tools_and_replay_their_results(monkeypatch, api_mode):
     requests, calls = [], []
-    responses_api = family == "gpt-6.1-sol"
+    responses_api = api_mode == "responses"
 
     def respond(request):
         payload = json.loads(request.content)
@@ -151,6 +146,10 @@ async def test_gpt_transports_send_native_tools_and_replay_their_results(monkeyp
         function = payload["tools"][0] if responses_api else payload["tools"][0]["function"]
         assert function["name"] == "env_read"
         assert function["parameters"] == SCHEMA["function"]["parameters"]
+        instructions = payload.get("instructions", "") if responses_api else "\n".join(
+            str(item["content"]) for item in payload["messages"] if item["role"] == "system")
+        assert "Inspect the business record." in instructions
+        assert "env_read" not in instructions and "Read the current record." not in instructions
         if responses_api:
             assert payload["reasoning"]["effort"] == "high"
             assert "frequency_penalty" not in payload and "presence_penalty" not in payload
@@ -185,7 +184,7 @@ async def test_gpt_transports_send_native_tools_and_replay_their_results(monkeyp
         return httpx.Response(200, headers={"content-type": "text/event-stream"},
                               text=f"event: response.completed\ndata: {json.dumps(event)}\n\n")
 
-    gen = _gen(family)
+    gen = _gen(api_mode)
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         async with AsyncOpenAI(api_key="test", base_url="http://unused/v1", http_client=http) as client:
             settings = gen.agent_model_settings("propose")
@@ -200,19 +199,18 @@ async def test_gpt_transports_send_native_tools_and_replay_their_results(monkeyp
                 monkeypatch.setattr(httpx.AsyncClient, "send", send)
                 model = DegenGuardLitellmModel(model="openai/gpt-6.1-sol-algorithm",
                                              api_key="test", base_url="http://unused/v1")
-            agent = Agent(name="GPTProbe", model=model, model_settings=settings)
+            agent = Agent(name="GPTProbe", instructions="Inspect the business record.", model=model, model_settings=settings)
             session = SQLiteSession("gpt-native-tools")
             try:
                 def execute(call):
                     calls.append(call)
                     return "record"
 
-                first = await gen._run_agent(agent, input="inspect", session=session,
-                                             tool_schemas=[SCHEMA], call_tool=execute)
-                pending, reason = gen._handle_agent_output([], first, "", execute)
+                agent = gen._bind_tools(agent, [SCHEMA], execute)
+                first = await gen._run_agent(agent, input="inspect", session=session)
+                pending, reason = gen._handle_agent_output([], first, "")
                 assert pending == [] and reason is None and len(calls) == 1
-                second = await gen._run_agent(agent, input=pending, session=session,
-                                              tool_schemas=[SCHEMA], call_tool=execute)
+                second = await gen._run_agent(agent, input=pending, session=session)
                 assert second.final_output == "<done>true</done>"
                 assert len(calls) == 1 and len(requests) == 2
             finally:
@@ -255,10 +253,10 @@ class UnknownToolThenAnswer(ToolThenAnswer):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("family", ["Native", "gpt-6.1-sol"])
+@pytest.mark.parametrize("api_mode", ["chat_completions", "responses"])
 @pytest.mark.parametrize("bad_name", ["env_get", "proposal", 'env_read" string="true'])
-async def test_unknown_native_tool_returns_error_and_allows_correction(family, bad_name):
-    gen = _gen(family)
+async def test_unknown_native_tool_returns_error_and_allows_correction(api_mode, bad_name):
+    gen = _gen(api_mode)
     model, calls = UnknownToolThenAnswer(bad_name), []
     agent = Agent(name="Propose", model=model)
     session = SQLiteSession("native-unknown-tool")
@@ -268,17 +266,17 @@ async def test_unknown_native_tool_returns_error_and_allows_correction(family, b
         calls.append(call.name)
         return "record"
 
+    agent = gen._bind_tools(agent, [SCHEMA], execute)
     try:
         first = await gen._run_agent(agent, input="inspect", session=session,
-            tool_schemas=[SCHEMA], call_tool=execute, run_config=run_config, max_turns=3)
+            run_config=run_config, max_turns=3)
         pending, reason = gen._handle_agent_output(
-            [], first, "", lambda call: pytest.fail("Native call executed twice"),
+            [], first, "",
         )
         assert pending == [] and reason is None and calls == ["env_read"]
         assert any(item.get("type") == "function_call_output" and item.get("call_id") == "call_1"
-                   and "not found" in item.get("output", "") for item in model.inputs[1])
-        second = await gen._run_agent(agent, input=pending, session=session,
-            tool_schemas=[SCHEMA], call_tool=execute, max_turns=3)
+                   and is_tool_error(item.get("output", "")) for item in model.inputs[1])
+        second = await gen._run_agent(agent, input=pending, session=session, max_turns=3)
         assert second.final_output == "<done>true</done>"
         assert len(model.inputs) == 3 and calls == ["env_read"]
         assert run_config.tool_not_found_behavior == "raise_error"
@@ -287,8 +285,8 @@ async def test_unknown_native_tool_returns_error_and_allows_correction(family, b
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("family", ["Native", "gpt-6.1-sol"])
-async def test_unknown_native_tool_can_correct_directly_to_a_final_answer(family):
+@pytest.mark.parametrize("api_mode", ["chat_completions", "responses"])
+async def test_unknown_native_tool_can_correct_directly_to_a_final_answer(api_mode):
     class UnknownThenFinal(ToolThenAnswer):
         async def get_response(self, *args, **kwargs):
             response = await super().get_response(*args, **kwargs)
@@ -296,43 +294,44 @@ async def test_unknown_native_tool_can_correct_directly_to_a_final_answer(family
                 response.output[0].name = "proposal"
             return response
 
-    gen, model = _gen(family), UnknownThenFinal()
+    gen, model = _gen(api_mode), UnknownThenFinal()
     session = SQLiteSession("native-unknown-tool-final")
     try:
-        output = await gen._run_agent(Agent(name="Propose", model=model), input="inspect", session=session,
-            tool_schemas=[SCHEMA], call_tool=lambda call: pytest.fail("Unknown tool executed"), max_turns=3)
+        agent = gen._bind_tools(Agent(name="Propose", model=model), [SCHEMA],
+            lambda call: pytest.fail("Unknown tool executed"))
+        output = await gen._run_agent(agent, input="inspect", session=session, max_turns=3)
         trajectory = []
         pending, reason = gen._handle_agent_output(
-            trajectory, output, "", lambda call: pytest.fail("Native call executed twice"),
+            trajectory, output, "",
         )
         assert output.final_output == "<done>true</done>" and len(model.inputs) == 2
         assert pending is None and reason == "assistant_final"
         assert sum(step.get("content") == output.final_output for step in trajectory) == 1
-        assert "not found" in trajectory[1]["tools"][0]["result"]
+        assert is_tool_error(trajectory[1]["tools"][0]["result"])
     finally:
         session.close()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("family", ["Native", "gpt-6.1-sol"])
-async def test_repeated_unknown_native_tools_still_hit_the_sdk_turn_limit(family):
-    gen = _gen(family)
+@pytest.mark.parametrize("api_mode", ["chat_completions", "responses"])
+async def test_repeated_unknown_native_tools_still_hit_the_sdk_turn_limit(api_mode):
+    gen = _gen(api_mode)
     model = UnknownToolThenAnswer("env_get", repeat=True)
     session = SQLiteSession("native-unknown-tool-limit")
     try:
         with pytest.raises(MaxTurnsExceeded):
-            await gen._run_agent(Agent(name="Propose", model=model), input="inspect", session=session,
-                tool_schemas=[SCHEMA], call_tool=lambda call: pytest.fail("Unknown tool executed"),
-                max_turns=3)
+            await gen._run_agent(gen._bind_tools(Agent(name="Propose", model=model), [SCHEMA],
+                lambda call: pytest.fail("Unknown tool executed")), input="inspect", session=session, max_turns=3)
         assert len(model.inputs) == 3
-        assert any("not found" in item.get("output", "") for item in await session.get_items()
+        assert any(is_tool_error(item.get("output", "")) for item in await session.get_items()
                    if item.get("type") == "function_call_output")
     finally:
         session.close()
 
 
 @pytest.mark.asyncio
-async def test_bad_gateway_resumes_persisted_native_tools_without_executing_twice():
+@pytest.mark.parametrize("api_mode", ["chat_completions", "responses"])
+async def test_bad_gateway_resumes_persisted_native_tools_without_executing_twice(api_mode):
     class BadGatewayOnce(ToolThenAnswer):
         async def get_response(self, *args, **kwargs):
             if len(self.inputs) == 1:
@@ -340,7 +339,7 @@ async def test_bad_gateway_resumes_persisted_native_tools_without_executing_twic
                 raise litellm.BadGatewayError("502 Bad Gateway", model="m", llm_provider="deepseek")
             return await super().get_response(*args, **kwargs)
 
-    gen = _gen()
+    gen = _gen(api_mode)
     gen.config.connection_max_retries = 1
     gen.config.connection_retry_delay = 0
     gen.logger.logger = SimpleNamespace(warning=lambda *args: None)
@@ -350,7 +349,7 @@ async def test_bad_gateway_resumes_persisted_native_tools_without_executing_twic
         calls.append(call)
         return "record"
 
-    agent = Agent(name="Propose", model=model, tools=gen.template.build_tools([SCHEMA], execute))
+    agent = Agent(name="Propose", model=model, tools=build_tools([SCHEMA], execute))
     session = SQLiteSession("native-502-resume")
     try:
         result = await gen._run_agent(agent, input="inspect", session=session)
@@ -364,9 +363,9 @@ async def test_bad_gateway_resumes_persisted_native_tools_without_executing_twic
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("family", ["Native", "gpt-6.1-sol"])
-async def test_native_batch_executes_once_and_preserves_full_evidence_but_caps_session_result(family):
-    gen = _gen(family)
+@pytest.mark.parametrize("api_mode", ["chat_completions", "responses"])
+async def test_native_batch_executes_once_and_preserves_full_evidence_but_caps_session_result(api_mode):
+    gen = _gen(api_mode)
     model = ToolThenAnswer()
     agent = Agent(name="Propose", model=model)
     session = SQLiteSession("native-exactly-once")
@@ -376,20 +375,20 @@ async def test_native_batch_executes_once_and_preserves_full_evidence_but_caps_s
         calls.append(call)
         return "r" * 100
 
+    agent = gen._bind_tools(agent, [SCHEMA], execute)
     try:
         first = await gen._run_agent(agent, input="inspect", session=session,
-            tool_schemas=[SCHEMA], call_tool=execute, shown_result=lambda value: value[:10])
+            shown_result=lambda value: value[:10])
         assert len(calls) == 1 and calls[0].call_id == "call_1"
         trajectory = []
         resume, reason = gen._handle_agent_output(
-            trajectory, first, "", lambda call: pytest.fail("Host executed a native call twice"),
+            trajectory, first, "",
         )
         assert resume == [] and reason is None
         assert trajectory[-1]["tools"][0]["result"] == "r" * 100
         items = await session.get_items()
         assert [item["output"] for item in items if item.get("type") == "function_call_output"] == ["r" * 10]
-        second = await gen._run_agent(agent, input=resume, session=session,
-            tool_schemas=[SCHEMA], call_tool=execute)
+        second = await gen._run_agent(agent, input=resume, session=session)
         assert second.final_output == "<done>true</done>" and len(calls) == 1
         assert any(item.get("output") == "r" * 10 for item in model.inputs[1])
     finally:
@@ -406,7 +405,7 @@ async def test_native_history_bounds_results_without_losing_call_ids_or_argument
              {"type": "function_call_output", "call_id": "call_2", "output": "fresh record"}]
     try:
         await session.add_items(items)
-        assert await bound_history(session, NativeToolTemplate.tool_parser, [], 1000) == 1
+        assert await bound_history(session, [], 1000) == 1
         kept = await session.get_items()
         assert kept[:2] == items[:2]
         assert kept[2]["call_id"] == "call_1" and "Earlier result omitted" in kept[2]["output"]
@@ -423,7 +422,7 @@ async def test_native_history_does_not_replace_a_short_result_with_a_longer_noti
              {"type": "function_call_output", "call_id": "call_1", "output": "ok"}]
     try:
         await session.add_items(items)
-        assert await bound_history(session, NativeToolTemplate.tool_parser, [], 1000) == 0
+        assert await bound_history(session, [], 1000) == 0
         assert await session.get_items() == items
     finally:
         session.close()
@@ -440,7 +439,7 @@ async def test_native_history_keeps_an_oversized_latest_round_and_warns(caplog):
     try:
         await session.add_items(items)
         # An undersized budget must not delete or truncate required protocol items.
-        assert await bound_history(session, NativeToolTemplate.tool_parser, [], 5000) == 0
+        assert await bound_history(session, [], 5000) == 0
         kept = await session.get_items()
         assert kept[1] == thought
         assert kept[2] == items[2]
@@ -453,7 +452,7 @@ async def test_native_history_keeps_an_oversized_latest_round_and_warns(caplog):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("arguments", ['[]', '"text"', '{broken'])
 async def test_non_object_arguments_never_reach_the_toolmanager_callback(arguments):
-    tools = NativeToolTemplate.build_tools([SCHEMA], lambda call: pytest.fail("Invalid input executed"))
+    tools = build_tools([SCHEMA], lambda call: pytest.fail("Invalid input executed"))
     result = await tools[0].on_invoke_tool(SimpleNamespace(tool_call_id="call_1"), arguments)
     assert "error" in result
 
@@ -553,3 +552,161 @@ async def test_hpc4_relay_sse_text_and_tool_arguments(monkeypatch, stream, provi
         tested = result.choices[0].message
     assert tested.content == tested.reasoning_content == expected
     assert json.loads(tested.tool_calls[0].function.arguments)["label"] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("api_mode", ["chat_completions", "responses"])
+async def test_async_batches_execute_in_source_order_and_pause_once_each(monkeypatch, api_mode):
+    import src.gen as gen_module
+
+    class BatchModel(ToolThenAnswer):
+        async def get_response(self, system_instructions, input, model_settings, tools, *args, **kwargs):
+            self.inputs.append(input)
+            turn = len(self.inputs)
+            if turn <= 2:
+                items = [ResponseFunctionToolCall(
+                    type="function_call", name="env_read", arguments="{}", call_id=f"batch-{turn}-{index}",
+                ) for index in range(3)]
+            else:
+                items = [ResponseOutputMessage(type="message", id="answer", role="assistant", status="completed",
+                    content=[ResponseOutputText(type="output_text", text="done", annotations=[])])]
+            return ModelResponse(output=items, usage=Usage(requests=1), response_id=None)
+
+    pauses, order = [], []
+    original_pause = gen_module.pause_after_tools
+
+    def pause(context, results):
+        pauses.append(len(results))
+        return original_pause(context, results)
+
+    monkeypatch.setattr(gen_module, "pause_after_tools", pause)
+    active = False
+
+    async def execute(call):
+        nonlocal active
+        assert not active, "another call started before the previous call completed"
+        active = True
+        order.append(("start", call.call_id))
+        await asyncio.sleep(0)
+        order.append(("end", call.call_id))
+        active = False
+        return call.call_id
+
+    gen, model = _gen(api_mode), BatchModel()
+    original = Agent(name="BatchProbe", instructions="Read the business record.", model=model)
+    agent = gen._bind_tools(original, [SCHEMA], execute)
+    assert original.tools == [] and len(agent.tools) == 1
+    session = SQLiteSession("native-async-batches")
+    try:
+        pending = "inspect"
+        trajectory = []
+        for turn in (1, 2):
+            output = await gen._run_agent(agent, input=pending, session=session)
+            pending, reason = gen._handle_agent_output(trajectory, output, "")
+            assert pending == [] and reason is None
+            assert len(model.inputs) == turn and pauses == [3] * turn
+        output = await gen._run_agent(agent, input=pending, session=session)
+        assert gen._handle_agent_output(trajectory, output, "") == (None, "assistant_final")
+        assert pauses == [3, 3] and len(model.inputs) == 3
+        expected = [f"batch-{turn}-{index}" for turn in (1, 2) for index in range(3)]
+        assert order == [(phase, call_id) for call_id in expected for phase in ("start", "end")]
+        assert [tool["call_id"] for step in trajectory if step["role"] == "tool" for tool in step["tools"]] == expected
+    finally:
+        session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("api_mode", ["chat_completions", "responses"])
+@pytest.mark.parametrize("pseudo_call", [
+    '<tool_call>{"name":"env_read","arguments":{}}</tool_call>',
+    '<｜｜DSML｜｜ calls><｜｜DSML｜｜ invoke name="env_read"></｜｜DSML｜｜ invoke></｜｜DSML｜｜ calls>',
+])
+async def test_native_textual_pseudo_call_gets_feedback_without_execution(api_mode, pseudo_call):
+    from src.gen.prompts import TOOL_PARSE_ERROR
+
+    class TextModel(ToolThenAnswer):
+        async def get_response(self, system_instructions, input, model_settings, tools, *args, **kwargs):
+            self.inputs.append(input)
+            text = pseudo_call if len(self.inputs) == 1 else "done"
+            return ModelResponse(output=[ResponseOutputMessage(type="message", id=str(len(self.inputs)),
+                role="assistant", status="completed", content=[ResponseOutputText(
+                    type="output_text", text=text, annotations=[])])], usage=Usage(requests=1), response_id=None)
+
+    gen, model = _gen(api_mode), TextModel()
+    agent = gen._bind_tools(Agent(name="TextProbe", model=model), [SCHEMA],
+                            lambda call: pytest.fail("Textual pseudo-call executed"))
+    session = SQLiteSession("native-text-pseudo-call")
+    trajectory = []
+    try:
+        first = await gen._run_agent(agent, input="inspect", session=session)
+        pending, reason = gen._handle_agent_output(trajectory, first, "")
+        assert pending == TOOL_PARSE_ERROR and reason is None
+        assert trajectory[-1] == {"role": "user", "content": TOOL_PARSE_ERROR}
+        second = await gen._run_agent(agent, input=pending, session=session)
+        assert gen._handle_agent_output(trajectory, second, "") == (None, "assistant_final")
+        assert any(item.get("role") == "user" and item.get("content") == TOOL_PARSE_ERROR for item in model.inputs[1])
+        assert not any(item.get("type") == "function_call_output" for item in await session.get_items())
+    finally:
+        session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("api_mode", ["chat_completions", "responses"])
+@pytest.mark.parametrize("name,arguments", [
+    ("env_get", "{}"), ("env_read", "[]"), ("env_read", "{broken"),
+])
+async def test_corrected_native_rejections_replay_without_state_divergence(api_mode, name, arguments):
+    from copy import deepcopy
+    from src.gen.query_gen.execute import _call_public_tool, replay_public_calls
+
+    class CorrectedCall(UnknownToolThenAnswer):
+        async def get_response(self, *args, **kwargs):
+            response = await super().get_response(*args, **kwargs)
+            if len(self.inputs) == 1:
+                response.output[0].arguments = arguments
+            return response
+
+    class Manager:
+        def __init__(self):
+            self.clients = {}
+            self.executions = 0
+
+        def resolve_server(self, tool):
+            if tool != "env_read":
+                raise KeyError(tool)
+            return "Env"
+
+        def get_or_create_client(self, client, opening):
+            self.clients[client] = deepcopy(opening)
+
+        def call_tool(self, client, tool, payload):
+            self.executions += 1
+            self.clients[client]["reads"] += 1
+            return json.dumps(self.clients[client])
+
+        def close_client(self, client):
+            return self.clients.pop(client)
+
+    gen, manager = _gen(api_mode), Manager()
+    opening, clients = {"Env": {"reads": 0}}, {}
+    model = CorrectedCall(name)
+    agent = gen._bind_tools(Agent(name="ReplayProbe", model=model), [SCHEMA],
+        lambda call: _call_public_tool(manager, clients, opening, {"Env"}, "live", call.name, call.arguments))
+    session = SQLiteSession("native-corrected-replay")
+    trajectory, pending = [], "inspect"
+    try:
+        for _ in range(3):
+            output = await gen._run_agent(agent, input=pending, session=session)
+            pending, reason = gen._handle_agent_output(trajectory, output, "")
+            if pending is None:
+                break
+        assert reason == "assistant_final"
+        assert manager.executions == 1
+        final = {"Env": manager.close_client(clients["Env"])}
+        assert final == {"Env": {"reads": 1}}
+        rejected = next(step["tools"][0]["result"] for step in trajectory if step["role"] == "tool")
+        assert is_tool_error(rejected)
+        assert replay_public_calls(manager, opening, ["Env"], "replay", trajectory, final, 3) == ""
+        assert manager.executions == 2 and not manager.clients
+    finally:
+        session.close()

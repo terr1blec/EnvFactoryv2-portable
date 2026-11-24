@@ -285,30 +285,28 @@ def test_ecogen_configuration_validation(field, value, tmp_path):
         EcoGenConfig(log_folder=tmp_path, **{field: value})
 
 
-def test_cli_configuration_overrides_and_mode_conflicts(tmp_path, monkeypatch):
+def test_yaml_configuration_and_cli_mode_conflicts(tmp_path, monkeypatch):
     from scripts.gen.run_ecogen import load_settings, parser
     from scripts.gen.run_envgen import build_config, parser as env_parser
     monkeypatch.chdir(tmp_path)
-    config = tmp_path / "eco.yaml"
-    config.write_text("ecosystem_guidance: Config setting\nmax_env_retries: 2\n")
-    args = parser().parse_args(["--config", str(config), "--ecosystem-guidance", "CLI setting"])
-    assert load_settings(args).ecosystem_guidance == "CLI setting"
-    assert load_settings(args).max_env_retries == 2
-    config.write_text("enable_envs_extension: true\n")
-    assert load_settings(parser().parse_args(["--config", str(config)])).enable_envs_extension is True
-    assert load_settings(parser().parse_args([
-        "--config", str(config), "--no-enable-envs-extension"])).enable_envs_extension is False
-    config.write_text("enable_envs_extension: false\n")
+    config = tmp_path / "run.yaml"
+    config.write_text(
+        "eco_gen:\n  ecosystem_guidance: Config setting\n  max_env_retries: 2\n  enable_envs_extension: true\n"
+        f"library:\n  environment_config_path: {tmp_path / 'yaml_registry.json'}\n"
+        "env_gen:\n  environment_guidance: Config environment\n  mode: complex\n"
+    )
+    args = parser().parse_args(["--config", str(config)])
+    loaded_eco = load_settings(args)
+    assert loaded_eco.ecosystem_guidance == "Config setting"
+    assert loaded_eco.max_env_retries == 2
+    assert loaded_eco.enable_envs_extension is True
+    config.write_text("eco_gen:\n  enable_envs_extension: false\n")
     assert load_settings(parser().parse_args(["--config", str(config)])).enable_envs_extension is False
-    assert load_settings(parser().parse_args([
-        "--config", str(config), "--enable-envs-extension"])).enable_envs_extension is True
-    with pytest.raises(SystemExit):
-        parser(binding=True).parse_args(["--enable-envs-extension"])
     env_yaml = tmp_path / "env.yaml"
     env_yaml.write_text(f"environment_guidance: Config environment\nmode: complex\nenvironment_config_path: {tmp_path / 'yaml_registry.json'}\n")
-    assert build_config(None, None, env_yaml).environment_config_path == tmp_path / "yaml_registry.json"
-    assert build_config(None, None, env_yaml).environment_guidance == "Config environment"
-    assert build_config(None, "", env_yaml).environment_guidance == ""
+    assert build_config(env_yaml).environment_config_path == tmp_path / "yaml_registry.json"
+    assert build_config(env_yaml).environment_guidance == "Config environment"
+    assert build_config(env_yaml, environment_guidance="").environment_guidance == ""
     with pytest.raises(SystemExit):
         env_parser().parse_args(["--evolve", "tasks/a", "--requests", "tasks"])
 
@@ -518,13 +516,11 @@ def test_custom_env_config_supplies_one_consistent_library(tmp_path):
         environment_config_path=tmp_path / "explicit.json", sketch_folder=library / "sketches")
     assert environment_and_sketch.ecosystem_config_path == tmp_path / "paired_ecosystems.json"
     from scripts.gen.run_ecogen import load_settings, parser
-    eco_yaml = tmp_path / "eco.yaml"
-    eco_yaml.write_text("{}")
-    for binding in (False, True):
-        settings = load_settings(parser(binding=binding).parse_args([
-            "--config", str(eco_yaml), "--env-config", str(custom)]))
-        assert settings.environment_config_path == config.environment_config_path
-        assert settings.ecosystem_config_path == config.ecosystem_config_path
+    eco_yaml = tmp_path / "run.yaml"
+    eco_yaml.write_text(f"eco_gen:\n  env_gen_config_path: {custom}\n")
+    settings = load_settings(parser().parse_args(["--config", str(eco_yaml)]))
+    assert settings.environment_config_path == config.environment_config_path
+    assert settings.ecosystem_config_path == config.ecosystem_config_path
 
 
 
@@ -642,6 +638,7 @@ async def test_research_receives_targets_and_keeps_offline_provenance(tmp_path, 
 
 @pytest.fixture
 def _saved_extension(gen, monkeypatch):
+    gen.config.enable_envs_extension = True
     old = {
         "name": "Campus", "description": "A campus exchanges enrollment decisions.",
         "keywords": ["campus"], "facts": "Iowa; America/Chicago; summer 2026; USD",
@@ -1125,7 +1122,7 @@ async def test_fresh_design_requires_shared_setting_without_rejecting_legacy_reg
 async def test_hpc4_named_design_accepts_inline_workflow_without_section_tool(gen):
     from agents import Agent
 
-    gen.config.model, gen.config.model_family = "deepseek-hpc4", "Native"
+    gen.config.model, gen.config.api_mode = "deepseek-hpc4", "chat_completions"
     gen.design_agent = Agent(name="EcosystemDesignAgent", instructions="Design a workflow.")
     candidate = _spec("Enrollment", "Payroll", facts="Iowa City, USD, fall 2026")
     candidate["workflow"] = "Enrollment confirms the employee identity. Payroll uses it to open a payroll record."
@@ -1312,7 +1309,6 @@ def _joint_generator(tmp_path, monkeypatch, batches, *, steps=40, final="Complet
     from agents import ModelSettings
     from agents.result import RunResult
     from src.tools.tool_manager import ToolManager
-    from src.tools.tool_template import NativeToolTemplate
     from src.utils.parser import parse_structured_output
     from tests.test_ecosystem_handoffs import NATIVE_SOURCE, native_library
 
@@ -1322,7 +1318,6 @@ def _joint_generator(tmp_path, monkeypatch, batches, *, steps=40, final="Complet
     gen.config = EcoGenConfig(environment_config_path=base.environment_config_path,
         ecosystem_config_path=tmp_path / "ecosystems.json", sketch_folder=tmp_path / "sketches",
         log_folder=tmp_path / "logs", connection_max_retries=0, max_sdk_turns=3)
-    gen.template = NativeToolTemplate
     gen.model = "offline-ecosystem-model"
     gen.agent_model_settings = lambda _: ModelSettings(max_tokens=321)
     gen.load_agents()

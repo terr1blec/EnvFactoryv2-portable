@@ -15,7 +15,7 @@ from src.gen.grade_gen.evidence import run_audit_case, trial
 from src.gen.grade_gen.grade import CheckSpec, GradeSpec, bind_grade_spec, compile_grade_fcn
 from src.gen.grade_gen.state import audit_cases_used, evaluate_trials, uncovered_checks
 from src.tools.tool_manager import ToolManager
-from src.tools.tool_parser import ResponsesToolParser
+from src.tools.native_tools import NativeToolParser
 from src.gen.query_gen.query import Attempt, Judge, Task
 from src.gen.task_contract import TaskCheck, TaskSpec
 
@@ -47,10 +47,7 @@ def _gen():
     return SimpleNamespace(
         config=SimpleNamespace(agent_settings={}),
         contrast_agent=SimpleNamespace(name="Contrast", clone=lambda **kwargs: SimpleNamespace(name="Contrast")),
-        template=SimpleNamespace(
-            build_system=lambda *args: "system",
-            tool_parser=SimpleNamespace(extract_tool_calls=lambda text: [], is_tool_call_attempt=lambda text: False),
-        ),
+        tool_parser=NativeToolParser(),
         backward_judge_agent=SimpleNamespace(name="Judge"),
         logger=SimpleNamespace(logger=Mock()),
     )
@@ -135,7 +132,7 @@ def test_rollout_ending_in_unexecuted_tool_call_is_not_judged(monkeypatch):
 
     judge = AsyncMock()
     gen = _gen()
-    gen.template.tool_parser.is_tool_call_attempt = lambda text: "<tool_call>" in text
+    gen.tool_parser = NativeToolParser()
     monkeypatch.setattr(contrast, "rollout_case", rollout)
     monkeypatch.setattr(contrast.execute, "judge_backward", judge)
     with pytest.raises(contrast.ContrastCaseError, match="tool-call syntax"):
@@ -300,7 +297,7 @@ def native_audit(tmp_path, monkeypatch):
         gen = SimpleNamespace(
             config=SimpleNamespace(max_repeated_results=3), tool_manager=manager,
             _active_envs=lambda _context: ["AuditDesk"],
-            template=SimpleNamespace(tool_parser=ResponsesToolParser(), native_tool_calls=True),
+            tool_parser=NativeToolParser(),
             backward_judge_agent=SimpleNamespace(name="BackwardJudge"),
         )
         query = "Publish Alice's request with exact signature AbC and thermal zone 5B."

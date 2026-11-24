@@ -560,11 +560,47 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
         class Tokenizer:
             def __init__(self, keep):
                 self.keep = keep
+                self.probes = 0
             def apply_chat_template(self, messages, **kwargs):
+                self.probes += 1
                 return ''.join(m['content'] for m in messages) if self.keep else 'no reasoning'
         content = 'private reasoning</think>\nfinal reply'
-        self.assertEqual(_strip_reasoning_in_history(Tokenizer(True), content), content)
-        self.assertEqual(_strip_reasoning_in_history(Tokenizer(False), content), 'final reply')
+        keep, strip = Tokenizer(True), Tokenizer(False)
+        for _ in range(2):
+            self.assertEqual(_strip_reasoning_in_history(keep, content), content)
+            self.assertEqual(_strip_reasoning_in_history(strip, content), 'final reply')
+        self.assertEqual((keep.probes, strip.probes), (1, 1))
+
+    def test_tokenizer_suffix_fallback_is_per_tokenizer(self):
+        from src.eval.toolagent.runtime.common import _render_new_messages
+        class Tokenizer:
+            def __init__(self, prefix, separator):
+                self.prefix, self.separator = prefix, separator
+            def apply_chat_template(self, messages, *, tools, tokenize, add_generation_prompt):
+                return self.prefix + ''.join(
+                    '<' + message['role'] + '>' + message['content'] + '~' + self.separator for message in messages
+                ) + ('<assistant>' if add_generation_prompt else '')
+        first, second = Tokenizer('FIRST', '\n'), Tokenizer('SECOND', '\n\n')
+        observations = [{'role': 'tool', 'content': 'result'}]
+        for _ in range(2):
+            self.assertEqual(_render_new_messages(first, [], observations, [], '~'), '\n<tool>result~\n<assistant>')
+            self.assertEqual(_render_new_messages(second, [], observations, [], '~'), '\n\n<tool>result~\n\n<assistant>')
+
+    def test_role_delimited_suffix_without_eos(self):
+        from src.eval.toolagent.runtime.common import _render_new_messages
+        class Tokenizer:
+            def apply_chat_template(self, messages, *, tools, tokenize, add_generation_prompt):
+                return 'PREFIX literal <eos>' + ''.join(
+                    '<' + message['role'] + '>' + message['content'] for message in messages
+                ) + ('<assistant>' if add_generation_prompt else '')
+        tokenizer = Tokenizer()
+        observations = [{'role': 'tool', 'content': 'result'}]
+        for content in ['reply', 'literal <eos> token']:
+            messages = [{'role': 'user', 'content': 'question'}, {'role': 'assistant', 'content': content}]
+            self.assertEqual(_render_new_messages(tokenizer, messages, observations, [], '<eos>'),
+                             '<tool>result<assistant>')
+        self.assertEqual(_render_new_messages(tokenizer, [], observations, [], '<eos>'),
+                         '<tool>result<assistant>')
 
     def test_shared_parser_last_turn_policy(self):
         parser = get_tool_parser('qwen3_coder')
@@ -576,12 +612,14 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_sglang_native_loop_without_model_download(self):
         import httpx
+        encoded, generated_batches = [], []
         class Tokenizer:
             eos_token = '~'
             unk_token_id = -1
             def apply_chat_template(self, messages, tools=None, tokenize=False, add_generation_prompt=False):
                 return ''.join('<' + m['role'] + '>' + (m.get('content') or '') + '~' for m in messages) + ('<assistant>' if add_generation_prompt else '')
             def __call__(self, text, **kwargs):
+                encoded.append(text)
                 return {'input_ids': list(text.encode())}
             def convert_tokens_to_ids(self, text):
                 return 999
@@ -591,19 +629,24 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(200, json={'model_path': '/existing/checkpoint'})
             payload = json.loads(request.content)
             requests.append(payload)
-            text = '<tool_call><function=test_add><parameter=amount>2</parameter></function></tool_call>~' if len(requests) == 1 else 'done~'
+            text = '<think>raw reasoning</think>\n<tool_call><function=test_add><parameter=amount>2</parameter></function></tool_call>~' if len(requests) == 1 else 'done~'
+            generated_batches.append([10000 + token for token in text.encode()])
             return httpx.Response(200, json={'text': text, 'meta_info': {'finish_reason': {'type': 'stop'},
-                'output_token_logprobs': [[-0.1, token, None] for token in text.encode()]}})
+                'output_token_logprobs': [[-0.1, 10000 + token, None] for token in text.encode()]}})
         model = {**self.model, 'backend': 'sglang', 'model': '/existing/checkpoint', 'endpoint': 'http://mock', 'generation': {}}
         client = SGLangBackend(model, tokenizer=Tokenizer())
         await client.client.aclose()
         client.client = httpx.AsyncClient(transport=httpx.MockTransport(serve))
-        runtime = {**self.runtime, 'tool_format': 'qwen3_coder', 'stop_on_tool_call_end': True, 'rollout_max_response_len': 1000}
+        runtime = {**self.runtime, 'tool_format': 'qwen3_coder', 'stop_on_tool_call_end': True,
+                   'rollout_max_response_len': 1000, 'max_tool_response_length': 0}
         result = await rollout(task(), model, runtime, Manager(), 0, self.directory / 'qwen.json', client)
         self.assertEqual(result['termination_reason'], 'assistant_final')
         self.assertEqual(result['final_state']['Test']['value'], 2)
         self.assertEqual(result['steps'][0]['actual_model'], '/existing/checkpoint')
-        self.assertIn(b'<tool>', bytes(requests[1]['input_ids']))
+        initial = list(encoded[0].encode())
+        suffix = '<tool>' + 'x' * 2048 + '~<assistant>'
+        self.assertEqual(encoded, [encoded[0], suffix])
+        self.assertEqual(requests[1]['input_ids'], initial + generated_batches[0] + list(suffix.encode()))
         self.assertLess(requests[1]['sampling_params']['max_new_tokens'], requests[0]['sampling_params']['max_new_tokens'])
         self.assertTrue(requests[0]['sampling_params']['no_stop_trim'])
         self.assertFalse(requests[0]['sampling_params']['skip_special_tokens'])
@@ -620,7 +663,7 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={'id': 'mock', 'object': 'chat.completion', 'created': 1, 'model': 'actual-model',
                 'choices': [{'index': 0, 'message': message, 'finish_reason': 'tool_calls' if len(requests) == 1 else 'stop'}],
                 'usage': {'prompt_tokens': 10, 'completion_tokens': 2, 'total_tokens': 12}})
-        model = {**self.model, 'model': 'openai/fake', 'backend': 'api', 'endpoint': 'http://mock/v1', 'api_key_env': 'TEST_ENVEVAL_KEY'}
+        model = {**self.model, 'model': 'openai/fake', 'backend': 'api', 'endpoint': 'http://mock/v1', 'api_key_env': 'TEST_ENVEVAL_KEY', 'tool_format': 'responses'}
         with patch.dict(os.environ, {'TEST_ENVEVAL_KEY': 'fake'}):
             client = APIBackend(model)
         await client.close()
@@ -638,6 +681,7 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
         from openai import AsyncOpenAI
         model = {**self.model, 'model': 'openai/fake', 'backend': 'api', 'api_mode': 'responses',
                  'endpoint': 'http://mock/v1', 'api_key_env': 'TEST_ENVEVAL_KEY',
+                 'tool_format': 'responses',
                  'generation': {'max_tokens': 12, 'parallel_tool_calls': False,
                                 'reasoning': {'effort': 'medium', 'summary': 'auto'}}}
         with patch.dict(os.environ, {'TEST_ENVEVAL_KEY': 'fake'}):

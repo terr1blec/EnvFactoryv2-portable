@@ -5,8 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.gen import Gen
-from src.gen.prompts import TOOL_PARSE_ERROR
+from src.eval.toolagent.runtime.common import TOOL_PARSE_ERROR, call_tools
 from src.tools.tool_parser import DeepSeek_V4ToolParser, GLM53ToolParser, Qwen35ToolParser
 from src.utils.parser import parse_structured_output
 
@@ -64,19 +63,17 @@ class TestDSML:
             ("freightshipoperationsdesk_list_shipments", {"limit": 50, "reference": "#1041"}),
         ]
         assert TestDSML._calls(_DSML_CLEAN_RAW) == expected
-        executed, trajectory, _, stop = TestDSML._dispatch(_DSML_CLEAN_RAW)
+        executed, results, _ = TestDSML._dispatch(_DSML_CLEAN_RAW)
         assert executed == expected
-        assert stop is None
-        assert trajectory[0]["tools"] == [{"name": name, "arguments": args} for name, args in expected]
+        assert results == ["ok", "ok"]
 
-    @pytest.mark.parametrize("in_reasoning", [False, True])
-    def test_mixed_batch_never_executes_a_valid_write_before_invalid_json(self, in_reasoning):
+    def test_mixed_batch_never_executes_a_valid_write_before_invalid_json(self):
         raw = (
             '<｜｜DSML｜｜ invoke name="Env_update_record">'
             '<｜｜DSML｜｜ parameter name="value" string="true">keep ｜ verbatim</｜｜DSML｜｜ parameter>'
             '</｜｜DSML｜｜ invoke>\n' + _DSML_MALFORMED_RAW
         )
-        TestDSML._assert_batch_rejected(raw, in_reasoning=in_reasoning)
+        TestDSML._assert_batch_rejected(raw)
 
     @pytest.mark.parametrize("raw", ["50｜", "", "undefined", '{"x":1}tail'])
     def test_explicit_non_string_invalid_json_is_not_coerced(self, raw):
@@ -99,23 +96,27 @@ class TestDSML:
         assert TestDSML._calls(text) == [("read", {"value": expected})]
 
     @staticmethod
-    def _dispatch(raw, *, in_reasoning=False):
-        gen = SimpleNamespace(template=SimpleNamespace(tool_parser=DeepSeek_V4ToolParser(), native_tool_calls=False))
-        executed, trajectory = [], []
+    def _dispatch(raw):
+        parser = DeepSeek_V4ToolParser()
+        calls = parser.extract_tool_calls(raw)
+        executed = []
 
-        def call_tool(call):
-            executed.append((call.name, json.loads(call.arguments)))
+        def execute(_client, name, arguments):
+            executed.append((name, arguments))
             return "ok"
 
-        feedback, stop = Gen._handle_agent_output(
-            gen, trajectory, "" if in_reasoning else raw, raw if in_reasoning else "", call_tool,
+        manager = SimpleNamespace(
+            resolve_server=lambda _name: "Env",
+            get_or_create_client=lambda *_args: None,
+            call_tool=execute,
         )
-        return executed, trajectory, feedback, stop
+        results = call_tools(manager, calls, {call.name for call in calls}, {}, {}, "dsml")
+        feedback = parser.format_tool_responses(results) if calls else TOOL_PARSE_ERROR
+        return executed, results, feedback
 
-    @pytest.mark.parametrize("in_reasoning", [False, True])
-    def test_malformed_invoice_parameter_prevents_any_partial_batch_dispatch(self, in_reasoning):
+    def test_malformed_invoice_parameter_prevents_any_partial_batch_dispatch(self):
         raw = '<invoke name="Env_update_record"><parameter name="value" string="true">keep</parameter></invoke>\n' + _DSML_MALFORMED_INVOICE_RAW
-        TestDSML._assert_batch_rejected(raw, in_reasoning=in_reasoning)
+        TestDSML._assert_batch_rejected(raw)
 
     @pytest.mark.parametrize("body", [
         '<parameter name="limit" string="false">50</parameter>broken',
@@ -136,20 +137,18 @@ class TestDSML:
         ('<invoke name="read" />', {}),
     ])
     def test_complete_json_and_parameterless_calls_still_dispatch_unchanged(self, raw, expected):
-        executed, trajectory, feedback, stop = TestDSML._dispatch(raw)
+        assert TestDSML._calls(raw) == [("read", expected)]
+        executed, results, _ = TestDSML._dispatch(raw)
         assert executed == [("read", expected)]
-        assert trajectory[0]["tools"] == [{"name": "read", "arguments": expected}]
-        assert stop is None
+        assert results == ["ok"]
 
     @staticmethod
-    def _assert_batch_rejected(raw, *, in_reasoning=False):
+    def _assert_batch_rejected(raw):
         assert TestDSML._calls(raw) == []
-        executed, trajectory, feedback, stop = TestDSML._dispatch(raw, in_reasoning=in_reasoning)
+        executed, results, feedback = TestDSML._dispatch(raw)
         assert executed == []
         assert feedback == TOOL_PARSE_ERROR
-        assert stop is None
-        assert trajectory[0]["tools"] == []
-        assert trajectory[-1] == {"role": "user", "content": TOOL_PARSE_ERROR}
+        assert results == []
 
     @pytest.mark.parametrize("markup", [
         '</parameter>',
@@ -253,13 +252,11 @@ class TestDSML:
             {"value": "</｜｜DSML｜｜ invok"},
         ),
     ])
-    @pytest.mark.parametrize("in_reasoning", [False, True])
-    def test_valid_argument_contents_and_distinct_parameters_still_dispatch(self, raw, expected, in_reasoning):
-        executed, trajectory, feedback, stop = TestDSML._dispatch(raw, in_reasoning=in_reasoning)
+    def test_valid_argument_contents_and_distinct_parameters_still_dispatch(self, raw, expected):
+        assert TestDSML._calls(raw) == [("read", expected)]
+        executed, results, _ = TestDSML._dispatch(raw)
         assert executed == [("read", expected)]
-        assert trajectory[0]["tools"] == [{"name": "read", "arguments": expected}]
-        assert trajectory[0]["reasoning_content"] == (raw if in_reasoning else "")
-        assert stop is None
+        assert results == ["ok"]
 
     def test_distinct_json_keys_and_repeated_parameter_names_in_separate_calls_are_valid(self):
         raw = (
@@ -267,10 +264,10 @@ class TestDSML:
             '<invoke name="read"><parameter name="value" string="false">4</parameter></invoke>'
         )
         expected = [("read", {"value": {"left": 1, "right": 2}, "other": {"left": 3}}), ("read", {"value": 4})]
-        executed, trajectory, feedback, stop = TestDSML._dispatch(raw)
+        assert TestDSML._calls(raw) == expected
+        executed, results, _ = TestDSML._dispatch(raw)
         assert executed == expected
-        assert trajectory[0]["tools"] == [{"name": name, "arguments": args} for name, args in expected]
-        assert stop is None
+        assert results == ["ok", "ok"]
 
     @pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
     @pytest.mark.parametrize("shape", ["string_parameter", "json_parameter", "direct_body"])
@@ -282,21 +279,24 @@ class TestDSML:
         else:
             body = f'<parameter name="value" string="false">{json.dumps(constant)}</parameter>'
         raw = f'<invoke name="read">{body}</invoke>'
-        executed, trajectory, feedback, stop = TestDSML._dispatch(raw)
+        assert TestDSML._calls(raw) == [("read", {"value": constant})]
+        executed, results, _ = TestDSML._dispatch(raw)
         assert executed == [("read", {"value": constant})]
-        assert trajectory[0]["tools"] == [{"name": "read", "arguments": {"value": constant}}]
-        assert stop is None
+        assert results == ["ok"]
 
     @pytest.mark.parametrize("raw", ["NaN", "Infinity", "-Infinity", "1e309", "-1e309",
                                     '{"nested":[NaN,Infinity,-Infinity]}'])
     def test_omitted_string_attribute_preserves_nonstandard_constant_compatibility(self, raw):
         text = f'<invoke name="read"><parameter name="value">{raw}</parameter></invoke>'
-        executed, trajectory, feedback, stop = TestDSML._dispatch(text)
+        parsed = TestDSML._calls(text)
+        assert len(parsed) == 1
+        assert parsed[0][0] == "read"
+        assert json.dumps(parsed[0][1]) == json.dumps({"value": json.loads(raw)})
+        executed, results, _ = TestDSML._dispatch(text)
         assert len(executed) == 1
         assert executed[0][0] == "read"
         assert json.dumps(executed[0][1]) == json.dumps({"value": json.loads(raw)})
-        assert json.dumps(trajectory[0]["tools"][0]["arguments"]) == json.dumps(executed[0][1])
-        assert stop is None
+        assert results == ["ok"]
 
     def test_deepseek_parses_spaced_dsml_calls_from_live_generation(self):
         parser = DeepSeek_V4ToolParser()

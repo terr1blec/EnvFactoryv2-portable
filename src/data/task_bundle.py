@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 from src.utils.provenance import run_id, utc_now
-from src.utils.run_metadata import RUN, atomic_write as _write
+from src.utils.run_metadata import RUN, atomic_write as _write, read_run_metadata
 
 PLAN = "plan.json"
 LIFECYCLE = "lifecycle.json"
@@ -67,7 +67,7 @@ def save_status(folder: Path, *, stage: str, outcome: str, reason_code: str = ""
         previous = {}
     error_type, error_message = _error_parts(error)
     _write(path, {
-        "run_id": run_id(), "stage": stage, "outcome": outcome,
+        "run_id": read_run_metadata(folder).get("run_id") or run_id(), "stage": stage, "outcome": outcome,
         "reason_code": reason_code, "error_type": error_type, "error_message": error_message,
         "phases": previous.get("phases", []) if phases is None else phases, "updated_at": utc_now(),
     })
@@ -108,7 +108,7 @@ def _lifecycle_status(sample: dict) -> dict:
 def save_plan(folder: Path, plan: dict) -> None:
     """The PlanAgent outcome, before Seed or any phase work."""
     folder = Path(folder)
-    _write(folder / PLAN, {**plan, "run_id": plan.get("run_id") or run_id()})
+    _write(folder / PLAN, {**plan, "run_id": plan.get("run_id") or read_run_metadata(folder).get("run_id") or run_id()})
     status_path = folder / STATUS
     previous = json.loads(status_path.read_text(encoding="utf-8")) if status_path.is_file() else {}
     if not previous or (previous.get("stage") == "plan" and not previous.get("phases")):

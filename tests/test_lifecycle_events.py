@@ -151,8 +151,8 @@ def _generator(script):
     )
     generator.tool_manager = FakeToolManager()
     generator.lifecycle_runtime = LifecycleRuntime(generator.tool_manager)
-    generator.template = SimpleNamespace(build_system=lambda prompt, tools: prompt)
     generator.advance_agent = SimpleNamespace(name="AdvanceAgent")
+    generator._bind_tools = lambda agent, schemas, callback: SimpleNamespace(name=agent.name, call_tool=callback)
 
     async def get_items():
         return []
@@ -169,20 +169,22 @@ def _generator(script):
     generator.prompts = []
     generator.responses = []
 
-    async def fake_run_agent(self, _agent, **kwargs):
+    async def fake_run_agent(self, agent, **kwargs):
         self.prompts.append(kwargs["input"])
-        return SimpleNamespace(final_output="")
+        step = script.pop(0)
+        if step is not None:
+            self.responses.extend(agent.call_tool(SimpleNamespace(name=name, arguments=args)) for name, args in step)
+        return SimpleNamespace(final_output="", batch=step)
 
     async def fake_log(self, **_kwargs):
         return {"reasoning_content": ""}
 
-    def fake_handle(self, trajectory, _output, _reasoning, call_tool, **_kwargs):
-        step = script.pop(0)
+    def fake_handle(self, trajectory, output, _reasoning):
+        step = output.batch
         if step is None:
             trajectory.append({"role": "assistant", "content": "Recorded.", "tools": []})
             return None, "assistant_final"
-        self.responses.extend(call_tool(SimpleNamespace(name=name, arguments=args)) for name, args in step)
-        return "tool responses", None
+        return [], None
 
     generator._save_sample = lambda *_args, **_kwargs: {} # Persistence is covered by the task-folder tests
     generator._run_agent = MethodType(fake_run_agent, generator)

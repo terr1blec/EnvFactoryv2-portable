@@ -3,6 +3,8 @@
 import asyncio
 import json
 import hashlib
+import logging
+import random
 import re
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -70,7 +72,7 @@ class HandoffValidationError(RuntimeError):
 
 class EcoGen(Gen):
     def load_models(self):
-        self.model = self._load_model(self.config.model_alias("ecosystem"), replay_reasoning=False)
+        self.model = self._load_model(self.config.model_alias("ecosystem"))
 
     def load_agents(self):
         settings = self.agent_model_settings("ecosystem")
@@ -80,7 +82,7 @@ class EcoGen(Gen):
         )
         self.design_agent = Agent(
             name="EcosystemDesignAgent", model=self.model, model_settings=settings,
-            instructions=SETTING_RULES, tools=[read_sketch, *web_tools(search, extract)],
+            instructions=SETTING_RULES, tools=[read_sketch, *web_tools(search, extract, disabled=self.config.disable_web_tools)],
         )
         self.bind_agent = Agent(
             name="EcosystemBindAgent", model=self.model, model_settings=settings,
@@ -887,13 +889,13 @@ class EcoGen(Gen):
                     fail("Replayed trajectory still needs native receipts/readback", "replay_incomplete")
                 return report
 
-            agent = self.handoff_agent.clone(instructions=self.template.build_system(ECOSYSTEM_HANDOFF_PROMPT, schemas))
+            final_agent = self.handoff_agent.clone(instructions=ECOSYSTEM_HANDOFF_PROMPT)
+            agent = self._bind_tools(final_agent, schemas, call_tool)
             session = self.context_manager.get_session(id=context.id, sub_id=sub_id)
             prompt = render_ecosystem(spec) + "\n\n# Member capabilities\n" + (
                 catalog if catalog is not None else self._catalog(list(clients)))
             trajectory = [{"role": "user", "content": prompt}]
             shown = lambda result: shown_tool_result(result, 4000)
-            native = getattr(self.template, "native_tool_calls", False)
             limit = min(base.max_interaction_steps, max(40, 6 * len(contracts)))
             report["round_limit"] = limit
             self.logger.reset_run(context.id, sub_id, agent)
@@ -903,13 +905,10 @@ class EcoGen(Gen):
                 coverage_before_turn = bool(before_checks) and all(check["passed"] for check in before_checks)
                 calls_before = (len(audit.ledger), len(report["blocked_attempts"]), len(report["clock_controls"]))
                 output = await self._run_agent(agent, input=prompt, session=session, context=context,
-                    max_turns=self.config.max_sdk_turns, tool_schemas=schemas if native else None,
-                    call_tool=call_tool, shown_result=shown)
+                    max_turns=self.config.max_sdk_turns, shown_result=shown)
                 parsed = await self.log(id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=True)
-                raw_output = output if native else output.final_output
-                tool_calls = self.template.tool_parser.extract_tool_calls(raw_output)
-                prompt, stop_reason = self._handle_agent_output(trajectory, raw_output,
-                    parsed.get("reasoning_content", ""), call_tool, shown_result=shown)
+                prompt, stop_reason = self._handle_agent_output(trajectory, output,
+                    parsed.get("reasoning_content", ""))
                 report["rounds"] = step + 1
                 report["summary"] = str(output.final_output or "")
                 if blocked := _final_blocked_reason(output.final_output, parsed):
@@ -920,7 +919,7 @@ class EcoGen(Gen):
                     fail("Observed native workflow violation: " + "; ".join(errors), "defect")
                     break
                 complete = bool(report["checks"]) and all(check["passed"] for check in report["checks"])
-                used_tools = bool(tool_calls) or calls_before != (
+                used_tools = self.tool_parser.is_tool_call_attempt(output) or calls_before != (
                     len(audit.ledger), len(report["blocked_attempts"]), len(report["clock_controls"]))
                 if (coverage_before_turn and complete and not used_tools and stop_reason == "assistant_final"
                         and str(output.final_output or "").strip()):
@@ -942,14 +941,14 @@ class EcoGen(Gen):
                 if report["checks"] and all(check["passed"] for check in report["checks"]):
                     # The final tool round can complete the evidence. Its assessment
                     # gets one bounded, tool-free turn, just like the member Judge.
-                    parsed = await self._finalize(trajectory, agent, prompt, session=session,
+                    parsed = await self._finalize(trajectory, final_agent, prompt, session=session,
                         context=context, sub_id=sub_id, max_turns=self.config.max_sdk_turns, aggregate=True)
                     report["finalized_after_budget"] = True
                     report["summary"] = str(trajectory[-1].get("content") or "")
                     if blocked := _final_blocked_reason(report["summary"], parsed):
                         fail("Auditor reported a blocked workflow: " + blocked, "blocked")
                     elif (not report["summary"].strip()
-                          or self.template.tool_parser.extract_tool_calls(report["summary"])):
+                          or self.tool_parser.is_tool_call_attempt(report["summary"])):
                         fail(f"Joint handoff audit exhausted its {limit} tool rounds without a final assessment.")
                 else:
                     fail(f"Joint handoff audit exhausted its {limit} tool rounds without complete evidence.")
@@ -1434,8 +1433,67 @@ class EcoGen(Gen):
             spec = choices[name]
         else:
             if not choices:
-                raise ValueError("No usable ecosystem. Run scripts/gen/bind_eco_env.py or run_ecogen.py first.")
+                raise ValueError("No usable ecosystem. Run scripts/gen/run_ecogen.py first.")
             candidates = [choices[key] for key in sorted(choices)]
             spec = rng.choices(candidates, weights=[len(s["environments"]) for s in candidates], k=1)[0]
         target = rng.choice(sorted(spec["environments"]))
         return deepcopy(spec), target
+
+
+_logger = logging.getLogger(__name__)
+
+
+async def _require_workflow_grade(generator, spec: dict, ecosystem_config_path) -> None:
+    if not spec.get("workflow"):
+        return
+    # 建好成员只说明可运行；进入任务生成前才需要这份源码对应的协作评分。
+    saved = load_ecosystems(ecosystem_config_path)[spec["name"]]
+    receipt = saved.get("workflow_grade", {})
+    if (receipt.get("contract_hash") == handoff_fingerprint(saved)
+            and set(receipt["source_hashes"]) == set(saved["environments"])
+            and receipt["source_hashes"] == await asyncio.to_thread(generator._library_hashes, saved["environments"])):
+        if receipt["passed"]:
+            return
+        raise RuntimeError(f"Workflow Grade failed for {spec['name']}: {receipt.get('artifact', '')}")
+    grade = await generator.grade(name=saved["name"])
+    if grade["status"] != "passed":
+        raise RuntimeError(f"Workflow Grade {grade['status']} for {spec['name']}: {grade.get('artifact', '')}")
+
+
+async def prepare_ecosystem(
+    config: EcoGenConfig,
+    *,
+    ecosystem_name: str | None = None,
+    seed: int | None = None,
+    eco_cls=None,
+) -> tuple[dict, list[str]] | None:
+    """Select/extend a reusable ecosystem and verify its workflow grade for scenario generation."""
+    if not config.enable_envs_extension and not ecosystem_name:
+        return None
+    eco_cls = eco_cls or EcoGen
+    registry = load_ecosystems(config.ecosystem_config_path)
+    requested = registry.get(ecosystem_name, {})
+    if requested.get("workflow") and len(requested["environments"]) > config.max_ecosystem_envs:
+        raise ValueError(f"Ecosystem {requested['name']!r} exceeds the scenario member cap")
+    if not config.enable_envs_extension:
+        if requested.get("workflow"):
+            await _require_workflow_grade(eco_cls(config), requested, config.ecosystem_config_path)
+        return None
+    generator = eco_cls(config)
+    if requested.get("workflow"):
+        # 指名的生态先完成扩员，再验收最终版本，避免扩员前后各评一次。
+        spec = requested
+    else:
+        admitted, _ = await asyncio.to_thread(generator._admit)
+        hashes = await asyncio.to_thread(generator._library_hashes, admitted)
+        spec, _ = eco_cls.select(
+            registry, admitted, max_envs=config.max_ecosystem_envs,
+            name=ecosystem_name,
+            rng=random.Random(f"ecosystem:{seed}" if seed is not None else None),
+            source_hashes=hashes,
+        )
+    _logger.info("Reusing ecosystem %s (%d environments); Design will assess extension",
+                 spec["name"], len(spec["environments"]))
+    prepared = await generator.gen(name=spec["name"])
+    await _require_workflow_grade(generator, prepared, config.ecosystem_config_path)
+    return prepared, sorted(set(prepared["environments"]) - set(spec["environments"]))

@@ -4,6 +4,10 @@ import hashlib
 import json
 
 from unittest.mock import AsyncMock
+from agents import Agent
+from agents.tool_context import ToolContext
+
+from src.gen import Gen
 
 import litellm
 
@@ -60,8 +64,39 @@ class _FakeContextManager:
         return object()
 
 
+def _bind_scripted_tools(agent, schemas, call_tool):
+    return Gen._bind_tools(Agent(name=agent.name), schemas, call_tool)
+
+
+def _function_schema(name, properties=None, required=()):
+    return {"type": "function", "function": {"name": name, "parameters": {
+        "type": "object", "properties": properties or {}, "required": list(required),
+    }}}
+
+
+async def _scripted_output(agent, calls=(), *, final="assistant_final", message=None):
+    """Execute bound SDK tools before returning their complete native call/result items."""
+    items, results = [], []
+    tools = {tool.name: tool for tool in agent.tools}
+    for index, call in enumerate(calls):
+        name, arguments = (call, "{}") if isinstance(call, str) else call
+        call_id = f"scripted-{index}"
+        context = ToolContext(context=None, tool_name=name, tool_call_id=call_id, tool_arguments=arguments)
+        result = await tools[name].on_invoke_tool(context, arguments)
+        results.append(result)
+        items.extend([
+            {"type": "function_call", "name": name, "arguments": arguments, "call_id": call_id},
+            {"type": "function_call_output", "call_id": call_id, "output": result},
+        ])
+    if text := message if message is not None else final:
+        items.append({"type": "message", "role": "assistant",
+                      "content": [{"type": "output_text", "text": text}]})
+    return SimpleNamespace(final_output=final, new_items=items), results
+
+
 def _env_with(manager):
     env = object.__new__(EnvGen)
+    env._bind_tools = _bind_scripted_tools
     env.config = SimpleNamespace(environment_guidance=None)
     env.tool_manager = manager
     return env
@@ -75,7 +110,6 @@ def test_judge_routes_default_state_failure_to_code_agent():
     manager = _FakeToolManager({"bad": float("nan")})
     manager.filter_tools = lambda _servers: []
     env = _env_with(manager)
-    env.template = SimpleNamespace(build_system=lambda _prompt, _tools: "judge prompt")
     env.code_agent = SimpleNamespace(name="CodeAgent")
     env.context_manager = _FakeContextManager()
     context = SimpleNamespace(
@@ -101,7 +135,6 @@ def test_judge_routes_default_state_failure_to_code_agent():
 
 def test_new_judge_round_preserves_prior_verdict_until_replacement_is_valid():
     env = _env_with(_FakeToolManager({"version": 2}))
-    env.template = SimpleNamespace(build_system=lambda _prompt, _tools: "judge prompt")
     env.judge_agent = SimpleNamespace(name="JudgeAgent")
     env.context_manager = _FakeContextManager()
 
@@ -170,7 +203,7 @@ def test_judge_validation_continues_in_the_same_session_and_world():
             return json.loads(json.dumps(client["state"])) if client else {}
 
         def filter_tools(self, _servers):
-            return [{"function": {"name": "example_mutate"}}]
+            return [_function_schema(name) for name in ("example_mutate", "example_reject")]
 
         def close_client(self, client_id):
             client = self._clients.pop(client_id, None)
@@ -216,6 +249,7 @@ def test_judge_validation_continues_in_the_same_session_and_world():
     ]
 
     env = object.__new__(EnvGen)
+    env._bind_tools = _bind_scripted_tools
     env.config = SimpleNamespace(
         output_max_retries=1,
         max_interaction_steps=2,
@@ -230,23 +264,20 @@ def test_judge_validation_continues_in_the_same_session_and_world():
     )
     inputs = []
 
-    async def run_agent(*_args, **_kwargs):
+    async def run_agent(agent, **_kwargs):
         inputs.append(_kwargs["input"])
-        return SimpleNamespace(final_output="")
+        output, results = await _scripted_output(agent, ["example_mutate", "example_reject"])
+        tool_results.extend(results)
+        return output
 
     async def log(**_kwargs):
         return outputs.pop(0)
 
     tool_results = []
 
-    def handle_output(_trajectory, _output, _reasoning, call_tool, shown_result=None):
-        tool_results.append(call_tool(SimpleNamespace(name="example_mutate", arguments="{}")))
-        tool_results.append(call_tool(SimpleNamespace(name="example_reject", arguments="{}")))
-        return None, "assistant_final"
 
     env._run_agent = run_agent
     env.log = log
-    env._handle_agent_output = handle_output
     context = SimpleNamespace(
         strict_checks=False, accepted_findings=[], frozen_contract=None, scope=None,
         id="retry-run",
@@ -302,6 +333,9 @@ def test_controller_evidence_failure_becomes_a_routeable_verdict():
         def get_config(self, _client_id):
             return dict(self.state)
 
+        def filter_tools(self, _servers):
+            return [_function_schema("example_mutate")]
+
         def call_tool(self, _client_id, _name, _arguments):
             self.state["count"] += 1
             return '{"error": "rejected after write"}'
@@ -318,6 +352,7 @@ def test_controller_evidence_failure_becomes_a_routeable_verdict():
         for check_id in ("S1", "L1", "L2", "L3", "L4", "L5", "L6")
     ]
     env = object.__new__(EnvGen)
+    env._bind_tools = _bind_scripted_tools
     env.config = SimpleNamespace(max_interaction_steps=1, max_sdk_turns=1)
     env.judge_agent = SimpleNamespace(name="JudgeAgent")
     env.tool_manager = UnsafeToolManager()
@@ -327,19 +362,16 @@ def test_controller_evidence_failure_becomes_a_routeable_verdict():
         flush_run=lambda *_args, **_kwargs: None,
     )
 
-    async def run_agent(*_args, **_kwargs):
-        return SimpleNamespace(final_output="")
+    async def run_agent(agent, **_kwargs):
+        output, _ = await _scripted_output(agent, ["example_mutate"])
+        return output
 
     async def log(**_kwargs):
         return {"reasoning_content": "", "results": checks}
 
-    def handle_output(_trajectory, _output, _reasoning, call_tool, shown_result=None):
-        call_tool(SimpleNamespace(name="example_mutate", arguments="{}"))
-        return None, "assistant_final"
 
     env._run_agent = run_agent
     env.log = log
-    env._handle_agent_output = handle_output
     context = SimpleNamespace(
         strict_checks=False, accepted_findings=[], frozen_contract=None, scope=None,
         id="controller-verdict",
@@ -380,6 +412,9 @@ def test_judge_omissions_are_reprompted_before_reaching_the_code(model_failure, 
         def close_client(self, _client_id):
             return {}
 
+        def filter_tools(self, _servers):
+            return [_function_schema("example_read")]
+
     checks = [
         {"id": check_id, "decision": True, "evidence": f"Fresh: claimed {check_id}"}
         for check_id in ("S1", "L1", "L2", "L3", "L4", "L5", "L6")
@@ -387,6 +422,7 @@ def test_judge_omissions_are_reprompted_before_reaching_the_code(model_failure, 
     if model_failure:
         checks[2] = {"id": "L2", "decision": False, "evidence": "dead end", "feedback": "fix the dead end"}
     env = object.__new__(EnvGen)
+    env._bind_tools = _bind_scripted_tools
     env.config = SimpleNamespace(max_interaction_steps=interaction_steps, max_sdk_turns=1)
     env.judge_agent = SimpleNamespace(name="JudgeAgent")
     env.tool_manager = NoCallToolManager()
@@ -397,9 +433,10 @@ def test_judge_omissions_are_reprompted_before_reaching_the_code(model_failure, 
     )
     prompts, final_prompts = [], []
 
-    async def run_agent(*_args, input, **_kwargs):
+    async def run_agent(agent, *, input, **_kwargs):
         prompts.append(input)
-        return SimpleNamespace(final_output="")
+        output, _ = await _scripted_output(agent)
+        return output
 
     async def log(**_kwargs):
         return {"reasoning_content": "", "results": checks}
@@ -411,7 +448,6 @@ def test_judge_omissions_are_reprompted_before_reaching_the_code(model_failure, 
     env._run_agent = run_agent
     env.log = log
     env._finalize = finalize
-    env._handle_agent_output = lambda *_args, **_kwargs: (None, "assistant_final")
     context = SimpleNamespace(
         strict_checks=False, accepted_findings=[], frozen_contract=None, scope=None,
         id="omission", env_name="Example", code="class Example: pass", sketch={},
@@ -442,6 +478,7 @@ def test_judge_omissions_are_reprompted_before_reaching_the_code(model_failure, 
 
 def test_exhausted_judge_without_results_is_an_incomplete_audit_not_an_abort():
     env = object.__new__(EnvGen)
+    env._bind_tools = _bind_scripted_tools
     env.config = SimpleNamespace(output_max_retries=0, max_interaction_steps=0, max_sdk_turns=1)
     env.judge_agent = SimpleNamespace(name="JudgeAgent")
     env.tool_manager = _FakeToolManager({})
@@ -468,7 +505,6 @@ def test_exhausted_judge_without_results_is_an_incomplete_audit_not_an_abort():
 
 def test_incomplete_judge_round_is_judged_again_and_keeps_the_last_real_verdict():
     env = _env_with(_FakeToolManager({"current_time": "2026-01-01T00:00:00Z"}))
-    env.template = SimpleNamespace(build_system=lambda _prompt, _tools: "judge prompt")
     env.judge_agent = SimpleNamespace(name="JudgeAgent")
     env.context_manager = _FakeContextManager()
     env.logger = SimpleNamespace(logger=SimpleNamespace(warning=lambda *_a, **_k: None))
@@ -505,7 +541,11 @@ def _overflowing_judge(finalize):
         def close_client(self, _client_id):
             return {}
 
+        def filter_tools(self, _servers):
+            return [_function_schema("example_list", {"limit": {"type": "integer"}})]
+
     env = object.__new__(EnvGen)
+    env._bind_tools = _bind_scripted_tools
     env.config = SimpleNamespace(max_interaction_steps=10, max_sdk_turns=1)
     env.judge_agent = SimpleNamespace(name="JudgeAgent")
     env.tool_manager = OneCallToolManager()
@@ -516,21 +556,18 @@ def _overflowing_judge(finalize):
     )
     calls = []
 
-    async def run_agent(*_args, **_kwargs):
+    async def run_agent(agent, **_kwargs):
         calls.append(1)
         if len(calls) > 1:
             raise envgen_module.ContextOverflowError("Context limit reached")
-        return SimpleNamespace(final_output="")
+        output, _ = await _scripted_output(agent, ["example_list", ("example_list", '{"limit":-1}')], final="")
+        return output
 
     async def log(**_kwargs):
         return {"reasoning_content": ""}
 
-    def handle_output(_trajectory, _output, _reasoning, call_tool, shown_result=None):
-        call_tool(SimpleNamespace(name="example_list", arguments="{}"))
-        call_tool(SimpleNamespace(name="example_list", arguments='{"limit":-1}'))
-        return "continue", None
 
-    env._run_agent, env.log, env._handle_agent_output, env._finalize = run_agent, log, handle_output, finalize
+    env._run_agent, env.log, env._finalize = run_agent, log, finalize
     context = SimpleNamespace(
         strict_checks=False, accepted_findings=[], frozen_contract=None, scope=None,
         id="overflow", env_name="Example", code="class Example: pass", sketch={}, draft_guidelines="None",
@@ -659,13 +696,18 @@ def _rejudge_evidence(outputs, calls, *, contracts=(), failed=(), duplicate_noop
             return '{"error":"invalid input"}' if name == "example_reject" else '{"id":"fresh"}'
 
         def filter_tools(self, _names):
-            return [{"function": {"name": "example_import", "parameters": {
-                "properties": {"id": {"type": "string"}}, "required": ["id"]}}}]
+            return [
+                _function_schema("example_import", {"id": {"type": "string"}}, ["id"]),
+                _function_schema("example_read", {"id": {"type": "string"},
+                    "record_type": {"type": "string"}, "business_id": {"type": "string"}}),
+                _function_schema("example_export"), _function_schema("example_reject"),
+            ]
 
         def close_client(self, *_):
             pass
 
     env = object.__new__(EnvGen)
+    env._bind_tools = _bind_scripted_tools
     env.config = SimpleNamespace(max_interaction_steps=len(outputs), max_sdk_turns=1,
                                  handoff_contracts=contracts)
     env.judge_agent = SimpleNamespace(name="JudgeAgent")
@@ -674,25 +716,21 @@ def _rejudge_evidence(outputs, calls, *, contracts=(), failed=(), duplicate_noop
                                  logger=SimpleNamespace(warning=lambda *_a, **_k: None))
     seen, step = [], 0
 
-    async def run_agent(*_args, input, **_kwargs):
+    async def run_agent(agent, input, **_kwargs):
         seen.append(input)
-        return SimpleNamespace(final_output="")
+        output, _ = await _scripted_output(agent, calls[step], final="final")
+        return output
 
     async def log(**_kwargs):
-        return {"reasoning_content": "", "results": outputs[min(step, len(outputs) - 1)]}
-
-    def handle(_trajectory, _output, _reasoning, call_tool, **_kwargs):
         nonlocal step
-        for call in calls[step]:
-            name, arguments = (call, "{}") if isinstance(call, str) else call
-            call_tool(SimpleNamespace(name=name, arguments=arguments))
+        results = outputs[min(step, len(outputs) - 1)]
         step += 1
-        return None, "final"
+        return {"reasoning_content": "", "results": results}
 
     async def finalize(*_a, **_k):
         return {"results": outputs[-1]}
 
-    env._run_agent, env.log, env._handle_agent_output, env._finalize = run_agent, log, handle, finalize
+    env._run_agent, env.log, env._finalize = run_agent, log, finalize
     prior = {i: {"id": i, "decision": True, "evidence": f"Observed: prior {i}"}
              for i in ("S1", "L1", "L2", "L3", "L4", "L5", "L6")}
     for item_id in failed:
@@ -926,7 +964,7 @@ def test_mixed_other_items_still_need_their_current_audit_probe(item):
     assert verdict.incomplete and not verdict.decision
 
 
-def _producer_batch_judge(result, *, native, contracts):
+def _producer_batch_judge(result, *, api_mode, contracts):
     """A producer batch returns control, then a second request supplies the full verdict."""
     class Manager(_FakeToolManager):
         def __init__(self):
@@ -949,10 +987,13 @@ def _producer_batch_judge(result, *, native, contracts):
                 return self.result
             return '{"local_readback_flag":true}'
 
+        def filter_tools(self, _servers):
+            return [_function_schema(name) for name in ("example_export", "example_read")]
+
     env = _env_with(Manager())
     env.config.max_interaction_steps, env.config.max_sdk_turns = 5, 1
+    env.config.api_mode = api_mode
     env.config.max_judge_rounds, env.config.handoff_contracts = 4, contracts
-    env.template = SimpleNamespace(native_tool_calls=native, build_system=lambda *_: "judge prompt")
     env.judge_agent, env.code_agent = SimpleNamespace(name="JudgeAgent"), SimpleNamespace(name="CodeAgent")
     env.context_manager = _FakeContextManager()
     flushed, requests, captured, round_requests = [], [], {}, {}
@@ -966,29 +1007,19 @@ def _producer_batch_judge(result, *, native, contracts):
         judge_round=0, judge_prompt="", default_state={},
     )
 
-    def batch(call_tool):
-        # A second call in the same batch must finish and remain in the partial proof.
-        for name in ("example_export", "example_read"):
-            call_tool(SimpleNamespace(name=name, arguments="{}"))
 
-    async def run_agent(*_args, call_tool, **_kwargs):
+    async def run_agent(agent, **_kwargs):
         requests.append(context.judge_round)
         round_requests[context.judge_round] = round_requests.get(context.judge_round, 0) + 1
         assert round_requests[context.judge_round] <= 2, "the controller requested more than the scripted full review"
-        if native and round_requests[context.judge_round] == 1:
-            batch(call_tool)
-        return SimpleNamespace(final_output="")
+        calls = ["example_export", "example_read"] if round_requests[context.judge_round] == 1 else []
+        output, _ = await _scripted_output(agent, calls,
+            final="" if calls else "final", message="partial producer batch" if calls else None)
+        return output
 
     async def log(**_kwargs):
         return {"reasoning_content": "", "results": _reused_results()}
 
-    def handle(trajectory, _output, _reasoning, call_tool, **_kwargs):
-        if round_requests[context.judge_round] == 1:
-            if not native:
-                batch(call_tool)
-            trajectory.append({"role": "assistant", "content": "partial producer batch"})
-            return [] if native else "tool results", None
-        return None, "final"
 
     async def finalize(*_args, **_kwargs):
         pytest.fail("a decisive wire defect must not spend a finalization request")
@@ -999,7 +1030,7 @@ def _producer_batch_judge(result, *, native, contracts):
         captured["verdict"] = await judge_one(*args, **kwargs)
         return captured["verdict"]
 
-    env._run_agent, env.log, env._handle_agent_output, env._finalize = run_agent, log, handle, finalize
+    env._run_agent, env.log, env._finalize = run_agent, log, finalize
     env._judge_one = capture
     return SimpleNamespace(env=env, context=context, prior=prior, captured=captured, requests=requests, flushed=flushed)
 
@@ -1009,7 +1040,7 @@ def _producer_contract(path=()):
             "receive_tool": "import", "payload_path": list(path), "payload": {"id": "example"}}
 
 
-@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("api_mode", ["chat_completions", "responses"])
 @pytest.mark.parametrize("result,path", [
     ('{"id":"new","authorization_current":true}', ()),
     ('{}', ()),
@@ -1020,8 +1051,8 @@ def _producer_contract(path=()):
     ('{"id":"new"}', ("wire",)),
     ('not JSON', ()),
 ])
-def test_bad_producer_wire_stops_before_next_request_and_routes_partial_proof_to_code(native, result, path):
-    case = _producer_batch_judge(result, native=native, contracts=(_producer_contract(path),))
+def test_bad_producer_wire_stops_before_next_request_and_routes_partial_proof_to_code(api_mode, result, path):
+    case = _producer_batch_judge(result, api_mode=api_mode, contracts=(_producer_contract(path),))
 
     assert asyncio.run(case.env.judge(case.context)) == EnvGenState.Coding
     verdict = case.captured["verdict"]
@@ -1050,15 +1081,15 @@ def test_bad_producer_wire_stops_before_next_request_and_routes_partial_proof_to
     assert verdict.check_findings[0] in prompt
 
 
-@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("api_mode", ["chat_completions", "responses"])
 @pytest.mark.parametrize("result,path", [
     ('{"id":"a new business ID"}', ()),
     ('{"wire":{"id":"new"},"local_flag":true}', ("wire",)),
     ('{"envelope":{"wire":{"id":"another new record"}}}', ("envelope", "wire")),
 ])
-def test_valid_producer_wire_still_requires_the_next_full_judge_result(native, result, path):
+def test_valid_producer_wire_still_requires_the_next_full_judge_result(api_mode, result, path):
     # Feasible new business values are allowed; the existing structural check is unchanged.
-    case = _producer_batch_judge(result, native=native, contracts=(_producer_contract(path),))
+    case = _producer_batch_judge(result, api_mode=api_mode, contracts=(_producer_contract(path),))
     assert asyncio.run(case.env.judge(case.context)) == EnvGenState.Terminated
     assert len(case.requests) == 2
     assert case.context.verdict is case.captured["verdict"] and case.context.verdict is not case.prior
@@ -1067,11 +1098,11 @@ def test_valid_producer_wire_still_requires_the_next_full_judge_result(native, r
     assert not case.env.tool_manager.clients and len(case.flushed) == 1
 
 
-@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("api_mode", ["chat_completions", "responses"])
 @pytest.mark.parametrize("result", ['{"error":{"code":"PREREQUISITE"}}',
                                     'Error calling example_export: native failure'])
-def test_producer_refusal_and_native_error_do_not_become_wire_shape_findings(native, result):
-    case = _producer_batch_judge(result, native=native, contracts=(_producer_contract(),))
+def test_producer_refusal_and_native_error_do_not_become_wire_shape_findings(api_mode, result):
+    case = _producer_batch_judge(result, api_mode=api_mode, contracts=(_producer_contract(),))
     results = _reused_results()
     results[1] = _item("L1", False)
 
@@ -1085,15 +1116,15 @@ def test_producer_refusal_and_native_error_do_not_become_wire_shape_findings(nat
     assert verdict.tool_ledger[0]["outcome"] in {"rejected", "error"}
 
 
-@pytest.mark.parametrize("native", [False, True])
-def test_standalone_producer_like_tool_without_handoff_keeps_its_output_contract(native):
-    case = _producer_batch_judge('{"local":"different shape"}', native=native, contracts=())
+@pytest.mark.parametrize("api_mode", ["chat_completions", "responses"])
+def test_standalone_producer_like_tool_without_handoff_keeps_its_output_contract(api_mode):
+    case = _producer_batch_judge('{"local":"different shape"}', api_mode=api_mode, contracts=())
     assert asyncio.run(case.env.judge(case.context)) == EnvGenState.Terminated
     assert len(case.requests) == 2 and not case.context.verdict.check_findings
 
 
 def test_early_producer_finding_merges_replay_and_required_state_findings(monkeypatch):
-    case = _producer_batch_judge('{"id":"new","extra":true}', native=True,
+    case = _producer_batch_judge('{"id":"new","extra":true}', api_mode="chat_completions",
                                  contracts=(_producer_contract(),))
     required = envgen_module.STATE_ROUND_TRIP_PREFIX + " retained invariant"
     case.context.check_findings = [required, "unrelated old finding"]
@@ -1105,9 +1136,9 @@ def test_early_producer_finding_merges_replay_and_required_state_findings(monkey
     assert all(finding in case.env.context_manager.prompts[(case.context.id, "CodeAgent")] for finding in findings)
 
 
-@pytest.mark.parametrize("native", [False, True])
-def test_repaired_producer_starts_a_fresh_full_audit_with_existing_round_limits(native):
-    case = _producer_batch_judge('{"id":"new","extra":true}', native=native,
+@pytest.mark.parametrize("api_mode", ["chat_completions", "responses"])
+def test_repaired_producer_starts_a_fresh_full_audit_with_existing_round_limits(api_mode):
+    case = _producer_batch_judge('{"id":"new","extra":true}', api_mode=api_mode,
                                  contracts=(_producer_contract(),))
     assert asyncio.run(case.env.judge(case.context)) == EnvGenState.Coding
     partial = case.captured["verdict"]
@@ -1149,6 +1180,9 @@ class _Tools:
     def close_client(self, _cid):
         return dict(self.state)
 
+    def filter_tools(self, _servers):
+        return [_function_schema(name) for name in ("example_crash", "example_mutate")]
+
 
 
 class _Contexts:
@@ -1165,6 +1199,7 @@ class _Contexts:
 
 def _judge(results, *, steps=20, tool="example_crash", verdict=None):
     env = object.__new__(EnvGen)
+    env._bind_tools = _bind_scripted_tools
     env.config = SimpleNamespace(max_interaction_steps=steps, max_sdk_turns=1)
     env.judge_agent = SimpleNamespace(name="JudgeAgent")
     env.tool_manager, env.context_manager = _Tools(), _Contexts()
@@ -1172,21 +1207,19 @@ def _judge(results, *, steps=20, tool="example_crash", verdict=None):
                                  logger=SimpleNamespace(warning=lambda *_a, **_k: None))
     inputs = []
 
-    async def run_agent(*_args, input, **_kwargs):
+    async def run_agent(agent, input, **_kwargs):
         inputs.append(input)
-        return SimpleNamespace(final_output="")
+        output, _ = await _scripted_output(agent, [tool], final="")
+        return output
 
     async def log(**_kwargs):
         return {"reasoning_content": "", "results": results}
 
-    def handle_output(_trajectory, _output, _reasoning, call_tool, shown_result=None):
-        call_tool(SimpleNamespace(name=tool, arguments="{}"))
-        return "next tool results", None # The Judge keeps probing until the controller stops it
 
     async def finalize(*_args, **_kwargs):
         return {"reasoning_content": "", "results": results}
 
-    env._run_agent, env.log, env._handle_agent_output, env._finalize = run_agent, log, handle_output, finalize
+    env._run_agent, env.log, env._finalize = run_agent, log, finalize
     context = SimpleNamespace(
         strict_checks=False, accepted_findings=[], frozen_contract=None, scope=None, id="audit",
         env_name="Example", code="class Example: pass", sketch={}, draft_guidelines="None", guidelines=[],
@@ -1207,7 +1240,7 @@ def test_a_crash_leaves_only_a_few_rounds_to_report_the_blocker():
     results = [_item(i) for i in ("S1", "L2", "L4", "L6")] + [_item(i, False) for i in ("L1", "L3", "L5")]
     verdict, inputs = _judge(results)
     assert len(inputs) == 1 + CRASH_GRACE_ROUNDS
-    assert "crashed inside the implementation" in inputs[1]
+    assert any("crashed inside the implementation" in message["content"] for message in inputs[1])
     assert not verdict.decision
 
 
@@ -1227,7 +1260,6 @@ def _runtime_receiver_audit(tmp_path, *, duplicate=False, mixed=False, no_calls=
     """Script Judge replies, but execute the public calls in a real isolated world."""
     from src.gen import GenContextManager
     from src.gen.env_gen import EnvGenContext
-    from src.tools.tool_template import get_template
 
     source = '''from pydantic import BaseModel, Field
 from src.utils.decorator import tool
@@ -1257,12 +1289,13 @@ TOOL_CLASS = Example
     path = tmp_path / "Example.py"
     path.write_text(source)
     env = object.__new__(EnvGen)
+    env._bind_tools = _bind_scripted_tools
     env.tool_manager = ToolManager(check_determinism=False, builtin_config_path="")
     assert env.tool_manager.register_server("Example", str(path))
     env.config = SimpleNamespace(max_interaction_steps=3, max_sdk_turns=1, max_judge_rounds=4,
         environment_guidance=None, handoff_contracts=({"producer": "Peer", "recipient": "Example",
             "produce_tool": "export", "receive_tool": "receive", "payload": {"id": "fresh"}},) if duplicate else ())
-    env.context_manager, env.template = GenContextManager(), get_template("Qwen3")
+    env.context_manager = GenContextManager()
     env.judge_agent, env.code_agent, env.draft_agent = [SimpleNamespace(name=name)
         for name in ("JudgeAgent", "CodeAgent", "DraftAgent")]
     env.logger = SimpleNamespace(reset_run=lambda *_: None, flush_run=lambda *_: None,
@@ -1284,11 +1317,14 @@ TOOL_CLASS = Example
     operations = [] if no_calls else [("example_receive", {"id": "fresh"}), ("example_read", {})]
     if duplicate:
         operations.append(("example_receive", {"id": "fresh"}))
-    replies = iter(["".join('<tool_call>' + json.dumps({"name": name, "arguments": args}) + '</tool_call>'
-        for name, args in operations)] + ["<results>" + json.dumps(results) + "</results>"] * 2)
+    batches = iter([operations, [], []])
 
-    async def run(*_args, **_kwargs):
-        return SimpleNamespace(final_output=next(replies))
+    async def run(agent, **_kwargs):
+        operations = next(batches)
+        final = "" if operations else "<results>" + json.dumps(results) + "</results>"
+        output, _ = await _scripted_output(agent,
+            [(name, json.dumps(arguments)) for name, arguments in operations], final=final)
+        return output
 
     async def log(**_kwargs):
         return {"reasoning_content": "", "results": results}
@@ -1346,6 +1382,7 @@ class _Mailbox:
 
 def _loop_env(max_iterations):
     env = object.__new__(EnvGen)
+    env._bind_tools = _bind_scripted_tools
     env.config = SimpleNamespace(max_iterations=max_iterations, mode=SimpleNamespace(name="Real"))
     env._replace_config = lambda **_k: env.config
     noop = lambda *_a, **_k: None

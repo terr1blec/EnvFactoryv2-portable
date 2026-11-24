@@ -31,6 +31,7 @@ import src.gen.env_gen as module
 
 from tests.test_envgen_checks import GOOD_BODY, _manager
 from tests.test_envgen_default_state import _FakeContextManager, _FakeToolManager, _env_with
+from tests.test_envgen_default_state import _function_schema
 
 
 def _generator(tmp_path):
@@ -196,7 +197,6 @@ def test_code_replay_failure_is_unassessed_or_cancelled(tmp_path, monkeypatch, f
 
 def test_judge_cannot_clear_current_schema_findings_by_avoiding_the_boundary(monkeypatch):
     env = _env_with(_FakeToolManager({"value": 1.0}))
-    env.template = SimpleNamespace(build_system=lambda *_: "audit")
     env.judge_agent = SimpleNamespace(name="JudgeAgent")
     env.context_manager = _FakeContextManager()
     env._route_code_revision = lambda *_a, **_k: EnvGenState.Coding
@@ -254,7 +254,7 @@ async def test_interrupted_native_draft_submits_complete_entries(tmp_path, case)
             "payload_path": [], "payload": {"batch_id": 7}}
     outline = {**packet, "tools": ["missing" if case == "missing_entry" else "record_lot"]}
     env, ctx = _draft_env(tmp_path, outline, {"guidelines": ["A held lot remains readable."]})
-    env.config.model, env.config.model_family = "deepseek-hpc4", "Native"
+    env.config.model, env.config.api_mode = "deepseek-hpc4", "chat_completions"
     env.config.handoff_contracts = (wire,)
     env.draft_agent = Agent(name="DraftAgent")
     ctx.state = EnvGenState.Drafting
@@ -291,7 +291,7 @@ async def test_named_member_uses_parts_from_first_hpc4_request(tmp_path, draft_h
     packet = _draft_packet()
     env, ctx = _draft_env(tmp_path, packet, {"guidelines": ["retain receipts"]})
     env.config.expected_name, env.config.environment_guidance = "Portal", "Manage lots."
-    env.config.model_family = "Native"
+    env.config.api_mode = "chat_completions"
     env.config.agent_settings = {stage: {"model": "deepseek-hpc4" if selected else "other"}
                                  for stage, selected in (("draft", draft_hpc4), ("code", code_hpc4))}
     env.draft_agent = Agent(name="DraftAgent")
@@ -318,7 +318,7 @@ async def test_initial_code_gateway_retry_keeps_the_sketch_and_any_saved_module(
     import litellm
 
     env, ctx = _draft_env(tmp_path, _draft_packet(), {"guidelines": ["retain receipts"]})
-    env.config.model, env.config.model_family = "deepseek-hpc4", "Native"
+    env.config.model, env.config.api_mode = "deepseek-hpc4", "chat_completions"
     ctx.state, ctx.env_name, ctx.sketch, ctx.guidelines = EnvGenState.Coding, "Portal", _draft_packet(), ["retain receipts"]
     if saved_portion:
         ctx.code_path.write_text("class Portal:\n    pass\n")
@@ -353,7 +353,7 @@ async def test_named_code_outage_revalidates_only_the_matching_settled_draft(tmp
     env, ctx = _draft_env(tmp_path, packet, {"guidelines": ["retain receipts"]})
     env.config.expected_name, env.config.environment_guidance = "Portal", "Manage lots."
     env.config.research_guidance = "Review the receipt schema."
-    env.config.model, env.config.model_family = "deepseek-hpc4", "Native"
+    env.config.model, env.config.api_mode = "deepseek-hpc4", "chat_completions"
     env.research_agent = SimpleNamespace(name="ResearchAgent")
     ctx.offline_research = True
     folder = env.config.report_folder/"environments"/"Portal"/"interrupted"
@@ -427,7 +427,7 @@ async def test_prepared_named_source_uses_normal_checks_and_no_prior_verdict(tmp
     packet = _draft_packet()
     env, ctx = _draft_env(tmp_path, packet, {"guidelines":["retain receipts"]})
     env.config.expected_name, env.config.environment_guidance = "Portal", "Track portal lots."
-    env.config.model, env.config.model_family = "deepseek-hpc4", "Native"
+    env.config.model, env.config.api_mode = "deepseek-hpc4", "chat_completions"
     folder = env.config.report_folder/"environments"/"Portal"/"first"
     folder.mkdir(parents=True)
     before, after, study = folder/"before.py", folder/"after.py", folder/"study.md"
@@ -636,8 +636,11 @@ def _judge_draft_defect(tmp_path, monkeypatch):
     env = _generator(tmp_path)
     env.draft_agent = SimpleNamespace(name="DraftAgent")
     env.judge_agent = SimpleNamespace(name="JudgeAgent")
-    env.template = SimpleNamespace(build_system=lambda *_: "audit")
     env.tool_manager = _FakeToolManager({"current_time": "2026-01-01T00:00:00Z"})
+    env.tool_manager.filter_tools = lambda _servers: [_function_schema(
+        "portal_record_lot", {"batch_id": {"type": "integer"},
+                              "lot_code": {"type": ["string", "null"]}}, ["batch_id"],
+    )]
     monkeypatch.setattr(module, "probe_judge_calls", lambda *_: ["rejected write changed /sequence"])
     verdict = Verdict(feedback="[S1] Add a correction path.\n[L4] Preserve the computed total.", items={
         "S1": {"id": "S1", "decision": False, "target": "draft", "feedback": "Add a correction path."},
@@ -658,6 +661,7 @@ def test_judge_contract_defect_reuses_draft_with_all_failure_feedback(tmp_path, 
     assert "[Check] rejected write changed /sequence" in context.draft_feedback
     assert env.context_manager.get_prompt(context.id, env.draft_agent.name) is None
     assert context.judge_round == 1 and context.verdict.items["S1"]["target"] == "draft"
+    assert env._judge_one.await_args.kwargs["expected_tools"] == ["portal_record_lot"]
 
 
 
@@ -686,6 +690,7 @@ async def test_draft_feedback_runs_one_revision_then_a_fresh_audit_without_resea
     verdicts = [env._judge_one.return_value, Verdict(decision=True)]
 
     async def judge_one(*_args, **_kwargs):
+        assert _kwargs["expected_tools"] == ["portal_record_lot"]
         stages.append("judge")
         return verdicts.pop(0)
 
@@ -1097,7 +1102,7 @@ _PUBLICATION_CODE = "# valid code\n"
 
 @pytest.fixture
 def _publication_run_id(monkeypatch):
-    monkeypatch.setattr("src.gen.env_gen.run_id", lambda: "run1")
+    monkeypatch.setattr("src.gen.env_gen.run_id", lambda identifier=None: identifier or "run1")
 
 def _publication_context(generator, **fields):
     values = dict(id="ctx", env_name="Portal", research_report="report",

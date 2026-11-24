@@ -10,6 +10,33 @@ launcher's evaluation interval. Evaluation builds an independent benchmark
 dataset and tool manager; it does not depend on the training environment registry
 or the format used to save training-task environments.
 
+## Tool rendering boundary
+
+Slime rollouts and standalone local SGLang evaluation render prompts with the
+configured checkpoint's official tokenizer, passing tool schemas through
+`apply_chat_template(..., tools=tools or None, tokenize=False,
+add_generation_prompt=...)`. Their textual tool-call parsers remain responsible
+for reading raw model output. Only newly appended tool observations and user
+turns are tokenized: generated token IDs, log probabilities, loss masks, and
+cached prefixes remain authoritative. Live assistant history retains textual
+content with the tokenizer's existing reasoning policy, not reserialized calls.
+The suffix-delta renderer also accepts role-delimited official templates that
+do not emit EOS, such as GLM-5.3-Flash. A literal EOS inside message content is
+not a completed-turn boundary. The renderer falls back to the tokenizer's own
+rendering when history is not a stable prefix, without appending its prefix
+probe; there are no hand-written function-calling templates or family guesses.
+The checkpoint must supply a working chat template: retaining a text parser
+does not supply a missing renderer (DeepSeek-V4's official encoder is a separate
+interface, not a generic Hugging Face chat template).
+
+API generation instead registers structured tools with the SDK for either
+Chat Completions or Responses. Tool documentation used for planning or grading
+is semantic context, not a substitute for API tool registration. Local tokenizer
+rendering and API registration are separate paths; neither injects a custom
+function-calling template into instructions.
+The API backend uses the native parser regardless of the raw `tool_format`;
+that format selects a checkpoint parser only for local SGLang inference.
+
 ## AutomationBench
 
 The default configuration in `configs/slime/slime_config.yaml` selects

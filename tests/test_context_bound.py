@@ -13,12 +13,10 @@ from agents.extensions.models.litellm_model import LitellmModel
 
 import src.gen.query_gen.design as design_stage
 import src.gen.query_gen.propose as propose_stage
-from src.gen import Gen
 from src.gen.query_gen.execute import bound_history, shown_tool_result
 from src.gen.query_gen.query import Event, Phase, Scenario
 from src.gen.query_gen.run import QueryGen, QueryGenContext
 from src.gen.task_contract import parse_task_spec
-from src.tools.tool_parser import DeepSeek_V4ToolParser, ResponsesToolParser
 from src.utils.decorator import ContextOverflowError, provider_failure_kind
 from src.utils.litellm import DegenGuardLitellmModel
 
@@ -73,22 +71,6 @@ def test_a_shown_result_keeps_its_head_and_says_how_much_was_cut():
     assert shown.startswith("ab" * 20) and "40 of 100 characters shown" in shown
 
 
-def test_the_model_sees_the_capped_result_while_the_trajectory_keeps_it_whole():
-    parser = DeepSeek_V4ToolParser()
-    gen = SimpleNamespace(template=SimpleNamespace(tool_parser=parser, native_tool_calls=False))
-    output = '<tool_calls>\n<invoke name="Env_list">\n</invoke>\n</tool_calls>'
-    trajectory = []
-    prompt, reason = Gen._handle_agent_output(
-        gen, trajectory, output, "", lambda tc: "r" * 100, shown_result=lambda result: result[:10],
-    )
-    assert reason is None
-    assert prompt == "<tool_result>rrrrrrrrrr</tool_result>"
-    assert trajectory[-1]["tools"][0]["result"] == "r" * 100
-
-
-def _assistant(text: str) -> dict:
-    return {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}
-
 
 def _session(items: list) -> SQLiteSession:
     session = SQLiteSession(session_id="bound")
@@ -96,35 +78,6 @@ def _session(items: list) -> SQLiteSession:
     return session
 
 
-def test_history_drops_the_oldest_results_first_and_keeps_the_contract():
-    parser = DeepSeek_V4ToolParser()
-    contract = {"role": "user", "content": "contract " * 50}
-    old = {"role": "user", "content": parser.format_tool_responses(["o" * 3000, "p" * 3000])}
-    new = {"role": "user", "content": parser.format_tool_responses(["n" * 3000])}
-    session = _session([contract, _assistant("look"), old, _assistant("more"), new, _assistant("next")])
-
-    # Under budget nothing changes
-    assert asyncio.run(bound_history(session, parser, "pending", 100000)) == 0
-    assert asyncio.run(bound_history(session, parser, "pending", 0)) == 0
-
-    assert asyncio.run(bound_history(session, parser, "pending", 7000)) == 1
-    items = asyncio.run(session.get_items())
-    assert items[0] == contract
-    assert items[2]["content"].count("<tool_result>[Earlier result omitted") == 2
-    assert items[4] == new
-
-
-def test_history_shortens_long_messages_once_no_result_is_left_to_drop():
-    parser = DeepSeek_V4ToolParser()
-    rambling = "think " * 20000 + '<tool_calls>\n<invoke name="Env_get">\n</invoke>\n</tool_calls>'
-    result = {"role": "user", "content": parser.format_tool_responses(["r" * 1000])}
-    session = _session([{"role": "user", "content": "contract"}, _assistant(rambling), result])
-
-    assert asyncio.run(bound_history(session, parser, "pending", 20000)) == 1
-    items = asyncio.run(session.get_items())
-    kept = items[1]["content"][0]["text"]
-    assert len(kept) <= 4000 and kept.endswith("</tool_calls>")
-    assert items[2] == result
 
 
 def test_native_history_evicts_whole_old_rounds_and_keeps_fresh_parallel_results():
@@ -145,7 +98,7 @@ def test_native_history_evicts_whole_old_rounds_and_keeps_fresh_parallel_results
     session = _session([contract, *old, repair, *fresh])
     pending = [{"role": "user", "content": "4 rounds left"}]
     try:
-        assert asyncio.run(bound_history(session, ResponsesToolParser(), pending, 2000)) == len(old)
+        assert asyncio.run(bound_history(session, pending, 2000)) == len(old)
         kept = asyncio.run(session.get_items())
         assert kept[0] == contract and kept[2:] == [repair, *fresh]
         assert kept[1]["role"] == "user" and "env_read({})" in kept[1]["content"] and "do not repeat writes" in kept[1]["content"]
@@ -155,7 +108,6 @@ def test_native_history_evicts_whole_old_rounds_and_keeps_fresh_parallel_results
 
 
 def test_compaction_does_not_mutate_the_original_history_or_pending_items():
-    parser = ResponsesToolParser()
     original = [
         {"role": "user", "content": "contract"},
         {"type": "function_call", "call_id": "old", "name": "env_read", "arguments": "{}"},
@@ -177,7 +129,7 @@ def test_compaction_does_not_mutate_the_original_history_or_pending_items():
         stored.extend(items)
 
     session = SimpleNamespace(get_items=get_items, clear_session=clear_session, add_items=add_items)
-    assert asyncio.run(bound_history(session, parser, pending, 1000)) == 1
+    assert asyncio.run(bound_history(session, pending, 1000)) == 1
     assert original == snapshot
     assert pending == [{"role": "user", "content": "wrap up"}]
     assert stored[-1] == original[-1]
@@ -201,7 +153,7 @@ def test_native_eviction_counts_its_call_ledger_before_stopping():
         *round_items(0, calls=10), *round_items(1), *fresh,
     ])
     try:
-        asyncio.run(bound_history(session, ResponsesToolParser(), "", 3000))
+        asyncio.run(bound_history(session, "", 3000))
         kept = asyncio.run(session.get_items())
         assert sum(len(json.dumps(item, ensure_ascii=False)) for item in kept) <= 3000
         assert kept[-len(fresh):] == fresh
@@ -212,7 +164,7 @@ def test_native_eviction_counts_its_call_ledger_before_stopping():
 
         newer = round_items(3, reasoning=10, arguments=10)
         asyncio.run(session.add_items([*round_items(4), *newer]))
-        asyncio.run(bound_history(session, ResponsesToolParser(), "", 3500))
+        asyncio.run(bound_history(session, "", 3500))
         compacted_again = asyncio.run(session.get_items())
         assert sum(len(json.dumps(item, ensure_ascii=False)) for item in compacted_again) <= 3500
         assert compacted_again[-len(newer):] == newer
@@ -263,16 +215,3 @@ def test_a_propose_overflow_rejects_the_candidate_without_aborting_the_lifecycle
     assert all("Context limit reached" in task.validity_evidence for task in tasks)
     assert discarded == ["construction_budget_exhausted"]
 
-
-def test_history_drops_old_reasoning_before_any_result():
-    # fix429: thinking items filled the budget, so results were elided and Propose re-read records until the fuse
-    parser = DeepSeek_V4ToolParser()
-    thought = {"type": "reasoning", "id": "r1", "summary": [{"type": "summary_text", "text": "t" * 6000}]}
-    result = {"role": "user", "content": parser.format_tool_responses(["r" * 3000])}
-    session = _session([{"role": "user", "content": "contract"}, thought, _assistant("look"), result,
-                        {**thought, "id": "r2"}, _assistant("next")])
-
-    assert asyncio.run(bound_history(session, parser, "pending", 8000)) == 2
-    items = asyncio.run(session.get_items())
-    assert not any(item.get("type") == "reasoning" for item in items)
-    assert items[2] == result

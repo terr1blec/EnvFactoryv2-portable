@@ -244,13 +244,13 @@ class QueryGen(Gen):
 
     def load_models(self):
         """Load models and settings through litellm interface."""
-        self.design_model = self._load_model(self.config.model_alias("design"), replay_reasoning=False)
-        self.propose_model = self._load_model(self.config.model_alias("propose"), replay_reasoning=False)
-        self.review_model = self._load_model(self.config.model_alias("review"), replay_reasoning=False)
+        self.design_model = self._load_model(self.config.model_alias("design"))
+        self.propose_model = self._load_model(self.config.model_alias("propose"))
+        self.review_model = self._load_model(self.config.model_alias("review"))
         self.backward_judge_model = self._load_model(self.config.model_alias("backward_judge"))
         self.forward_judge_model = self._load_model(self.config.model_alias("forward_judge"))
         self.advance_model = self._load_model(
-            self.config.model_alias("advance"), replay_reasoning=False,
+            self.config.model_alias("advance"),
         )
         # Contrast runs in this gen's public-tool loop, so its spend is logged and reconciled here
         self.contrast_model = self._load_model(self.config.model_alias("contrast"))
@@ -320,8 +320,8 @@ class QueryGen(Gen):
         tools = self.tool_manager.filter_tools(envs)
         context.assistant_tools = tools
         storage = PROPOSE_STORAGE_CONTRACT.format(schema=self.tool_manager.get_config_schema(envs))
-        context.propose_prompt = self.template.build_system(PROPOSE_AGENT_PROMPT + "\n\n" + storage, tools)
-        context.backward_judge_prompt = self.template.build_system(JUDGE_AGENT_PROMPT, tools)
+        context.propose_prompt = PROPOSE_AGENT_PROMPT + "\n\n" + storage
+        context.backward_judge_prompt = JUDGE_AGENT_PROMPT
 
     def _reject(self, task: Task, reason: str, evidence: str) -> Task:
         """Record a classified proposal or verification rejection."""
@@ -1105,7 +1105,7 @@ class QueryGen(Gen):
             "scenarios": [asdict(scenario) for scenario in context.scenarios],
             "current_turn": asdict(context.current_turn) if context.current_turn else None,
             "metrics": metrics,
-            "judge_config": {"system_prompt": JUDGE_AGENT_PROMPT},
+            "judge_config": {"system_prompt": JUDGE_AGENT_PROMPT, "api_mode": self.config.api_mode},
         }
         if context.plan:
             sample["plan"] = deepcopy(context.plan)

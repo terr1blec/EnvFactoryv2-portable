@@ -124,7 +124,7 @@ async def assess_workflow(generator, name, workflow, roles, runtime):
               "passages": _passages(workflow), "tool_ledger": runtime.ledger}
     try:
         agent = Agent(name="WorkflowExecutionAgent",
-                      model=generator._load_model(generator.config.model_alias("grade"), replay_reasoning=False),
+                      model=generator._load_model(generator.config.model_alias("grade")),
                       model_settings=generator.agent_model_settings("grade"), instructions=INSTRUCTIONS, tools=runtime.tools)
         packet = {"workflow": workflow, "passages": report["passages"], "members": roles, "catalog": runtime.catalog}
         stage = dict(id=context.id, sub_id=agent.name, context=context, tags=("grade",), bare_json_tag="grade")

@@ -225,6 +225,7 @@ async def test_evidence_repair_keeps_source_and_dry_run_preserves_registries(tmp
 @pytest.mark.parametrize("dry_run", [True, False])
 async def test_member_fix_is_witnessed_and_group_published_only_after_native_audit(tmp_path, monkeypatch, dry_run):
     gen, _, base, entries = setup(tmp_path, monkeypatch, source=broken_source())
+    gen.config.run_id = "configured-ecosystem-repair"
     path = base.judge_folder / "Recipient.json"
     path.write_text(json.dumps({**json.loads(path.read_text()), "guidelines": ["Keep duplicate refusal atomic."]}))
     _, revised = coding(gen, monkeypatch)
@@ -243,10 +244,12 @@ async def test_member_fix_is_witnessed_and_group_published_only_after_native_aud
     else:
         new = json.loads(base.environment_config_path.read_text())["Recipient"]
         assert receipt(gen)["source_hashes"]["Recipient"] == new["code_sha256"]
+        assert new["run_id"] == "configured-ecosystem-repair"
         assert regression_requirements(gen, "Linked")[0]["id"] == "duplicate_refusal"
         history = json.loads((base.tool_folder.parent / "evolution/Recipient.json").read_text())
         assert history["revisions"][-1]["action"] == "repair"
         assert history["revisions"][-1]["trigger_ecosystem"] == "Linked"
+        assert history["revisions"][-1]["run_id"] == "configured-ecosystem-repair"
         # Future repair validation retains the published executable witness.
         again = await gen.repair(name="Linked", cases=regression_requirements(gen, "Linked"))
         assert again["status"] == "passed", again
@@ -645,13 +648,23 @@ def test_appended_handoff_cannot_be_patched_again_in_the_same_delta():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("argv", [["--ecosystem", "A", "--dry-run"],
-    ["--ecosystem", "A", "--allow-contract-update"], ["--ecosystem", "A", "--repair", "--count", "2"],
-    ["--ecosystem", "A", "--grade", "--count", "2"], ["--ecosystem", "A", "--grade", "--repair"]])
+    ["--ecosystem", "A", "--allow-contract-update"], ["--ecosystem", "A", "--grade", "--repair"]])
 async def test_maintenance_cli_rejects_ambiguous_modes_before_loading_models(argv, monkeypatch):
     from scripts.gen import run_ecogen
     monkeypatch.setattr(run_ecogen, "load_settings", lambda _: pytest.fail("must validate flags before models"))
     with pytest.raises(SystemExit):
         await run_ecogen.main(run_ecogen.parser().parse_args(argv))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("argv", [["--ecosystem", "A", "--repair"], ["--ecosystem", "A", "--grade"]])
+async def test_maintenance_cli_rejects_multi_count_from_yaml(argv, tmp_path, monkeypatch):
+    from scripts.gen import run_ecogen
+    run_yaml = tmp_path / "run.yaml"
+    run_yaml.write_text("eco_gen:\n  count: 2\n")
+    monkeypatch.setattr(run_ecogen, "EcoGen", lambda _: pytest.fail("must validate count before constructing EcoGen"))
+    with pytest.raises(SystemExit):
+        await run_ecogen.main(run_ecogen.parser().parse_args([*argv, "--config", str(run_yaml)]))
 
 
 

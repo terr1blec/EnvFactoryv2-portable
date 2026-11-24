@@ -503,23 +503,25 @@ def world_generator(manager, script, verdict):
     gen = object.__new__(QueryGen)
     gen.config = SimpleNamespace(max_sdk_turns=3)
     gen.tool_manager = manager
-    gen.template = SimpleNamespace(build_system=lambda prompt, tools: prompt)
     gen.context_manager = SimpleNamespace(get_session=lambda **kw: object())
     gen.logger = SimpleNamespace(reset_run=lambda *a: None, flush_run=lambda *a: None)
     gen.results = []
+    gen._bind_tools = lambda agent, schemas, callback: SimpleNamespace(name=agent.name, call_tool=callback)
 
-    async def run(*args, **kwargs):
-        return SimpleNamespace(final_output="")
+    async def run(agent, **kwargs):
+        step = script.pop(0)
+        if step is not None:
+            gen.results.extend(agent.call_tool(SimpleNamespace(name=name, arguments=args)) for name, args in step)
+        return SimpleNamespace(final_output="", batch=step)
 
     async def log(**kwargs):
         return {**verdict, "reasoning_content": ""}
 
-    def handle(trajectory, output, reasoning, call):
-        step = script.pop(0)
+    def handle(trajectory, output, reasoning):
+        step = output.batch
         if step is None:
             return None, "assistant_final"
-        gen.results.extend(call(SimpleNamespace(name=n, arguments=a)) for n, a in step)
-        return "tool results", None
+        return [], None
 
     gen._run_agent, gen.log, gen._handle_agent_output = run, log, handle
     return gen

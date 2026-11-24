@@ -3,14 +3,14 @@
 import copy
 import json
 import logging
-from weakref import WeakKeyDictionary
 
 from src.utils.parser import to_JSON
+from src.utils.chat_template import (
+    _map_tokens_to_ids, _render_messages,
+    _render_new_messages, _strip_reasoning_in_history,
+)
 
 logger = logging.getLogger(__name__)
-_REASONING_POLICY = WeakKeyDictionary()
-_REASON_PROBE = "\x00reasoning\x00"
-_TEMPLATE_PARTS = WeakKeyDictionary()
 TOOL_PARSE_ERROR = "Your previous messages look like a tool call but failed to parse. Please use the exact tool-calling format from your system prompt."
 
 def _truncate(text: str | None, max_length: int, side: str) -> str | None:
@@ -23,87 +23,6 @@ def _truncate(text: str | None, max_length: int, side: str) -> str | None:
         return text[:max_length] + "...(truncated)"
     half = max_length // 2
     return text[:half] + "...(truncated)..." + text[-half:]
-
-
-def _strip_reasoning_in_history(tokenizer, content: str) -> str:
-    """Strip the reasoning content based on the chat template. Qwen3 drops the reasoning block, Qwen3.5 keeps it."""
-    if "</think>" not in content:
-        return content
-
-    if tokenizer not in _REASONING_POLICY:
-        probe_messages = [
-            {"role": "user", "content": "_"},
-            {"role": "assistant", "content": f"{_REASON_PROBE}\n</think>\n\n_"},
-            {"role": "tool", "content": "_"},
-        ]
-        try:
-            _REASONING_POLICY[tokenizer] = _REASON_PROBE not in _render_messages(tokenizer, probe_messages, [], False)
-        except Exception:
-            _REASONING_POLICY[tokenizer] = True
-
-    if _REASONING_POLICY[tokenizer]:
-        return content.split("</think>")[-1].lstrip("\n")
-    return content
-
-
-def _map_tokens_to_ids(tokenizer, tokens: list[str] | str | None) -> list[int]:
-    """Map special tokens to ids, dropping any the tokenizer does not know as a real token."""
-    if not tokens:
-        return []
-    if isinstance(tokens, str):
-        tokens = [tokens]
-    unk_id = getattr(tokenizer, "unk_token_id", None)
-    ids = []
-    for token in tokens:
-        token_id = tokenizer.convert_tokens_to_ids(token)
-        if token_id is None or (unk_id is not None and token_id == unk_id):
-            logger.warning(f"⚠️ Token {token!r} is not in the tokenizer vocabulary; skip it.")
-            continue
-        ids.append(token_id)
-    return sorted(set(ids))
-
-
-def _render_messages(tokenizer, messages: list[dict], tools: list[dict], add_generation_prompt: bool) -> str:
-    """Render a conversation with the tokenizer's chat template."""
-    return tokenizer.apply_chat_template(
-        messages, tools=tools or None, tokenize=False, add_generation_prompt=add_generation_prompt
-    )
-
-
-def _render_delta(
-    tokenizer, messages: list[dict], new_messages: list[dict], tools: list[dict], eos: str,
-) -> str | None:
-    """Render the new messages by comparing the delta between full and history."""
-    before = _render_messages(tokenizer, messages, tools, False)
-    cut = before.rfind(eos)
-    if cut < 0:
-        return None
-    cut += len(eos)
-    after = _render_messages(tokenizer, messages + new_messages, tools, True)
-    if after[:cut] != before[:cut]:
-        return None
-    return after[cut:]
-
-
-def _render_new(tokenizer, new_messages: list[dict], eos: str) -> str:
-    """Directly render the new messages."""
-    if tokenizer not in _TEMPLATE_PARTS:
-        probe = [{"role": "user", "content": ""}]
-        one = _render_messages(tokenizer, probe, [], False)
-        two = _render_messages(tokenizer, probe * 2, [], False)
-        _TEMPLATE_PARTS[tokenizer] = (one[: len(one) - (len(two) - len(one))],
-                                      one[one.rfind(eos) + len(eos) :])
-
-    text = _render_messages(tokenizer, new_messages, [], True)
-    prefix, separator = _TEMPLATE_PARTS[tokenizer]
-    return separator + text.removeprefix(prefix)
-
-
-def _render_new_messages(
-    tokenizer, messages: list[dict], new_messages: list[dict], tools: list[dict], eos: str,
-) -> str:
-    """Render only the newly added messages, preferring the delta against the full history."""
-    return _render_delta(tokenizer, messages, new_messages, tools, eos) or _render_new(tokenizer, new_messages, eos)
 
 
 def call_tools(

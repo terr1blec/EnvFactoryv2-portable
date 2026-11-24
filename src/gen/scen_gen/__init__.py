@@ -260,8 +260,8 @@ class ScenGen(Gen):
 
     def load_models(self):
         """Load models and settings through litellm interface."""
-        self.plan_model = self._load_model(self.config.model_alias("plan"), replay_reasoning=False)
-        self.seed_model = self._load_model(self.config.model_alias("seed"), replay_reasoning=False)
+        self.plan_model = self._load_model(self.config.model_alias("plan"))
+        self.seed_model = self._load_model(self.config.model_alias("seed"))
 
     def load_agents(self):
         """Load and initialize agents using OpenAI Agent SDK."""
@@ -270,7 +270,7 @@ class ScenGen(Gen):
             model=self.plan_model,
             model_settings=self.agent_model_settings("plan"),
             instructions=get_plan_agent_instructions,
-            tools=web_tools(search, extract),
+            tools=web_tools(search, extract, disabled=self.config.disable_web_tools),
         )
         self.seed_agent = Agent(
             name="SeedAgent",

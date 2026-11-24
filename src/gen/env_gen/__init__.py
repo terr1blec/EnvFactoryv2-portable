@@ -459,13 +459,13 @@ class EnvGen(EnvEvolution, Gen):
     def load_models(self):
         """Load models and settings through litellm interface."""
         if self.revision_only:
-            self.critique_model = self._load_model(self.config.model_alias("critique"), replay_reasoning=False)
+            self.critique_model = self._load_model(self.config.model_alias("critique"))
             if self.config.evolve_review:
-                self.review_model = self._load_model(self.config.model_alias("review"), replay_reasoning=False)
+                self.review_model = self._load_model(self.config.model_alias("review"))
         else:
             self.research_model = self._load_model(self.config.model_alias("research"))
-            self.draft_model = self._load_model(self.config.model_alias("draft"), replay_reasoning=False)
-        self.code_model = self._load_model(self.config.model_alias("code"), replay_reasoning=False)
+            self.draft_model = self._load_model(self.config.model_alias("draft"))
+        self.code_model = self._load_model(self.config.model_alias("code"))
         if not self.revision_only:
             self.judge_model = self._load_model(self.config.model_alias("judge"))
 
@@ -477,7 +477,7 @@ class EnvGen(EnvEvolution, Gen):
                 model=self.research_model,
                 model_settings=self.agent_model_settings("research"),
                 instructions=get_research_agent_instructions,
-                tools=[*web_tools(search, batch_search, extract, get_sub_domains), read_sketch],
+                tools=[*web_tools(search, batch_search, extract, get_sub_domains, disabled=self.config.disable_web_tools), read_sketch],
             )
             self.draft_agent = Agent(
                 name="DraftAgent",
@@ -847,12 +847,14 @@ class EnvGen(EnvEvolution, Gen):
                        "successfully in this audit, including after a repair: " + "; ".join(requirements) + ".")
         trajectory.append({"role": "user", "content": prompt})
 
+        final_agent = agent
+        tools = self.tool_manager.filter_tools([context.env_name]) + [ADVANCE_TIME_SCHEMA]
+        agent = self._bind_tools(agent, tools, call_tool)
+
         # Run the tool agentic loop
         step = 0
         self.logger.reset_run(context.id, sub_id, agent)
         final_session, overflow, error = session, None, None
-        native = getattr(getattr(self, "template", None), "native_tool_calls", False)
-        tools = self.tool_manager.filter_tools([context.env_name]) + [ADVANCE_TIME_SCHEMA] if native else None
         shown = lambda result: shown_tool_result(result, JUDGE_RESULT_CHARS)
         limit, crashed = self.config.max_interaction_steps, False
         producer_contracts = [contract for contract in getattr(self.config, "handoff_contracts", ())
@@ -863,18 +865,17 @@ class EnvGen(EnvEvolution, Gen):
                 while step < limit:
                     output = await self._run_agent(
                         agent, input=prompt, session=session, context=context, max_turns=self.config.max_sdk_turns,
-                        tool_schemas=tools, call_tool=call_tool, shown_result=shown,
+                        shown_result=shown,
                     )
                     output_json = await self.log(
                         id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
                     )
                     reasoning_content = output_json["reasoning_content"]
                     prompt, _ = self._handle_agent_output(
-                        trajectory, output if native else output.final_output, reasoning_content, call_tool,
-                        shown_result=shown,
+                        trajectory, output, reasoning_content,
                     )
                     step += 1
-                    # Native calls have finished their batch; text calls were just executed above.
+                    # Native calls have finished their batch.
                     # Keep the original results and partial audit, but do not spend another model
                     # request on a deterministic wire defect already witnessed by the controller.
                     findings = []
@@ -951,7 +952,7 @@ class EnvGen(EnvEvolution, Gen):
                     prompt = audit + JUDGE_OVERFLOW_NOTE.format(evidence=evidence)
                 try:
                     output_json = await self._finalize(
-                        trajectory, agent, prompt,
+                        trajectory, final_agent, prompt,
                         session=final_session, context=context,
                         sub_id=sub_id, max_turns=self.config.max_sdk_turns, aggregate=True,
                     )
@@ -989,7 +990,11 @@ class EnvGen(EnvEvolution, Gen):
     @retry("research_agent")
     async def research(self, context: EnvGenContext) -> EnvGenState:
         """Research a direction and hand source facts and mechanics to Draft."""
-        context.offline_research = context.offline_research or not web_enabled()
+        context.offline_research = (
+            context.offline_research
+            or getattr(self.config, "disable_web_tools", False)
+            or not web_enabled()
+        )
         # The gateway refused web content once: research from the model's own knowledge of the API
         agent = self.research_agent.clone(tools=[read_sketch]) if context.offline_research else self.research_agent
 
@@ -1337,7 +1342,7 @@ class EnvGen(EnvEvolution, Gen):
 
     def _named_hpc4_stage(self, stage):
         return (getattr(self.config, "expected_name", None) and getattr(self.config, "environment_guidance", None)
-                and self.config.model_family == "Native" and self.config.model_alias(stage) == "deepseek-hpc4")
+                and self.config.api_mode == "chat_completions" and self.config.model_alias(stage) == "deepseek-hpc4")
 
     @retry("code_agent")
     async def code(self, context: EnvGenContext) -> EnvGenState:
@@ -1588,7 +1593,7 @@ class EnvGen(EnvEvolution, Gen):
         # Build the judge system prompt
         env_name = context.env_name
         tools = self.tool_manager.filter_tools([env_name])
-        context.judge_prompt = self.template.build_system(AGENT_JUDGE_PROMPT, tools + [ADVANCE_TIME_SCHEMA])
+        context.judge_prompt = AGENT_JUDGE_PROMPT
 
         # Build the seed with default state
         client_id = f"{env_name}-{context.id}-judge"
@@ -1781,7 +1786,7 @@ class EnvGen(EnvEvolution, Gen):
     ) -> None:
         """Persist final artifacts, dump the run log, and close sessions."""
         env_name = context.env_name or context.id
-        run = run_id()
+        run = run_id(self.config.run_id)
         stem = f"{env_name}.{run}.{context.id[:8]}" # One process builds several envs; the id also names its log
         outcome = outcome or ("admitted" if success else "aborted")
         finished_at = utc_now()
@@ -1942,7 +1947,7 @@ class EnvGen(EnvEvolution, Gen):
             # The HPC4 relay can return 502 before sending any bytes of a long Draft.
             hpc4_gateway = (kind == "provider" and getattr(exc, "status_code", None) == 502
                             and context.state in (EnvGenState.Drafting, EnvGenState.Coding)
-                            and self.config.model_family == "Native"
+                            and self.config.api_mode == "chat_completions"
                             and self.config.model_alias("code" if coding else "draft") == "deepseek-hpc4")
             if hpc4_gateway and context.state == EnvGenState.Drafting and not context.sketch and context.draft_parts is None:
                 context.draft_parts = {"entities": {}, "tools": {}}

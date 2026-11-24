@@ -143,7 +143,7 @@ def gateway_retry_options(report):
 async def judge(generator, level, packet, *, single_rubrics=False):
     """Grade each rubric once successfully and retain partial judgments on interruption."""
     alias = "grade"
-    model = generator._load_model(generator.config.model_alias(alias), replay_reasoning=False)
+    model = generator._load_model(generator.config.model_alias(alias))
     agent = Agent(name=f"{level.title()}GradeAgent", model=model,
                   model_settings=generator.agent_model_settings(alias),
                   instructions=INSTRUCTIONS)

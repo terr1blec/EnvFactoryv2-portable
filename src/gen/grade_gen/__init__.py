@@ -132,8 +132,8 @@ class GradeGen(Gen):
 
     def load_models(self) -> None:
         """Load models and settings through litellm interface."""
-        self.grade_model = self._load_model(self.config.model_alias("grade"), replay_reasoning=False)
-        self.audit_model = self._load_model(self.config.model_alias("audit"), replay_reasoning=False)
+        self.grade_model = self._load_model(self.config.model_alias("grade"))
+        self.audit_model = self._load_model(self.config.model_alias("audit"))
 
     def load_agents(self) -> None:
         """Load and initialize agents using OpenAI Agent SDK."""

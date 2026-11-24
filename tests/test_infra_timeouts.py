@@ -1,5 +1,6 @@
 """Idle/total request timeouts, valid tool-call JSON in history, Advance block parsing, bare grade code, grader errors."""
 
+import argparse
 import asyncio
 import json
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ from agents import ModelSettings
 from agents.extensions.models.litellm_model import LitellmModel
 from agents.models.openai_responses import OpenAIResponsesModel
 
-from src.gen import Gen, GenContextManager, _final_blocked_reason, runtime_overrides
+from src.gen import Gen, GenConfig, GenContextManager, _final_blocked_reason
 from src.utils.litellm import DegenGuardLitellmModel, DegenGuardResponsesModel, _sanitize_tool_arguments
 from src.utils.parser import parse_bare_json
 
@@ -221,16 +222,26 @@ async def test_stalled_request_guard_tracks_persisted_progress(monkeypatch, prog
         manager.close_session("run")
 
 
-def test_timeouts_are_overridable_from_the_environment(monkeypatch):
-    monkeypatch.setenv("GEN_REQUEST_TIMEOUT", "3600")
-    monkeypatch.setenv("GEN_IDLE_TIMEOUT", "120")
-    assert runtime_overrides() == {"request_timeout": 3600.0, "idle_timeout": 120.0}
+def test_yaml_timeouts_reach_model_settings_and_stream_transport(tmp_path, monkeypatch):
+    path = tmp_path / "run.yaml"
+    path.write_text("shared:\n  request_timeout: 3600\n  idle_timeout: 120\n")
+    config = Gen.load_config(GenConfig, path)
+    gen = object.__new__(_BareGen)
+    gen.config = config
+    settings = gen._load_model_setting()
+    monkeypatch.setenv("OPENAI_MODEL", "openai/test")
+    tracked = []
+    gen.logger = SimpleNamespace(track_model=tracked.append)
+    model = gen._load_model("openai")
+    assert tracked == [model]
+    assert settings.extra_args["timeout"] == 3600.0
+    assert model.idle_timeout == 120.0
 
 
 def test_litellm_transport_retries_are_off():
     gen = object.__new__(_BareGen)
     gen.config = SimpleNamespace(
-        reasoning_effort="high", max_tokens=100, max_tokens_cap=None, effort_cap=None, temperature=1.0, top_p=1.0,
+        api_mode="chat_completions", reasoning_effort="high", max_tokens=100, max_tokens_cap=None, effort_cap=None, temperature=1.0, top_p=1.0,
         presence_penalty=0.0, frequency_penalty=0.0, request_timeout=900.0,
     )
     extra = gen._load_model_setting().extra_args

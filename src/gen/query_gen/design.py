@@ -14,7 +14,7 @@ from src.gen.task_contract import (
     parse_task_spec,
 )
 from src.gen.evidence import last_payload
-from src.tools.tool_template import render_tools
+from src.tools.tool_documentation import render_tools
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import truncate
 from src.gen.query_gen.complexity import leaves

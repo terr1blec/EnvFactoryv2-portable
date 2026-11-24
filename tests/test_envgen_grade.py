@@ -774,7 +774,6 @@ def private_revision_generator(monkeypatch, tmp_path):
     private_revision_generator.tool_manager = object()
     private_revision_generator.code_agent = SimpleNamespace(name="CodeAgent")
     private_revision_generator.judge_agent = SimpleNamespace(name="JudgeAgent")
-    private_revision_generator.template = SimpleNamespace(build_system=lambda *_: "Judge contract")
     _RevisionManager.instances = []
     monkeypatch.setattr(module, "ToolManager", _RevisionManager)
     monkeypatch.setattr(module, "validate_env_file", lambda *_a, **_k: None)

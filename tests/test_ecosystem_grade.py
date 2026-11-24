@@ -250,7 +250,7 @@ async def test_grade_cli_returns_status_code(tmp_path, monkeypatch, status, exit
     report = {"ecosystem": "A", "artifact": str(tmp_path / "grade.json"), "status": status}
     grade = AsyncMock(return_value=report)
     record = {}
-    monkeypatch.setattr(run_ecogen, "load_settings", lambda _: SimpleNamespace(ecosystem_config_path=None))
+    monkeypatch.setattr(run_ecogen, "load_settings", lambda _: SimpleNamespace(ecosystem_config_path=None, logging_level="INFO"))
     monkeypatch.setattr(run_ecogen, "recorded", lambda *a, **kw: nullcontext(record))
     monkeypatch.setattr(run_ecogen, "load_ecosystems", lambda _: {"A": {"environments": ["M"]}})
     cached = {"M": {"status": "passed"}}

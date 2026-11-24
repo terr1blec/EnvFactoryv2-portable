@@ -235,7 +235,7 @@ class DegenGuardLitellmModel(_DegenGuard, LitellmModel):
         settings = replace(model_settings, include_usage=True)
         try:
             _, chunks = await super()._fetch_response(system_instructions, input, settings, *args, stream=True, **kwargs)
-        except litellm.APIError as exc:
+        except (litellm.APIError, litellm.BadRequestError) as exc:
             # A bounded-context server rejects prompt plus max_tokens; shrink the completion to the room left
             usage = _context_usage(str(exc)) if isinstance(exc, litellm.BadRequestError) and settings.max_tokens else None
             if usage is not None:

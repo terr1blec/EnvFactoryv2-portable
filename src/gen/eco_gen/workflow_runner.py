@@ -10,7 +10,7 @@ from agents import function_tool
 
 from src.gen.query_gen.execute import _decode_tool_result
 from src.tools.tool_manager import ENVIRONMENT_NAME, ToolManager
-from src.tools.tool_template import NativeToolTemplate
+from src.tools.native_tools import build_tools
 from src.utils.tool_result import is_tool_error
 
 
@@ -107,4 +107,4 @@ class WorkflowRunner:
             """Reset every member to its opening state for an independent path. Call by itself."""
             return json.dumps(self.start_scenario(label), ensure_ascii=False)
 
-        return [*NativeToolTemplate.build_tools(list(self._schemas.values()), invoke), start_scenario]
+        return [*build_tools(list(self._schemas.values()), invoke), start_scenario]

@@ -4,10 +4,11 @@ See the [shared artifact layout](../README.md#environment-library-artifacts) for
 storage paths, per-operation reports and legacy compatibility.
 
 EnvGen researches, drafts, implements, checks and judges one environment, then admits
-it to the shared library. Settings live in
-[env_gen.yaml](../../../configs/gen/env_gen.yaml).
+it to the shared library. Settings live in the `env_gen`, `library`, and `shared`
+sections of [run.yaml](../../../configs/gen/run.yaml).
 
-Canonical generation settings use the configured DeepSeek Native model, request cap 4,
+Canonical generation settings use `model: deepseek` with `api_mode: chat_completions`
+and structured SDK tools (`responses` is also supported), agent-run cap 4,
 Draft ceilings of 30 tools / 10 entities / 8 guidelines, and four Judge rounds with
 80 interaction steps per round. Code does not reapply the Draft surface ceilings.
 Code may call `run_member_case(calls, assertions)` while writing. It runs the saved member
@@ -20,28 +21,36 @@ Ecosystem members reserve six local tool slots beyond their **unique** mandatory
 producer/receiver endpoint names: the effective Draft ceiling is
 `max(max_tools, unique_handoff_endpoints + 6)`. Reused endpoints count once; standalone
 environments retain their configured ceiling. Prompt and host validation use the same limit.
-The curated profile disables automatic evolution; `--evolve` enables it explicitly,
-with the existing scope and publication checks.
+The curated profile disables automatic evolution; set `env_gen.evolve: true` in YAML
+to enable it after each task lifecycle.
 Source and admission artifacts commit before optional raw-log attachment. A later log I/O
 failure is reported but does not turn a durable admission into a failed requested build.
 
 ```bash
-python scripts/gen/run_envgen.py \
-  --environment-guidance "A payroll office with settlement and reconciliation" \
-  --num-envs 1 --concurrency 1
+python scripts/gen/run_envgen.py --config path/to/experiment.yaml
 ```
 
-`environment_guidance` is a short description of the desired environment. It remains
-visible during research, drafting, coding and judging. It is optional; `null` lets
-Research choose a gap in the available library. A CLI value overrides YAML; an empty
-string explicitly clears configured guidance. `--config`, `--environment-config`,
-and `--mode real|complex` select configuration, registry and construction style.
+`env_gen.environment_guidance` is a short description of the desired environment. It
+remains visible during research, drafting, coding and judging; `null` lets Research
+choose a gap in the available library. `env_gen.mode` (`real` | `complex`),
+`env_gen.num_envs`, `env_gen.concurrency`, `library.*`, and `shared.*` all live in the
+same `run.yaml` file (`--config PATH` selects an experiment file). `env_gen.concurrency`
+bounds parallel environment pipelines (or standalone grade/repair operations), whereas
+`shared.max_concurrent_agent_runs` bounds agent runs within a generator. API keys,
+concrete provider model identifiers and base URLs remain connection settings in `.env`.
+
+`research_guidance` is consumed only by Research; Draft surface ceilings apply only
+when drafting; admission/Judge budgets apply when their validation runs. Evolution
+policy is separate and needs an enabled evolution path. EcoGen supplies member
+identity, opening time and handoff/public-operation contracts in code as internal build
+bindings; user YAML files must not set them. Self-test allowance is component policy,
+not permission to bypass required admission.
 
 ```python
 from src.gen import Gen
 from src.gen.env_gen import EnvGen, EnvGenConfig
 
-config = Gen.load_config(EnvGenConfig, "configs/gen/env_gen.yaml",
+config = Gen.load_config(EnvGenConfig, "configs/gen/run.yaml",
                          environment_guidance="A payroll office")
 name = await EnvGen(config).gen()  # Admitted name, or None if construction failed
 ```
@@ -49,8 +58,8 @@ name = await EnvGen(config).gen()  # Admitted name, or None if construction fail
 ## Standalone grade and repair
 
 ```bash
-python scripts/gen/run_envgen.py --grade --concurrency 3
-python scripts/gen/run_envgen.py --repair --concurrency 3
+python scripts/gen/run_envgen.py --grade
+python scripts/gen/run_envgen.py --repair
 # Add --environments NAME [NAME ...] to select members, or --dry-run to inspect a repair.
 ```
 
@@ -317,9 +326,9 @@ Fresh admissions cannot replace an existing library entry; deliberate changes us
 Existing sketches remain readable; mechanical checks
 use legacy name/prose inference only when a `writes` declaration is absent.
 
-The canonical EnvGen config carries both registry paths and the curated library folders.
-`run_gen --env-config PATH` can select a custom profile; `--environment-config` and
-`--ecosystem-config` explicitly override its registry paths across generation and binding.
+The `library` section of `configs/gen/run.yaml` carries both registry paths and the curated
+library folders; `run_gen --config PATH` selects a custom `run.yaml` across generation,
+evolution, and binding.
 
 ## Budgets and checks
 
@@ -516,8 +525,8 @@ Excluding such environments hid them from 50 of 98 critiques in run 224521.
 
 ### Evolution configuration
 
-Evolution overrides are in `configs/gen/env_gen.yaml`; common settings come from
-the sibling `gen.yaml` and omitted controls use their Python defaults.
+Evolution overrides live in the `env_gen` section of `configs/gen/run.yaml`; common
+settings come from `shared` and omitted controls use their Python defaults.
 
 All five actions are enabled by default: `repair`, `clarify`, `extend`, `request`, and
 `decompose`. Each batch still exposes only the actions eligible for its evidence and mode.
@@ -529,7 +538,7 @@ stay frozen. There is no maintenance queue, threshold, or flush operation.
 
 | Key | Meaning |
 |---|---|
-| `evolve` | run_gen evolves after each lifecycle (`--evolve` / `--no-evolve` override) |
+| `evolve` | `run_gen` evolves after each lifecycle when `env_gen.evolve: true` |
 | `evolve_actions` | allowed subset of repair, clarify, extend, request, decompose |
 | `evolve_mode` | `publish`, `dry_run` (validate, never publish) or `critique_only` |
 | `max_evolve_actions` | at most 3 parallel actions from one critique, one per environment, by default |
@@ -542,15 +551,14 @@ stay frozen. There is no maintenance queue, threshold, or flush operation.
 ### Evolution entry points
 
 ```bash
-python scripts/gen/run_gen.py --num-batches 6 --evolve          # evolves after each lifecycle
+python scripts/gen/run_gen.py --config path/to/experiment.yaml   # set env_gen.evolve: true in YAML
 python scripts/gen/run_envgen.py --evolve tasks/<a> tasks/<b> --dry-run
-python scripts/gen/run_envgen.py --requests tasks               # build envs evolution requested
+python scripts/gen/run_envgen.py --requests tasks                # build envs evolution requested
 ```
 
 `--evolve` processes folders in order. After an earlier folder publishes, later folders critique that
-environment on its current source (`changed_since_batch`, see below). Both entry points accept
-`--environment-config PATH` to select the shared environment registry. Use `run_gen --env-config`
-or `run_envgen --config` to select another EnvGen YAML.
+environment on its current source (`changed_since_batch`, see below). Pass `--config PATH` to
+either entry point to select a custom `run.yaml` (including `library.environment_config_path`).
 
 `--evolve` and `--requests` are mutually exclusive. `--dry-run` and `--critique-only`
 require `--evolve`.
