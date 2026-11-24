@@ -228,44 +228,55 @@ class DegenGuardLitellmModel(_DegenGuard, LitellmModel):
     hpc4_sse = False
 
     async def _fetch_response(self, system_instructions, input, model_settings, *args, stream=False, **kwargs):
-        if stream:
-            response, chunks = await super()._fetch_response(system_instructions, input, model_settings, *args, stream=True, **kwargs)
-            return response, _hpc4_deltas(chunks) if self.hpc4_sse else chunks
         # Stream internally: gateways drop long non-streamed generations (malformed body after ~6 min)
-        settings = replace(model_settings, include_usage=True)
+        settings = model_settings if stream else replace(model_settings, include_usage=True)
         try:
-            _, chunks = await super()._fetch_response(system_instructions, input, settings, *args, stream=True, **kwargs)
-        except litellm.APIError as exc:
+            response, chunks = await super()._fetch_response(system_instructions, input, settings, *args, stream=True, **kwargs)
+        except litellm.BadRequestError as exc:
             # A bounded-context server rejects prompt plus max_tokens; shrink the completion to the room left
-            usage = _context_usage(str(exc)) if isinstance(exc, litellm.BadRequestError) and settings.max_tokens else None
-            if usage is not None:
-                limit, prompt_tokens = usage
-                room = limit - prompt_tokens - 512
-                if room >= settings.max_tokens:
-                    raise
-                if room < _MIN_COMPLETION:
-                    # Resending the same history fails identically; the caller must shorten it
-                    raise ContextOverflowError(
-                        f"Context limit reached: the conversation is {prompt_tokens} tokens of a "
-                        f"{limit}-token context, leaving no room to answer."
-                    ) from exc
-                logging.getLogger(__name__).warning("Context nearly full; completion limited to %d tokens", room)
-                _, chunks = await super()._fetch_response(
+            usage = _context_usage(str(exc))
+            if usage is None:
+                if isinstance(exc, litellm.ContextWindowExceededError):
+                    raise ContextOverflowError(f"Context limit reached: {exc}") from exc
+                raise
+            limit, prompt_tokens = usage
+            room = limit - prompt_tokens - 512
+            if settings.max_tokens and room >= settings.max_tokens:
+                if isinstance(exc, litellm.ContextWindowExceededError):
+                    raise ContextOverflowError(f"Context limit reached: {exc}") from exc
+                raise
+            if room < _MIN_COMPLETION:
+                # Resending the same history fails identically; the caller must shorten it
+                raise ContextOverflowError(
+                    f"Context limit reached: the conversation is {prompt_tokens} tokens of a "
+                    f"{limit}-token context, leaving no room to answer."
+                ) from exc
+            logging.getLogger(__name__).warning("Context nearly full; completion limited to %d tokens", room)
+            try:
+                response, chunks = await super()._fetch_response(
                     system_instructions, input, replace(settings, max_tokens=room), *args, stream=True, **kwargs,
                 )
-            elif _is_reasoning_content_rejection(exc):
-                stripped, removed = _strip_reasoning_items(input)
-                if not removed:
-                    raise
-                logging.getLogger(__name__).warning(
-                    "Gateway rejected replayed reasoning_content on %s; retrying once without prior reasoning",
-                    self.model,
-                )
-                _, chunks = await super()._fetch_response(
-                    system_instructions, stripped, settings, *args, stream=True, **kwargs,
-                )
-            else:
+            except litellm.BadRequestError as retry_exc:
+                if isinstance(retry_exc, litellm.ContextWindowExceededError) or _context_usage(str(retry_exc)):
+                    raise ContextOverflowError(
+                        f"Context limit reached: a {room}-token completion still overflows the {limit}-token context."
+                    ) from retry_exc
                 raise
+        except litellm.APIError as exc:
+            if not _is_reasoning_content_rejection(exc):
+                raise
+            stripped, removed = _strip_reasoning_items(input)
+            if not removed:
+                raise
+            logging.getLogger(__name__).warning(
+                "Gateway rejected replayed reasoning_content on %s; retrying once without prior reasoning",
+                self.model,
+            )
+            response, chunks = await super()._fetch_response(
+                system_instructions, stripped, settings, *args, stream=True, **kwargs,
+            )
+        if stream:
+            return response, _hpc4_deltas(chunks) if self.hpc4_sse else chunks
         collected = []
         iterator = chunks.__aiter__()
         try:
