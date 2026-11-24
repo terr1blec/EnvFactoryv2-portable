@@ -9,12 +9,16 @@ it to the shared library. Settings live in
 
 Canonical generation settings use the configured DeepSeek Native model, request cap 4,
 Draft ceilings of 30 tools / 10 entities / 8 guidelines, and four Judge rounds with
-80 interaction steps per round. Code does not reapply the Draft surface ceilings.
+80 interaction steps per round. Tool and entity limits are ceilings, not targets.
+Draft selects the tool count from business needs, without a default 12 to 18 target.
+Code does not reapply the Draft surface ceilings.
 Code may call `run_member_case(calls, assertions)` while writing. It runs the saved member
 from an isolated default world, with up to six public calls and 1,200 characters of feedback.
 `member_case_limit` defaults to two invocations per member build across coding rounds and
 construction retries. Each result gives the remaining allowance. Zero disables this tool.
 The submitted candidate still goes through Judge.
+[Offline prompt and correction evidence](prompt_budget_evidence.md) records the
+character-count comparison and its quality and cost limitations.
 
 Ecosystem members reserve six local tool slots beyond their **unique** mandatory
 producer/receiver endpoint names: the effective Draft ceiling is
@@ -124,7 +128,11 @@ without misclassifying singleton objects or composite-keyed history.
 `research_guidance` (or `run_envgen.py --research-guidance`) optionally supplies source
 URLs, reference environments and questions to Research only. EcoGen can supply a
 different target for each member through its saved brief's `research_guidance` map.
-Omitting it preserves ordinary discovery. Benchmark simulations can be reproduction
+Members with `expected_name` receive their assigned name and supplied scope and research
+guidance, without the full library catalog. Standalone builds retain the catalog and
+available domains for gap analysis. Code receives the full sketch as compact JSON;
+Judge still receives the full sketch as its oracle.
+Omitting research guidance preserves ordinary discovery. Benchmark simulations can be reproduction
 targets, with their observed behavior distinguished from vendor guarantees and needed
 local adaptations. Research checks the selected environment's models, implementations
 and tests within its existing retrieval budget; its findings reach later stages in the
@@ -405,6 +413,9 @@ instant and its full fractional-second precision. Source forwarding, other wire 
 and exact repeat arguments stay exact.
 Repeated PASS claims missing this evidence get at most two correction prompts, then
 finalization; unresolved omissions leave an incomplete audit rather than blaming Code.
+Malformed Judge results share a separate two-correction budget across interactive rounds
+and finalization. Exhaustion stops the audit as incomplete, never PASS. A valid result
+on the last allowed correction can still complete the audit.
 A partial audit with a concrete failure routes that failure immediately, retaining only
 validated items as the next rejudge baseline. Missing-call PASS claims are removed;
 an audit with no live calls cannot lend any fresh live or guideline PASS.
