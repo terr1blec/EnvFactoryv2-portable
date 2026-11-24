@@ -546,7 +546,7 @@ def test_review_routes_frozen_child_conflicts_without_blocking_repairable_reques
             "checks": [{"check_id": check.id, "verdict": "ok", "problem": ""} for check in child_spec.checks],
             "levers": [{"lever": lever["lever"], "leak": ""} for lever in child_spec.levers],
             "clauses": [{"sentence": index, "kind": "obligation", "assertions": mapping,
-                         "mandatory_fields": {}, "why": "The named fields establish the requested outcome",
+                         "mandatory_fields": {}, "answer_fields": {}, "why": "The named fields establish the requested outcome",
                          "problem": "", "violation": ""} for index, mapping in enumerate([
                              {"refund": {"refund_facts": ["line_id", "amount"]}},
                              {"notify": {"credit": ["amount"]}},

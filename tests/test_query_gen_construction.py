@@ -432,7 +432,7 @@ def _review(verdict="ok", problem="", leak="", clauses=None):
         "clauses": clauses if clauses is not None else [
             {"sentence": 1, "kind": "obligation", "assertions": {"finish": {"done": ["name", "done"]}},
              "mandatory_fields": {"Env.records.name": ["finish", "done", "name"],
-                                  "Env.records.done": ["finish", "done", "done"]},
+                                  "Env.records.done": ["finish", "done", "done"]}, "answer_fields": {},
              "why": "done compares Alice's name and completed status on the same row", "problem": "", "violation": ""},
         ],
     }
@@ -530,8 +530,8 @@ def test_review_leaks_need_exact_request_quotes_and_ungraded_sentences_are_propo
     request = "Mark Alice (record R-7) done. Send me a rundown."
     clauses = [
         {"sentence": 1, "kind": "obligation", "assertions": {"finish": {"done": ["name", "done"]}},
-         "mandatory_fields": {}, "why": "done compares Alice's name and status", "problem": "", "violation": ""},
-        {"sentence": 2, "kind": "obligation", "assertions": {}, "mandatory_fields": {},
+         "mandatory_fields": {}, "answer_fields": {}, "why": "done compares Alice's name and status", "problem": "", "violation": ""},
+        {"sentence": 2, "kind": "obligation", "assertions": {}, "mandatory_fields": {}, "answer_fields": {},
          "why": "The requested rundown is only in the ungraded final reply", "problem": "reply only", "violation": ""},
     ]
     result = parse_review(_review(leak="record R-7", clauses=clauses), _design(), request, _bound_proposal()["evidence"])
@@ -550,9 +550,9 @@ def test_review_must_map_every_request_sentence_in_order():
                      extras="Other selected records may have any status")
     clauses = [
         {"sentence": 1, "kind": "obligation", "assertions": {"finish": {"done": ["name", "done"]}},
-         "mandatory_fields": {}, "why": "done compares Alice's name and status", "problem": "", "violation": ""},
+         "mandatory_fields": {}, "answer_fields": {}, "why": "done compares Alice's name and status", "problem": "", "violation": ""},
         {"sentence": 2, "kind": "prohibition", "assertions": {"finish": {"done": ["name", "done"]}},
-         "mandatory_fields": {},
+         "mandatory_fields": {}, "answer_fields": {},
          "why": "done selects Alice and Bob but only requires Alice's completed row; Bob's status is unconstrained",
          "problem": "Bob is not protected", "violation": "close Bob too"},
     ]
@@ -573,8 +573,8 @@ def test_review_must_map_every_request_sentence_in_order():
 def test_review_accepts_only_explained_host_covered_checkless_prohibitions(kind, why, problem, violation, accepted):
     clauses = [
         {"sentence": 1, "kind": "obligation", "assertions": {"finish": {"done": ["name", "done"]}},
-         "mandatory_fields": {}, "why": "done compares Alice's name and status", "problem": "", "violation": ""},
-        {"sentence": 2, "kind": kind, "assertions": {}, "mandatory_fields": {},
+         "mandatory_fields": {}, "answer_fields": {}, "why": "done compares Alice's name and status", "problem": "", "violation": ""},
+        {"sentence": 2, "kind": kind, "assertions": {}, "mandatory_fields": {}, "answer_fields": {},
          "why": why, "problem": problem, "violation": violation},
     ]
     result = parse_review(_review(clauses=clauses), _design(), "Mark Alice done. Leave Bob as is.", _bound_proposal()["evidence"])
@@ -671,7 +671,7 @@ def test_review_cannot_claim_coverage_from_a_missing_or_another_checks_assertion
     review["checks"].append({"check_id": "keep", "verdict": "ok", "problem": ""})
     review["clauses"][0]["assertions"] = {"finish": {assertion_id: ["name", "done"]}}
     review["clauses"].append({"sentence": 2, "kind": "prohibition",
-                             "assertions": {"keep": {"protected": ["done"]}}, "mandatory_fields": {},
+                             "assertions": {"keep": {"protected": ["done"]}}, "mandatory_fields": {}, "answer_fields": {},
                              "why": "protected compares Bob's entire record", "problem": "", "violation": ""})
     with pytest.raises(ModelOutputValidationError, match="frozen assertion ids"):
         parse_review(review, spec, "Mark Alice done. Leave Bob as is.", evidence)
@@ -681,10 +681,10 @@ def test_review_keeps_genuine_courtesy_and_dependent_context_without_an_extra_de
     request = "Mark Alice done. Payroll tomorrow depends on that confirmed completion. Let me know."
     clauses = [*_review()["clauses"],
                {"sentence": 2, "kind": "context", "assertions": {"finish": {"done": ["name", "done"]}},
-                "mandatory_fields": {},
+                "mandatory_fields": {}, "answer_fields": {},
                 "why": "Payroll explains why the current completion matters; done compares Alice and status, not new payroll work",
                 "problem": "", "violation": ""},
-               {"sentence": 3, "kind": "context", "assertions": {}, "mandatory_fields": {},
+               {"sentence": 3, "kind": "context", "assertions": {}, "mandatory_fields": {}, "answer_fields": {},
                 "why": "Let me know is courtesy, not a separate deliverable", "problem": "", "violation": ""}]
     assert parse_review(_review(clauses=clauses), _design(), request, _bound_proposal()["evidence"])["accepted"]
 

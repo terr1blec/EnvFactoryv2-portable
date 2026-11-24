@@ -110,23 +110,27 @@ def parse_review(value: object, spec, request: str, evidence: dict) -> dict:
     check_ids = {check.id for check in spec.checks}
     assert isinstance(clauses, list) and all(
         isinstance(item, dict)
-        and set(item) == {"sentence", "kind", "assertions", "mandatory_fields", "why", "problem", "violation"}
+        and set(item) == {"sentence", "kind", "assertions", "mandatory_fields", "answer_fields",
+                          "why", "problem", "violation"}
         and type(item["sentence"]) is int
         and isinstance(item["kind"], str) and item["kind"] in {"obligation", "prohibition", "context"}
         and isinstance(item["assertions"], dict) and set(item["assertions"]) <= check_ids
         and isinstance(item["mandatory_fields"], dict)
+        and isinstance(item["answer_fields"], dict) and set(item["answer_fields"]) <= check_ids
         and all(isinstance(item[key], str) for key in ("why", "problem", "violation"))
         for item in clauses
     ), ("Review.clauses items need exactly sentence, kind (obligation, prohibition or context), "
         "assertions (Design check to frozen assertion to compared fields), mandatory_fields "
-        "(Env.collection.field to [check, assertion, field] or []), why, problem and violation.")
+        "(Env.collection.field to [check, assertion, field] or []), answer_fields (Design check to "
+        "frozen row assertion to the fields the sentence asks to be told, or {}), why, problem and violation.")
     assert [item["sentence"] for item in clauses] == list(range(1, len(sentences) + 1)), (
         f"Review.clauses must list every numbered request sentence once, in order: 1 to {len(sentences)}."
     )
     feedback, unquoted, review_format_errors = [], [], []
-    from src.gen.grade_gen.bindings import clause_binding_problems
+    from src.gen.grade_gen.bindings import answer_field_problems, clause_binding_problems
     coverage_problems = [
         clause_binding_problems(item["assertions"], item["mandatory_fields"], evidence)
+        + answer_field_problems(item["answer_fields"], evidence)
         for item in clauses
     ]
     for item in checks:
@@ -188,6 +192,25 @@ def parse_review(value: object, spec, request: str, evidence: dict) -> dict:
                 "unobservable, return to Design; do not delete a legitimate obligation merely to pass Review."
             ),
         })
+    requested_answers = {
+        (check_id, assertion_id, field)
+        for clause in clauses
+        for check_id, assertions in clause["answer_fields"].items()
+        for assertion_id, fields in assertions.items()
+        for field in fields
+    }
+    for check_id, entry in evidence.items():
+        for fact in entry.get("binding", {}).get("answer_facts", []):
+            extra = [field for field in fact["fields"]
+                     if (check_id, fact["assertion"], field) not in requested_answers]
+            if extra:
+                feedback.append({
+                    "check_id": check_id, "owner": "propose",
+                    "problem": f"Answer facts {check_id}/{fact['assertion']} require unrequested reply fields {extra}.",
+                    "suggestion": "Remove unrequested fields from answer_facts without weakening the state assertion. "
+                                  "Use a keyless singleton for an unkeyed summary, or report unsupported delivery "
+                                  "when row association itself is not requested.",
+                })
     if review_format_errors:
         raise ModelOutputValidationError(
             "Fix these Review clause citation errors using exact frozen assertion IDs and field names: "

@@ -68,7 +68,8 @@ Generated unchosen fields are not automatic obligations; required values cannot 
    request quote and public basis per check, the reference, the variations and the near-misses (tool use and
    state only). Graders read structured values only: final state and the tool calls. The
    final reply never reaches `evaluate()`, so there are no report checks (a stored packet with
-   one is refused) and an edit that only changes the reply cannot be a negative. The host injects
+   one is refused) and an edit that only changes the reply cannot be a negative. Requested
+   answer facts are graded by the host, outside generated code (below). The host injects
    standard-library helpers ([helpers.py](helpers.py)) into every module: `calls` (decoded tool
    events, successful only by default), `table`, `same_records`, `delta`, `day`, `moment` and `verdict`. A module that
    redefines a helper or imports a text-matching module (`re`, `regex`, `fnmatch`, `difflib`) is
@@ -176,6 +177,77 @@ their baseline evaluations; it stops at the first replay defect. This is offline
 not additional model cases or rollout workers. `verdict()` requires literal Boolean flags.
 
 
+## Requested answer facts
+
+Some requests ask to be told facts: a worksheet of order references with gross amounts and
+states, or the instant a read was taken. A correct state with a reply that omits them used to
+earn full credit. Such a binding now adds an optional `answer_facts` list. Each item names a
+`rows_equal`/`rows_include` assertion of the same binding that has literal expected rows, quotes
+the request words asking to be told, names the `key` field identifying each row (`null` only
+for a one-row summary with no `id` field), and types each requested field as `id`, `status`, `instant` or
+`amount:<ISO code>`:
+
+```json
+"answer_facts": [{"assertion": "worksheet_rows",
+                  "quote": "each attributed order reference with its gross USD and its current order state",
+                  "key": "order_reference",
+                  "fields": {"order_reference": "id", "total_usd": "amount:USD", "status": "status"}}]
+```
+
+- **Authoring.** [bindings.py](bindings.py) validates the shape, the quote and every frozen
+  value (finite amounts, instants with an explicit zone, unique keys). It also refuses facts a
+  reply could not tell apart: two amounts in one currency, two statuses or two instants for the
+  same rows, or identifiers whose values overlap, whether in one item, two items, or items of
+  two checks (`validate_binding_paths` checks the whole packet). A `null` key reads the whole
+  reply, so its types may not appear in any other item. Review lists the facts
+  each sentence asks for in `answer_fields`; a listed field without an `answer_facts` item
+  blocks, as does an authored answer fact absent from that inventory. An action alone cannot
+  require the reply to repeat its stored fields. Propose's reference reply must state the requested
+  facts: the host checks the executed reply before
+  Review, and GradeGen's `validate_context` refuses a reference reply that omits them.
+- **Frozen artifact.** `bind_grade_spec` injects the projected expected rows as the host literal
+  `_gg_delivery`. The runtime reads that literal from the source text, not from module state, and
+  a generated module cannot define `_gg_*` names. The observer never receives the reply, even
+  for independent evaluation with `include_final_reply=True`.
+- **Scoring.** `GradeFCN.evaluate` takes the final reply from the trajectory it already
+  receives and records `GradeReport.delivery`. Delivery is one more unit of credit:
+  `reward = (passed subgoals + delivered) / (subgoals + 1)`, success needs it, and constraints
+  and collateral still zero the reward. A missing reply fails delivery. Slime now appends the
+  completed rollout's visible closing message (reasoning removed) to `executed_trajectory`;
+  toolagent evaluation already supplies `final_reply`. Qualification compares Judge labels with
+  `GradeReport.state_success`, so check vectors and probes keep their state meaning.
+- **Matching.** Wording, order and layout are free; facts are associated per row. A line with
+  one row key is that row's scope. A list item holding only the key also takes the more indented
+  lines below it, up to a blank line or another row key. On a line with several row keys, the
+  row's scope is the sentence, semicolon clause or comma clause holding only its key, so facts
+  may come before or after the key (`$190 open ORD-7101, $75 open ORD-7103`); a field that
+  clause leaves unstated is read from the key up to the clause of the next key. A nearer scope
+  stating a value decides that field; continuation lines never override it. A scope stating two
+  values for one field fails, and every mention of a row must agree, so listing a row twice
+  with different values fails. Identifiers match case-insensitively at token boundaries
+  (`ORD-71050` and `ORD-7105-B` do not match `ORD-7105`); a numeric identifier inside a
+  currency-marked amount (`$190`) is the amount, not the key. Statuses ignore case and
+  `_`/`-`/space differences; a status right after `not`, `no longer`, `never` or `n't` counts as
+  denied. Amounts compare as signed decimals in the frozen currency: the value or its markdown
+  table header must carry the currency mark and no other, `$` means USD, commas group
+  thousands, and only an attached minus is a sign. Instants need a date, a time and a zone
+  (`Z`, `UTC`, offsets or US zone abbreviations) and compare as UTC instants. Inline `**bold**`,
+  `*italic*` and `` `code` `` marks are dropped before matching.
+- **Limits.** Values before their keys joined by `and` on one clause, rows split across lines
+  without the list layout, an amount wrapped in parentheses (accounting negative or aside),
+  other negation wording, `_underscore_` emphasis, non-USD `$`, bare numbers outside a
+  currency-headed table, times without a date or zone, and extra rows the reply adds are not
+  supported or not detected; unsupported shapes fail rather than guess. A row mentioned with
+  an unrelated second amount, status or instant of the same kind (`$190, refunded $75`) also
+  fails; a total outside the row's scope does not.
+  Answer facts copy literal expected rows, so dynamic `expected=[]` assertions and values a
+  supported route may change cannot be delivered facts. Only plain identifiers, statuses,
+  amounts and instants are typed; counts and other quantities are not.
+- **Compatibility.** Bindings without `answer_facts` bind and score as before, and saved
+  graders, receipts and identities are not regenerated. The contract applies only to tasks
+  generated after this change, recorded under GradeGen policy 13; its real effect on reward quality needs a next-generation
+  comparison, not this offline evidence.
+
 ## Evidence and integration
 
 [evidence.py](evidence.py) adapts QueryGen's accepted candidate, attaches the public
@@ -187,9 +259,9 @@ Error-returning calls retain their environment state in the fixed evidence scope
 must be complete; changed state outside that scope is rejected rather than silently removed.
 Unchanged outside state may be narrowed while retaining the full tool trajectory.
 
-Bound qualifications use `policy_version: 12`; unbound regeneration uses version 5.
-Version 12 retains reproducibility, exact comparisons, semantic case uniqueness, field-linked
-Review, whole-request verdicts and the bounded bulk-claim probe.
+New bound qualifications use `policy_version: 13`; unbound regeneration uses version 5.
+Version 13 adds requested answer-fact delivery to reproducibility, exact comparisons, semantic
+case uniqueness, field-linked Review, whole-request verdicts and the bounded bulk-claim probe.
 Existing embedded helpers and receipts are not retagged or silently repaired:
 - **Closed world.** Any record an attempt adds, changes or removes must be claimed by an observed
   row of some `rows_*` assertion (its `"@record"`); otherwise it fails the attempt like a violated

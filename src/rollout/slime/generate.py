@@ -121,6 +121,11 @@ def _strip_reasoning_in_history(tokenizer, content: str) -> str:
     return content
 
 
+def _final_reply(content: str) -> str:
+    visible = content.rsplit("</think>", 1)[-1]
+    return visible.split("<think>", 1)[0].strip()
+
+
 def _map_tokens_to_ids(tokenizer, tokens: list[str] | str | None) -> list[int]:
     """Map special tokens to ids, dropping any the tokenizer does not know as a real token."""
     if not tokens:
@@ -623,6 +628,8 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
                     continue
                 sample.status = Sample.Status.COMPLETED
                 metadata["termination_reason"] = "completed"
+                if eval_manager is None and not malformed and (reply := _final_reply(content)):
+                    metadata["executed_trajectory"].append({"role": "assistant", "content": reply})
                 break
 
             # Match StatefulToolEnv's model-round budget: the final assistant

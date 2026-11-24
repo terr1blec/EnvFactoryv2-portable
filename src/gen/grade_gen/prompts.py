@@ -13,7 +13,9 @@ evaluate() receives the attempt's tool use only, a flat list of tool events in e
   before returning an error; ok=False does not prove that nothing changed.
 - arguments is the call's argument object (text that is not a JSON object appears as {"_raw": text});
   result keeps its recorded value and may be a serialized JSON string.
-- The final reply and every other assistant message are not available: prose is never graded.
+- The final reply and every other assistant message are not available: your code never grades prose.
+  When a binding lists answer_facts, the host alone checks those frozen facts in the final reply;
+  observe() still returns the tool and state facts of every assertion, including those ones.
 
 # Attempt Display
 Each evidence packet has a shared events list. Its attempts' trajectory_refs are zero-based

@@ -8,8 +8,9 @@ from typing import List
 
 from src.gen.task_contract import TaskSpec, check_phrase
 from src.gen.grade_gen import helpers
+from src.rewards.answer_delivery import contract_from_bindings
 from src.rewards.grade_runtime import (
-    GRADE_FILENAME, GradeFCN, GradeReport, _HOST_END, compile_grade_fcn, validate_grade_fcn,
+    DELIVERY_NAME, GRADE_FILENAME, GradeFCN, GradeReport, _HOST_END, compile_grade_fcn, validate_grade_fcn,
 )
 
 
@@ -172,11 +173,13 @@ def bind_grade_spec(spec: GradeSpec, code: str, drift: dict | None = None) -> st
     tree.body = [node for node in tree.body if node not in future]
     constraints = [{"id": check.id, "description": check.description} for check in spec.constraints]
     subgoals = [{"id": check.id, "description": check.description} for check in spec.subgoals]
+    delivery = contract_from_bindings(bindings)
     host = "\n".join([
         _HOST_START,
         inspect.getsource(helpers),
         f"CONSTRAINTS = {constraints!r}",
         f"SUBGOALS = {subgoals!r}",
+        *([f"{DELIVERY_NAME} = {delivery!r}"] if delivery else []),
         *([f"_gg_bindings = {bindings!r}",
            f"_gg_drift = {drift!r}",
            "def evaluate(trajectory, initial_state, final_state):\n"
