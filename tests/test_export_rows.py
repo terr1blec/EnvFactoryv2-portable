@@ -1043,7 +1043,7 @@ def test_judge_sft_uses_the_turns_progressively_unlocked_tools():
     }]
 
     class Manager:
-        def filter_tools(self, envs):
+        def filter_tools(self, envs, *, exporter_version=2):
             return [{"name": f"{env.lower()}_lookup"} for env in envs]
 
     rows = convert_querygen_sample_to_rows(sample, tool_manager=Manager())

@@ -4,7 +4,6 @@ import inspect
 import itertools
 import sys
 import traceback
-import types
 import typing
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,14 +11,14 @@ from typing import Dict, List, Optional, Tuple
 
 from pydantic_core import PydanticSerializationError
 
-from .tool_schema import OpenAIFunctionToolSchema, build_schema_from_fn
+from .tool_schema import (
+    SCHEMA_EXPORTER_VERSION, OpenAIFunctionToolSchema, _json_annotation_schema,
+    build_schema_from_fn, validate_schema_exporter_version,
+)
 
 # Unique module name to prevent collision
 _load_counter = itertools.count()
 
-
-ALLOWED_TYPES = (str, int, float, bool, list, dict)
-ALLOWED_UNION_TYPES = (typing.Union, types.UnionType)
 
 NONDET_TIME_ATTRS = {
     "now": {"datetime"},
@@ -145,31 +144,18 @@ def _iter_agent_tools(instance):
             yield name, method
 
 def _is_allowed_param_type(ann) -> bool:
-    """Check whether a parameter type hint is allowed."""
-    if ann is inspect.Parameter.empty or ann is typing.Any:
+    try:
+        _json_annotation_schema(ann)
+    except (TypeError, ValueError):
         return False
-    if ann in ALLOWED_TYPES:
-        return True
-
-    origin = typing.get_origin(ann)
-    if origin in ALLOWED_UNION_TYPES:  # Optional / Union
-        non_none = [a for a in typing.get_args(ann) if a is not type(None)]
-        return bool(non_none) and all(_is_allowed_param_type(a) for a in non_none)
-
-    if origin in (list, dict):  # List / Dict
-        return True
-
-    if origin is typing.Literal:  # A closed set of JSON scalars becomes the schema's enum
-        return all(isinstance(a, (str, int)) and not isinstance(a, bool) for a in typing.get_args(ann))
-
-    return False
+    return True
 
 def _check_type_hints(tool_name: str, method) -> List[str]:
     """Type-hint allow-list errors for one @tool method."""
     try:
-        resolved = typing.get_type_hints(method)
-    except Exception:
-        resolved = {}
+        resolved = typing.get_type_hints(method, include_extras=True)
+    except Exception as exc:
+        return [f"Tool `{tool_name}` cannot resolve type hints: {exc}"]
 
     errors: List[str] = []
     for name, p in inspect.signature(method).parameters.items():
@@ -178,16 +164,19 @@ def _check_type_hints(tool_name: str, method) -> List[str]:
         ann = resolved.get(name, p.annotation)
         if ann is inspect.Parameter.empty:
             errors.append(f"Tool `{tool_name}` parameter `{name}` has no type hint.")
-        elif not _is_allowed_param_type(ann):
-            tn = getattr(ann, "__name__", str(ann))
-            errors.append(
-                f"Tool `{tool_name}` parameter `{name}` is annotated as unallowed `{tn}`."
-                "Allowed: str/int/float/bool/list/dict/Optional, and Literal of str or int values."
-            )
+        else:
+            try:
+                _json_annotation_schema(ann, path=name)
+            except (TypeError, ValueError) as exc:
+                errors.append(
+                    f"Tool `{tool_name}` parameter `{name}` is annotated as unallowed: {exc}. "
+                    "Allowed: JSON scalars, list/dict/object, nested TypedDict, Optional/Union, "
+                    "and Literal of str or int values; typed dict keys must be str."
+                )
 
     return errors
 
-def _build_tools(instance) -> Tuple[Dict[str, OpenAIFunctionToolSchema], List[str]]:
+def _build_tools(instance, *, exporter_version: int = SCHEMA_EXPORTER_VERSION) -> Tuple[Dict[str, OpenAIFunctionToolSchema], List[str]]:
     """Validate type hints and build tool schemas."""
     tools: Dict[str, OpenAIFunctionToolSchema] = {}
     errors: List[str] = []
@@ -197,7 +186,7 @@ def _build_tools(instance) -> Tuple[Dict[str, OpenAIFunctionToolSchema], List[st
             errors.extend(errs)
             continue
         try:
-            tools[name] = build_schema_from_fn(method, name)
+            tools[name] = build_schema_from_fn(method, name, exporter_version=exporter_version)
         except Exception as e:
             errors.append(f"Tool `{name}` cannot be loaded as an agent tool: {e}")
     return tools, errors
@@ -300,8 +289,10 @@ def validate_env_file(
     check_determinism: bool = True,
     max_tools: Optional[int] = None,
     source_code: bytes | None = None,
+    exporter_version: int = SCHEMA_EXPORTER_VERSION,
 ) -> ToolValidationResult:
-    """Validate environment file from `.py`"""
+    """Validate environment file from `.py` under an explicit exporter identity."""
+    validate_schema_exporter_version(exporter_version)
     # Load module and attributes; an import-time exception is a defect in the generated code
     if not Path(path).is_file():
         raise ImportError(f"Cannot load module from {path}")
@@ -312,14 +303,15 @@ def validate_env_file(
         raise ToolValidationError([f"Importing the module raised {type(e).__name__}: {e}{_where(e, path)}"]) from e
     try:
         return _validate_module(module, path, source_code=source_code,
-                                check_determinism=check_determinism, max_tools=max_tools)
+                                check_determinism=check_determinism, max_tools=max_tools,
+                                exporter_version=exporter_version)
     except BaseException:
         release_module(module) # A rejected file's module must not outlive its check
         raise
 
 
 def _validate_module(module, path: str, *, source_code: bytes, check_determinism: bool,
-                     max_tools: Optional[int]) -> ToolValidationResult:
+                     max_tools: Optional[int], exporter_version: int = SCHEMA_EXPORTER_VERSION) -> ToolValidationResult:
     tool_class, database_schema = _require_attrs(module)
 
     # Check consistency
@@ -347,7 +339,7 @@ def _validate_module(module, path: str, *, source_code: bytes, check_determinism
 
     # Validate and build tool schemas
     actual_tool_names = {name for name, _ in _iter_agent_tools(instance)}
-    built_tools, build_errors = _build_tools(instance)
+    built_tools, build_errors = _build_tools(instance, exporter_version=exporter_version)
     errors += build_errors
     if max_tools is not None and len(actual_tool_names) > max_tools:
         errors.append(

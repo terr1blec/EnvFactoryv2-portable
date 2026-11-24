@@ -294,10 +294,12 @@ Optional upstream benchmark and saved-dataset tests can skip when their local in
 are absent. A run with no collection errors is not necessarily all green. Inspect
 failed tests and skip reasons with `python3 -m pytest tests/ -ra`.
 
-Known failure on the current library: `WillowBendFarm`'s `HouseCountInput` and
-`HouseSplitInput` tool schemas are rejected by the installed agent SDK. This fails
-the shared `active_library` fixture for all 257 parametrized library-opening tests.
-These are setup errors, not collection errors, and are not skipped by this configuration.
+New tasks record `construction.schema_exporter_version: 2` and expose nested
+TypedDict fields in tool schemas. Tasks without this marker use legacy version 1
+for identity checks, qualification, export, and rollout prompts. Existing identities
+and qualification receipts are not migrated. Unsupported custom parameter leaves,
+including nested Pydantic models and `date` objects, are rejected during generation
+and loading. Bare `list`, `dict`, and `object` annotations remain supported.
 
 Tests cover state transitions, frozen task/source boundaries, grading, native tool
 protocols, and error/rollback paths. Optional-input skips are not integration proof.

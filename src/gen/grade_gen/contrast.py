@@ -279,7 +279,11 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
     Audit, which must cover it before the grader qualifies. An incomplete or unverified variation
     is recorded, never repaired; a complete route rejected by frozen checks remains contract evidence.
     """
-    task.construction["input_identity"] = evidence.input_identity(gen, context, task)
+    identity = evidence.input_identity(gen, context, task)
+    stored = task.construction.get("input_identity")
+    if stored is not None and identity != stored:
+        raise ValueError("Candidate input identity changed before Contrast")
+    task.construction.setdefault("input_identity", identity)
     for key in ("cases", "failed_case", "contrast_repairs", "edit_rejections", "env_refused_checks",
                 "variation_rejections"):
         task.construction.pop(key, None)

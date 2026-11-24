@@ -571,7 +571,7 @@ def test_review_routes_frozen_child_conflicts_without_blocking_repairable_reques
     gen.backward_judge_agent = SimpleNamespace(name="BackwardJudgeAgent")
     gen.forward_judge_agent = SimpleNamespace(name="ForwardJudgeAgent")
     gen._active_envs = lambda _context: ["Shop"]
-    gen.tool_manager = SimpleNamespace(filter_tools=lambda _active: [])
+    gen.tool_manager = SimpleNamespace(filter_tools=lambda _active, *, exporter_version=2: [])
     gen._run_stage = run_review
     context.assistant_tools = [{"function": {"name": name}} for name in {call[0] for call in CHILD_CALLS}]
     monkeypatch.setattr(propose_stage, "propose", propose_stage.propose.__wrapped__)

@@ -73,7 +73,7 @@ class Manager:
     def __init__(self):
         self.clients = {}
 
-    def filter_tools(self, envs):
+    def filter_tools(self, envs, *, exporter_version=2):
         assert envs == ["Test"]
         return [{"type": "function", "function": {"name": "test_add"}}]
 
@@ -169,6 +169,50 @@ def test_snapshot_mapping_loads_once_and_rollout_preserves_state_and_action_mask
     assert sum(result.loss_mask) == len("adddone")
     assert 0 in result.loss_mask  # Tool observations are excluded from the training loss.
     assert not manager.clients
+
+
+@pytest.mark.parametrize("version", [None, 1, 2])
+def test_rollout_prompt_uses_frozen_task_schema_version(adapter, monkeypatch, version):
+    from src.tools.tool_manager import ToolManager
+
+    manager = ToolManager(builtin_config_path="", check_determinism=False)
+    assert manager.register_server("WillowBendFarm", str(ROOT / "envs_new/tools/WillowBendFarm.py"))
+    rendered = []
+
+    class CapturingTokenizer(Tokenizer):
+        def apply_chat_template(self, messages, *, add_generation_prompt, **kwargs):
+            rendered.append(copy.deepcopy(kwargs["tools"]))
+            return super().apply_chat_template(messages, add_generation_prompt=add_generation_prompt, **kwargs)
+
+    async def post(*unused, **kwargs):
+        return {"text": "done", "meta_info": {"finish_reason": {"type": "stop"},
+                "output_token_logprobs": [(-0.1, ord(c), None) for c in "done"]}}
+
+    parser = Parser(extract_tool_calls=lambda text, tools: [], is_tool_call_attempt=lambda text: False,
+                    tool_response_start_token="<tool_response>")
+    monkeypatch.setattr(adapter, "GenerateState", lambda args: SimpleNamespace(tokenizer=CapturingTokenizer(), aborted=False))
+    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda bindings: manager)
+    monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
+    monkeypatch.setattr(adapter, "post", post)
+    metadata = {"envs": {"WillowBendFarm": {"path": "frozen/WillowBendFarm.py", "sha256": "a" * 64}},
+                "initial_state": {"WillowBendFarm": {}}}
+    if version is not None:
+        metadata["schema_exporter_version"] = version
+    try:
+        result = asyncio.run(adapter.generate(args(False), Sample(metadata), {}))
+        assert result.status == Sample.Status.COMPLETED
+        schemas = {tool["function"]["name"]: tool["function"]["parameters"] for tool in rendered[0]}
+        for tool, argument, fields in [
+            ("record_chick_placement", "house_counts", {"house_id", "bird_count"}),
+            ("record_feed_receipt", "house_splits", {"house_id", "tons"}),
+        ]:
+            item = schemas["willowbendfarm_" + tool]["properties"][argument]["items"]
+            if version == 2:
+                assert set(item["properties"]) == set(item["required"]) == fields
+            else:
+                assert item == {"type": "object"}
+    finally:
+        manager.shutdown()
 
 
 @pytest.mark.parametrize("envs", [None, [], ["Test"], {}])

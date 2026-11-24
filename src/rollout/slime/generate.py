@@ -358,6 +358,9 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
     tool_manager_in_thread = bool(_cfg(args, "tool_manager_in_thread", DEFAULT_TOOL_MANAGER_IN_THREAD))
     tool_max_workers = int(_cfg(args, "tool_max_workers", DEFAULT_TOOL_MAX_WORKERS))
 
+    from src.tools.tool_schema import validate_schema_exporter_version
+    exporter_version = validate_schema_exporter_version(metadata.get("schema_exporter_version", 1))
+
     # Training rows declare exactly the frozen environments exposed to this task.
     initial_state = copy.deepcopy(to_JSON(metadata.get("initial_state"), force_return_dict=True))
     envs = (metadata.get("envs") or []) if evaluation else metadata.get("envs")
@@ -436,7 +439,7 @@ async def _generate(args, sample: Sample, sampling_params: dict, evaluation: boo
         tool_schemas = eval_manager.tool_schemas
         tools = eval_manager.tools
     else:
-        tool_schemas = tool_manager.filter_tools(envs) if envs else []
+        tool_schemas = tool_manager.filter_tools(envs, exporter_version=exporter_version) if envs else []
         tools = {s["function"]["name"] for s in tool_schemas}
         if envs:
             assert tool_schemas, f"❌ Envs {envs} are registered but expose no tools."
