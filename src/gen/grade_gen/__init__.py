@@ -53,6 +53,7 @@ from src.gen.grade_gen.state import (
     request_correct_route_gaps,
     truncate_value,
     uncovered_checks,
+    uncovered_variations,
     unwrap_payload,
     validate_audit_labels,
     validate_context,
@@ -388,6 +389,9 @@ class GradeGen(Gen):
                 "feedback": [{**gap, "kind": "contract_defect", "owner": "query_gen"} for gap in gaps],
             }
             raise ValueError("Grade qualification needs QueryGen contract review: " + gaps[0]["problem"])
+        if missing := uncovered_variations(context):
+            context.trustworthy = False
+            raise ValueError(f"Grade qualification lacks an executed supported variation for: {missing}")
         from src.utils.hashing import sha256_json
         frozen_spec = sha256_json(asdict(context.grade_spec))
         frozen_evidence = sha256_json(context.evidence)

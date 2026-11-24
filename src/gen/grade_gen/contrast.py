@@ -18,6 +18,7 @@ from src.gen.grade_gen.prompts import (
     CONTRAST_USER_PROMPT,
     EDIT_TAG,
 )
+from src.gen.grade_gen.bindings import supported_variations
 from src.gen.grade_gen.state import (
     parse_edits, priority_hazards, validate_contrast_labels, validate_contrast_unique,
 )
@@ -144,6 +145,7 @@ async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: 
         payload, plan=plan,
         check_ids=list(failures) if failures else [check.id for check in task.spec.checks],
         tools={tool["function"]["name"] for tool in context.assistant_tools}, variations=not failures,
+        supported_variations=supported_variations(task.construction.get("evidence", {})),
     )
     if edits["rejected"]:
         task.construction.setdefault("edit_rejections", {}).update(edits["rejected"])
@@ -355,6 +357,8 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
                 target_check_ids=sorted(check_ids), expected=True, edit=edit,
             )
             case["variation_claim"] = edit["claim"]
+            if "covers" in edit:
+                case["covers"] = list(edit["covers"])
             if case.get("request_satisfied") is not True:
                 raise ValueError(
                     f"{case_id} has request_satisfied={case.get('request_satisfied')}; "

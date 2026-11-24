@@ -301,9 +301,18 @@ Write up to three different CORRECT supported routes, each completing the WHOLE 
   equivalent representations. Preserve identities, per-member values, duplicates, source
   relationships and instants; do not group unrelated rows or sort ordered payloads. Prove receipt
   when required, and respect recipient work delegated to another actor.
-In claim, quote the allowed_variation it realizes or name the documented correction tool. Skip
-read-only reorderings, irrelevant wording and unreachable routes; write none if no supported route
-differs. No new cases or passes beyond this allowance.
+Cover every binding.supported_variations requirement within the existing three-case allowance.
+Use optional covers: ["check_id/route_id"] to identify the declared requirements each edit exercises.
+In claim, explain the concrete difference and invariants, quoting allowed_variation or naming the
+public correction tool. A recovery's documented correction tool must actually occur in the executed
+diff, not just the claim, tags or an unrelated extra read. Representation routes must change the
+actual public arguments while retaining mandatory meaning. Declared routes must leave a stable
+business-record difference from the reference (correction history or representation); extra reads,
+volatile bookkeeping, pure call reordering and reply-only changes do not establish coverage.
+The independent Judge remains the
+validity authority for whole-request and all-check completion; covers never proves a pass.
+Skip read-only reorderings, irrelevant wording and unreachable routes; write none if no supported
+route differs. No new cases or passes beyond this allowance.
 
 # Editing and Output
 Keep a reference call by ID; omit it to drop it. Write changed/new calls in full with a new ID.
@@ -314,7 +323,8 @@ arguments instead of inventing zero/empty defaults. Never edit raw state or inve
 The reply is honest about executed effects and never graded; every case changes tool actions.
 <edits>{"near_misses": {"check_id": {"tool_calls": ["kept_call_id", {"id": "new_call_id",
  "tool": "public_tool", "arguments": {}}], "reply": "..."}},
- "variations": [{"claim": "quoted allowed_variation words", "tool_calls": [...], "reply": "..."}]}</edits>
+ "variations": [{"claim": "concrete supported difference", "covers": ["check_id/route_id"],
+ "tool_calls": [...], "reply": "..."}]}</edits>
 Return valid JSON, escaping quotes and line breaks inside strings.
 """
 

@@ -43,6 +43,47 @@ Runtime does not infer field coverage from observed output: correct dynamic mism
 return no rows, and such inference wrongly rejected valid generated-ID/version/time joins.
 Generated unchosen fields are not automatic obligations; required values cannot be waived.
 
+### Supported correction and representation routes
+
+Authoring instructions request `supported_variations`, with an empty list when no concrete
+public alternative is feasible. Each entry has
+an `id`, a `kind` (`recovery` or `representation`), a `description`, and authoritative `sources`
+using the same request, initial-state, or tool source shapes as assertions. For example:
+
+```json
+"supported_variations": [{
+  "id": "discard_and_rebuild",
+  "kind": "recovery",
+  "description": "Discard an unpublished same-subject draft, then publish a correct replacement.",
+  "sources": [{"kind": "tool", "tool": "desk_discard_draft"}]
+}]
+```
+
+Contrast links an alternative to these declarations with `covers`, such as
+`["standing/discard_and_rebuild"]`. Declared routes need different executed public-tool
+behavior, a stable stored correction or representation difference, and an independent
+whole-request verdict with every check passing. A claim, extra
+read, rejected edit, duplicate, or unverified alternative does not establish coverage.
+Missing coverage blocks qualification within the existing three-variation allowance.
+
+These declarations do not change runtime comparisons. A correct binding compares effective
+standing rather than counting harmless unpublished discarded drafts, verifies the final
+business relationship without pinning every repair-history row, and leaves genuinely optional
+presentation fields unbound. It still checks adverse history, exact business values and joins,
+protected records, and explicit ordering or ever-sent or ever-published restrictions.
+A supported route rejected by frozen checks remains a contract defect, not permission to
+silently widen those checks.
+
+The field remains optional in validation because evolution reuses frozen parent bindings
+through the same proposal parser. Absence is preserved, not replaced with a new empty list.
+Existing frozen reward source and receipts are not migrated, rewritten, or requalified.
+Only subsequent qualification uses the new policy; declared routes require coverage.
+The offline synthetic regressions are in
+[test_gradegen_solution_shapes.py](../../../tests/test_gradegen_solution_shapes.py).
+LegalClinic discarded drafts and CityMuseum optional presentation reproduce overstrict
+projections. The supported BoxOffice household-only correction route already passes its
+historical projection; it is a non-reproduction, not a reason to weaken correction checks.
+
 1. **ContrastAgent** writes one development near-miss per check as an edit of the reference's
    call plan (keep, drop, change or add calls, plus the reply that follows), all in one response,
    executed by the host's plan executor (`execute_calls`). An edit that fails to execute, misses

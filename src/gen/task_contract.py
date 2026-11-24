@@ -47,6 +47,19 @@ EVIDENCE_RULES = """# Evidence Selection and Meaning
   actual amount/currency regardless of compliance or another check. Do not pin supported choices
   to the reference amount. Normalize clock instants with moment(); equivalent offsets pass,
   different instants do not. Preserve publicly supported splits, recovery and equivalent routes.
+- Declare concrete publicly supported recovery and representation routes in binding.supported_variations.
+  Each item has id (simple identifier within this check), kind (recovery or representation), description
+  (executable difference and preserved invariants), and sources using the existing request quote,
+  public tool, or initial env/path/tool schema. Use [] when no such route is feasible. At most three
+  requirements across the whole task fit the existing Contrast allowance; do not declare infeasible
+  routes or silently omit a known supported one. Documentation must justify the difference, not a
+  solver's claim of equivalence. Contrast must execute distinct whole-request-correct alternatives.
+- Project required active business outcomes separately from correction history. Publicly documented
+  voided/superseded drafts are not extra active obligations; keep their identities and relationships
+  auditable. Compare authoritative current endpoints and their actual versions, not every historical
+  correction to the reference version. Do not pin optional display names, memos, or equivalent public
+  representations. Preserve exact mandatory values, event ordering, no-touch and protected records;
+  never globally filter statuses or treat restoration as erasing a forbidden event.
 - Join the actual authoritative producer and required recipient on complete contracted identity,
   version/predecessor, values and source instant; independently current copies are not agreement.
   Generated IDs are observable: select mismatch rows with actual IDs and expected=[] instead of
