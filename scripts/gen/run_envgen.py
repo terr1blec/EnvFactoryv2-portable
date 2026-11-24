@@ -1,4 +1,4 @@
-"""Build, evolve, grade, or repair tool environments."""
+"""Build or evolve tool environments."""
 import argparse
 import asyncio
 from collections import Counter
@@ -85,40 +85,11 @@ async def run_evolve(folders: list[str], mode: str, config=None) -> int:
     for task in folders:
         folder = Path(task).resolve()
         logs = folder / "logs" / "environments"
-        # A publication from an earlier folder makes later folders' snapshots of that env stale, so they skip it.
-        # Read-only audits log beside the batch's own evolution record, never over it
         result = await EnvGen.for_evolution(replace(config, log_folder=logs if mode == "publish" else logs / mode)).evolve(folder)
         outcomes[result.outcome] += 1
         print(json.dumps({"task": folder.name, **result.to_dict()}, ensure_ascii=False), flush=True)
     print(json.dumps({"mode": mode, "tasks": len(folders), "outcomes": dict(outcomes)}))
     return 1 if outcomes["failed"] or outcomes["incomplete"] else 0
-
-
-async def run_maintenance(config, names, operation, concurrency, *, dry_run=False):
-    """Grade or repair registered environments with one independent worker per item."""
-    if concurrency < 1:
-        raise ValueError("--concurrency must be positive")
-    registry = json.loads(config.environment_config_path.read_text())
-    names = list(dict.fromkeys(names or registry))
-    if not names or set(names) - set(registry):
-        raise ValueError("--environments must name registered environments")
-    semaphore = asyncio.Semaphore(concurrency)
-    async def run(name):
-        async with semaphore:
-            try:
-                generator = EnvGen.for_evolution(config)
-                report = (await generator.grade(name=name) if operation == "grade"
-                          else await generator.repair(name=name, dry_run=dry_run))
-            except Exception as exc:
-                report = {"environment": name, "status": "incomplete", "outcome": "error",
-                          "reason": f"{type(exc).__name__}: {exc}"}
-            print(json.dumps(report, ensure_ascii=False), flush=True)
-            return report
-    with recorded(f"env_{operation}", config, environments=names, concurrency=concurrency) as record:
-        reports = await _run_parallel(run(name) for name in names)
-        record["results"] = reports
-        record["outcome"] = "completed" if all(r["status"] == "passed" for r in reports) else "partial"
-    return 0 if all(r["status"] == "passed" for r in reports) else 1
 
 
 def requested_envs(root: str, config=None) -> dict[str, str]:
@@ -172,12 +143,9 @@ def parser():
     operations = parser.add_mutually_exclusive_group()
     operations.add_argument("--requests", metavar="ROOT", help="Build envs that evolution requested in ROOT/*/run.json.")
     operations.add_argument("--evolve", nargs="+", metavar="FOLDER", help="Evolve shared envs from saved batch folders.")
-    operations.add_argument("--grade", action="store_true", help="Grade fixed rubrics for existing environments.")
-    operations.add_argument("--repair", action="store_true", help="Witness, revise and independently review existing environments.")
-    parser.add_argument("--environments", nargs="+", help="With --grade/--repair: names; defaults to all registered environments.")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--critique-only", action="store_true", help="With --evolve: stop after decision.json")
-    modes.add_argument("--dry-run", action="store_true", help="With --evolve/--repair: validate without publishing")
+    modes.add_argument("--dry-run", action="store_true", help="With --evolve: validate without publishing")
     return parser
 
 
@@ -186,15 +154,11 @@ if __name__ == "__main__":
     args = cli.parse_args()
     if args.critique_only and not args.evolve:
         cli.error("--critique-only requires --evolve")
-    if args.dry_run and not (args.evolve or args.repair):
-        cli.error("--dry-run requires --evolve or --repair")
-    if args.environments and not (args.grade or args.repair):
-        cli.error("--environments requires --grade or --repair")
+    if args.dry_run and not args.evolve:
+        cli.error("--dry-run requires --evolve")
     args.evolve = [str(Path(folder).resolve()) for folder in args.evolve or []]
     args.requests = args.requests and str(Path(args.requests).resolve())
-    # Registry paths and envs/ folders are relative to the repo root
     os.chdir(ROOT)
-    # SIGTERM exits through finally blocks, so an interrupted library commit rolls back
     signal.signal(signal.SIGTERM, terminate)
     config = build_config(args.mode, args.environment_guidance, args.config,
                           **({"environment_config_path": args.environment_config_path}
@@ -202,10 +166,7 @@ if __name__ == "__main__":
                           **({"research_guidance": args.research_guidance}
                              if args.research_guidance is not None else {}))
 
-    if args.grade or args.repair:
-        raise SystemExit(asyncio.run(run_maintenance(config, args.environments, "grade" if args.grade else "repair",
-                                                    args.concurrency, dry_run=args.dry_run)))
-    elif args.evolve:
+    if args.evolve:
         mode = "critique_only" if args.critique_only else "dry_run" if args.dry_run else "publish"
         raise SystemExit(asyncio.run(run_evolve(args.evolve, mode, config)))
     elif args.requests:

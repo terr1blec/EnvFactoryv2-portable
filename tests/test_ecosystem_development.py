@@ -12,12 +12,11 @@ import pytest
 
 from src.gen.artifacts import report_root
 from src.gen.eco_gen import EcoGen, EcoGenConfig, EcoGenContext
-from src.gen.eco_gen.registry import handoff_fingerprint, load_ecosystems, save_ecosystems, summarize_ecosystems, validate_ecosystem
+from src.gen.eco_gen.registry import ecosystem_fingerprint, load_ecosystems, save_ecosystems, summarize_ecosystems, validate_ecosystem
 from src.gen.env_gen import EnvGen, EnvGenConfig, EnvGenContext, EnvGenMode, EnvGenState, REPORT_SECTIONS
 import src.gen.env_gen as env_module
 from src.gen.env_gen.library import json_bytes, pending_receipt, sha256_bytes
 import src.gen.eco_gen as module
-from tests.test_ecosystem_handoffs import with_design_cases
 
 
 def spec():
@@ -109,28 +108,6 @@ async def test_builds_only_the_missing_member(gen, monkeypatch, prior_failure):
     assert set(json.loads(gen.config.environment_config_path.read_text())) == set(shared["environments"])
 
 
-@pytest.mark.asyncio
-async def test_handoff_failure_blocks_ecosystem_ready_after_member_admission(gen, monkeypatch):
-    calls = builds(gen, monkeypatch, ["New"])
-    shared = spec()
-    shared["handoffs"] = [{"producer": "New", "recipient": "Existing", "produce_tool": "export_record",
-                           "receive_tool": "import_record", "payload_path": [], "payload": {"id": "R1"}}]
-    observed = []
-
-    async def check(method, spec, config, **kwargs):
-        assert method == gen.audit_handoffs
-        observed.append(spec["handoffs"])
-        return {"checks": [{"passed": False, "error": "Actual producer emitted an undeclared field"}],
-                "source_hashes": {}, "ledger": []}
-
-    gen._operation = check
-    with pytest.raises(RuntimeError, match="actual producer-to-recipient"):
-        await gen.build_environments(shared)
-    assert observed == [shared["handoffs"]]
-    assert json.loads(gen._env_config().environment_config_path.read_text()).get("New")
-    report = json.loads(next(report_root(gen.config).rglob("build.json")).read_text())
-    assert report["environments"][0]["admitted"] and not report["handoff_checks"][0]["passed"]
-    assert report["error"]
 
 
 @pytest.mark.asyncio
@@ -536,16 +513,6 @@ def test_research_targets_reject_malformed_or_unknown_members(guidance):
         validate_ecosystem({**spec(), "research_guidance": guidance})
 
 
-def test_research_targets_roundtrip_without_changing_business_receipt(tmp_path):
-    original = spec()
-    directed = validate_ecosystem({**original, "research_guidance": {"New": "  Read source and tests.  "}})
-    assert directed["research_guidance"] == {"New": "Read source and tests."}
-    assert handoff_fingerprint(original) == handoff_fingerprint(directed)
-    path = tmp_path / "ecosystems.json"
-    save_ecosystems(path, {directed["name"]: directed})
-    assert load_ecosystems(path)[directed["name"]] == directed
-    assert "research_guidance" not in validate_ecosystem(original)
-    assert "research_guidance" not in validate_ecosystem({**original, "research_guidance": {}})
 
 
 @pytest.mark.asyncio
@@ -596,16 +563,6 @@ async def test_match_preserves_saved_targets_instead_of_accepting_model_rewrites
     assert result["matches"][0]["research_guidance"] == old["research_guidance"]
 
 
-def test_extension_restores_omitted_saved_targets_and_rejects_rewrites():
-    old = {**spec(), "environments": {"Existing": "Owns enrollment."},
-           "research_guidance": {"Existing": "Saved target"}}
-    proposed = {**spec(), "handoffs": [{"producer": "New", "recipient": "Existing"}],
-                "research_guidance": {"New": "New target"}}
-    result = EcoGen._extension_spec(old, deepcopy(proposed))
-    assert result["research_guidance"] == {"Existing": "Saved target", "New": "New target"}
-    proposed["research_guidance"]["Existing"] = "Rewrite"
-    with pytest.raises(AssertionError, match="research_guidance"):
-        EcoGen._extension_spec(old, proposed)
 
 
 @pytest.mark.parametrize("value", [[], 1, {}])
@@ -657,7 +614,7 @@ def _saved_extension(gen, monkeypatch):
         path.write_text(f"# admitted {member}\n")
         entries[member] = {"path": str(path), "code_sha256": module.hashlib.sha256(path.read_bytes()).hexdigest()}
     hashes = {name: entry["code_sha256"] for name, entry in entries.items()}
-    old["handoff_validation"] = {"passed": True, "contract_hash": handoff_fingerprint(old), "source_hashes": hashes}
+    old["handoff_validation"] = {"passed": True, "contract_hash": ecosystem_fingerprint(old), "source_hashes": hashes}
     save_ecosystems(gen.config.ecosystem_config_path, {"Campus": old})
     registry.write_text(json.dumps(entries))
     gen._env_base = EnvGenConfig(environment_config_path=gen.config.environment_config_path,
@@ -684,17 +641,6 @@ def _saved_extension(gen, monkeypatch):
     return old
 
 
-def _extension_candidate(old):
-    proposed = deepcopy(old)
-    proposed.pop("handoff_validation", None)
-    proposed["environments"]["New"] = "Owns the downstream review and sends its result."
-    proposed["facts"] += "\n\nReview results use the enrollment business ID."
-    proposed["handoffs"].append({
-        "producer": "New", "recipient": "Existing", "produce_tool": "export_result",
-        "receive_tool": "receive_result", "payload_path": ["result"],
-        "payload": {"id": "E1", "decision": "APPROVED"},
-    })
-    return with_design_cases(proposed, proposed["handoffs"][-1:])
 
 
 @pytest.mark.asyncio
@@ -717,54 +663,8 @@ async def test_enabled_flag_keeps_new_ecosystem_design_when_name_is_unsaved(gen)
     assert load_ecosystems(gen.config.ecosystem_config_path)["Fresh"] == proposed
 
 
-@pytest.mark.asyncio
-async def test_declined_extension_keeps_saved_contract_and_receipt(gen, _saved_extension):
-    before = gen.config.ecosystem_config_path.read_bytes()
-    # Models cannot replace a controller receipt, even when declining the extension.
-    output = deepcopy(_saved_extension)
-    output["handoff_validation"]["source_hashes"] = {}
-    gen._run_stage.return_value = {"ecosystem": output}
-    gen.build_environments = AsyncMock()
-    assert await gen.gen(name="Campus") == _saved_extension
-    assert gen.config.ecosystem_config_path.read_bytes() == before
-    gen.build_environments.assert_awaited_once_with(_saved_extension)
 
 
-@pytest.mark.asyncio
-async def test_extension_publishes_expanded_scope_only_after_complete_native_proof(gen, _saved_extension, monkeypatch):
-    proposed = _extension_candidate(_saved_extension)
-    gen._run_stage.return_value = {"ecosystem": proposed}
-    calls = builds(gen, monkeypatch, ["New"])
-    design = gen._operation
-    audits = []
-
-    async def operation(method, *args, **kwargs):
-        if method == gen.design:
-            return await design(method, *args, **kwargs)
-        assert method == gen.audit_handoffs
-        brief, frozen = args
-        assert load_ecosystems(gen.config.ecosystem_config_path)["Campus"] == _saved_extension
-        assert set(json.loads(gen.config.environment_config_path.read_text())) == set(_saved_extension["environments"])
-        if "regression_cases" not in kwargs:
-            audits.append(brief["handoffs"])
-        entries = json.loads(frozen.environment_config_path.read_text())
-        return _extension_audit(brief, {name: entry["code_sha256"] for name, entry in entries.items()}, kwargs["report_path"])
-
-    gen._operation = operation
-    assert await gen.gen(name="Campus") == proposed
-    assert len(calls) == 1 and calls[0].expected_name == "New"
-    assert calls[0].expected_initial_time == _saved_extension["initial_time"]
-    assert calls[0].handoff_contracts == (proposed["handoffs"][-1],)
-    assert _saved_extension["facts"] in calls[0].environment_guidance
-    assert audits == [proposed["handoffs"]]
-    persisted = load_ecosystems(gen.config.ecosystem_config_path)["Campus"]
-    assert persisted["handoff_validation"]["passed"] is True
-    assert persisted["handoff_validation"]["contract_hash"] == handoff_fingerprint(proposed)
-    assert persisted["handoff_validation"]["contract_hash"] != _saved_extension["handoff_validation"]["contract_hash"]
-    assert set(json.loads(gen.config.environment_config_path.read_text())) == {"Existing", "Peer", "New"}
-    new_entry = json.loads(gen.config.environment_config_path.read_text())["New"]
-    assert "repair_operation" not in new_entry
-    assert not (gen._env_base.tool_folder.parent / "evolution/New.json").exists()
 
 
 @pytest.mark.asyncio
@@ -773,7 +673,7 @@ async def test_workflow_extension_publishes_guide_and_requires_new_grade(gen, _s
     old.pop("handoffs")
     old["workflow"] = "Existing confirms enrollment. Peer reviews the case under the same reference."
     hashes = old.pop("handoff_validation")["source_hashes"]
-    old["workflow_grade"] = {"passed": True, "contract_hash": handoff_fingerprint(old), "source_hashes": hashes}
+    old["workflow_grade"] = {"passed": True, "contract_hash": ecosystem_fingerprint(old), "source_hashes": hashes}
     save_ecosystems(gen.config.ecosystem_config_path, {"Campus": old})
     document = gen.config.interface_folder / "Campus.md"
     document.parent.mkdir(parents=True, exist_ok=True)
@@ -794,78 +694,10 @@ async def test_workflow_extension_publishes_guide_and_requires_new_grade(gen, _s
     assert "Campus" not in gen._usable(registry, list(expanded["environments"]))
 
 
-@pytest.mark.asyncio
-async def test_failed_extension_preserves_verified_original_and_candidate_artifacts(gen, _saved_extension, monkeypatch):
-    proposed = _extension_candidate(_saved_extension)
-    gen._run_stage.return_value = {"ecosystem": proposed}
-    before = gen.config.ecosystem_config_path.read_bytes()
-    calls = builds(gen, monkeypatch, [None, None])
-    with pytest.raises(RuntimeError, match="after retries"):
-        await gen.gen(name="Campus")
-    assert len(calls) == 2
-    assert gen.config.ecosystem_config_path.read_bytes() == before
-    from src.gen.artifacts import report_root
-    candidate = json.loads(next(report_root(gen.config).rglob("spec.json")).read_text())
-    assert candidate["environments"] == proposed["environments"]
-    assert "New" not in load_ecosystems(gen.config.ecosystem_config_path)["Campus"]["environments"]
-    gen.config.enable_envs_extension = False
-    gen.build_environments = AsyncMock()
-    assert await gen.gen(name="Campus") == _saved_extension
-    assert gen._run_stage.await_count == 1
-    gen.build_environments.assert_awaited_once_with(_saved_extension)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("change, message", [
-    ("name", "saved ecosystem name"), ("role", "member and responsibility"),
-    ("facts", "facts verbatim"), ("clock", "initial_time unchanged"),
-    ("wire", "handoff unchanged"), ("wire_type", "handoff unchanged"),
-    ("disconnected", "one connected workflow"), ("invented_tool", "does not expose"),
-    ("member_cap", "exceeds member cap"),
-])
-async def test_invalid_extensions_never_change_the_saved_registry(gen, _saved_extension, change, message):
-    proposed = _extension_candidate(_saved_extension)
-    if change == "name":
-        proposed["name"] = "Other"
-    elif change == "role":
-        proposed["environments"]["Existing"] = "Changed ownership."
-    elif change == "facts":
-        proposed["facts"] = "New city; Europe/Paris; 2027; EUR"
-    elif change == "clock":
-        proposed["initial_time"] = "2027-01-01T00:00:00+00:00"
-    elif change == "wire":
-        proposed["handoffs"][0]["payload_path"] = ["rewritten"]
-    elif change == "wire_type":
-        proposed["handoffs"][0]["payload"]["version"] = True
-    elif change == "disconnected":
-        proposed["handoffs"].pop()
-        proposed.pop("acceptance_cases")
-    elif change == "invented_tool":
-        proposed["handoffs"][-1]["receive_tool"] = "invented_receiver"
-        with_design_cases(proposed, proposed["handoffs"][-1:])
-    else:
-        gen.config.max_ecosystem_envs = 2
-    before = gen.config.ecosystem_config_path.read_bytes()
-    gen._run_stage.return_value = {"ecosystem": proposed}
-    with pytest.raises(AssertionError, match=message):
-        await gen.gen(name="Campus")
-    assert gen.config.ecosystem_config_path.read_bytes() == before
 
 
-@pytest.mark.asyncio
-async def test_extension_keeps_its_own_pending_members_but_refuses_other_reservations(gen, _saved_extension):
-    pending = {**_saved_extension, "environments": {**_saved_extension["environments"], "Pending": "Owns pending work."}}
-    pending.pop("handoff_validation")
-    proposed = _extension_candidate(pending)
-    gen._run_stage.return_value = {"ecosystem": proposed}
-    result = await EcoGen.design.__wrapped__(
-        gen, EcoGenContext("design"), {"Campus": pending}, ["Existing", "Peer"],
-        "Campus", ["Pending"], existing=pending)
-    assert "Pending" in result["environments"]
-    with pytest.raises(AssertionError, match="unavailable or reserved"):
-        await EcoGen.design.__wrapped__(
-            gen, EcoGenContext("design"), {"Campus": pending}, ["Existing", "Peer"],
-            "Campus", ["Pending", "New"], existing=pending)
 
 
 
@@ -880,183 +712,16 @@ async def test_broken_existing_members_block_extension_before_model_work(gen, _s
 
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("keys,path,accepted", [
-    (["id", "version", "status"], [], True),
-    (["id", "version"], [], False),
-    (["id", "version", "status"], ["invented_envelope"], False),
-])
-async def test_reused_producer_wire_is_checked_before_construction(gen, _saved_extension, monkeypatch, keys, path, accepted):
-    actual = {"id": "E1", "version": 1, "status": "SUBMITTED"}
-    monkeypatch.setattr(module, "_admitted_ledger", lambda *_: ([{
-        "tool_name": "existing_export_record", "outcome": "success", "arguments": {"id": "E1"},
-        "result": json.dumps(actual),
-    }], "a" * 64))
-    proposed = _extension_candidate(_saved_extension)
-    proposed["handoffs"][-1] = {
-        "producer": "Existing", "recipient": "New", "produce_tool": "export_record",
-        "receive_tool": "import_record", "payload_path": path,
-        "payload": {key: actual[key] for key in keys},
-    }
-    with_design_cases(proposed, proposed["handoffs"][-1:])
-    gen._run_stage.return_value = {"ecosystem": proposed}
-    gen.build_environments = AsyncMock()
-    before = gen.config.ecosystem_config_path.read_bytes()
-    if accepted:
-        assert await gen.gen(name="Campus") == proposed
-        gen.build_environments.assert_awaited_once_with(proposed, original=_saved_extension, reserved_members=["New"])
-    else:
-        from src.utils.decorator import ModelOutputValidationError
-        with pytest.raises(ModelOutputValidationError, match="admitted producer evidence"):
-            await gen.gen(name="Campus")
-        assert gen.config.ecosystem_config_path.read_bytes() == before
-        gen.build_environments.assert_not_awaited()
 
 
-def _extension_audit(spec, hashes, artifact):
-    return {"ecosystem": spec["name"], "status": "passed", "error": None,
-            **({"regressions": [{"id": c["id"], "passed": True} for c in spec["acceptance_cases"]]}
-               if artifact.name == "regressions.json" else {}),
-            "contract_hash": handoff_fingerprint(spec), "source_hashes": hashes, "ledger": [], "artifact": str(artifact),
-            "checks": [{"producer": edge["producer"], "recipient": edge["recipient"],
-                        "produce_tool": f"{edge['producer'].lower()}_{edge['produce_tool']}",
-                        "receive_tool": f"{edge['recipient'].lower()}_{edge['receive_tool']}",
-                        "passed": True, "required_receipts": 1, "fresh_receipts": 1, "completed_receipts": 1,
-                        "pending_receipts": [], "errors": []} for edge in spec["handoffs"]]}
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["incomplete", "partial", "defect"])
-async def test_native_extension_failure_never_overwrites_original_receipt(gen, _saved_extension, monkeypatch, failure):
-    proposed = _extension_candidate(_saved_extension)
-    gen._run_stage.return_value = {"ecosystem": proposed}
-    builds(gen, monkeypatch, ["New"])
-    design = gen._operation
-    before = gen.config.ecosystem_config_path.read_bytes()
-    async def operation(method, *args, **kwargs):
-        if method == gen.design:
-            return await design(method, *args, **kwargs)
-        brief, frozen = args
-        entries = json.loads(frozen.environment_config_path.read_text())
-        audit = _extension_audit(brief, {name: entry["code_sha256"] for name, entry in entries.items()}, kwargs["report_path"])
-        if failure == "partial":
-            audit["checks"].pop()
-        else:
-            audit.update(status=failure, error="Retained candidate audit failure")
-        return audit
-    gen._operation = operation
-    with pytest.raises(module.HandoffValidationError):
-        await gen.gen(name="Campus")
-    assert gen.config.ecosystem_config_path.read_bytes() == before
-    from src.gen.artifacts import report_root
-    artifact = json.loads(next(report_root(gen.config).rglob("handoff.json")).read_text())
-    assert artifact["status"] == ("passed" if failure == "partial" else failure)
-    assert set(json.loads(gen.config.environment_config_path.read_text())) == {"Existing", "Peer"}
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("concurrent", ["brief", "reservation"])
-async def test_stale_extension_cannot_overwrite_concurrent_brief_or_reservations(gen, _saved_extension, monkeypatch, concurrent):
-    proposed = _extension_candidate(_saved_extension)
-    gen._run_stage.return_value = {"ecosystem": proposed}
-    builds(gen, monkeypatch, ["New"])
-    design = gen._operation
-    retained = {}
-    async def operation(method, *args, **kwargs):
-        if method == gen.design:
-            result = await design(method, *args, **kwargs)
-            if concurrent == "brief":
-                changed = deepcopy(_saved_extension); changed["description"] = "Concurrent new description."
-                save_ecosystems(gen.config.ecosystem_config_path, {"Campus": changed})
-                retained.update(load_ecosystems(gen.config.ecosystem_config_path))
-            return result
-        brief, frozen = args
-        latest = load_ecosystems(gen.config.ecosystem_config_path)
-        latest["Other"] = {"name": "Other", "description": "Another setting.", "keywords": ["other"],
-                           "environments": {"new": "Concurrent reserved member."}}
-        save_ecosystems(gen.config.ecosystem_config_path, latest)
-        retained.update(load_ecosystems(gen.config.ecosystem_config_path))
-        entries = json.loads(frozen.environment_config_path.read_text())
-        return _extension_audit(brief, {name: entry["code_sha256"] for name, entry in entries.items()}, kwargs["report_path"])
-    gen._operation = operation
-    with pytest.raises(RuntimeError, match="stale_snapshot"):
-        await gen.gen(name="Campus")
-    assert load_ecosystems(gen.config.ecosystem_config_path) == retained
-    assert set(json.loads(gen.config.environment_config_path.read_text())) == {"Existing", "Peer"}
 
 
-@pytest.mark.asyncio
-async def test_expansion_cannot_mask_an_unresolved_original_workflow_blocker(gen, _saved_extension, monkeypatch):
-    from src.gen.artifacts import operation_folder
-    old_artifact = operation_folder(gen.config, "ecosystem", "Campus", "historical") / "handoff.json"
-    module.write_ecosystem_json(old_artifact, {"ecosystem": "Campus", "status": "blocked",
-        "contract_hash": handoff_fingerprint(_saved_extension), "source_hashes": _saved_extension["handoff_validation"]["source_hashes"],
-        "error": "Auditor reported a blocked workflow: Existing correction path needs proof."})
-    gen._run_stage.return_value = {"ecosystem": _extension_candidate(_saved_extension)}
-    builds(gen, monkeypatch, ["New"])
-    design = gen._operation
-    async def operation(method, *args, **kwargs):
-        if method == gen.design:
-            return await design(method, *args, **kwargs)
-        brief, frozen = args
-        entries = json.loads(frozen.environment_config_path.read_text())
-        return _extension_audit(brief, {name: entry["code_sha256"] for name, entry in entries.items()}, kwargs["report_path"])
-    gen._operation = operation
-    before = gen.config.ecosystem_config_path.read_bytes()
-    with pytest.raises(module.HandoffValidationError):
-        await gen.gen(name="Campus")
-    assert gen.config.ecosystem_config_path.read_bytes() == before
-    reports = [json.loads(path.read_text()) for path in old_artifact.parent.parent.rglob("handoff.json")]
-    candidate = next(report for report in reports if report.get("known_blockers"))
-    assert candidate["status"] == "incomplete"
-    assert candidate["known_blockers"][0]["artifact"] == str(old_artifact)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("scope, violation", [
-    ("new", "atomic"), ("original", "atomic"), ("original", "readback"), ("original", "state")])
-async def test_extension_failure_invalidates_only_confirmed_original_scope_defects(gen, _saved_extension, monkeypatch, scope, violation):
-    from src.gen.artifacts import report_root
-    proposed = _extension_candidate(_saved_extension)
-    gen._run_stage.return_value = {"ecosystem": proposed}
-    builds(gen, monkeypatch, ["New"])
-    design = gen._operation
-    async def operation(method, *args, **kwargs):
-        if method == gen.design:
-            return await design(method, *args, **kwargs)
-        brief, frozen = args
-        entries = json.loads(frozen.environment_config_path.read_text())
-        audit = _extension_audit(brief, {name: entry["code_sha256"] for name, entry in entries.items()}, kwargs["report_path"])
-        audit.update(status="defect", error="Observed native candidate violation")
-        row = audit["checks"][0 if scope == "original" else 1]
-        row["passed"] = False
-        if violation == "state":
-            audit.update(status="incomplete", error="peer_import_record left an unreadable or non-JSON member world")
-            audit["ledger"] = [{"environment": "Peer", "tool_name": "peer_import_record", "outcome": "success",
-                                "result": '{"received": true}', "before_state_hash": "a" * 64, "after_state_hash": ""}]
-        else:
-            row["errors"] = ["Native held-state duplicate mutated the receipt" if violation == "atomic" else
-                             "Native readback contradicted the accepted wire"]
-        return audit
-    gen._operation = operation
-    before = gen.config.ecosystem_config_path.read_bytes()
-    with pytest.raises(module.HandoffValidationError):
-        await gen.gen(name="Campus")
-    persisted = load_ecosystems(gen.config.ecosystem_config_path)["Campus"]
-    assert persisted["environments"] == _saved_extension["environments"]
-    artifact = json.loads(next(report_root(gen.config).rglob("handoff.json")).read_text())
-    assert artifact["contract_hash"] == handoff_fingerprint(proposed)
-    if scope == "new":
-        assert gen.config.ecosystem_config_path.read_bytes() == before
-        assert persisted["handoff_validation"]["passed"]
-        assert "original_scope_invalidated" not in artifact
-    else:
-        receipt = persisted["handoff_validation"]
-        assert receipt["passed"] is False and receipt["source_hashes"] == {}
-        assert receipt["contract_hash"] == handoff_fingerprint(_saved_extension)
-        assert artifact["original_scope_invalidated"]["contract_hash"] == handoff_fingerprint(_saved_extension)
-        assert set(artifact["source_hashes"]) == set(proposed["environments"])
-        assert artifact["status"] != "passed"
 
 
 def _spec(*members, facts=None):
@@ -1295,261 +960,30 @@ def test_new_workflow_design_accounts_for_each_member(tmp_path, workflow, accept
             asyncio.run(call)
 
 
-def _joint_batches():
-    """Later calls consume the actual producer response, not a fixture wire echo."""
-    wire = lambda results: results["producer_emit"]
-    identity = lambda results: {"record_id": results["producer_emit"]["record_id"]}
-    lookup = lambda results: {"business_id": results["producer_emit"]["record_id"]}
-    return [[("producer_emit", {"quantity": 3}), ("recipient_prepare", identity)],
-            [("recipient_receive", wire)],
-            [("recipient_lookup", lookup), ("recipient_receive", wire)]]
-
-
-def _joint_generator(tmp_path, monkeypatch, batches, *, steps=40, final="Completed the native transfer audit.",
-                     failure=None, mutate=None, source=None):
-    from contextlib import nullcontext
-    from copy import deepcopy
-    from agents import ModelSettings
-    from agents.result import RunResult
-    from src.tools.tool_manager import ToolManager
-    from src.tools.tool_template import NativeToolTemplate
-    from src.utils.parser import parse_structured_output
-    from tests.test_ecosystem_handoffs import NATIVE_SOURCE, native_library
-
-    base, registry = native_library(tmp_path, source=source or NATIVE_SOURCE)
-    base.max_interaction_steps = steps
-    gen = object.__new__(EcoGen)
-    gen.config = EcoGenConfig(environment_config_path=base.environment_config_path,
-        ecosystem_config_path=tmp_path / "ecosystems.json", sketch_folder=tmp_path / "sketches",
-        log_folder=tmp_path / "logs", connection_max_retries=0, max_sdk_turns=3)
-    gen.template = NativeToolTemplate
-    gen.model = "offline-ecosystem-model"
-    gen.agent_model_settings = lambda _: ModelSettings(max_tokens=321)
-    gen.load_agents()
-    session = SimpleNamespace(get_items=AsyncMock(return_value=[]))
-    closed, seen, results = [], [], {}
-    gen.context_manager = SimpleNamespace(get_session=lambda **_: session, close_session=closed.append)
-    gen.logger = SimpleNamespace(logger=logging.getLogger("joint-audit-test"), run_in_flight=lambda: nullcontext(),
-                                reset_run=lambda *_: None, flush_run=lambda *_: None)
-    gen.dump_log = AsyncMock(return_value="audit-model-log.json")
-    gen._catalog = lambda _: "Native source and recipient public capabilities"
-    gen._request_gate = asyncio.Semaphore(1)
-    async def log(*_, output, **kwargs):
-        return {**parse_structured_output(output.final_output), "reasoning_content": ""}
-    gen.log = log
-    manager = ToolManager(builtin_config_path="")
-    monkeypatch.setattr(module, "ToolManager", lambda **_: manager)
-    async def run(agent, **kwargs):
-        assert gen._request_gate.locked()
-        step = len(seen)
-        seen.append(kwargs)
-        if failure is not None:
-            raise failure
-        batch = batches[step] if step < len(batches) else []
-        tools, items = {tool.name: tool for tool in agent.tools}, []
-        for index, (name, arguments) in enumerate(batch):
-            args = deepcopy(arguments(results) if callable(arguments) else arguments)
-            call_id = f"call-{step}-{index}"
-            result = await tools[name].on_invoke_tool(SimpleNamespace(tool_call_id=call_id), json.dumps(args))
-            try:
-                results[name] = json.loads(result)
-            except ValueError:
-                results[name] = result
-            items.extend([{"type": "function_call", "name": name, "arguments": json.dumps(args), "call_id": call_id},
-                          {"type": "function_call_output", "call_id": call_id, "output": result}])
-        if mutate and step == len(batches) - 1:
-            mutate(registry)
-        return RunResult(input=kwargs["input"], new_items=items, raw_responses=[], final_output=final if not batch else "",
-                         input_guardrail_results=[], output_guardrail_results=[], tool_input_guardrail_results=[],
-                         tool_output_guardrail_results=[], context_wrapper=None, _last_agent=agent)
-    monkeypatch.setattr("src.gen.Runner.run", run)
-    shared = {"name": "Linked", "description": "A source and recipient exchange a calculated result.",
-              "keywords": ["linked"], "facts": "UTC; July 2026; separate operator worlds.",
-              "initial_time": "2026-07-20T14:00:00Z", "environments": {"Producer": "Issues results", "Recipient": "Receives results"},
-              "handoffs": [{"producer": "Producer", "recipient": "Recipient", "produce_tool": "emit", "receive_tool": "receive",
-                            "payload_path": [], "payload": {"record_id": "example", "value": 0}}]}
-    return gen, shared, base, manager, seen, closed, registry
-
-
-@pytest.mark.asyncio
-async def test_joint_audit_consumes_real_source_results_and_persists_the_native_proof(tmp_path, monkeypatch):
-    gen, shared, base, manager, seen, closed, registry = _joint_generator(tmp_path, monkeypatch, _joint_batches())
-    report = await gen._operation(gen.audit_handoffs, shared, base)
-    row = report["checks"][0]
-    assert row["passed"] and row["fresh_receipts"] == row["completed_receipts"] == 1
-    assert row["witnesses"][0]["payload"] == {"record_id": "R1", "value": 6}
-    assert len(report["ledger"]) == 6 and len(seen) == 4
-    assert report["ledger"][3]["duplicate_probe"]
-    assert not manager._clients and closed and not report["error"]
-    assert report["source_hashes"] == {name: entry["code_sha256"] for name, entry in registry.items()}
-    artifact = json.loads(next(report_root(gen.config).rglob("handoff.json")).read_text())
-    assert artifact["ledger"] == report["ledger"] and artifact["source_hashes"] == report["source_hashes"]
-
-
-@pytest.mark.asyncio
-async def test_joint_audit_blocks_fabricated_receipts_without_native_duplicate_credit(tmp_path, monkeypatch):
-    batches = _joint_batches()
-    batches[0].insert(0, ("recipient_receive", {"record_id": "R1", "value": 6}))
-    batches[1].insert(0, ("recipient_receive", lambda result: {**result["producer_emit"], "value": True}))
-    gen, shared, base, *_ = _joint_generator(tmp_path, monkeypatch, batches)
-    report = await gen._operation(gen.audit_handoffs, shared, base)
-    assert report["checks"][0]["passed"] and len(report["blocked_attempts"]) == 2
-    assert len(report["ledger"]) == 6
-    assert all(event["arguments"].get("value") is not True for event in report["ledger"])
 
 
 
-@pytest.mark.asyncio
-async def test_a_new_native_noop_receipt_cannot_hide_behind_an_earlier_complete_transfer(tmp_path, monkeypatch):
-    from tests.test_ecosystem_handoffs import NATIVE_SOURCE
-    source = NATIVE_SOURCE.replace('        if record_id in self.config.rows:\n',
-        '        if value == 8:\n            return {"acknowledged": True}\n        if record_id in self.config.rows:\n')
-    batches = _joint_batches() + [[("producer_emit", {"quantity": 4}),
-        ("recipient_prepare", lambda result: {"record_id": result["producer_emit"]["record_id"]})],
-        [("recipient_receive", lambda result: result["producer_emit"])]]
-    gen, shared, base, *_ = _joint_generator(tmp_path, monkeypatch, batches, steps=6, source=source)
-    report = await gen._operation(gen.audit_handoffs, shared, base)
-    row = report["checks"][0]
-    assert not row["passed"] and row["fresh_receipts"] == row["completed_receipts"] == 1
-    assert any("acknowledged" in error for error in row["errors"])
-    last = report["ledger"][-1]
-    assert last["tool_name"] == "recipient_receive" and last["arguments"] == {"record_id": "R2", "value": 8}
-    assert last["outcome"] == "success" and last["before_state_hash"] == last["after_state_hash"]
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["no_calls", "no_final", "blocked", "source_changed"])
-async def test_joint_audit_cannot_certify_missing_evidence_or_an_unassessed_final_result(tmp_path, monkeypatch, mode):
-    from pathlib import Path
-    batches = [] if mode == "no_calls" else _joint_batches()
-    final = "" if mode == "no_final" else "<blocked>Native business incompatibility.</blocked>" if mode == "blocked" else "PASS"
-    def change(registry):
-        Path(registry["Producer"]["path"]).write_text("changed implementation")
-    gen, shared, base, manager, *_ = _joint_generator(tmp_path, monkeypatch, batches, steps=4, final=final,
-                                                    mutate=change if mode == "source_changed" else None)
-    report = await gen._operation(gen.audit_handoffs, shared, base)
-    assert report["error"] and any(not row["passed"] for row in report["checks"])
-    assert not manager._clients
-    if mode == "source_changed":
-        assert "source changed during" in report["error"]
-    elif mode == "blocked":
-        assert "blocked workflow" in report["error"]
-    else:
-        assert "exhausted" in report["error"]
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["provider", "cancel", "context", "sdk"])
-async def test_joint_audit_failure_closes_native_worlds_and_records_unassessed_checks(tmp_path, monkeypatch, kind):
-    from agents.exceptions import MaxTurnsExceeded
-    from src.utils.decorator import ContextOverflowError
-    failures = {"provider": ConnectionError("provider failed"), "cancel": asyncio.CancelledError(),
-                "context": ContextOverflowError("context full"), "sdk": MaxTurnsExceeded("SDK turn cap")}
-    gen, shared, base, manager, _, closed, _ = _joint_generator(tmp_path, monkeypatch, [], failure=failures[kind])
-    if kind in {"provider", "cancel"}:
-        with pytest.raises(type(failures[kind])):
-            await gen._operation(gen.audit_handoffs, shared, base)
-    else:
-        report = await gen._operation(gen.audit_handoffs, shared, base)
-        assert report["error"] and any(not row["passed"] for row in report["checks"])
-    assert not manager._clients and closed
-    artifact = json.loads(next(report_root(gen.config).rglob("handoff.json")).read_text())
-    assert artifact["error"] and any(not row["passed"] for row in artifact["checks"])
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("after_receipt", [False, True])
-async def test_joint_clock_preserves_immediate_duplicate_proof_and_later_readback(tmp_path, monkeypatch, after_receipt):
-    batches = _joint_batches()
-    batches.insert(2 if after_receipt else 1, [(module.ECOSYSTEM_TIME_TOOL, {"new_time": "2026-07-20T15:00:00Z"})])
-    gen, shared, base, *_ = _joint_generator(tmp_path, monkeypatch, batches, steps=6)
-    report = await gen._operation(gen.audit_handoffs, shared, base)
-    row = report["checks"][0]
-    assert row["passed"]
-    assert row["fresh_receipts"] == row["completed_receipts"] == 1
-    clock = report["clock_controls"][0]
-    assert all(clock["before_state_hashes"][name] != clock["after_state_hashes"][name] for name in shared["environments"])
-    assert len([event for event in report["ledger"] if event["tool_name"] == module.ECOSYSTEM_TIME_TOOL]) == 2
 
 
-@pytest.mark.asyncio
-async def test_interleaved_native_receipts_get_immediate_probes_without_model_duplicate_calls(tmp_path, monkeypatch):
-    batches = [
-        [("producer_emit", {"quantity": 3}),
-         ("recipient_prepare", lambda r: {"record_id": r["producer_emit"]["record_id"]})],
-        [("recipient_receive", lambda r: r["producer_emit"]),
-         ("producer_emit", {"quantity": 4}),
-         ("recipient_prepare", lambda r: {"record_id": r["producer_emit"]["record_id"]})],
-        [("recipient_receive", lambda r: r["producer_emit"]),
-         ("recipient_lookup", {"business_id": "R1"}), ("recipient_lookup", {"business_id": "R2"})],
-    ]
-    gen, shared, base, *_ = _joint_generator(tmp_path, monkeypatch, batches)
-    report = await gen._operation(gen.audit_handoffs, shared, base)
-    row = report["checks"][0]
-    assert row["passed"] and row["fresh_receipts"] == row["completed_receipts"] == 2
-    probes = [e for e in report["ledger"] if e.get("duplicate_probe")]
-    assert len(probes) == 2 and all(e["outcome"] == "rejected" for e in probes)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("final,passes", [("Completed the audit.", True),
-    ("<blocked>Correction path is impossible after payment.</blocked>", False)])
-async def test_last_tool_round_gets_a_bounded_final_assessment(tmp_path, monkeypatch, final, passes):
-    batches = _joint_batches()
-    gen, shared, base, _, seen, *_ = _joint_generator(tmp_path, monkeypatch, batches,
-        steps=len(batches), final=final)
-    report = await gen._operation(gen.audit_handoffs, shared, base)
-    assert report["rounds"] == len(batches) and len(seen) == len(batches) + 1
-    assert report["finalized_after_budget"]
-    assert (report["status"] == "passed") is passes
-    assert not seen[-1].get("tool_schemas")
-    if not passes:
-        assert report["status"] == "blocked" and report["error"]
 
 
-@pytest.mark.asyncio
-async def test_joint_clock_rejects_an_invalid_target_without_writing_member_worlds(tmp_path, monkeypatch):
-    batches = _joint_batches()[:2] + [[(module.ECOSYSTEM_TIME_TOOL, {"new_time": "2026-07-20T14:00:00Z"})]]
-    gen, shared, base, *_ = _joint_generator(tmp_path, monkeypatch, batches, final="<blocked>Invalid clock target.</blocked>")
-    report = await gen._operation(gen.audit_handoffs, shared, base)
-    clock = report["clock_controls"][0]
-    assert clock["before_state_hashes"] == clock["after_state_hashes"] and not clock["member_results"]
-    assert not report["checks"][0]["passed"] and report["checks"][0]["completed_receipts"] == 0
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["hook", "wrong_target", "invalid_argument"])
-async def test_green_handoffs_cannot_hide_a_failed_native_clock(tmp_path, monkeypatch, failure):
-    from tests.test_ecosystem_handoffs import NATIVE_SOURCE
-    source = NATIVE_SOURCE + '''\n\ndef advance(state, new_time):
-    state["current_time"] = new_time
-    if TOOL_CLASS.__name__ == "Recipient" and new_time != "2026-07-20T14:00:00Z":
-        FAILURE
-    return state
-'''.replace("FAILURE", 'raise ValueError("native clock hook rejected")' if failure == "hook"
-            else 'state["current_time"] = "2026-07-20T17:00:00Z"')
-    target = "2026-07-20T14:00:00Z" if failure == "invalid_argument" else "2026-07-20T15:00:00Z"
-    batches = _joint_batches() + [[(module.ECOSYSTEM_TIME_TOOL, {"new_time": target})]]
-    gen, shared, base, *_ = _joint_generator(tmp_path, monkeypatch, batches, source=source)
-    report = await gen._operation(gen.audit_handoffs, shared, base)
-    assert report["clock_controls"][0]["before_state_hashes"] == report["clock_controls"][0]["after_state_hashes"]
-    assert report["status"] == ("passed" if failure == "invalid_argument" else "defect"), report
-    if failure != "invalid_argument":
-        clock = report["clock_controls"][0]
-        assert set(clock["member_results"]) == {"Producer", "Recipient"}
-        assert json.loads(clock["member_results"]["Producer"])["success"] is True
-        assert "could not advance" in report["error"]
 
 
-def test_extension_context_preserves_source_bound_native_text_results(tmp_path):
-    from tests.test_ecosystem_handoffs import native_library
-    base, registry = native_library(tmp_path)
-    gen = object.__new__(EcoGen)
-    gen.config = SimpleNamespace(environment_config_path=base.environment_config_path)
-    gen._env_config = lambda: base
-    context = gen._extension_context({"environments": {name: "Owns records" for name in registry}}, list(registry))
-    evidence = json.loads(context.split("\n", 1)[1])
-    assert evidence["Producer"]["public_examples"]["producer_note"]["result"] == "Source operator ready"
-    assert evidence["Producer"]["source_hash"] == registry["Producer"]["code_sha256"]
+
+
+
+
+
+
+
 
 
 def test_a_failed_clock_assessment_is_unassessed_instead_of_a_mismatch():
@@ -1650,40 +1084,8 @@ async def test_new_design_reservations_allow_admitted_member_reuse(gen):
 
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("missing", ["Producer", "Recipient", "both"])
-async def test_missing_standalone_judge_evidence_enters_real_joint_execution(tmp_path, monkeypatch, missing):
-    gen, shared, base, _, seen, *_ = _joint_generator(tmp_path, monkeypatch, _joint_batches())
-    for member in ("Producer", "Recipient") if missing == "both" else (missing,):
-        (base.judge_folder / f"{member}.json").unlink()
-    report = await gen._operation(gen.audit_handoffs, shared, base)
-    assert report["status"] == "passed" and report["checks"][0]["passed"]
-    assert seen and report["ledger"]
-    assert report["source_checks"][0]["status"] == ("compatible" if missing == "Recipient" else "needs_evidence")
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("invalid", ["producer_hash", "recipient_hash", "recipient_load", "wire"])
-async def test_invalid_hashes_and_observed_incompatible_wires_block_before_model_execution(tmp_path, monkeypatch, invalid):
-    from pathlib import Path
-    from tests.test_ecosystem_handoffs import NATIVE_SOURCE
-    source = NATIVE_SOURCE.replace('"value": quantity * 2', '"value": None if quantity == 2 else quantity * 2')
-    gen, shared, base, _, seen, _, registry = _joint_generator(tmp_path, monkeypatch, _joint_batches(),
-        source=source if invalid == "wire" else NATIVE_SOURCE)
-    if invalid == "wire":
-        report = await gen._operation(gen.audit_handoffs, shared, base)
-        assert report["status"] == "invalid_sources"
-        assert report["source_checks"][0]["status"] == "incompatible"
-    else:
-        member = "Producer" if invalid == "producer_hash" else "Recipient"
-        path = Path(registry[member]["path"])
-        path.write_text("raise RuntimeError('unloadable native member')" if invalid == "recipient_load" else "# source drift before load")
-        if invalid == "recipient_load":
-            registry[member]["code_sha256"] = sha256_bytes(path.read_bytes())
-            base.environment_config_path.write_text(json.dumps(registry))
-        with pytest.raises(ValueError, match="registered source"):
-            await gen._operation(gen.audit_handoffs, shared, base)
-    assert seen == []
 
 
 @pytest.mark.asyncio
@@ -1724,11 +1126,3 @@ async def test_new_design_corrects_late_reservations_within_existing_budget(gen,
 
 
 
-@pytest.mark.asyncio
-async def test_zero_handoff_native_preflight_uses_no_auditor_turns(tmp_path, monkeypatch):
-    from src.gen.eco_gen.registry import native_handoff_passed
-    gen, shared, base, _, seen, *_ = _joint_generator(tmp_path, monkeypatch, _joint_batches())
-    shared.pop("handoffs")
-    report = await gen._operation(gen.audit_handoffs, shared, base)
-    assert native_handoff_passed(shared, report)
-    assert report["checks"] == [] and report["ledger"] == [] and seen == []

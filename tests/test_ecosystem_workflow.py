@@ -1,19 +1,20 @@
 """The same author-written workflow guides member builds and the independent EcoGrade."""
 
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from agents import ModelSettings
 from agents.tool_context import ToolContext
 
-from src.gen.eco_gen import EcoGen, EcoGenContext
+from src.gen.eco_gen import EcoGen, EcoGenConfig, EcoGenContext
 from src.gen.eco_gen.registry import load_ecosystems, save_ecosystems
 from src.gen.eco_gen.workflow_runner import WorkflowRunner
-from src.utils.hashing import sha256_json
+from src.gen.env_gen import EnvGenConfig
 from tests.test_ecosystem_development import builds, gen
-from tests.test_ecosystem_grade import library
-from tests.test_ecosystem_handoffs import NATIVE_SOURCE
 
 
 WORKFLOW = """# Linked office workflow
@@ -25,6 +26,146 @@ that reference to prepare a local order in Recipient and records the result ther
 ## Coordination guidelines
 Recipient owns the local order. The operator can look up the recorded amount
 under the same business reference to confirm completion."""
+
+
+NATIVE_SOURCE = r'''from copy import deepcopy
+from pydantic import BaseModel, Field
+from src.utils.decorator import tool
+
+class State(BaseModel):
+    current_time: str = "2026-07-20T14:00:00Z"
+    next_id: int = 1
+    prepared: list[str] = Field(default_factory=list)
+    rows: dict = Field(default_factory=dict)
+
+class Producer:
+    def __init__(self, config: dict):
+        self.config = State(**config)
+    @tool
+    def emit(self, quantity: int) -> dict:
+        """Issue a calculated result with a new business ID.
+
+        Args:
+            quantity: Source quantity.
+        """
+        record_id = f"R{self.config.next_id}"
+        self.config.next_id += 1
+        wire = {"record_id": record_id, "value": quantity * 2}
+        self.config.rows[record_id] = wire
+        return deepcopy(wire)
+    @tool
+    def note(self) -> str:
+        """Read the source operator's status."""
+        return "Source operator ready"
+
+class Recipient:
+    def __init__(self, config: dict):
+        self.config = State(**config)
+    @tool
+    def prepare(self, record_id: str) -> dict:
+        """Create the recipient's local order before receipt.
+
+        Args:
+            record_id: Source business ID.
+        """
+        if record_id not in self.config.prepared:
+            self.config.prepared.append(record_id)
+        return {"prepared": record_id}
+    @tool
+    def receive(self, record_id: str, value: int) -> dict:
+        """Receive a result against a prepared local order.
+
+        Args:
+            record_id: Source business ID.
+            value: Calculated source value.
+        """
+        if record_id not in self.config.prepared:
+            return {"error": {"code": "PREREQUISITE_REQUIRED"}}
+        if record_id in self.config.rows:
+            return {"error": {"code": "DUPLICATE"}}
+        self.config.rows[record_id] = {"record_id": record_id, "value": value}
+        return {"received": record_id}
+    @tool
+    def lookup(self, business_id: str) -> dict:
+        """Read the stored incoming result by its business ID.
+
+        Args:
+            business_id: Source business ID.
+        """
+        return {"record": deepcopy(self.config.rows.get(business_id))}
+    @tool
+    def remove(self, business_id: str) -> dict:
+        """Remove a stored result so its order may receive it again.
+
+        Args:
+            business_id: Source business ID.
+        """
+        self.config.rows.pop(business_id, None)
+        return {"removed": business_id}
+
+TOOL_CLASS = Producer
+DATABASE_SCHEMA = [State]
+'''
+
+
+def _workflow_library(tmp_path, *, source=NATIVE_SOURCE):
+    tools = tmp_path / "tools"
+    sketches = tmp_path / "sketches"
+    judges = tmp_path / "judges"
+    research = tmp_path / "research"
+    interfaces = tmp_path / "interfaces"
+    for folder in (tools, sketches, judges, research, interfaces):
+        folder.mkdir(parents=True, exist_ok=True)
+    entries = {}
+    for member in ("Producer", "Recipient"):
+        code = source.replace("TOOL_CLASS = Producer", f"TOOL_CLASS = {member}").encode()
+        path = tools / f"{member}.py"
+        path.write_bytes(code)
+        digest = hashlib.sha256(code).hexdigest()
+        entries[member] = {"path": str(path), "code_sha256": digest}
+        (sketches / f"{member}.json").write_text(json.dumps({"name": member, "description": f"{member} capabilities"}))
+        (judges / f"{member}.json").write_text(json.dumps({"registered": True, "code_sha256": digest}))
+    env_cfg = tmp_path / "environments.json"
+    env_cfg.write_text(json.dumps(entries))
+    eco_cfg = tmp_path / "ecosystems.json"
+    spec = {
+        "name": "Linked",
+        "description": "Two offices process calculated results.",
+        "keywords": ["offices"],
+        "facts": "London, GBP, summer 2026.",
+        "initial_time": "2026-07-20T14:00:00Z",
+        "environments": {"Producer": "Issues a result.", "Recipient": "Records the result."},
+        "workflow": WORKFLOW,
+    }
+    save_ecosystems(eco_cfg, {"Linked": spec})
+    base = EnvGenConfig(
+        environment_config_path=str(env_cfg),
+        ecosystem_config_path=str(eco_cfg),
+        tool_folder=str(tools),
+        sketch_folder=str(sketches),
+        judge_folder=str(judges),
+        research_folder=str(research),
+        temp_folder=str(tmp_path / "temp"),
+        rejected_folder=str(tmp_path / "rejected"),
+        report_folder=str(tmp_path / "reports"),
+        log_folder=str(tmp_path / "logs" / "environments"),
+    )
+    generator = EcoGen.__new__(EcoGen)
+    generator.config = EcoGenConfig(
+        environment_config_path=str(env_cfg),
+        ecosystem_config_path=str(eco_cfg),
+        sketch_folder=str(sketches),
+        interface_folder=str(interfaces),
+        report_folder=str(tmp_path / "reports"),
+        log_folder=str(tmp_path / "logs" / "ecosystem"),
+    )
+    generator._env_base = base
+    generator.context_manager = SimpleNamespace(close_session=lambda *args, **kwargs: None)
+    generator.dump_log = AsyncMock(return_value=None)
+    generator.agent_model_settings = lambda *args, **kwargs: ModelSettings()
+    generator.gen = AsyncMock(side_effect=AssertionError("grade must not generate"))
+    generator.build_environments = AsyncMock(side_effect=AssertionError("grade must not build"))
+    return generator, load_ecosystems(eco_cfg)["Linked"], entries
 
 
 @pytest.mark.asyncio
@@ -74,7 +215,6 @@ async def _exercise_workflow(agent, context, case, objectives):
         ctx = ToolContext(context=context, tool_call_id="offline-call", tool_name=name, tool_arguments=data)
         return json.loads(await tools[name].on_invoke_tool(ctx, data))
 
-
     def result(text, passage, status, reason, calls):
         return {"requirement": text, "passages": [passage], "status": status,
                 "reason": reason, "evidence": [event["id"] for event in calls]}
@@ -88,15 +228,12 @@ async def _exercise_workflow(agent, context, case, objectives):
     assert approval == "no"
 
     if case == "single_member":
-        # Both summaries claim success, but only one office was ever called.
         rows = [result(text, f"P{i}", "passed", "The issue step ran.", [issued])
                 for i, text in enumerate(objectives, 1)]
     elif case == "readonly_only":
-        # Two members called in one scenario, but neither changed state.
         refused = await call("recipient_receive", reference="MISSING", approval="no")
         readback = await call("recipient_lookup", business_id="MISSING")
         assert not refused["state_changed"] and not readback["state_changed"]
-        # Re-start so Producer only has a refused non-mutating call alongside Recipient readback.
         await call("start_scenario", label="readonly check")
         bad_emit = await call("producer_emit", quantity=0)
         readback2 = await call("recipient_lookup", business_id="MISSING")
@@ -142,21 +279,18 @@ async def _exercise_workflow(agent, context, case, objectives):
     ("single_member", "incomplete"), ("separate_worlds", "incomplete"), ("readonly_only", "incomplete"),
     ("missing_source", "incomplete"), ("edited_interface", "incomplete"), ("wrong_clock", "incomplete"),
 ])
-async def test_workflow_grade_runs_the_document_once(tmp_path, monkeypatch, case, expected):
-    gen, spec, _, legacy_executions, entries = library(
-        tmp_path, monkeypatch, source=_inspection_source(case in {"wrong_result", "malformed_verdict"}))
+async def test_workflow_grade_runs_the_document_once(tmp_path, case, expected):
+    gen, spec, entries = _workflow_library(
+        tmp_path, source=_inspection_source(case in {"wrong_result", "malformed_verdict"}))
     objectives = [
         "Use Producer's inspection decision to record the correct approval in Recipient, then look it up.",
         "Withdraw that case and confirm it is absent from Recipient.",
     ]
     workflow = "# Inspection workflow\n\n" + "\n".join(f"- {text}" for text in [*objectives, "The office is in London."])
-    spec.pop("handoffs")
     spec["workflow"] = workflow
     if case == "wrong_clock":
         spec["initial_time"] = "2026-07-21T14:00:00Z"
     save_ecosystems(gen.config.ecosystem_config_path, {"Linked": spec})
-    gen.config.interface_folder = tmp_path / "interfaces"
-    gen.config.interface_folder.mkdir()
     if case == "edited_interface":
         (gen.config.interface_folder / "Linked.md").write_text(workflow + "\nEmail the final invoice.")
     else:
@@ -183,9 +317,8 @@ async def test_workflow_grade_runs_the_document_once(tmp_path, monkeypatch, case
             raise AssertionError("Malformed grade") from json.JSONDecodeError("Extra data", "{}", 2)
         if case == "missing_reason_recovered":
             completed.update(session=kwargs["id"], reply=reply)
-            broken = {"grade": {"requirements": [{k: v for k, v in row.items() if k != "reason"}
-                                                 for row in reply["grade"]["requirements"]]}}
-            return broken
+            return {"grade": {"requirements": [{k: v for k, v in row.items() if k != "reason"}
+                                               for row in reply["grade"]["requirements"]]}}
         return reply
 
     gen._load_model = lambda *args, **kwargs: "offline-grade-model"
@@ -199,12 +332,12 @@ async def test_workflow_grade_runs_the_document_once(tmp_path, monkeypatch, case
     report = await gen.grade(name="Linked")
     assert report["status"] == expected, report
     assert report["assessment"] == "workflow_execution"
+    assert "grade_version" not in report and "handoff_validation_version" not in report
     stage_count = (0 if case in {"missing_source", "edited_interface", "wrong_clock"}
                    else 2 if case in {"malformed_verdict", "missing_reason_recovered"} else 1)
     assert stages == ["WorkflowExecutionAgent"] * stage_count
     if stages:
         assert (Path(report["artifact"]).parent / "interface.md").read_text().strip() == workflow
-    assert not legacy_executions and not report["member_grades"] and not gen.rubric_calls
     saved = load_ecosystems(gen.config.ecosystem_config_path)["Linked"]
     assert "handoff_validation" not in saved and selectable() == (expected == "passed")
     if case in {"edited_interface", "wrong_clock"}:
@@ -303,7 +436,6 @@ TOOL_CLASS = OfficeA
     }
     with WorkflowRunner(sources) as runtime:
         assert "advance_time" in {t.name for t in runtime.tools}
-        # Backwards or equal clock is refused without mutating either member.
         assert "error" in runtime.advance_time("2026-07-20T08:00:00Z")
         assert "error" in runtime.advance_time("2026-07-19T00:00:00Z")
         assert runtime.ledger == []
@@ -321,20 +453,6 @@ TOOL_CLASS = OfficeA
         runtime.start_scenario("fresh clock")
         a_reset = runtime.call("officea_check_clock", {})["result"]
         assert a_reset == {"current_time": "2026-07-20T08:00:00Z", "expired": False}
-
-
-@pytest.mark.asyncio
-async def test_workflow_repair_routes_to_independent_grade_without_model_calls(tmp_path, monkeypatch):
-    gen, spec, _, executions, _ = library(tmp_path, monkeypatch)
-    spec.pop("handoffs")
-    spec["workflow"] = WORKFLOW
-    save_ecosystems(gen.config.ecosystem_config_path, {"Linked": spec})
-    registry_before = gen.config.ecosystem_config_path.read_bytes()
-    report = await gen.repair(name="Linked")
-    assert report["outcome"] == "workflow_review_required"
-    assert not report["published"] and not report["receipt_published"]
-    assert executions == [] and gen.rubric_calls == []
-    assert gen.config.ecosystem_config_path.read_bytes() == registry_before
 
 
 @pytest.mark.parametrize("optional", ["false", "true", 1, [], None])

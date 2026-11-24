@@ -261,15 +261,9 @@ def test_publication_appends_twice_and_migrates_existing_judge_history(fixture, 
     (next_batch / "run.json").write_text('{"valid_tasks": 2}')
     _, entries, baseline = gen._shared_environments(next_batch)
     candidate = replace(fixture.candidate, source=(FIXED + "\n# Updated documentation\n").encode())
-    from src.gen.env_gen.consumers import capture_consumers, validate_consumers
-    snapshot = capture_consumers(gen.config, ["Counter"])
-    consumers = asyncio.run(validate_consumers(gen, snapshot, {"Counter": {
-        "source": candidate.source, "sketch": candidate.sketch, "admission": candidate.admission}},
-        next_batch / "reports/consumers"))
     second = gen._publish_revision(next_batch, "Counter", FIXED.encode(), entries["Counter"],
                                    baseline["Counter"], candidate, {"passed": True},
-                                   replace(fixture.decision, action="clarify", reason="Explain the counter"),
-                                   consumer_snapshot=snapshot, consumer_validation=consumers)
+                                   replace(fixture.decision, action="clarify", reason="Explain the counter"))
     assert second.outcome == "published", second
     history = json.loads(history_path.read_text())
     assert history["revisions"][:2] == first_history["revisions"]
@@ -2005,7 +1999,6 @@ async def test_revision_review_follows_configuration(fixture, monkeypatch, confi
     assert len(seen) == reviews
     if seen:
         assert seen[0]["diff"] and seen[0]["baseline_source"] == SOURCE
-        assert seen[0]["validation"]["consumers"]["passed"]
 
 
 @pytest.mark.asyncio
@@ -2023,10 +2016,6 @@ async def test_review_blocks_without_whole_source_candidate_grade(fixture, monke
         return {"verdict": "reject", "owner": "code", "reason": "Introduced indirect regression",
                 "findings": [{"claim": "Changed result damages a dependency", "cite": "revision.diff", "blocking": True}]}
 
-    async def forbidden_grade(*args, **kwargs):
-        pytest.fail("A source revision must not add a blind whole-file candidate grade")
-
-    monkeypatch.setattr("src.gen.env_gen.grade.grade_source", forbidden_grade)
     gen._review = review
     environments, entries, baselines = gen._shared_environments(fixture.folder)
     logs = fixture.folder / "reports/revision-review"
@@ -2054,7 +2043,7 @@ async def test_review_blocks_without_whole_source_candidate_grade(fixture, monke
         environments, entries, baselines, resume_review=logs)
     assert resumed.outcome == "rejected" and len(calls) == 2
     repeated = json.loads((resumed_logs / "validation.json").read_text())
-    assert repeated["regression"]["candidate"]["assertions"] and repeated["consumers"]["passed"]
+    assert repeated["regression"]["candidate"]["assertions"]
     assert repeated["review"]["verdict"] == "reject" and fixture.source_path.read_text() == SOURCE
     assert (resumed_logs / "candidate.py").read_bytes() == (logs / "candidate.py").read_bytes()
 

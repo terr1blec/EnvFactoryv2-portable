@@ -82,9 +82,7 @@ def test_default_tools_exclude_builtins_but_generation_can_request_them(tmp_path
         manager.shutdown()
 
 
-def test_list_results_are_json_and_can_prove_handoff_readback(tmp_path):
-    from src.gen.evidence import scan_handoff_receipts
-
+def test_list_results_are_json(tmp_path):
     wire = {"id": "C1", "revision": 1, "supersedes": None, "enabled": True}
     source = SOURCE.replace(b'return {"count": self.config.count}', b'return ' + repr([wire]).encode())
     manager = ToolManager(check_determinism=False, builtin_config_path="")
@@ -94,16 +92,6 @@ def test_list_results_are_json_and_can_prove_handoff_readback(tmp_path):
         manager.get_or_create_client("Desk-list", {})
         result = manager.call_tool("Desk-list", "desk_increment", {})
         assert json.loads(result) == [wire]
-        ledger = [
-            {"tool_name": "desk_receive", "arguments": json.dumps(wire), "result": '{"ok":true}',
-             "outcome": "success", "before_state_hash": "before", "after_state_hash": "held"},
-            {"tool_name": "desk_receive", "arguments": json.dumps(wire), "result": '{"error":"duplicate"}',
-             "outcome": "rejected", "before_state_hash": "held", "after_state_hash": "held"},
-            {"tool_name": "desk_read", "arguments": "{}", "result": result,
-             "outcome": "success", "before_state_hash": "held", "after_state_hash": "held"},
-        ]
-        witnesses, violations = scan_handoff_receipts(ledger, "desk_receive", set(wire), {})
-        assert len(witnesses) == 1 and not violations
     finally:
         manager.shutdown()
 

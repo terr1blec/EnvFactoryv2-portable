@@ -212,30 +212,6 @@ Settle core business decisions in the sketch so Code can implement them without 
 
 """
 
-STRUCTURED_HANDOFF_DRAFT_PROMPT = """
-# Supplied structured handoff contracts
-Refer to shared rules by endpoint. Preserve their exact predicates wherever a local validation restates them.
-Show each endpoint's own arguments and return wrapper in its output example. A receiver's receipt is
-local to that receiver; a producer's getter returns the documented wrapper with its own fields.
-For versioned snapshots distinguish which event can change each value and what it must preserve.
-Retain incoming IDs, values, units and enums. Exact repeats never write. Follow the handoff's duplicate.mode:
-reject gives a native duplicate refusal; return_existing returns the original receipt identifier at its
-declared path. Omitted mode means reject. Separate databases do not synchronize automatically.
-Structured handoffs fix operation names, wire keys and payload_path. Use each shared rule's exact
-record status and block reason in both entity definitions and tool behavior. A successful empty lookup
-uses the declared no_transfer result and leaves state unchanged. The producing tool emits normal
-records and corrections or withdrawals supported by its handoff
-through that same edge, using the shared contract's identity, version and status rules.
-A separate local tool returning the same shape does not satisfy the declared edge.
-Keep local audit/routing detail outside the payload; do not independently add or drop wire fields. State the precision of decision inputs and exact endpoint/rounding policy.
-Show a structured success example for each producing tool whose projection through the
-declared payload_path has exactly the agreed wire keys. A flat receiving contract uses
-those wire keys as top-level parameters, not one payload object; require no extra fields.
-Provide a normal public read or list of an imported record retaining every wire field.
-Specify one returned object per received record, including its parent identifiers when it is a history row.
-Use the documented API parameters; generic getters need no aliases solely for the wire.
-"""
-
 
 DRAFT_AGENT_PROMPT_REAL = """# Role
 You are an expert tool-use environment designer.

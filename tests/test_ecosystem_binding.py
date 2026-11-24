@@ -19,7 +19,7 @@ from src.utils.decorator import ModelOutputValidationError
 from src.utils.hashing import sha256_json
 
 
-from src.gen.eco_gen.registry import handoff_fingerprint
+from src.gen.eco_gen.registry import ecosystem_fingerprint
 
 
 def spec(name, *members):
@@ -90,22 +90,6 @@ def test_ecosystem_facts_and_initial_time_round_trip(tmp_path, initial_time):
     saved = load_ecosystems(path)["Fair"]
     assert saved == original
     assert "facts" not in validate_ecosystem(spec("Plain", "Gate"))
-
-
-@pytest.mark.parametrize("version", [None, 2, 3])
-def test_old_handoff_receipt_requires_revalidation_under_current_protocol(version):
-    entry = spec("Requests", "A", "B")
-    entry["handoffs"] = [{"producer": "A", "recipient": "B", "produce_tool": "send",
-                          "receive_tool": "receive", "payload_path": [], "payload": {"id": "R1"}}]
-    hashes = {"A": "a" * 64, "B": "b" * 64}
-    old_contract = {key: entry.get(key) for key in ("facts", "initial_time", "environments", "handoffs")}
-    if version is not None:
-        old_contract["validation_version"] = version
-    old_hash = sha256_json(old_contract, strict=True)
-    entry["handoff_validation"] = {"passed": True, "contract_hash": old_hash, "source_hashes": hashes}
-    assert usable_ecosystems({"Requests": entry}, ["A", "B"], 16, hashes) == {}
-    entry["handoff_validation"]["contract_hash"] = handoff_fingerprint(entry)
-    assert usable_ecosystems({"Requests": entry}, ["A", "B"], 16, hashes) == {"Requests": entry}
 
 
 @pytest.fixture
@@ -242,7 +226,7 @@ async def test_binding_rejects_unvalidated_wire_contract_before_publishing(gen):
     gen.bind_agent = SimpleNamespace(name="Bind")
     gen._run_stage = AsyncMock(return_value={"ecosystem_batch": {"ecosystems": [proposed]}})
     gen.plan_bindings = EcoGen.plan_bindings.__wrapped__.__get__(gen)
-    with pytest.raises(AssertionError, match="Binding cannot create unvalidated handoff contracts"):
+    with pytest.raises(AssertionError, match="Binding defines descriptive membership only"):
         await gen.bind(["NewDesk"])
     assert gen.config.ecosystem_config_path.read_bytes() == before
 
@@ -411,7 +395,7 @@ async def test_binding_keeps_a_validated_handoff_ecosystem_usable(tmp_path, inco
             "environments": {"Intake": "Exports", "Lab": "Imports"},
             "handoffs": [{"producer": "Intake", "recipient": "Lab", "produce_tool": "export",
                           "receive_tool": "import", "payload_path": [], "payload": ORIGINAL}]}
-    spec["handoff_validation"] = {"passed": True, "contract_hash": handoff_fingerprint(spec),
+    spec["handoff_validation"] = {"passed": True, "contract_hash": ecosystem_fingerprint(spec),
                                   "source_hashes": generator._library_hashes(spec["environments"])}
     # bind() used to drop this spec because it compared receipts against no source hashes
     assert list(generator._usable({"Maple": spec}, list(paths))) == ["Maple"]
@@ -478,7 +462,7 @@ def test_current_review_requires_disk_and_registry_source_identity(tmp_path, reg
     generator = object.__new__(EcoGen)
     generator.config = SimpleNamespace(environment_config_path=registry, max_ecosystem_envs=16)
     current = {**spec("Office", "Desk"), "workflow": "Desk records a request."}
-    current["workflow_grade"] = {"passed": True, "contract_hash": handoff_fingerprint(current),
+    current["workflow_grade"] = {"passed": True, "contract_hash": ecosystem_fingerprint(current),
                                  "source_hashes": {"Desk": digest}}
     assert generator._usable({"Office": current}, ["Desk"])
     entry["code_sha256"] = registered_hash

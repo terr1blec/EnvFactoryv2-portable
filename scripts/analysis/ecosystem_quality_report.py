@@ -1,4 +1,4 @@
-"""Report member registration, current handoff receipts and source-bound rubric grades."""
+"""Report member registration, usability and current workflow grade status."""
 import argparse
 import hashlib
 import json
@@ -19,8 +19,7 @@ def quality_rows(ecosystems, environments, library, *, interface_folder=None):
     rows = []
     for name, spec in ecosystems.items():
         entries = {m: environments.get(m) for m in spec["environments"]}
-        snapshot = grade_inputs(spec, entries, library / "sketches", library / "judges",
-                                library / "research", source_root=library.parent, interface_folder=interface_folder)
+        snapshot = grade_inputs(spec, entries, source_root=library.parent, interface_folder=interface_folder)
         hashes = {}
         for member, entry in entries.items():
             if entry is not None:
@@ -30,10 +29,10 @@ def quality_rows(ecosystems, environments, library, *, interface_folder=None):
                     if digest == entry.get("code_sha256"):
                         hashes[member] = digest
         ready = usable_ecosystems({name: spec}, list(hashes), len(entries), hashes)
-        handoff = ("passed" if ready else "pending") if spec.get("handoffs") else "not required"
-        latest = next(matching_grades(config, spec, snapshot.grade_key()), None)
-        rows.append((name, sum(entry is not None for entry in entries.values()), len(entries),
-                     handoff, latest[1]["status"] if latest else "unassessed"))
+        status = "passed" if ready else "pending"
+        latest = next(matching_grades(config, spec, snapshot.grade_key()), None) if spec.get("workflow") else None
+        grade_status = latest[1]["status"] if latest else ("passed" if ready and not spec.get("workflow") else "unassessed")
+        rows.append((name, sum(entry is not None for entry in entries.values()), len(entries), status, grade_status))
     return rows
 
 
@@ -48,10 +47,10 @@ def main():
     args = parser.parse_args()
     rows = quality_rows(load_ecosystems(args.ecosystem_config), json.loads(args.environment_config.read_bytes()),
                         args.envs_new_path.resolve(), interface_folder=args.interface_folder.resolve())
-    lines = ["# Ecosystem quality", "", "| Ecosystem | Registered / planned | Handoffs | Current grade |",
+    lines = ["# Ecosystem quality", "", "| Ecosystem | Registered / planned | Ready | Current grade |",
              "|---|---:|---|---|"]
-    lines.extend(f"| {name} | {count}/{planned} | {handoff} | {grade} |"
-                 for name, count, planned, handoff, grade in rows)
+    lines.extend(f"| {name} | {count}/{planned} | {ready} | {grade} |"
+                 for name, count, planned, ready, grade in rows)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text("\n".join(lines) + "\n", encoding="utf-8")
 

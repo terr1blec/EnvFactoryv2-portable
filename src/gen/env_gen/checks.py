@@ -25,7 +25,6 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticSerializationError
 
-from src.gen.evidence import wire_type_conflict
 from src.gen.env_gen.state import ADVANCE_TIME
 from src.tools.world_author import _same_json_value, changes, collection_errors
 from src.utils.parser import json_object, truncate
@@ -782,24 +781,6 @@ def contract_drift(frozen: dict, current: dict, *, additive: bool = False, schem
     scope = "may add tools but keeps every existing tool" if additive else "keeps the public interface"
     return [f"A repair {scope} and the state schema exactly; restore this revision's interface changes: "
             + "; ".join(changes[:MAX_REPORTED])]
-
-
-def check_receiver_examples(manager, env, contracts):
-    """Use the SDK-visible schema to check the incoming examples before spending a Judge round."""
-    incoming = [edge for edge in contracts if edge["recipient"] == env]
-    if not incoming:
-        return []
-    schemas = {s["function"]["name"]: s["function"]["parameters"] for s in manager.filter_tools([env])}
-    findings = []
-    for edge in incoming:
-        tool = f"{env.lower()}_{edge['receive_tool']}"
-        properties = schemas.get(tool, {}).get("properties", {})
-        for field, value in edge["payload"].items():
-            if wire_type_conflict(value, properties.get(field)):
-                findings.append(f"{tool}.{field}: the public parameter schema rejects the example from "
-                                f"{edge['producer']}.{edge['produce_tool']}: {str(value)[:350]}. "
-                                "Align the receiving annotation with the shared wire, including nested lists and nulls.")
-    return findings
 
 
 def run_checks(manager, env: str, effects: Mapping[str, bool] | frozenset = frozenset()) -> List[str]:

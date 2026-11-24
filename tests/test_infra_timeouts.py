@@ -277,18 +277,13 @@ async def test_stage_tags_inside_a_bare_code_fence_are_stripped(reply):
     assert result["grade"].strip() == "SUBGOALS = []" and "<" not in result["grade"]
 
 
-def test_grade_wrapper_recovery_preserves_verdicts_and_missing_rubrics():
-    from src.gen.rubrics import parse_grade
-
+def test_grade_wrapper_recovery_preserves_bare_json_payload():
     row = {"id": "workflow", "status": "failed", "reason": "Queued revision refused", "findings": [
         {"message": "Cannot complete delivery", "members": ["DiningDesk"], "scope": ["Desk.receive"],
          "evidence": ["A queued correction blocks the next delivered revision."]}]}
     raw = json.dumps({"rubrics": [row]})[:-2]
     recovered = parse_bare_json(raw, "grade")
     assert recovered == {"rubrics": [row]}
-    report = parse_grade(recovered, "ecosystem", ["DiningDesk"], partial=True)
-    assert report["status"] == "failed"
-    assert {r["id"] for r in report["rubrics"] if r["status"] == "unassessed"} == {"handoffs", "consistency"}
     for tag, broken in (("repair", raw), ("grade", raw[:-1]), ("grade", '{"rubrics":[{"reason":"unfinished')):
         with pytest.raises(json.JSONDecodeError):
             parse_bare_json(broken, tag)

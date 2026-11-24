@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 import difflib
@@ -27,13 +28,35 @@ from src.utils.run_metadata import merge_run_metadata, read_run_metadata
 from .checks import declared_effects
 from .evidence import (_excerpt, _read, batch_blocks, build_evidence, cited_tools, environment_context, failure_sites,
                        reference_evidence, tool_refusals)
-from .library import atomic_bytes, commit, json_bytes, pending_receipt, recover_pending_publication, sha256_bytes
-from .consumers import _locks, capture_consumers, merge_consumer_receipts, validate_consumers
+from .library import atomic_bytes, commit, json_bytes, library_lock, pending_receipt, recover_pending_publication, sha256_bytes
 from .validation import (_ExecutedLines, _baseline_witness_problem, _manager, _witness, baseline_findings,
                          decompose_problem, regression_opening, revision_scope, scope_reached, validate_candidate,
                          witness_spec)
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _locks(config):
+    from src.gen.eco_gen.registry import ecosystem_lock
+
+    with library_lock(config.tool_folder):
+        if Path(config.tool_folder).resolve().parent == Path(config.ecosystem_config_path).resolve().parent:
+            yield
+        else:
+            with ecosystem_lock(config.ecosystem_config_path):
+                yield
+
+
+def _shared_contracts(config, env: str) -> dict:
+    from src.gen.eco_gen.registry import load_ecosystems
+
+    registry = load_ecosystems(config.ecosystem_config_path)
+    return {
+        name: {k: v for k, v in spec.items() if k not in ("workflow_grade", "handoff_validation")}
+        for name, spec in registry.items()
+        if env in spec["environments"]
+    }
 
 
 MODES = ("publish", "dry_run", "critique_only")
@@ -696,7 +719,7 @@ class EnvEvolution:
 
     def _publish_revision(self, folder: Path, env: str, before: bytes, entry: dict, baseline_files: dict,
                           candidate, report: dict, decision: EvolutionDecision, *,
-                          consumer_snapshot, consumer_validation, logs: Path | None = None,
+                          logs: Path | None = None,
                           previous: list[dict] = (), attempts: list[dict] = ()) -> EvolutionResult:
         config = self.config
         logs = logs or folder / "logs/EnvEvo"
@@ -734,12 +757,11 @@ class EnvEvolution:
                  report_path: json_bytes(publication_report), run_path: json_bytes(run_record)}
 
         def stale(registry: dict) -> str:
-            # Independent writes survive; changed members and verified peers must match the captured version.
             if (registry.get(env) != entry or not source_path.is_file() or source_path.read_bytes() != before
                     or any((path.read_bytes() if path.is_file() else None) != value
                            for path, value in baseline_files.items())):
                 return f"Stale edit: {env} changed in the shared library during revision"
-            return merge_consumer_receipts(config, consumer_snapshot, consumer_validation, files)
+            return ""
 
         refusal = commit(
             config.tool_folder, config.environment_config_path,
@@ -771,7 +793,6 @@ class EnvEvolution:
         A revision published while the batch ran makes that revision the baseline (``changed_since_batch``);
         excluding the environment instead hid it from half the critiques of a parallel run."""
         registry = json.loads(self.config.environment_config_path.resolve().read_bytes())
-        from .grade import shared_contracts
         environments, entries, baseline = {}, {}, {}
         for snapshot in sorted((folder / "envs").glob("*.py")):
             env = snapshot.stem
@@ -793,7 +814,7 @@ class EnvEvolution:
             baseline[env][research.resolve()] = research.read_bytes() if research.is_file() else None
             environments[env] = {"source": current.decode("utf-8"), "baseline": current, "sketch": json.loads(sketch_bytes),
                                  "research": baseline[env][research.resolve()].decode() if baseline[env][research.resolve()] else "",
-                                 "shared_contracts": shared_contracts(self.config, env),
+                                 "shared_contracts": _shared_contracts(self.config, env),
                                  "guidelines": (json.loads(baseline[env][judge]).get("guidelines", [])
                                                 if baseline[env][judge] else []),
                                  "publications": prior_publications(baseline[env][history]),
@@ -877,21 +898,22 @@ class EnvEvolution:
         # Decomposition reconstructs intentionally changed read results through its own reference checks.
         regressions = ([] if decision.action == "decompose" else
                        [row["regression"] for row in history.get("revisions", []) if row.get("regression")])
-        consumer_snapshot = await asyncio.to_thread(capture_consumers, self.config, [env])
-        contracts = environments[env].get("shared_contracts")
-        if contracts is not None and consumer_snapshot.dependencies != contracts:
-            reason = f"Stale edit: {env}'s shared business contract changed before consumer capture"
-            validation = {"passed": False, "failure_stage": "stale", "reason": reason}
-            atomic_bytes(logs / "validation.json", json_bytes(validation))
-            return EvolutionResult("rejected", reason, decision.action,
-                                   validation=_validation_summary(validation, f"{artifact}/validation.json"))
         source_path = Path(entries[env]["path"]).resolve()
-        if (consumer_snapshot.entries.get(env) != entries[env] or consumer_snapshot.files.get(source_path) != before
-                or any(consumer_snapshot.files.get(path) != content for path, content in baseline_files.items())):
-            reason = f"Stale edit: {env} changed before consumer capture"
-            validation = {"passed": False, "failure_stage": "stale", "reason": reason}
+        with _locks(self.config):
+            current_registry = json.loads(self.config.environment_config_path.read_text())
+            current_contracts = _shared_contracts(self.config, env)
+            stale_reason = ""
+            if environments[env].get("shared_contracts") is not None and current_contracts != environments[env]["shared_contracts"]:
+                stale_reason = f"Stale edit: {env}'s shared business contract changed before revision"
+            elif (current_registry.get(env) != entries[env] or not source_path.is_file()
+                  or source_path.read_bytes() != before
+                  or any((path.read_bytes() if path.is_file() else None) != content
+                         for path, content in baseline_files.items())):
+                stale_reason = f"Stale edit: {env} changed in the shared library before revision"
+        if stale_reason:
+            validation = {"passed": False, "failure_stage": "stale", "reason": stale_reason}
             atomic_bytes(logs / "validation.json", json_bytes(validation))
-            return EvolutionResult("rejected", reason, decision.action,
+            return EvolutionResult("rejected", stale_reason, decision.action,
                                    validation=_validation_summary(validation, f"{artifact}/validation.json"))
         with TemporaryDirectory(prefix="toolagent-envevo-") as temporary:
             staging = Path(temporary)
@@ -925,22 +947,9 @@ class EnvEvolution:
                                                  staging, accepted, regressions=regressions)
         diff = "".join(difflib.unified_diff(before.decode().splitlines(True), candidate.source.decode().splitlines(True),
                                             fromfile=f"{env}:before", tofile=f"{env}:candidate"))
-        # Keep candidate evidence even if a dependent audit or the independent review cannot finish.
+        # Keep candidate evidence even if the independent review cannot finish.
         atomic_bytes(logs / "validation.json", json_bytes(validation))
         atomic_bytes(logs / "revision.diff", diff.encode("utf-8"))
-        consumer_validation = None
-        if validation["passed"]:
-            consumer_validation = await validate_consumers(self, consumer_snapshot,
-                {env: {"source": candidate.source, "sketch": candidate.sketch, "admission": candidate.admission}},
-                logs / "consumers")
-            from src.gen.artifacts import audit_reference
-            validation["consumers"] = {"passed": consumer_validation["passed"],
-                "reason": consumer_validation["reason"], "members": consumer_validation["members"],
-                "scopes": {name: {key: audit_reference(row[key]) for key in ("audit", "regressions") if key in row}
-                           for name, row in consumer_validation["consumers"].items()}}
-            if not consumer_validation["passed"]:
-                validation.update(passed=False, failure_stage="consumers", reason=consumer_validation["reason"],
-                                  incomplete=consumer_validation.get("incomplete", False))
         review_required = validation["passed"] and self.config.evolve_review
         if review_required:
             validation.update(passed=False, failure_stage="review", reason="Review did not finish")
@@ -952,8 +961,6 @@ class EnvEvolution:
                 review_input = await asyncio.to_thread(_review_input, decision, environments[env], packet or {},
                                                        validation, diff, self.config.max_evidence_chars, folder)
                 review_input["guidelines"] = guidelines
-                review_input["verified_consumers"] = {name: deepcopy(spec["handoff_validation"])
-                                                    for name, spec in consumer_snapshot.consumers.items()}
                 review = await self._review(EvolveContext(folder.name), review_input,
                     sub_id=f"ReviewAgent:{_artifact_path(folder, logs)}")
                 validation["review"] = review
@@ -977,10 +984,14 @@ class EnvEvolution:
                                    source_hashes=source_hashes)
         if self.config.evolve_mode != "publish":
             def current():
-                proposed = {Path(entries[env]["path"]).resolve(): candidate.source,
-                            (self.config.sketch_folder / f"{env}.json").resolve(): json_bytes(candidate.sketch)}
                 with _locks(self.config):
-                    return merge_consumer_receipts(self.config, consumer_snapshot, consumer_validation, proposed)
+                    latest = json.loads(self.config.environment_config_path.read_text())
+                    if (latest.get(env) != entries[env] or not source_path.is_file()
+                            or source_path.read_bytes() != before
+                            or any((path.read_bytes() if path.is_file() else None) != value
+                                   for path, value in baseline_files.items())):
+                        return f"Stale edit: {env} changed in the shared library during revision"
+                    return ""
 
             if refusal := await asyncio.to_thread(current):
                 validation.update(passed=False, failure_stage="stale", reason=refusal)
@@ -991,8 +1002,7 @@ class EnvEvolution:
                                    _validation_summary(validation, f"{artifact}/validation.json"), source_hashes)
         current_attempt = {"artifact_path": _artifact_path(folder, logs), "outcome": "published", "reason": decision.reason}
         return self._publish_revision(folder, env, before, entries[env], baseline_files, candidate, validation, decision,
-                                      logs=logs, previous=previous, attempts=[*attempts, current_attempt],
-                                      consumer_snapshot=consumer_snapshot, consumer_validation=consumer_validation)
+                                      logs=logs, previous=previous, attempts=[*attempts, current_attempt])
 
     async def _run_actions(self, folder: Path, logs: Path, packet: dict, environments: dict, entries: dict,
                            baseline_metadata: dict, actions: tuple[str, ...], mode: str,

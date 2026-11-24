@@ -239,7 +239,7 @@ def _draft_env(tmp_path, packet, guidelines):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["valid", "missing_entry", "invalid_wire"])
+@pytest.mark.parametrize("case", ["valid", "missing_entry"])
 async def test_interrupted_native_draft_submits_complete_entries(tmp_path, case):
     import litellm
     from agents import Agent
@@ -255,7 +255,6 @@ async def test_interrupted_native_draft_submits_complete_entries(tmp_path, case)
     outline = {**packet, "tools": ["missing" if case == "missing_entry" else "record_lot"]}
     env, ctx = _draft_env(tmp_path, outline, {"guidelines": ["A held lot remains readable."]})
     env.config.model, env.config.model_family = "deepseek-hpc4", "Native"
-    env.config.handoff_contracts = (wire,)
     env.draft_agent = Agent(name="DraftAgent")
     ctx.state = EnvGenState.Drafting
     attempts = 0
@@ -482,7 +481,7 @@ async def test_prepared_named_source_uses_normal_checks_and_no_prior_verdict(tmp
                   artifacts={"research":str(study),"source":str(before)},draft_sketch=packet,guidelines=["retain receipts"])
     (folder/"judge.json").write_text(json.dumps(record))
     note = dict(reason="Read the linked lot ID",operation_id="first",initial_time=env.config.expected_initial_time,
-                handoffs=list(env.config.handoff_contracts),research_guidance=env.config.research_guidance,
+                research_guidance=env.config.research_guidance,
                 environment_guidance="Other scope" if change=="different_guidance" else env.config.environment_guidance,
                 corrected_source=str(after),changed_definitions=["Portal.read"],offline_research=True)
     (folder/"source_correction.json").write_text(json.dumps(note))
@@ -517,39 +516,6 @@ async def test_exhausted_incomplete_judge_reports_the_current_missing_receipt(tm
     assert env.terminate.await_args.kwargs["outcome"]=="judge_round_limit"
 
 
-@pytest.mark.parametrize("unique_endpoints,repeats,local_tools,accepted", [
-    (30, 1, 6, True),
-    (30, 1, 7, False),
-    (1, 30, 30, False), # Reusing one endpoint on many edges does not inflate headroom.
-])
-def test_hub_draft_reserves_only_unique_endpoints_and_modest_local_headroom(
-    tmp_path, unique_endpoints, repeats, local_tools, accepted,
-):
-    packet = _draft_packet()
-    template = packet["tools"][0]
-    packet["tools"] = []
-    contracts = []
-    for index in range(unique_endpoints):
-        tool = deepcopy(template)
-        tool["name"] = f"export_lot_{index}"
-        packet["tools"].append(tool)
-        for recipient in range(repeats):
-            contracts.append({"producer": "Portal", "recipient": f"Peer{recipient}",
-                "produce_tool": tool["name"], "receive_tool": "receive_lot", "payload_path": [],
-                "payload": {"lot_code": "shared"}})
-    for index in range(local_tools):
-        tool = deepcopy(template)
-        tool["name"] = f"local_workflow_{index}"
-        packet["tools"].append(tool)
-    env, context = _draft_env(tmp_path, packet, {"guidelines": ["Lot identity remains stable."]})
-    env.config.handoff_contracts = tuple(contracts)
-    if accepted:
-        assert asyncio.run(EnvGen.draft.__wrapped__(env, context)) == EnvGenState.Coding
-        assert len(context.sketch["tools"]) == unique_endpoints + local_tools
-    else:
-        with pytest.raises(AssertionError, match="Too many tools"):
-            asyncio.run(EnvGen.draft.__wrapped__(env, context))
-        assert context.sketch == {}
 
 
 @pytest.mark.parametrize("parameter_type,default,nullable,accepted", [
@@ -821,33 +787,8 @@ def _draft_handoff(*, receiver=False, path=(), payload=None):
             "payload": payload if payload is not None else {"lot_code": "shared example"}}
 
 
-@pytest.mark.parametrize("change", ["valid", "tool", "argument", "path"])
-def test_draft_checks_the_readback_promised_to_callers(tmp_path, change):
-    packet = _draft_packet()
-    packet["tools"].append({"name": "get_bill", "writes": False,
-        "parameters": [{"name": "bill_id", "type": "string", "required": True}],
-        "outputs": [{"label": "found", "return": {"bill": {"outstanding": 5}}}]})
-    env, ctx = _draft_env(tmp_path, packet, {"guidelines": ["Read back the outstanding balance."]})
-    env.config.public_operations = {"get_bill": {"inputs": ["bill_id"], "returns": [["bill", "outstanding"]]}}
-    getter = packet["tools"][-1]
-    if change == "tool":
-        packet["tools"].pop()
-    elif change == "argument":
-        getter["parameters"][0]["name"] = "invoice_id"
-    elif change == "path":
-        getter["outputs"][0]["return"] = {"outstanding": 5}
-    if change == "valid":
-        assert asyncio.run(EnvGen.draft.__wrapped__(env, ctx)) == EnvGenState.Coding
-    else:
-        with pytest.raises(AssertionError, match="get_bill"):
-            asyncio.run(EnvGen.draft.__wrapped__(env, ctx))
 
 
-def test_draft_returns_all_missing_public_operations_in_one_retry():
-    operations = {name: {"inputs": [], "returns": []} for name in ("export_object_record", "revise_attribution")}
-    with pytest.raises(AssertionError) as rejected:
-        EnvGen._validate_draft_handoffs({"name": "CollectionCatalog", "tools": []}, (), operations=operations)
-    assert all(name in str(rejected.value) for name in operations)
 
 
 def test_prefixed_draft_and_publication_use_one_method_name(tmp_path):
@@ -864,30 +805,11 @@ def test_prefixed_draft_and_publication_use_one_method_name(tmp_path):
     assert published["tools"][0]["name"] == "record_lot"
 
 
-@pytest.mark.parametrize("body,accepted", [
-    ({"revision": {"source_request": {"id": "x", "requested_at": "y"}}}, True),
-    ({"revision": {"id": "x", "applied_at": "y"}}, False),
-    ({"rows": [{"id": "x"}, {"requested_at": "y"}]}, False),
-    ({"error": "refused", "record": {"id": "x", "requested_at": "y"}}, False),
-])
-def test_receiving_draft_can_read_back_the_original_request(body, accepted):
-    wire = {"id": "A", "requested_at": "B"}
-    edge = {**_draft_handoff(receiver=True, payload=wire), "duplicate": {"mode": "reject"}}
-    sketch = {"name": "Portal", "tools": [
-        {"name": "record_lot", "writes": True,
-         "parameters": [{"name": key, "type": "string", "required": True} for key in wire]},
-        {"name": "lookup", "writes": False, "outputs": [{"return": body}]},
-    ]}
-    if accepted:
-        EnvGen._validate_draft_handoffs(sketch, (edge,))
-    else:
-        with pytest.raises(AssertionError, match="requested_at"):
-            EnvGen._validate_draft_handoffs(sketch, (edge,))
 
 
 def test_author_case_runs_saved_candidate_in_fresh_private_world(tmp_path):
     from src.gen.env_gen.validation import try_member_case
-    from tests.test_ecosystem_handoffs import NATIVE_SOURCE
+    from tests.test_ecosystem_workflow import NATIVE_SOURCE
     source = NATIVE_SOURCE.encode()
     path = tmp_path / "Producer.py"
     path.write_bytes(source)
@@ -908,7 +830,7 @@ def test_author_case_runs_saved_candidate_in_fresh_private_world(tmp_path):
 async def test_author_case_budget_survives_code_rounds_and_parallel_calls(tmp_path):
     from agents.tool_context import ToolContext
     from src.utils.agent_tools import run_member_case
-    from tests.test_ecosystem_handoffs import NATIVE_SOURCE
+    from tests.test_ecosystem_workflow import NATIVE_SOURCE
     env = _generator(tmp_path)
     ctx = EnvGenContext(config=env.config, env_name="Producer", id="budget")
     args = json.dumps({"calls": [{"tool": "producer_emit", "arguments": {"quantity": 2}}],
@@ -924,37 +846,8 @@ async def test_author_case_budget_survives_code_rounds_and_parallel_calls(tmp_pa
     assert ctx.member_cases_used == 2
 
 
-@pytest.mark.parametrize("path,body,label", [
-    ((), {"lot_code": "a fresh producer value"}, "success"),
-    ((), {"lot_code": 17}, "published"), # Values are not constrained by the opening example.
-    (("result", "payload"), {"status": 200, "result": {"payload": {"lot_code": "new"}}, "audit": "local"}, "sent"),
-])
-def test_draft_handoff_preserves_declared_root_or_explicit_envelope(tmp_path, path, body, label):
-    packet = _draft_packet()
-    packet["tools"][0]["outputs"] = [{"label": label, "return": body},
-                                      {"label": "refusal", "return": {"error": {"code": "NOT_READY"}}}]
-    env, context = _draft_env(tmp_path, packet, {"guidelines": ["Only current lots may be exported."]})
-    env.config.handoff_contracts = (_draft_handoff(path=path),)
-    assert asyncio.run(EnvGen.draft.__wrapped__(env, context)) == EnvGenState.Coding
-    assert context.sketch is packet
 
 
-@pytest.mark.parametrize("variant", ["both", "empty_only", "undeclared_empty"])
-def test_draft_no_transfer_does_not_replace_a_real_producer_example(variant):
-    empty = {"status": "no_matches", "batch": None}
-    edge = {**_draft_handoff(path=("batch",)), "no_transfer": empty}
-    packet = _draft_packet()
-    bodies = [empty]
-    if variant != "empty_only":
-        bodies.append({"status": "ok", "batch": edge["payload"]})
-    if variant == "undeclared_empty":
-        del edge["no_transfer"]
-    packet["tools"][0]["outputs"] = [{"label": "success", "return": body} for body in bodies]
-    if variant == "both":
-        EnvGen._validate_draft_handoffs(packet, [edge])
-    else:
-        with pytest.raises(AssertionError, match="Shared producer"):
-            EnvGen._validate_draft_handoffs(packet, [edge])
 
 
 def test_draft_handoff_accepts_optional_receiver_metadata_without_requiring_it(tmp_path):
@@ -967,44 +860,6 @@ def test_draft_handoff_accepts_optional_receiver_metadata_without_requiring_it(t
     assert asyncio.run(EnvGen.draft.__wrapped__(env, context)) == EnvGenState.Coding
 
 
-@pytest.mark.parametrize("value,parameter_type,nullable,required,accepted", [
-    (None, "string", True, True, True),
-    (None, "object", True, False, True),
-    (None, "string", None, True, False),
-    (None, "string", False, False, False),
-    (1, "integer", None, True, True),
-    (1.0, "integer", None, True, True),
-    (1, "number", None, True, True),
-    (1.0, "number", None, True, True),
-    (1.5, "integer", None, True, False),
-    (True, "integer", None, True, False),
-    (False, "number", None, True, False),
-    (False, "boolean", None, True, True),
-    (1, "boolean", None, True, False),
-    ("1", "integer", None, True, False),
-    (1, "string", None, True, False),
-    ("fresh identifier", "string", None, True, True),
-    ([{"nested": None}], "array", None, True, True),
-    ({"nested": [None]}, "object", None, True, True),
-    ({}, "array", None, True, False),
-    ([], "object", None, True, False),
-])
-def test_shared_receiver_accepts_the_literal_json_type_without_coercion(
-    tmp_path, value, parameter_type, nullable, required, accepted,
-):
-    packet = _draft_packet()
-    parameter = {"name": "value", "type": parameter_type, "required": required}
-    if nullable is not None:
-        parameter["nullable"] = nullable
-    packet["tools"][0]["parameters"] = [parameter]
-    env, context = _draft_env(tmp_path, packet, {"guidelines": ["Imported values retain their wire types."]})
-    env.config.handoff_contracts = (_draft_handoff(receiver=True, payload={"value": value}),)
-    if accepted:
-        assert asyncio.run(EnvGen.draft.__wrapped__(env, context)) == EnvGenState.Coding
-    else:
-        with pytest.raises(AssertionError, match="literal wire JSON type"):
-            asyncio.run(EnvGen.draft.__wrapped__(env, context))
-        assert context.sketch == {} and context.env_name == ""
 
 
 def test_payload_is_valid_as_a_receiver_parameter_when_it_is_the_actual_wire_key(tmp_path):
@@ -1015,77 +870,8 @@ def test_payload_is_valid_as_a_receiver_parameter_when_it_is_the_actual_wire_key
     assert asyncio.run(EnvGen.draft.__wrapped__(env, context)) == EnvGenState.Coding
 
 
-@pytest.mark.parametrize("defect", [
-    "missing_producer", "missing_receiver", "receiver_wrapper", "extra_required_receiver",
-    "unagreed_producer_wrapper", "wrong_declared_path", "missing_wire_key", "extra_wire_key",
-    "no_structured_sample", "one_good_one_bad_sample", "one_good_one_array_sample", "one_good_one_null_sample",
-])
-def test_invalid_draft_handoff_never_installs_a_contract_or_erases_its_previous_evidence(tmp_path, defect):
-    previous = _draft_packet()
-    candidate = deepcopy(previous)
-    contract = _draft_handoff()
-    tool = candidate["tools"][0]
-    if defect == "missing_producer":
-        contract["produce_tool"] = "absent_export"
-    elif defect == "missing_receiver":
-        contract = _draft_handoff(receiver=True)
-        contract["receive_tool"] = "absent_receive"
-    elif defect == "receiver_wrapper":
-        contract = _draft_handoff(receiver=True)
-        tool["parameters"] = [{"name": "payload", "type": "object", "required": True}]
-    elif defect == "extra_required_receiver":
-        contract = _draft_handoff(receiver=True)
-        # batch_id is required by the tool but is not a wire field.
-    elif defect == "unagreed_producer_wrapper":
-        tool["outputs"][0]["return"] = {"payload": {"lot_code": "new"}}
-    elif defect == "wrong_declared_path":
-        contract["payload_path"] = ["wire"]
-    elif defect == "missing_wire_key":
-        contract["payload"]["source_id"] = "source-1"
-    elif defect == "extra_wire_key":
-        tool["outputs"][0]["return"]["local_audit"] = 1
-    elif defect == "no_structured_sample":
-        tool["outputs"] = [{"label": "success", "return": "The outgoing wire payload."}]
-    elif defect == "one_good_one_bad_sample":
-        tool["outputs"].append({"label": "published correction", "return": {"payload": {"lot_code": "new"}}})
-    elif defect == "one_good_one_array_sample":
-        tool["outputs"].append({"label": "success", "return": [{"lot_code": "new"}]})
-    else:
-        tool["outputs"].append({"label": "success", "return": None})
-    env, context = _draft_env(tmp_path, candidate, {"guidelines": ["Revised rule."]})
-    env.config.handoff_contracts = (contract,)
-    old_verdict = Verdict(decision=False, feedback="Keep the original evidence.")
-    context.env_name, context.sketch, context.guidelines = "Portal", deepcopy(previous), ["Original rule."]
-    context.verdict, context.draft_feedback = old_verdict, "Fix the shared interface."
-    context.code_prev, context.check_findings, context.judge_round = "old source", ["old finding"], 2
-    with pytest.raises(AssertionError, match="Shared (handoff|receiver|producer)"):
-        asyncio.run(EnvGen.draft.__wrapped__(env, context))
-    assert context.env_name == "Portal" and context.sketch == previous
-    assert context.guidelines == ["Original rule."] and context.verdict is old_verdict
-    assert context.draft_feedback == "Fix the shared interface." and context.draft_revisions == []
-    assert context.code_prev == "old source" and context.check_findings == ["old finding"] and context.judge_round == 2
 
 
-@pytest.mark.asyncio
-async def test_draft_handoff_failure_uses_the_existing_bounded_output_retry(tmp_path):
-    valid = _draft_packet()
-    invalid = deepcopy(valid)
-    invalid["tools"][0]["outputs"][0]["return"] = {"payload": {"lot_code": "new"}}
-    env, context = _draft_env(tmp_path, invalid, {"guidelines": ["Source identity is preserved."]})
-    env.config.output_max_retries = 1
-    env.config.handoff_contracts = (_draft_handoff(),)
-    calls = []
-
-    async def stage(_agent, *, id, sub_id, build_prompt, **_kwargs):
-        env.context_manager.remember_prompt_contract(id, sub_id, build_prompt())
-        calls.append(env.context_manager.get_prompt(id, sub_id))
-        assert context.sketch == {} and context.env_name == "" and context.guidelines == []
-        return {"sketch": invalid if len(calls) == 1 else valid, "guidelines": ["Source identity is preserved."]}
-
-    env._run_stage = stage
-    assert await env.draft(context) == EnvGenState.Coding
-    assert len(calls) == 2 and "payload_path" in calls[1] and "do not add a wrapper" in calls[1]
-    assert context.sketch == valid
 
 
 def test_draft_handoff_does_not_mistake_a_negative_business_outcome_for_a_refusal(tmp_path):
@@ -1106,32 +892,6 @@ def test_draft_cannot_record_a_receipt_for_a_native_refusal(tmp_path):
         asyncio.run(EnvGen.draft.__wrapped__(env, context))
 
 
-@pytest.mark.parametrize("compatible", [False, True])
-def test_receiver_draft_covers_observed_null_and_fractional_producer_variants(tmp_path, compatible):
-    from tests.test_ecosystem_handoffs import contract, source_fixture
-    payloads = [{**contract()["payload"], "lot": None},
-                {**contract()["payload"], "revision": 1.5}]
-    edge, source_config, _ = source_fixture(tmp_path, payloads)
-    edge.update(recipient="Portal", receive_tool="record_lot")
-    packet = _draft_packet()
-    packet["tools"][0]["parameters"] = [
-        {"name": "id", "type": "string", "required": True},
-        {"name": "lot", "type": "string", "required": True, "nullable": compatible},
-        {"name": "revision", "type": "number" if compatible else "integer", "required": True},
-        {"name": "supersedes", "type": "string", "required": True, "nullable": True},
-    ]
-    env, context = _draft_env(tmp_path, packet, {"guidelines": ["Imported values remain exact."]})
-    env.config.environment_config_path = source_config.environment_config_path
-    env.config.judge_folder = source_config.judge_folder
-    env.config.handoff_contracts = (edge,)
-    if compatible:
-        assert asyncio.run(EnvGen.draft.__wrapped__(env, context)) == EnvGenState.Coding
-        assert all(p["required"] for p in context.sketch["tools"][0]["parameters"])
-    else:
-        with pytest.raises(AssertionError) as rejected:
-            asyncio.run(EnvGen.draft.__wrapped__(env, context))
-        assert "record_lot.lot" in str(rejected.value) and "record_lot.revision" in str(rejected.value)
-        assert context.sketch == {} and context.env_name == ""
 
 
 _PUBLICATION_CODE = "# valid code\n"

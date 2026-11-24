@@ -26,8 +26,8 @@ from src.gen.env_gen import EnvGen, EnvGenConfig, recover_pending_publication
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
 from src.gen.scen_gen import ScenGen, ScenGenConfig
-from src.gen.eco_gen import EcoGen, EcoGenConfig, HandoffValidationError
-from src.gen.eco_gen.registry import handoff_fingerprint, load_ecosystems
+from src.gen.eco_gen import EcoGen, EcoGenConfig
+from src.gen.eco_gen.registry import ecosystem_fingerprint, load_ecosystems
 from src.utils.provenance import config_models, recorded, run_id, run_record, terminate
 from src.utils.query_sample import load_query_sample
 
@@ -198,19 +198,10 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 async with asyncio.timeout(args.batch_timeout or None) as limit:
                     if create_ecosystem is not None:
                         logger.info("Creating a new ecosystem for batch %d", index)
-                        try:
-                            spec = await create_ecosystem(scen_config)
-                        except HandoffValidationError as exc:
-                            if scen_config.ecosystem_name is not None:
-                                raise # Explicit scope must never silently change.
-                            record["ecosystem_fallback"] = {"failed_ecosystem": exc.ecosystem,
-                                "handoff_audit": exc.audit, "reason": str(exc)}
-                            logger.warning("New ecosystem %s remains unvalidated; selecting an existing validated ecosystem",
-                                           exc.ecosystem)
-                        else:
-                            scen_config = replace(scen_config, ecosystem_name=spec["name"])
-                            record["created_ecosystem"] = spec["name"]
-                            record["configs"]["ScenGenConfig"] = asdict(scen_config)
+                        spec = await create_ecosystem(scen_config)
+                        scen_config = replace(scen_config, ecosystem_name=spec["name"])
+                        record["created_ecosystem"] = spec["name"]
+                        record["configs"]["ScenGenConfig"] = asdict(scen_config)
                     elif extend_ecosystem is not None:
                         prepared = await extend_ecosystem(scen_config)
                         if prepared is not None:
@@ -369,7 +360,7 @@ async def run_scengen(args) -> None:
         # 建好成员只说明可运行；进入任务生成前才需要这份源码对应的协作评分。
         saved = load_ecosystems(generator.config.ecosystem_config_path)[spec["name"]]
         receipt = saved.get("workflow_grade", {})
-        if (receipt.get("contract_hash") == handoff_fingerprint(saved)
+        if (receipt.get("contract_hash") == ecosystem_fingerprint(saved)
                 and set(receipt["source_hashes"]) == set(saved["environments"])
                 and receipt["source_hashes"] == await asyncio.to_thread(generator._library_hashes, saved["environments"])):
             if receipt["passed"]:
@@ -413,6 +404,10 @@ async def run_scengen(args) -> None:
                     rng=random.Random(f"ecosystem:{scen_config.seed}" if scen_config.seed is not None else None),
                     source_hashes=hashes,
                 )
+            if spec.get("handoffs") and not spec.get("workflow"):
+                logger.info("Reusing legacy read-only ecosystem %s (%d environments) without extension",
+                            spec["name"], len(spec["environments"]))
+                return spec, []
             logger.info("Reusing ecosystem %s (%d environments); Design will assess extension",
                         spec["name"], len(spec["environments"]))
             prepared = await generator.gen(name=spec["name"])

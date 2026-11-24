@@ -20,7 +20,7 @@ from src.gen.artifacts import operation_folder
 from src.utils.decorator import ContextOverflowError, ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.diff import unified_text_diff
 from src.utils.hashing import sha256_json, sha256_text
-from src.gen.evidence import admitted_handoff_payloads, handoff_payload, last_payload, scan_handoff_receipts, wire_records, wire_type_conflict, wire_values_equal
+from src.gen.evidence import last_payload, wire_type_conflict
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains,
     read_sketch, web_enabled, web_tools,
@@ -39,7 +39,7 @@ from src.gen.env_gen.instructions import (
 )
 from src.gen.env_gen.checks import (
     ADVANCE_TIME_SCHEMA, STATE_ROUND_TRIP_PREFIX, contract_drift, declared_effects, default_world_coverage,
-    probe_judge_calls, public_contract, run_checks, advance_clock, check_receiver_examples,
+    probe_judge_calls, public_contract, run_checks, advance_clock,
 )
 from src.gen.env_gen.evidence import research_excerpt
 from src.gen.env_gen.evolve import ACTIONS, MODES, PRODUCTION_ACTIONS, EnvEvolution
@@ -251,7 +251,7 @@ def _missing_research_sections(report: str, titles) -> List[str]:
 
 @dataclass
 class EnvGenConfig(GenConfig):
-    agent_names = ("research", "draft", "code", "judge", "grade", "critique", "review")
+    agent_names = ("research", "draft", "code", "judge", "critique", "review")
 
     # Pipeline Configuration
     max_iterations: int = 20 # Code and Judge stages; research and draft have their own output retries
@@ -282,8 +282,6 @@ class EnvGenConfig(GenConfig):
     research_guidance: Optional[str] = None # Source targets and questions for Research only
     expected_name: Optional[str] = None # Ecosystem builds must not publish a different system
     expected_initial_time: Optional[str] = None # Ecosystem members start at one shared instant
-    handoff_contracts: tuple = () # Shared contracts needing current-audit producer/recipient evidence
-    public_operations: dict = field(default_factory=dict) # 本成员须向其他调用者提供的操作和返回路径。
     member_case_limit: int = 2
 
     # Evolution: revise shared envs from saved batches (run_gen calls it after each lifecycle)
@@ -309,10 +307,6 @@ class EnvGenConfig(GenConfig):
             if parsed is None:
                 raise ValueError("expected_initial_time must be a timezone-aware ISO 8601 timestamp")
             self.expected_initial_time = parsed
-        if (not isinstance(self.handoff_contracts, (list, tuple))
-                or any(not isinstance(contract, dict) for contract in self.handoff_contracts)):
-            raise ValueError("handoff_contracts must be a list of shared contract objects")
-        self.handoff_contracts = tuple(self.handoff_contracts)
         if type(self.member_case_limit) is not int or not 0 <= self.member_case_limit <= 2:
             raise ValueError("member_case_limit must be 0, 1 or 2")
         # These agents need different default completion budgets, including in direct constructors.
@@ -320,7 +314,6 @@ class EnvGenConfig(GenConfig):
             **self.agent_settings,
             "code": {"max_tokens": 262144, **self.agent_settings.get("code", {})},
             "judge": {"effort": "low", "max_tokens": 16384, **self.agent_settings.get("judge", {})},
-            "grade": {"max_tokens": 65536, **self.agent_settings.get("grade", {})},
         }
         if type(self.evolve) is not bool:
             raise ValueError("evolve must be a boolean")
@@ -445,16 +438,6 @@ class EnvGen(EnvEvolution, Gen):
     def for_evolution(cls, config: EnvGenConfig) -> "EnvGen":
         """Load only the critique, CodeAgent and edit reviewer; revise() creates its private runtime."""
         return cls(config, revision_only=True)
-
-    async def grade(self, *, name):
-        """Assess an existing environment against fixed LLM rubrics."""
-        from .grade import grade
-        return await grade(self, name)
-
-    async def repair(self, *, name, dry_run=False):
-        """Repair every failed rubric through the evolver's witnessed revision path."""
-        from .grade import repair
-        return await repair(self, name, dry_run=dry_run)
 
     def load_models(self):
         """Load models and settings through litellm interface."""
@@ -582,11 +565,6 @@ class EnvGen(EnvEvolution, Gen):
         code_hash = sha256_text(context.code)
         default_state_hash = sha256_json(state, strict=True)
         current_state_hash: Optional[str] = None
-        contracts = getattr(self.config, "handoff_contracts", ())
-        receiver_tools = {f"{context.env_name.lower()}_{contract['receive_tool']}"
-                          for contract in contracts if contract["recipient"] == context.env_name}
-        receiver_schemas = {tool["function"]["name"]: tool["function"].get("parameters", {})
-                            for tool in self.tool_manager.filter_tools([context.env_name])} if receiver_tools else {}
 
         def record_attempt(accepted: bool, error: str) -> None:
             attempt = {
@@ -601,7 +579,7 @@ class EnvGen(EnvEvolution, Gen):
                 attempt["tool_ledger"] = tool_ledger
             attempts.append(attempt)
 
-        def call_tool(tc, *, duplicate_probe: bool = True) -> str:
+        def call_tool(tc) -> str:
             nonlocal current_state_hash
             # The world is built lazily from the canonical state on the first call.
             self.tool_manager.get_or_create_client(client_id, state)
@@ -627,12 +605,6 @@ class EnvGen(EnvEvolution, Gen):
                 "after_state_hash": after_hash,
                 "current_time": after.get("current_time"),
             })
-            if (duplicate_probe and tc.name in receiver_tools and not is_tool_error(result)
-                    and before_hash != after_hash):
-                # Finish the exact repeat before the next receipt/write can change its accepting state.
-                wire = arguments if isinstance(arguments, str) else json.dumps(arguments)
-                call_tool(ToolCall(name=tc.name, arguments=wire), duplicate_probe=False)
-                tool_ledger[-1]["duplicate_probe"] = True
             return result
 
         evidence_retries = 0
@@ -649,17 +621,13 @@ class EnvGen(EnvEvolution, Gen):
                 and context.verdict.code_hash == sha256_text(context.code_prev)):
             mixed_l1_tools = prior_successful_tools & reusable_tool_names(
                 context.env_name, context.code_prev, context.code)
-        handoff_tools = {
-            f"{context.env_name.lower()}_{c['produce_tool']}"
-            for c in contracts if c["producer"] == context.env_name
-        } | receiver_tools
-        pre_verified_reads = (await self._checks(
+        pre_verified_reads = await self._checks(
             default_world_coverage, self.tool_manager, context.env_name, declared_effects(context.sketch),
-        )) - handoff_tools
+        )
         pre_verified_replayed, replay_summary = set(), ""
         if context.verdict and context.verdict.tool_ledger:
             pre_verified_replayed, replay_summary = await self._checks(
-                self._replay_prior_judge, context.env_name, state, context.verdict.tool_ledger, handoff_tools,
+                self._replay_prior_judge, context.env_name, state, context.verdict.tool_ledger, set(),
             )
         pre_verified_tools = pre_verified_reads | pre_verified_replayed
 
@@ -716,79 +684,10 @@ class EnvGen(EnvEvolution, Gen):
                     for item in items.values()
                     if item["decision"] is False
                 )
-            produced = {entry["tool_name"] for entry in tool_ledger if entry.get("outcome") == "success"}
-            missing, violations = [], []
-            checked_receivers = set()
-            for contract in contracts:
-                if contract["producer"] == context.env_name:
-                    produce = f"{context.env_name.lower()}_{contract['produce_tool']}"
-                    if produce not in produced:
-                        missing.append(f"a fresh successful producing call to {produce}")
-                if contract["recipient"] == context.env_name:
-                    receive = f"{context.env_name.lower()}_{contract['receive_tool']}"
-                    policy = contract.get("duplicate", {"mode": "reject"})
-                    identity = (receive, tuple(sorted(contract["payload"])), policy["mode"], tuple(policy.get("receipt_path", ())))
-                    if identity in checked_receivers:
-                        continue
-                    checked_receivers.add(identity)
-                    pending = []
-                    witnesses, defects = scan_handoff_receipts(
-                        tool_ledger, receive, set(contract["payload"]), receiver_schemas.get(receive, {}),
-                        duplicate=policy, pending=pending)
-                    expected = ("native duplicate refusal" if policy["mode"] == "reject" else
-                                f"return of the original receipt identifier at {policy['receipt_path']}")
-                    if defects:
-                        defect = defects[0]
-                        violations.append(
-                            f"{receive}: {len(defects)} exact-repeat violation(s); after fresh receipt "
-                            f"tool_ledger[{defect['receipt']}], exact repeat tool_ledger[{defect['duplicate']}] "
-                            f"returned {truncate(defect['result'], REASON_CHARS)!r} "
-                            f"(outcome={defect['outcome']}, changed_state={defect['changed_state']}); "
-                            f"the shared handoff requires {expected} without writes."
-                        )
-                    if not witnesses:
-                        if not pending:
-                            missing.append(f"a fresh successful receipt via {receive}; then use a nonmutating public lookup "
-                                           "to read all wire values (the import response is not readback)")
-                        else:
-                            # Only the newest few candidates are useful; do not resend the whole ledger.
-                            for witness in pending[-3:]:
-                                absent = []
-                                if witness["read"] is None:
-                                    keys = ", ".join(sorted(contract["payload"]))
-                                    absent.append(f"a nonmutating public lookup with all received wire values unchanged "
-                                                  f"in one returned record ({keys})")
-                                if witness["duplicate"] is None:
-                                    absent.append(f"{expected} in the original accepting state; "
-                                                  "no intervening write or clock change is allowed")
-                                missing.append(f"{receive} receipt tool_ledger[{witness['receipt']}] still needs " + "; ".join(absent))
-            if violations:
-                # The executed implementation violates the wire contract. Preserve an explicit
-                # Judge attribution, but do not invent a Draft defect from this observation.
-                item = dict(items["S1"])
-                item.update(decision=False)
-                item["evidence"] += "\nController handoff check: " + "\n".join(violations)
-                item["feedback"] = "\n".join(filter(None, [item.get("feedback", ""),
-                    "Align the receiving implementation with this handoff's exact-repeat policy. "
-                    "Preserve the fresh receipt and public readback. "
-                    + "\n".join(violations)]))
-                items["S1"] = item
-                decision = False
-                feedback = "\n".join(f"[{item['id']}] {item['feedback']}"
-                                     for item in items.values() if item["decision"] is False)
             if decision and missing_evidence is not None:
                 if can_retry:
                     evidence_retries += 1
                 raise missing_evidence
-            if decision and missing:
-                # This is missing audit evidence, not an implementation defect. Re-prompt
-                # in this world; exhaustion leaves an incomplete audit instead of a Code repair.
-                if can_retry:
-                    evidence_retries += 1
-                raise ValueError("Before PASS, this audit still needs: " + "; ".join(missing)
-                                 + ". Valid evidence already gathered in THIS audit remains valid; complete only missing components. "
-                                 "Calls from earlier Judge rounds cannot count. Report an observed workflow defect as FAIL; "
-                                 "an omitted probe alone is an evidence gap, not an implementation defect.")
             return Verdict(
                 decision=decision,
                 feedback=feedback,
@@ -833,18 +732,6 @@ class EnvGen(EnvEvolution, Gen):
                 prompt += ("\n\n# Pre-Verified Read Coverage\nHost checks already verified successful default-world "
                            "reads for: " + ", ".join(sorted(pre_verified_reads))
                            + ". You do not need to call them again solely for L1 coverage unless you need their data.")
-        if contracts := getattr(self.config, "handoff_contracts", ()):
-            requirements = []
-            for contract in contracts:
-                if contract["producer"] == context.env_name:
-                    requirements.append(f"produce via {contract['produce_tool']}")
-                if contract["recipient"] == context.env_name:
-                    requirement = (f"receive via {contract['receive_tool']} and read every wire value back publicly; "
-                                   "the controller immediately probes the exact duplicate and records its native result")
-                    if requirement not in requirements:
-                        requirements.append(requirement)
-            prompt += ("\n\n# Required Current-Audit Handoff Evidence\nBefore PASS, exercise these operations "
-                       "successfully in this audit, including after a repair: " + "; ".join(requirements) + ".")
         trajectory.append({"role": "user", "content": prompt})
 
         # Run the tool agentic loop
@@ -855,9 +742,6 @@ class EnvGen(EnvEvolution, Gen):
         tools = self.tool_manager.filter_tools([context.env_name]) + [ADVANCE_TIME_SCHEMA] if native else None
         shown = lambda result: shown_tool_result(result, JUDGE_RESULT_CHARS)
         limit, crashed = self.config.max_interaction_steps, False
-        producer_contracts = [contract for contract in getattr(self.config, "handoff_contracts", ())
-                              if contract["producer"] == context.env_name]
-        checked_outputs = 0
         try:
             try:
                 while step < limit:
@@ -874,42 +758,8 @@ class EnvGen(EnvEvolution, Gen):
                         shown_result=shown,
                     )
                     step += 1
-                    # Native calls have finished their batch; text calls were just executed above.
-                    # Keep the original results and partial audit, but do not spend another model
-                    # request on a deterministic wire defect already witnessed by the controller.
-                    findings = []
-                    batch_start = checked_outputs
-                    for index, entry in enumerate(tool_ledger[checked_outputs:], checked_outputs):
-                        if entry["outcome"] != "success":
-                            continue
-                        for contract in producer_contracts:
-                            if entry["tool_name"] != f"{context.env_name.lower()}_{contract['produce_tool']}":
-                                continue
-                            try:
-                                handoff_payload(contract, entry["result"], event=entry)
-                            except (TypeError, ValueError) as exc:
-                                findings.append(
-                                    f"Shared producer {entry['tool_name']} tool_ledger[{index}]: {exc} "
-                                    f"Expected payload_path {contract['payload_path']} and exactly wire keys "
-                                    f"{sorted(contract['payload'])}. Keep local audit detail outside the wire."
-                                )
-                    checked_outputs = len(tool_ledger)
-                    if findings:
-                        record_attempt(False, "incomplete audit: observed producer-wire violation: "
-                                       + "; ".join(findings))
-                        return Verdict(
-                            feedback="The Judge audit stopped after an observed producer-wire violation; "
-                                     "the remaining checklist is unassessed.",
-                            trajectory=trajectory, tool_ledger=tool_ledger,
-                            code_hash=code_hash, default_state_hash=default_state_hash,
-                            check_findings=findings, incomplete=True,
-                        )
                     left = limit - step
-                    hints = [f"Controller duplicate probe tool_ledger[{index}] {entry['tool_name']}: "
-                             f"{entry['outcome']}, unchanged={entry['before_state_hash'] == entry['after_state_hash']}. "
-                             "Do not repeat it just for coverage; public readback is still required."
-                             for index, entry in enumerate(tool_ledger[:checked_outputs])
-                             if index >= batch_start and entry.get("duplicate_probe")]
+                    hints = []
                     if not crashed and any(is_tool_crash(entry["result"]) for entry in tool_ledger):
                         crashed, limit = True, min(limit, step + CRASH_GRACE_ROUNDS)
                         left = limit - step
@@ -1023,102 +873,6 @@ class EnvGen(EnvEvolution, Gen):
         )
         context.research_report = report
         return EnvGenState.Drafting
-
-    @staticmethod
-    def _validate_draft_handoffs(sketch: dict, contracts: tuple, observed=None, operations=None) -> None:
-        """Check wire structure and available producer variants before Code."""
-        tools = {tool["name"]: tool for tool in sketch["tools"]}
-        def shows_path(value, path):
-            if not path:
-                return True
-            head, *rest = path
-            if type(head) is int:
-                # 用例里的第 N 项只约定元素形状，草稿示例可以只列一项。
-                return isinstance(value, list) and any(shows_path(item, rest) for item in value)
-            return isinstance(value, dict) and head in value and shows_path(value[head], rest)
-
-        # 一次列齐公开操作的缺项，避免每补一个名字就重跑一轮 Draft。
-        gaps = []
-        for name, public in (operations or {}).items():
-            if name not in tools:
-                gaps.append(f"Public operation {name} from the ecosystem interface is missing from Draft.")
-                continue
-            tool = tools[name]
-            missing = set(public["inputs"]) - {p["name"] for p in tool.get("parameters", [])}
-            if missing:
-                gaps.append(f"Public operation {name} must accept named arguments {sorted(missing)}.")
-            examples = [o["return"] for o in tool.get("outputs", []) if isinstance(o, dict) and "return" in o]
-            for path in public["returns"]:
-                if not any(shows_path(body, path) for body in examples):
-                    gaps.append(f"Public operation {name} needs a returned example with path {path}.")
-        # Judge 用同样的记录形状比对实值。先拦下明知无法读回收件字段的草稿。
-        reads = [output["return"] for tool in tools.values() if tool.get("writes") is False
-                 for output in tool.get("outputs", []) if isinstance(output, dict) and "return" in output]
-        reads = [body for body in reads if not is_tool_error(json.dumps(body))]
-        for edge in contracts:
-            if edge["recipient"] != sketch["name"] or "duplicate" not in edge:
-                continue
-            keys = set(edge["payload"])
-            if not any(any(wire_records(body, keys)) for body in reads):
-                gaps.append(f"After {edge['receive_tool']}, show a successful nonmutating public read with "
-                            f"all original wire fields {sorted(keys)} together in one record. Keep received "
-                            "values alongside derived fields, e.g. as a nested source record on the existing getter.")
-        assert not gaps, "\n".join(gaps)
-        for contract in contracts:
-            keys = set(contract["payload"])
-            for role, operation in (("producer", "produce_tool"), ("recipient", "receive_tool")):
-                if contract[role] != sketch["name"]:
-                    continue
-                name = contract[operation]
-                assert name in tools, f"Shared handoff {role} tool {name!r} is missing from the Draft."
-                tool = tools[name]
-                if role == "recipient":
-                    parameters = {parameter["name"]: parameter for parameter in tool.get("parameters", [])}
-                    names = set(parameters)
-                    required = {name for name, parameter in parameters.items() if parameter["required"]}
-                    assert keys <= names and required <= keys, (
-                        f"Shared receiver {name} must accept the wire keys as top-level parameters: "
-                        f"missing {sorted(keys - names)}, required outside the wire {sorted(required - keys)}. "
-                        "Do not wrap flat wire fields in a payload argument or require extra caller metadata."
-                    )
-                    receive = f"{sketch['name'].lower()}_{name}"
-                    payloads = [("literal", contract["payload"])]
-                    payloads.extend(("observed", payload) for payload in (observed or {}).get(receive, []))
-                    conflicts = []
-                    for origin, payload in payloads:
-                        for key, value in payload.items():
-                            parameter = parameters.get(key, {})
-                            if wire_type_conflict(value, parameter):
-                                conflicts.append(
-                                    f"Shared receiver {name}.{key} must accept the {origin} wire JSON type "
-                                    f"{'null' if value is None else type(value).__name__}; value={value!r}, "
-                                    f"status={payload.get('status')!r}; its declared type is "
-                                    f"{parameter.get('type')} with nullable={parameter.get('nullable', False)}. "
-                                    "Preserve wire types; optional omission does not permit explicit null."
-                                )
-                    assert not conflicts, "\n".join(dict.fromkeys(conflicts))
-                    continue
-                examples = []
-                for output in tool.get("outputs", []):
-                    if not isinstance(output, dict) or "return" not in output:
-                        continue
-                    body = output["return"]
-                    if isinstance(body, str):
-                        continue # Do not interpret prose as a structured success sample.
-                    if is_tool_error(json.dumps(body)):
-                        continue
-                    if "no_transfer" in contract and wire_values_equal(body, contract["no_transfer"]):
-                        continue
-                    projected = body
-                    for key in contract["payload_path"]:
-                        projected = projected.get(key) if isinstance(projected, dict) else None
-                    examples.append(isinstance(projected, dict) and set(projected) == keys)
-                assert examples and all(examples), (
-                    f"Shared producer {name} needs structured success examples whose declared payload_path "
-                    f"{contract['payload_path']} projects exactly the wire keys {sorted(keys)}. "
-                    "Every non-refusal object example must preserve that shape; do not add a wrapper, "
-                    "drop wire fields or rewrite the shared payload_path."
-                )
 
     @retry("draft_agent")
     async def draft(self, context: EnvGenContext) -> EnvGenState:
@@ -1272,10 +1026,6 @@ class EnvGen(EnvEvolution, Gen):
                         'request is refused, use its native error envelope or "success": false and leave state '
                         "unchanged. If the operation records a completed "
                         "negative outcome, label it as such and show the record. Preserve the shared interface.")
-        contracts = getattr(self.config, "handoff_contracts", ())
-        incoming = tuple(contract for contract in contracts if contract["recipient"] == sketch["name"])
-        observed = await self._checks(admitted_handoff_payloads, incoming, self.config)
-        self._validate_draft_handoffs(sketch, contracts, observed, getattr(self.config, "public_operations", {}))
 
         guidelines = output_json.get("guidelines")
         assert isinstance(guidelines, list) and guidelines and all(
@@ -1453,7 +1203,6 @@ class EnvGen(EnvEvolution, Gen):
         findings = await self._checks(
             run_checks, self.tool_manager, env_name, effects,
         )
-        findings += check_receiver_examples(self.tool_manager, env_name, getattr(self.config, "handoff_contracts", ()))
         if ledger := getattr(getattr(context, "verdict", None), "tool_ledger", None):
             findings += await self._checks(
                 probe_judge_calls, self.tool_manager, env_name,
@@ -2103,7 +1852,7 @@ class EnvGen(EnvEvolution, Gen):
                 or report.get("requested_name") != name or report.get("env_name") != name
                 or note.get("operation_id") != report.get("operation_id") or note.get("environment_guidance") != config.environment_guidance
                 or note.get("research_guidance") != config.research_guidance
-                or note.get("handoffs") != list(config.handoff_contracts) or note.get("initial_time") != config.expected_initial_time):
+                or note.get("initial_time") != config.expected_initial_time):
             return
         before = Path(report["artifacts"]["source"]).read_bytes()
         after = Path(note["corrected_source"]).read_bytes()

@@ -22,27 +22,6 @@ def read(path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("explicit", [False, True])
-async def test_only_automatic_new_ecosystem_failure_falls_back(runner, monkeypatch, explicit):
-    from src.gen.eco_gen import HandoffValidationError
-    runner.args.ecosystem_name = "Requested" if explicit else None
-    monkeypatch.setattr(runner.fake_scengen, "ecosystem", {"name": "ExampleSystems"}, raising=False)
-    audit = {"status": "incomplete", "artifact": "audit.json", "error": "round budget"}
-    create = AsyncMock(side_effect=HandoffValidationError("PendingNew", audit))
-    folder, failure = await run_gen._generate(0, EnvGenConfig(evolve=False), runner.args, create_ecosystem=create)
-    record = read(folder / "run.json")
-    if explicit:
-        assert isinstance(failure, HandoffValidationError) and not runner.created
-        assert "ecosystem_fallback" not in record
-    else:
-        assert failure is None and record["valid_tasks"] == 2
-        assert record["ecosystem_fallback"]["failed_ecosystem"] == "PendingNew"
-        assert record["ecosystem_fallback"]["selected_ecosystem"] == "ExampleSystems"
-        assert record["ecosystem_fallback"]["handoff_audit"] == audit
-        assert "created_ecosystem" not in record
-
-
-@pytest.mark.asyncio
 async def test_arbitrary_ecosystem_failure_does_not_trigger_fallback(runner):
     create = AsyncMock(side_effect=ValueError("invalid configuration"))
     folder, failure = await run_gen._generate(0, EnvGenConfig(evolve=False), runner.args, create_ecosystem=create)
@@ -1022,7 +1001,7 @@ async def test_scenario_batches_use_the_current_workflow_grade(runner, monkeypat
     import hashlib
     import random
     from src.gen.eco_gen import EcoGen
-    from src.gen.eco_gen.registry import handoff_fingerprint, load_ecosystems, save_ecosystems
+    from src.gen.eco_gen.registry import ecosystem_fingerprint, load_ecosystems, save_ecosystems
 
     path = runner.root / "ecosystems.json"
     runner.args.ecosystem_config_path = path
@@ -1037,7 +1016,7 @@ async def test_scenario_batches_use_the_current_workflow_grade(runner, monkeypat
 
     def reviewed(spec, passed):
         return {**spec, "workflow_grade": {"passed": passed, "artifact": "grade.json",
-                "contract_hash": handoff_fingerprint(spec), "source_hashes": {n: hashes[n] for n in spec["environments"]}}}
+                "contract_hash": ecosystem_fingerprint(spec), "source_hashes": {n: hashes[n] for n in spec["environments"]}}}
 
     if before:
         spec = reviewed(spec, before != "failed")
@@ -1086,3 +1065,52 @@ async def test_scenario_batches_use_the_current_workflow_grade(runner, monkeypat
     else:
         await run_gen.run_scengen(runner.args)
     assert calls == expected_calls
+
+
+@pytest.mark.asyncio
+async def test_legacy_handoff_ecosystem_reuses_without_extension_when_extension_enabled(runner, monkeypatch):
+    import hashlib
+    from src.gen.eco_gen import EcoGen
+    from src.gen.eco_gen.registry import ecosystem_fingerprint, save_ecosystems
+
+    path = runner.root / "ecosystems.json"
+    runner.args.ecosystem_config_path = path
+    runner.args.ecosystem_name = "LegacyOffice"
+    runner.args.enable_envs_extension = True
+    digest = hashlib.sha256(runner.source.read_bytes()).hexdigest()
+    spec = {
+        "name": "LegacyOffice",
+        "description": "A published legacy handoff ecosystem.",
+        "keywords": ["office"],
+        "environments": {"Example": "Owns operations."},
+        "handoffs": [{"producer": "Example", "recipient": "Example", "produce_tool": "a", "receive_tool": "b",
+                      "payload_path": [], "payload": {"id": "1"}}],
+    }
+    spec["handoff_validation"] = {
+        "passed": True,
+        "contract_hash": ecosystem_fingerprint(spec),
+        "source_hashes": {"Example": digest},
+    }
+    save_ecosystems(path, {"LegacyOffice": spec})
+
+    class LegacyGuardEcoGen:
+        select = staticmethod(EcoGen.select)
+
+        def __init__(self, config):
+            self.config = config
+
+        def _admit(self):
+            return ["Example"], {}
+
+        def _library_hashes(self, names):
+            return {"Example": digest}
+
+        async def gen(self, *, name=None):
+            pytest.fail("Legacy read-only handoff ecosystems must not enter workflow extension")
+
+    monkeypatch.setattr(run_gen, "EcoGen", LegacyGuardEcoGen)
+    await run_gen.run_scengen(runner.args)
+    assert runner.created[0].config.ecosystem_name == "LegacyOffice"
+    record = read(runner.created[0].folder / "run.json")
+    assert record["reused_ecosystem"] == "LegacyOffice"
+    assert record["ecosystem_extension"] == {"outcome": "unchanged", "added_environments": []}

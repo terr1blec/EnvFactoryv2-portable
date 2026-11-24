@@ -10,20 +10,12 @@ from src.gen.env_gen.prompts import (
     RESEARCH_AGENT_PROMPT_REAL,
     RESEARCH_AGENT_PROMPT_COMPLEX,
     DRAFT_AGENT_PROMPT_REAL,
-    STRUCTURED_HANDOFF_DRAFT_PROMPT,
     DRAFT_AGENT_PROMPT_COMPLEX,
 )
 
 
-def draft_tool_limit(config, name: str | None) -> int:
-    """Reserve modest local workflow room beyond unique mandatory wire endpoints."""
-    endpoints = {
-        contract[operation]
-        for contract in getattr(config, "handoff_contracts", ())
-        for role, operation in (("producer", "produce_tool"), ("recipient", "receive_tool"))
-        if contract[role] == name
-    }
-    return max(config.max_tools, len(endpoints) + 6) if endpoints else config.max_tools
+def draft_tool_limit(config, name: str | None = None) -> int:
+    return config.max_tools
 
 
 def get_research_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
@@ -60,8 +52,6 @@ def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> st
     mode = ctx.config.mode.value
     if mode == "real":
         prompt = DRAFT_AGENT_PROMPT_REAL
-        if getattr(ctx.config, "handoff_contracts", ()):
-            prompt += STRUCTURED_HANDOFF_DRAFT_PROMPT
     elif mode == "complex":
         prompt = DRAFT_AGENT_PROMPT_COMPLEX
     else:
