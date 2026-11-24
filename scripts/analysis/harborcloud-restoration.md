@@ -29,7 +29,7 @@ The current command exits with code 1 because its source-compatibility checks fi
 
 The generated summary and native report retain source checks, actual public arguments, outputs, state hashes, receiver readbacks, and native duplicate probes. Publication-file hashes before and after the run verify nonmutation. These reports are not publication receipts.
 
-The command disables dotenv loading, TCP connections, DNS lookups, and UDP sends. It constructs no model client. It uses the existing native `EcoGen.audit_handoffs` regression driver. Each scenario starts with fresh default worlds and advances all clocks together. Normal transfers forward actual producer outputs through `$result`. Invalid-version imports and stale redelivery explicitly require native refusal and preserve receiver state.
+The command disables dotenv loading and blocks Python TCP connections, DNS lookups, and `socket.sendto` calls. It constructs no model client. It uses the existing native `EcoGen.audit_handoffs` regression driver. Each scenario starts with fresh default worlds and advances all clocks together. Normal transfers forward actual producer outputs through `$result`. Invalid-version imports and stale redelivery explicitly require native refusal and preserve receiver state.
 
 ## The actual admission blocker is a nullable credit field
 
@@ -75,6 +75,24 @@ The next paid steps are contract alignment and fresh member Judges for HarborDes
 
 The proposed route is the `deepseek` provider alias with `DEEPSEEK_MODEL=deepseek-v4-flash`, if the operator confirms that model is available. Run locally in this isolated worktree. Inject this project's `DEEPSEEK_MODEL`, `DEEPSEEK_API_KEY`, and `DEEPSEEK_BASE_URL` into the authorized process. Do not copy another project's credentials or send keys in chat. HPC4 requires an explicitly supplied route and execution environment instead.
 
-Estimate 60–200 model requests for the two member audits and necessary contract alignment, with 2–15 million cumulative input tokens and 60,000–300,000 output tokens. This is a planning estimate, not a hard request bound. The existing Judge permits 80 tool rounds per member. SDK turns, growing histories, and retries can add requests. For scale, the five members expose 57 public tools with 84,216 serialized schema characters. There is no measured prior API usage for these proposed runs.
+The proposed first batch explicitly overrides both members' requalification configurations. It does not use the default four Judge audits per EnvGen attempt. Set `LITELLM_LOCAL_MODEL_COST_MAP=True` before importing the generation package to prevent an unrelated cost-map fetch.
+
+```python
+from src.gen import Gen
+from src.gen.env_gen import EnvGenConfig
+
+one_audit = Gen.load_config(
+    EnvGenConfig, "configs/gen/env_gen.yaml",
+    max_judge_rounds=1,
+    max_iterations=1,
+    max_interaction_steps=80,
+    output_max_retries=0,
+    connection_max_retries=0,
+)
+```
+
+Use that configuration for one Judge audit per changed member, starting at `EnvGenState.Judging` with the tested source already prepared. Do not start in Research or Coding, invoke `grade()` as a substitute, or run full generation or automatic EcoGen repair. Allow at most one contract-alignment call per member before preparing that state. A failure ends this first batch; further Judge rounds require another decision. Earlier admission took three Judge rounds and six iterations for HarborDesk, and two rounds and four iterations for Ledgerline. One round each may therefore be insufficient.
+
+Estimate 60–200 model requests for this bounded first attempt and contract alignment, with 2–15 million cumulative input tokens and 60,000–300,000 output tokens. This is a planning estimate, not a hard request bound. The 80 tool rounds apply per Judge audit, not per member across default retries. The unchanged `max_sdk_turns=15` permits internal SDK turns, so even two audits can exceed the request estimate. The operator-enforced cost ceiling below must cover that uncertainty. For scale, the five members expose 57 public tools with 84,216 serialized schema characters. There is no measured prior API usage for these proposed runs.
 
 The [repository rates](../../src/utils/pricing.py#L7) estimate uncached `deepseek-v4-flash` input at $0.15 per million tokens and output at $0.60 per million. That yields approximately $0.34–$2.43 before gateway markup or additional rounds. Request an operator-enforced $5 first-batch ceiling. Stop for a new decision if another model route or further repair rounds are needed. These are repository estimates, not a provider quote. No paid project-model call has been made.
