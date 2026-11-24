@@ -51,14 +51,49 @@ class OpenAIFunctionToolSchema(BaseModel):
     function: OpenAIFunctionSchema
 
 
-def _bare_list(annotation) -> bool:
-    if annotation is list:
-        return True
-    if typing.get_origin(annotation) is typing.Annotated:
-        return _bare_list(typing.get_args(annotation)[0])
-    if typing.get_origin(annotation) in (typing.Union, types.UnionType):
-        return any(_bare_list(arg) for arg in typing.get_args(annotation) if arg is not type(None))
-    return False
+def _annotation_schema(annotation) -> dict | None:
+    origin, args = typing.get_origin(annotation), typing.get_args(annotation)
+    scalar_types = {str: "string", int: "integer", float: "number", bool: "boolean", type(None): "null"}
+    if origin is None and annotation in scalar_types:
+        return {"type": scalar_types[annotation]}
+    if annotation is Any:
+        return {}
+    if origin is typing.Annotated:
+        schema = _annotation_schema(args[0])
+        if schema is not None and (temporal_format := _temporal_format(annotation)):
+            schema["format"] = temporal_format
+        return schema
+    if origin is typing.Literal:
+        kinds = list(dict.fromkeys(scalar_types[type(value)] for value in args))
+        return {"type": kinds[0] if len(kinds) == 1 else kinds, "enum": list(args)}
+    if origin in (typing.Union, types.UnionType):
+        branches = [_annotation_schema(arg) for arg in args if arg is not type(None)]
+        if any(branch is None for branch in branches):
+            return None
+        if len(branches) == 1:
+            schema = branches[0]
+        elif all(set(branch) == {"type"} and branch["type"] in scalar_types.values() for branch in branches):
+            schema = {"type": sorted({branch["type"] for branch in branches})}
+        else:
+            schema = {"anyOf": branches}
+        if type(None) in args:
+            schema["nullable"] = True
+        return schema
+    if origin is tuple:
+        children = [_annotation_schema(arg) for arg in args]
+        if any(child is None for child in children):
+            return None
+        return {"type": "array", **({"prefixItems": children} if args else {})}
+    if annotation in (list, dict) or origin in (list, dict):
+        kind = origin or annotation
+        schema = {"type": "array" if kind is list else "object"}
+        if args:
+            child = _annotation_schema(args[0] if kind is list else args[1])
+            if child is None:
+                return None
+            schema["items" if kind is list else "additionalProperties"] = child
+        return schema
+    return None
 
 
 def _temporal_format(annotation):
@@ -101,9 +136,9 @@ def _declare_json_null(schema: dict) -> None:
 def build_schema_from_fn(fn: Callable, tool_name: Optional[str] = None) -> OpenAIFunctionToolSchema:
     """Infer the OpenAI tool schema for *fn* via ``transformers``.
 
-    The heavy lifting (signature inspection + Google-style docstring parsing
-    + JSON-Schema type mapping) is delegated to
-    :func:`transformers.utils.get_json_schema`.
+    Signature inspection and Google-style docstring parsing are delegated to
+    :func:`transformers.utils.get_json_schema`. Supported parameter type trees
+    are rebuilt locally to preserve constrained unions across transformers versions.
 
     Args:
         fn: The function to extract schema from.
@@ -132,14 +167,18 @@ def build_schema_from_fn(fn: Callable, tool_name: Optional[str] = None) -> OpenA
         del properties[name]
     if "required" in parameters:
         parameters["required"] = [name for name in parameters["required"] if name in properties]
-    # transformers renders a bare `list` as an object; the model must see an array
+    # Rebuild supported type trees locally; transformers versions can discard union constraints.
     try:
         hints = typing.get_type_hints(fn, include_extras=True)
     except Exception:
         hints = {}
     for name, prop in properties.items():
-        if prop.get("type") == "object" and _bare_list(hints.get(name)):
-            prop["type"] = "array"
+        if (shape := _annotation_schema(hints.get(name))) is not None:
+            if "enum" in prop:
+                shape["enum"] = prop["enum"]
+            for key in ("type", "anyOf", "items", "additionalProperties", "prefixItems", "nullable"):
+                prop.pop(key, None)
+            prop.update(shape)
         if temporal_format := _temporal_format(hints.get(name)):
             prop["format"] = temporal_format
         _declare_json_null(prop)
