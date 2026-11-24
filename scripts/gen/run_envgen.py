@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 from src.gen import Gen
 from src.gen.env_gen import EnvGen, EnvGenConfig
-from src.utils.provenance import recorded, terminate
+from src.utils.provenance import generation_startup, recorded, terminate
 
 logger = logging.getLogger(__name__)
 
@@ -196,6 +196,7 @@ if __name__ == "__main__":
     os.chdir(ROOT)
     # SIGTERM exits through finally blocks, so an interrupted library commit rolls back
     signal.signal(signal.SIGTERM, terminate)
+    generation_startup("envgen")
     config = build_config(args.mode, args.environment_guidance, args.config,
                           **({"environment_config_path": args.environment_config_path}
                              if args.environment_config_path is not None else {}),

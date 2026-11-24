@@ -619,11 +619,12 @@ def telemetry_summary(runs, requests, retry_events):
     retries.update(str(x.get("category")) for x in retry_events)
     durations = [x["duration_seconds"] for x in runs if numeric(x.get("duration_seconds"))]
     measured = [obj(x.get("usage")) for x in requests if isinstance(x.get("usage"), dict)]
-    missing = [x for x in requests if not isinstance(x.get("usage"), dict)]
-    reason = f"{len(missing)} request(s) have no provider usage" if missing else "No request telemetry" if not runs and not requests else ""
+    missing = [x for x in requests if not all(numeric(obj(x.get("usage")).get(name)) for name in ("prompt_tokens", "completion_tokens"))]
+    reason = f"{len(missing)} request(s) have missing or incomplete provider usage" if missing else "No request telemetry" if not runs and not requests else ""
     tokens = {}
     for name in (*TOKEN_FIELDS, "total_tokens"):
-        values = [x.get("prompt_tokens", 0) + x.get("completion_tokens", 0) if name == "total_tokens" else x.get(name) for x in measured]
+        values = [(x["prompt_tokens"] + x["completion_tokens"] if all(numeric(x.get(key)) for key in ("prompt_tokens", "completion_tokens")) else None)
+                  if name == "total_tokens" else x.get(name) for x in measured]
         observed = [v for v in values if numeric(v)]
         gap = reason or (f"{len(values) - len(observed)} request(s) lack {name}" if len(observed) < len(values) else "")
         tokens[name] = {"observed_sum": sum(observed), "known_requests": len(observed),
@@ -637,7 +638,7 @@ def telemetry_summary(runs, requests, retry_events):
     cost_gap = reason or (f"{unpriced} request(s) have no configured price" if unpriced else "")
     return {
         "agent_runs": len(runs), "outcomes": dict(sorted(Counter(str(x.get("outcome")) for x in runs).items())),
-        "wall_seconds": known(sum(durations), "Sum of agent-run durations; concurrent runs overlap") if len(durations) == len(runs) and runs else unknown("No complete agent-run durations"),
+        "wall_seconds": known(sum(durations), "Sum of elapsed agent-run durations including gate waiting, backoff and tool time; concurrent runs overlap") if len(durations) == len(runs) and runs else unknown("No complete agent-run durations"),
         "retries": dict(sorted(retries.items())), "requests": len(requests),
         "requests_failed": sum(x.get("outcome") != "ok" for x in requests),
         "requests_missing_usage": len(missing), "requests_missing_usage_ok": sum(x.get("outcome") == "ok" for x in missing),
@@ -712,6 +713,25 @@ def combined_total(usage, name):
     if total["status"] != "known" or len(total["value"]) != 1:
         return unknown(total["reason"] or "Ledger cost spans several currencies")
     return known(next(iter(total["value"].values())), "Configured " + next(iter(total["value"])) + " prices")
+
+
+def source_observation(run):
+    metadata = obj(run.get("source_provenance"))
+    complete = metadata.get("status") == "known" and metadata.get("scheme") == "git-worktree-v1"
+    reason = metadata.get("reason") or "Legacy provenance omits untracked source and explicit worktree cleanliness"
+    commit = run.get("commit")
+    digest = run.get("diff_sha256")
+    paths = run.get("dirty_files")
+    return {
+        "commit": known(commit) if isinstance(commit, str) and re.fullmatch(r"[0-9a-fA-F]{40,64}", commit) else unknown("Git commit unavailable"),
+        "worktree_clean": known(run["worktree_clean"]) if complete and type(run.get("worktree_clean")) is bool else unknown(reason),
+        "diff_sha256": known(digest) if complete and isinstance(digest, str) and (digest == "" or re.fullmatch(r"[0-9a-f]{64}", digest)) else unknown(reason),
+        "dirty_files": known(paths) if complete and isinstance(paths, list) and all(isinstance(x, str) for x in paths) else unknown(reason),
+        "scheme": known(metadata["scheme"]) if complete else unknown(reason),
+        "require_clean": known(metadata["require_clean"]) if type(metadata.get("require_clean")) is bool else unknown("No clean-worktree switch recorded"),
+        "excluded": seq(metadata.get("excluded")),
+        "startup": known(metadata["startup"], "Source state checked at CLI entry") if isinstance(metadata.get("startup"), dict) else unknown("No CLI startup snapshot persisted"),
+    }
 
 
 def batch_wall_time(run):
@@ -804,6 +824,8 @@ def build_report(task_roots=(), *, export_paths=(), log_roots=(), environment_co
             run_ids.add(plan["run_id"])
         batch_rows.append({"source": str(folder), "outcome": known(run["generation_outcome"]) if isinstance(run.get("generation_outcome"), str) else unknown("No generation_outcome"),
             "status": status, "wall_seconds": batch_wall_time(run),
+            "source_provenance": source_observation(run),
+            "source_attempts": [source_observation(obj(attempt)) for attempt in seq(run.get("attempts"))],
             "accounting": {key: known(run[key], "Recorded final summary, not live progress") if key in run and run.get("finished_at") else unknown("No finalized batch accounting") for key in ("lifecycles_completed", "valid_tasks", "qualified_graders")}})
         implicit_logs.append(folder / "logs")
         data = reader.json(folder / "lifecycle.json")
@@ -988,7 +1010,15 @@ def render_markdown(report):
     lines += ["- " + value for value in report["required_inputs"]]
     lines += ["", "# Generated task quality report", "", "Read-only offline observations. Qualification labels are recorded evidence, not an independent fidelity audit.", "", "## Funnel", "", "| Gate | Observed |", "|---|---:|"]
     lines += [f"| {key} | {escape(display(value))} |" for key, value in report["funnel"].items()]
-    lines += ["", "## Registry and unobserved library", ""]
+    lines += ["", "## Code source provenance", "", "Source-only worktree snapshots include staged, unstaged and untracked files. Legacy snapshots lack this completeness guarantee.", "", "| Batch / invocation | Commit | Source worktree clean | Diff SHA256 | Changed source files | Require clean |", "|---|---|---|---|---|---|"]
+    startup_notes = []
+    for batch in report["batches"]:
+        snapshots = [("current", batch["source_provenance"]), *[(f"attempt {index + 1}", row) for index, row in enumerate(batch["source_attempts"])]]
+        for label, row in snapshots:
+            lines.append("| " + " | ".join(escape(x) for x in [batch["source"] + " / " + label, *[display(row[key]) for key in ("commit", "worktree_clean", "diff_sha256", "dirty_files", "require_clean")]]) + " |")
+            if row["startup"]["status"] == "known":
+                startup_notes.append(f"- CLI entry snapshot ({escape(batch['source'])} / {escape(label)}): {escape(canonical(row['startup']['value']))}.")
+    lines += ["", *startup_notes, "", "## Registry and unobserved library", ""]
     for key in ("environments", "ecosystems", "unique_members", "standalone"):
         lines.append(f"- {key}: {display(report['registry'][key])}.")
     for key in ("environments_not_observed_in_references", "standalone_not_observed_in_references", "ecosystems_not_observed_in_provenance"):
