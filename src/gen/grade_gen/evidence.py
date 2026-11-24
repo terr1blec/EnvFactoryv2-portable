@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from copy import deepcopy
-from dataclasses import asdict, is_dataclass
+from dataclasses import asdict, dataclass, field, is_dataclass
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional
@@ -57,44 +58,90 @@ def qualification_evidence_digest(task: Task | dict) -> str:
     })
 
 
-def qualification_problem(task: dict) -> str | None:
+EVIDENCE_PROTOCOLS = {1: qualification_evidence_digest}
+EVIDENCE_PROTOCOL_VERSION = 1
+LEGACY_EVIDENCE_PROTOCOL_VERSION = 1
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+@dataclass(frozen=True)
+class QualificationProblem:
+    """Why a saved receipt cannot admit its task; `code` is the stable reason string."""
+    code: str
+    category: str
+    details: dict = field(default_factory=dict)
+
+    def diagnostic(self) -> dict:
+        return {"category": self.category, "code": self.code, **self.details}
+
+
+def _missing(component: str) -> QualificationProblem:
+    return QualificationProblem("missing_" + component, "receipt_missing", {"component": component})
+
+
+def qualification_diagnosis(task: dict) -> QualificationProblem | None:
     """Verify a saved receipt against its persisted grader, contract and evidence."""
     try:
         task_schema_exporter_version(task)
     except ValueError:
-        return "invalid_schema_exporter_version"
+        return QualificationProblem("invalid_schema_exporter_version", "unsupported_protocol_version",
+                                    {"component": "schema_exporter_version"})
     construction = task.get("construction") or {}
+    declared = "evidence_protocol_version" in construction
+    protocol = construction.get("evidence_protocol_version", LEGACY_EVIDENCE_PROTOCOL_VERSION)
+    if type(protocol) is not int or protocol not in EVIDENCE_PROTOCOLS:
+        return QualificationProblem("unsupported_evidence_protocol_version", "unsupported_protocol_version",
+                                    {"component": "evidence_protocol_version", "evidence_protocol_version": protocol})
     receipt = construction.get("qualification") or {}
     if receipt.get("status") != "qualified":
-        return "missing_qualification"
+        return _missing("qualification")
     source = task.get("grade_fcn")
     if not isinstance(source, str) or not source.strip():
-        return "missing_grade_fcn"
+        return _missing("grade_fcn")
     for name in ("spec", "grade_spec"):
         if not isinstance(task.get(name), dict) or not task[name]:
-            return "missing_" + name
+            return _missing(name)
     stored_input = construction.get("input_identity") or {}
     if not isinstance(stored_input, dict) or not stored_input.get("digest"):
-        return "missing_input_identity"
+        return _missing("input_identity")
     if stored_input.get("algorithm") != "sha256" or stored_input.get("version", 1) not in (1, 2):
-        return "invalid_input_identity"
+        return QualificationProblem("invalid_input_identity", "receipt_incompatible", {"component": "input_identity"})
     expected = {
         "grade_fcn_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
         "contract_sha256": sha256_json(task["spec"]),
         "grade_spec_sha256": sha256_json(task["grade_spec"]),
-        "evidence_sha256": qualification_evidence_digest(task),
+        "evidence_sha256": EVIDENCE_PROTOCOLS[protocol](task),
         "input_sha256": stored_input["digest"],
     }
     for name, digest in expected.items():
-        if not receipt.get(name):
-            return "missing_" + name
-        if receipt[name] != digest:
-            return "stale_" + name
+        stored = receipt.get(name)
+        if not stored:
+            return _missing(name)
+        if name != "evidence_sha256":
+            if stored != digest:
+                return QualificationProblem("stale_" + name, "receipt_stale", {"component": name})
+        elif not declared:
+            if stored != digest:
+                return QualificationProblem("stale_evidence_sha256", "legacy_evidence_mismatch", {
+                    "component": name, "evidence_protocol_version": None, "cause": "unknown"})
+        elif not isinstance(stored, str) or not _SHA256.fullmatch(stored):
+            return QualificationProblem("incompatible_evidence_sha256", "receipt_incompatible", {
+                "component": name, "evidence_protocol_version": protocol})
+        elif stored != digest:
+            return QualificationProblem("stale_evidence_sha256", "evidence_content_drift", {
+                "component": name, "evidence_protocol_version": protocol})
     for group in ("cases", "audit_cases"):
         for trial in construction.get(group) or []:
             if trial.get("request_satisfied") is True and trial.get("judge_decision") is False:
-                return "overrestrictive_contract"
+                return QualificationProblem("overrestrictive_contract", "contract_rejected",
+                                            {"component": group, "case_id": trial.get("id")})
     return None
+
+
+def qualification_problem(task: dict) -> str | None:
+    """The stable reason string of `qualification_diagnosis`, or None when the receipt is current."""
+    problem = qualification_diagnosis(task)
+    return problem.code if problem else None
 
 
 def open_drift(tool_manager: ToolManager, opening: dict, envs: List[str], prefix: str) -> dict:
@@ -306,6 +353,7 @@ async def run_audit_case(gen, context, task, grade_context, challenge: dict, cas
 async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = None) -> None:
     """Adapt a task (default: the current one) to GradeGen and persist accepted artifacts."""
     task = task or context.current_turn.current_task
+    task.construction.pop("evidence_protocol_version", None)
     if task.reference is None or task.validity_status != "valid":
         raise ValueError("Contrast grading requires a verified reference.")
     if input_identity(gen, context, task) != task.construction.get("input_identity"):
@@ -384,6 +432,8 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
             task.reference.grade_score = reference_report.reward
             task.reference.grade_success = reference_report.success
         gen.grade_gen.context_manager.close_session(context.id)
+    if task.grade_trustworthy is True:
+        task.construction["evidence_protocol_version"] = EVIDENCE_PROTOCOL_VERSION
 
     gen.logger.logger.info(
         "🧮 Grade qualification %s",

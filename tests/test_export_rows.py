@@ -536,7 +536,8 @@ def test_skipped_unqualified_phase_still_contributes_frozen_rl_history(two_phase
     rows = process_data.convert_to_slime_format(sample, log=log)
     assert [row["id"] for row in rows] == ["qualified-counter:phase_2"]
     assert any(message["role"] == "assistant" and message["content"] == "Completed." for message in rows[0]["prompt"])
-    assert log.excluded == [{"task": "qualified-counter", "phase": "phase_1", "reason": "untrusted"}]
+    assert log.excluded == [{"task": "qualified-counter", "phase": "phase_1", "reason": "untrusted",
+                             "diagnostic": {"category": "eligibility", "code": "untrusted"}}]
 
 
 def test_unselected_trusted_history_does_not_require_a_registry(two_phase_task):

@@ -8,7 +8,7 @@ from pathlib import Path
 from src.data.task_bundle import LIFECYCLE, assessment_verdict
 from src.gen.evidence import current_time_note
 from src.tools.schema_version import task_schema_exporter_version
-from src.gen.grade_gen.evidence import candidate_input_identity, qualification_problem
+from src.gen.grade_gen.evidence import candidate_input_identity, qualification_diagnosis
 from src.gen.query_gen.query import Attempt, Task, Turn, render_turns
 from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT as INSTRUCTION
 from src.gen.query_gen.complexity import difficulty_level, reference_profile
@@ -145,7 +145,7 @@ def _task_and_attempts(
     turn: dict,
     *,
     require_trust: bool,
-    reject=lambda reason: None,
+    reject=lambda reason, diagnostic=None: None,
 ) -> tuple[dict, list[dict]] | None:
     """Require current qualification for RL; retain judged-reference selection for SFT."""
     task = turn.get("best_task")
@@ -168,8 +168,8 @@ def _task_and_attempts(
         reject("invalid_reference")
         return None
     if require_trust:
-        if problem := qualification_problem(task):
-            reject(problem)
+        if problem := qualification_diagnosis(task):
+            reject(problem.code, problem.diagnostic())
             return None
         if (verdict := assessment_verdict(task.get("construction") or {})) in {"drop", "disputed"}:
             reject(f"assessment_{verdict}")
@@ -177,18 +177,42 @@ def _task_and_attempts(
     return task, [reference]
 
 
+EXPORT_REJECTION_CATEGORIES = {
+    "no_task": "eligibility", "untrusted": "eligibility", "missing_grade_fcn": "eligibility",
+    "invalid_reference": "eligibility",
+    "assessment_drop": "assessment", "assessment_disputed": "assessment",
+    "source_exclusion": "exclusion", "task_quality_exclusion": "exclusion",
+    "stale_input_identity": "receipt_stale",
+}
+
+
+class MissingExportFile(FileNotFoundError):
+    """A frozen registry or environment source is absent; the export still fails."""
+
+    def __init__(self, component: str, cause: FileNotFoundError, **details):
+        self.diagnostic = {
+            "category": "missing_file", "code": "missing_file", "component": component,
+            "path": None if cause.filename is None else str(cause.filename), **details, "error": str(cause),
+        }
+        super().__init__(f"missing_file {json.dumps(self.diagnostic, ensure_ascii=False)}")
+
+
 class ExportLog:
-    """Filter counts and the dropped (task folder, phase, reason) of one export."""
+    """Filter counts and the dropped (task folder, phase, reason, diagnostic) of one export."""
 
     def __init__(self, *, source_exclusions: set[str] | None = None, task_exclusions=None):
         self.counts, self.excluded = Counter(), []
         self.source_exclusions = frozenset(source_exclusions or ())
         self.task_exclusions = dict(task_exclusions or {})
 
-    def reject(self, sample: dict, turn: dict, reason: str) -> None:
+    def reject(self, sample: dict, turn: dict, reason: str, diagnostic: dict | None = None) -> None:
+        if diagnostic is None:
+            category = EXPORT_REJECTION_CATEGORIES.get(reason.partition(":")[0], "export_rejected")
+            diagnostic = {"category": category, "code": reason}
         self.counts[f"rejected_{reason.partition(':')[0]}"] += 1
         covered = (turn.get("best_task") or {}).get("covered") or [None]
-        self.excluded.append({"task": _task_folder(sample), "phase": covered[0], "reason": reason})
+        self.excluded.append({"task": _task_folder(sample), "phase": covered[0], "reason": reason,
+                              "diagnostic": diagnostic})
 
     @classmethod
     def from_source_exclusions(cls, path):
@@ -227,7 +251,8 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log
         if log is not None:
             log.counts["turns_seen"] += 1
         selected = selected_task_turn(sample, turn)
-        reject = (lambda reason: log.reject(sample, turn, reason)) if log is not None else (lambda reason: None)
+        reject = ((lambda reason, diagnostic=None: log.reject(sample, turn, reason, diagnostic))
+                  if log is not None else (lambda reason, diagnostic=None: None))
         admitted = _task_and_attempts(turn, require_trust=require_trust, reject=reject)
         if admitted is not None and require_trust and log is not None:
             source = admitted[0]["construction"]["qualification"]["grade_fcn_sha256"]
@@ -354,6 +379,8 @@ def _row_identity(sample: dict, turn: dict, task: dict) -> dict:
         "start_time": turn.get("start_time", ""),
         "grade_trustworthy": task["grade_trustworthy"],
         "qualification": dict(task["construction"]["qualification"]),
+        **({"evidence_protocol_version": task["construction"]["evidence_protocol_version"]}
+           if "evidence_protocol_version" in task["construction"] else {}),
         "input_identity": dict(task["construction"]["input_identity"]),
         "grade_fcn_sha256": task["construction"]["qualification"]["grade_fcn_sha256"],
         "assessment_verdict": assessment_verdict(task["construction"]),
@@ -452,14 +479,22 @@ def convert_to_slime_format(
     """Convert qualified tasks into RL rows with frozen environments and prior-turn history."""
     training_turns = _training_turns(sample, require_trust=True, tool_manager=tool_manager, log=log)
     own_manager = tool_manager is None and any(exportable for _, _, exportable in training_turns)
-    if own_manager:
-        tool_manager = _sample_tool_manager(sample, frozen=True)
     try:
-        training_turns = _verified_export_turns(sample, training_turns, tool_manager, log)
-        return _slime_rows(sample, tool_manager, log, training_turns)
-    finally:
         if own_manager:
-            tool_manager.shutdown()
+            tool_manager = _sample_tool_manager(sample, frozen=True)
+        try:
+            training_turns = _verified_export_turns(sample, training_turns, tool_manager, log)
+            return _slime_rows(sample, tool_manager, log, training_turns)
+        finally:
+            if own_manager:
+                tool_manager.shutdown()
+    except FileNotFoundError as exc:
+        missing = MissingExportFile("frozen_environment", exc)
+        if log is not None:
+            for turn, _, exportable in training_turns:
+                if exportable:
+                    log.reject(sample, turn, "missing_file", missing.diagnostic)
+        raise missing from exc
 
 
 def _slime_rows(sample, tool_manager, log, training_turns):
@@ -480,8 +515,6 @@ def _slime_rows(sample, tool_manager, log, training_turns):
             prompt.extend(history)
             prompt.append({"role": "user", "content": query})
 
-            if log is not None:
-                log.counts["exported"] += 1
             rows.append({
                 "id": identity["id"],
                 "prompt": prompt,
@@ -503,6 +536,8 @@ def _slime_rows(sample, tool_manager, log, training_turns):
         best_traj = reference.get("trajectory") if isinstance(reference, dict) else None
         if best_traj:
             history.extend(_trajectory_to_messages(best_traj))
+    if log is not None and rows:
+        log.counts["exported"] += len(rows)
     return rows
 
 
@@ -783,7 +818,10 @@ def bundle_environments(rows: list, destination) -> int:
             if ".." in Path(relative).parts:
                 raise ValueError(f"{relative} traverses outside the data root and cannot be bundled")
             if relative not in paths:
-                source = Path(resolve_data_path(relative)).read_bytes()
+                try:
+                    source = Path(resolve_data_path(relative)).read_bytes()
+                except FileNotFoundError as exc:
+                    raise MissingExportFile("bundled_environment", exc, env=name) from exc
                 digest = hashlib.sha256(source).hexdigest()
                 paths[relative] = digest, source
             digest, source = paths[relative]
