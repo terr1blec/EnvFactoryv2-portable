@@ -1,4 +1,67 @@
-# Environment visualizations
+# Environment analysis
+
+## Report generated task quality offline
+
+The [task quality CLI](<../../scripts/analysis/task_quality_report.py>) reads saved artifacts without importing generated environments, rewards, generator code, or model libraries. It uses only the Python standard library. It does not replay tasks or establish grader fidelity.
+
+Run from the repository root. Output paths must stay outside every supplied input tree and every source directory the report reads.
+
+```bash
+python3 scripts/analysis/task_quality_report.py tasks task \
+  --exports data/slime_rl \
+  --environment-config configs/environment_config.json \
+  --ecosystem-config configs/ecosystem_config.json \
+  --json-output reports/task-quality.json \
+  --markdown-output reports/task-quality.md
+```
+
+Pass only the task roots that exist. Multiple roots, an individual task bundle, a phase folder, and older nested sample JSON are accepted. Overlapping inputs deduplicate by resolved bundle path. A phase-folder input reports its full lifecycle, not an export selection. Unsupported older layouts remain input issues rather than assumed empty tasks.
+
+For registry counts and static public-tool inventories without tasks, run:
+
+```bash
+python3 scripts/analysis/task_quality_report.py \
+  --environment-config configs/environment_config.json \
+  --ecosystem-config configs/ecosystem_config.json \
+  --json-output reports/library-quality.json \
+  --markdown-output reports/library-quality.md
+```
+
+Use explicit alternate registry paths for xhy or another library. Source paths resolve relative to the registry directory's parent, as in the maintained configs layout. Current canonical registry membership is 257 environments, 22 ecosystems, 109 unique ecosystem members, and 148 standalone environments. These counts do not prove runtime admission or task yield.
+
+Both outputs start with the inputs needed to complete all metric families. Without `--markdown-output`, Markdown goes to standard output. `--logs PATH...` adds finalized structured stage logs, including library operation logs when that spend belongs in the report. The task-local logs are discovered automatically. `in_progress` snapshots are excluded because they duplicate pending finalized entries. Files are deduplicated by resolved path.
+
+### Observation and metric definitions
+
+The [analysis module](<task_quality_report.py>) normalizes artifacts into `LifecycleObservation` and `PhaseObservation`. A measurement has `status`, `value`, and `reason`. Missing evidence has an unknown status and a null value. Counts explicitly describe the observed cohort, with unknown counts beside measured distributions.
+
+- The funnel separates discovered batch folders, parsed lifecycles, observed planned phases, committed phases, accepted Review results, valid tasks, recorded qualified graders, and actual exported phases. Plan-only and failed batches remain in the batch denominator.
+- A valid task needs `validity_status == "valid"` and a true reference Judge decision. A recorded qualified grader needs `grade_trustworthy is True`. The qualification receipt status remains a separate observation. Neither label proves that the current exporter would accept the task.
+- Phase identities retain both the authored phase ID and the zero-based folder name. Planned systems come from the phase ladder. Actual systems come only from assistant reference tool calls. Tool results, frozen source scope, and planned systems do not count as actual use. Author and Clock calls are excluded from business-system usage.
+- Environment distributions count each actual environment once per phase. Ecosystem distributions require an explicit saved ecosystem name. Membership overlap never supplies missing selection provenance. Standalone and ecosystem-member use are separate distributions.
+- Each distribution includes observed counts, unknown observations, top share, and Shannon entropy in bits. The reference-length distributions count assistant decision steps and public tool calls separately.
+- Static tool coverage groups each environment by source SHA256. The denominator contains public `@tool` functions found by AST in that exact frozen source. Current registry versions have separate inventory rows. Different source versions never share an arbitrary denominator. AST inventory is not runtime schema validation and does not resolve dynamically added or inherited tools.
+- Read and write counts require explicit Boolean `writes` metadata. A current registry sketch can classify a frozen source only when its bytes match that registry source version. Names and docstrings do not establish mutation. Unclassified calls remain unknown.
+- Quality retains Review, Forward, and Backward verdicts and evidence. Rejection categories use structured owners or kinds. Unstructured reasons are not guessed. Discarded candidates, rejected phase artifacts, skipped-phase reasons, and binding-repair lineage are reported separately. Exact transport retries and exhaustive Design or Propose repair counts remain unknown without telemetry.
+- Near-duplicate screening uses NFKC normalization, case folding, word trigrams, and exact Jaccard similarity. The default threshold is 0.8, adjustable with `--near-duplicate-threshold`. The JSON includes matching pairs, comparison count, affected-text fraction, and matching-pair fraction. This lexical method misses semantic paraphrases and costs quadratic pair comparisons.
+- Costs use the existing structured log `usage` object, including token fields, request count, and `cost`. Unknown model prices or missing usage stay unknown. Observed sums remain available beside completeness counts. `_discarded` spend is included, but its exact attribution is batch-wide rather than phase-specific. Provider timeouts without usage can still be billed and cannot be measured from these artifacts.
+- Batch wall time uses the latest invocation's `run.json` start and finish timestamps. Summed batch durations are a concurrent aggregate, not elapsed run time. Phase clocks and Advance timestamps are simulated business time, never generation latency. Per-agent timing and retries remain unknown.
+- Actual exports join JSONL row IDs of the form `lifecycle_id:authored_phase_id`. Duplicated identities count once. Rows outside the cohort and SFT rows without identity remain separate. Manifest source runs, filters, exclusions, and file summaries are preserved without assigning mixed-cohort totals to these tasks. Missing, malformed, or unidentifiable exports do not become zero. No export command runs.
+- Per-exported-valid-task token, cost, and batch-duration averages use exactly attributed exported phases whose saved references are valid. Their denominator is not the number of eligible graders. These averages describe observed supplied logs, not incremental export cost or complete lifetime spend.
+- Library absence means not observed in the supplied cohort. Missing traces or ecosystem provenance prevent a claim that an environment or ecosystem was never used globally.
+
+The CLI rejects outputs inside supplied task, export, or log trees. It also rejects writes over registry files, read source files, sketch directories, symbolic-link targets, and existing hardlink aliases. Reports contain task text and diagnostic evidence, so handle the JSON as private generation data.
+
+### Verify the report
+
+The synthetic fixture uses the current bundle writer. Tests cover current and nested legacy layouts, actual export attribution, malformed shapes, missing evidence, finalized usage, AST source versions, deterministic output, and input-write protection.
+
+```bash
+python3 -m pytest tests/test_task_quality_report.py
+python3 -m pytest tests/
+```
+
+The wider suite needs the repository's test dependencies. The standalone report itself does not need those dependencies.
 
 ## HPC4 ecosystem construction
 
