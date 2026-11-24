@@ -29,7 +29,7 @@ from src.gen.env_gen.checks import STATE_ROUND_TRIP_PREFIX
 from src.gen.env_gen.state import Verdict, validate_judge_output
 import src.gen.env_gen as module
 
-from tests.test_envgen_checks import GOOD_BODY, _manager
+from tests.test_envgen_checks import BAD_BODY, GOOD_BODY, _manager
 from tests.test_envgen_default_state import _FakeContextManager, _FakeToolManager, _env_with
 
 
@@ -192,6 +192,31 @@ def test_code_replay_failure_is_unassessed_or_cancelled(tmp_path, monkeypatch, f
 
 
 
+
+
+def test_repeated_deterministic_findings_block_blanket_judge_pass(tmp_path, monkeypatch):
+    env = _generator(tmp_path)
+    env.tool_manager = _manager(tmp_path, BAD_BODY)
+    try:
+        findings = module.run_checks(env.tool_manager, "ClaimsDesk")
+        assert any(not finding.startswith(STATE_ROUND_TRIP_PREFIX) for finding in findings)
+        context = EnvGenContext(config=env.config, id="repeated-checks", env_name="ClaimsDesk", sketch={})
+        context.code_path.write_text((tmp_path / "ClaimsDesk.py").read_text())
+        env._run_stage = AsyncMock(return_value={})
+        assert asyncio.run(env._check_written_code(context)) == EnvGenState.Coding
+        assert context.check_findings == findings
+        assert asyncio.run(env._check_written_code(context)) == EnvGenState.Judging
+        assert context.check_findings == findings
+
+        env.template = SimpleNamespace(build_system=lambda *_: "audit")
+        env.judge_agent = SimpleNamespace(name="JudgeAgent")
+        env._judge_one = AsyncMock(return_value=Verdict(decision=True))
+        monkeypatch.setattr(module, "probe_judge_calls", lambda *_: [])
+        assert asyncio.run(env.judge(context)) == EnvGenState.Coding
+        assert context.verdict.decision is False
+        assert context.verdict.check_findings == findings
+    finally:
+        env.tool_manager.shutdown()
 
 
 def test_judge_cannot_clear_current_schema_findings_by_avoiding_the_boundary(monkeypatch):
