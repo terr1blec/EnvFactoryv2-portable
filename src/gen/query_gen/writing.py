@@ -108,7 +108,7 @@ def annotate_writing_plan(phases: list, plan: dict, schedule: dict) -> None:
 def phase_writing_style(context, task=None) -> dict | None:
     """A repair's covered phase is authoritative even after its phase was committed."""
     scenario = context.current_scenario
-    if scenario is None:
+    if scenario is None or not any(getattr(phase, "writing_style", None) is not None for phase in scenario.phases):
         return None
     if task is not None and task.covered:
         if len(task.covered) != 1:

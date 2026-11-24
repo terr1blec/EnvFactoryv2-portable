@@ -543,6 +543,7 @@ def test_review_routes_frozen_child_conflicts_without_blocking_repairable_reques
         assert review_context.preserved_check_ids == ["refund"]
         first = len(reviewed) == 1
         output = {
+            "query_writing": {"decisions": [], "omissions": []},
             "checks": [{"check_id": check.id, "verdict": "ok", "problem": ""} for check in child_spec.checks],
             "levers": [{"lever": lever["lever"], "leak": ""} for lever in child_spec.levers],
             "clauses": [{"sentence": index, "kind": "obligation", "assertions": mapping,

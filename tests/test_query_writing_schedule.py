@@ -100,6 +100,12 @@ def test_phase_load_old_new_and_repair_identity():
         phase_writing_style(context, Task(covered=["missing"]))
 
 
+def test_unlabeled_legacy_context_does_not_add_phase_identity_requirements():
+    context = SimpleNamespace(current_scenario=Scenario(phases=[Phase(id="legacy")]))
+    assert phase_writing_style(context, Task(covered=["historical_id"])) is None
+    assert phase_writing_style(context, Task(covered=["one", "two"])) is None
+
+
 def test_plan_suffix_uses_actual_count_and_batch_namespace():
     schedules = opening_writing_schedules(100, DEFAULT_WRITING_WEIGHTS, 3)
     for index in (0, 1):
