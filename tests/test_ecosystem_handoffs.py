@@ -74,6 +74,25 @@ async def test_design_cases_gate_normal_publication_and_replay_real_wire(tmp_pat
                                      {m: e["code_sha256"] for m, e in entries.items()})
 
 
+@pytest.mark.asyncio
+async def test_native_publication_preserves_relative_evidence_path(tmp_path, monkeypatch):
+    from tests.test_ecosystem_grade import library
+
+    gen, original, base, seen, entries = library(tmp_path, monkeypatch)
+    spec = deepcopy(original)
+    spec["acceptance_cases"] = [quantity_case(6)]
+    save_ecosystems(gen.config.ecosystem_config_path, {"Linked": spec})
+    monkeypatch.chdir(tmp_path)
+    folder = Path("portable-evidence")
+    folder.mkdir()
+    audit = await gen._recover_handoffs(spec, base, folder)
+    receipt = load_ecosystems(gen.config.ecosystem_config_path)["Linked"]["handoff_validation"]
+    assert native_handoff_passed(spec, audit)
+    assert receipt["artifact"] == "portable-evidence/replay.json"
+    assert Path(receipt["artifact"]).is_file()
+    assert "name" not in json.loads(gen.config.ecosystem_config_path.read_text())["Linked"]
+    assert not seen
+
 
 NATIVE_SOURCE = r'''from copy import deepcopy
 from pydantic import BaseModel, Field

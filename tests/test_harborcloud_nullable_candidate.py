@@ -16,6 +16,12 @@ from src.tools.tool_manager import ToolManager
 ROOT = Path(__file__).resolve().parents[1]
 PATCH = ROOT / "tests/fixtures/harborcloud/nullable_minutes.patch"
 CONSUMERS = ("HarborDesk", "Ledgerline")
+SOURCE_HASHES = {
+    "HarborDesk": ("4a040a0015be1ba02d7b38dbbce63bc85407a4811db6701b97cc6848e8a54946",
+                   "a382040956331cb3abf9ae477d9b603ce82f11b2e5c2b1c1ef552aee291d9041"),
+    "Ledgerline": ("30369fb8cf5c2dd788c7dfeb280ae99494465efdfe5ed3b899657191abeab01e",
+                   "eaf62697ad14fbe1e68c9d8e30917451b47540e7dc6c68b7d3b8459a1614b108"),
+}
 
 
 @pytest.fixture(autouse=True)
@@ -39,17 +45,37 @@ def candidate_sources(tmp_path):
         path = PurePosixPath(header)
         assert path.parts[0] in ("a", "b") and ".." not in path.parts
         assert str(PurePosixPath(*path.parts[1:])) in allowed
+    baseline, candidate = tmp_path / "original", tmp_path / "candidate"
+    patches = {chunk.splitlines()[0]: "--- a/" + chunk
+               for chunk in PATCH.read_text().split("--- a/")[1:]}
     for name in CONSUMERS:
         source = ROOT / "envs_new/tools" / f"{name}.py"
-        target = tmp_path / "envs_new/tools" / source.name
+        canonical_bytes = source.read_bytes()
+        original_hash, candidate_hash = SOURCE_HASHES[name]
+        digest = hashlib.sha256(canonical_bytes).hexdigest()
+        assert digest in (original_hash, candidate_hash), f"Unknown canonical {name} source"
+        target = baseline / "envs_new/tools" / source.name
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+        target.write_bytes(canonical_bytes)
+        if digest == candidate_hash:
+            reversed_patch = subprocess.run(
+                ["patch", "-R", "-p1", "--batch", "--fuzz=0"],
+                input=patches[f"envs_new/tools/{name}.py"], cwd=baseline,
+                capture_output=True, text=True, check=False,
+            )
+            assert reversed_patch.returncode == 0, reversed_patch.stdout + reversed_patch.stderr
+        assert hashlib.sha256(target.read_bytes()).hexdigest() == original_hash
+        assert source.read_bytes() == canonical_bytes
+    shutil.copytree(baseline, candidate)
     applied = subprocess.run(
-        ["patch", "-p1", "--batch", "--fuzz=0", "-i", str(PATCH)],
-        cwd=tmp_path, capture_output=True, text=True, check=False,
+        ["patch", "--forward", "-p1", "--batch", "--fuzz=0", "-i", str(PATCH)],
+        cwd=candidate, capture_output=True, text=True, check=False,
     )
     assert applied.returncode == 0, applied.stdout + applied.stderr
-    return tmp_path
+    for name in CONSUMERS:
+        target = candidate / "envs_new/tools" / f"{name}.py"
+        assert hashlib.sha256(target.read_bytes()).hexdigest() == SOURCE_HASHES[name][1]
+    return candidate
 
 
 def manager_at(root, names=CONSUMERS):
@@ -108,7 +134,7 @@ def test_saved_event44_native_refuses_candidate_preserves_null(candidate_sources
                  if row["tool_name"] == "covenant_export_credit_decision"
                  and json.loads(row["result"]).get("decision_id") == payload["decision_id"]
                  and json.loads(row["result"]).get("decision_version") == 1)
-    for root, candidate in ((ROOT, False), (candidate_sources, True)):
+    for root, candidate in ((candidate_sources.parent / "original", False), (candidate_sources, True)):
         manager = manager_at(root, (name,))
         try:
             recipient_world(manager, name, ledger, payload)

@@ -21,7 +21,7 @@ def replay_module():
     return module
 
 
-def test_original_shared_scope_and_current_source_binding():
+def test_original_shared_scope_and_current_source_binding(tmp_path):
     module = replay_module()
     scope, edges, proofs = module.original_scope(ROOT)
     assert scope.startswith("Ecosystem: HarborCloud\n")
@@ -30,6 +30,44 @@ def test_original_shared_scope_and_current_source_binding():
     assert set(proofs) == set(module.MEMBERS)
     for proof in proofs.values():
         assert hashlib.sha256(Path(proof["source"]).read_bytes()).hexdigest() == proof["sha256"]
+    registry = json.loads((ROOT / "configs/environment_config.json").read_text())
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "envs_new/judges").mkdir(parents=True)
+    for name, proof in proofs.items():
+        registry[name]["path"] = proof["source"]
+        judge = json.loads(Path(proof["judge"]).read_text())
+        if name in ("HarborDesk", "Ledgerline"):
+            for scenario in judge["scenarios"]:
+                scenario.pop("trajectory", None)
+        (tmp_path / "envs_new/judges" / f"{name}.json").write_text(json.dumps(judge))
+    (tmp_path / "configs/environment_config.json").write_text(json.dumps(registry))
+    ecosystem_path = tmp_path / "configs/ecosystem_config.json"
+    ecosystem_path.write_text("{}")
+    compact_scope, compact_edges, compact_proofs = module.original_scope(tmp_path)
+    assert (compact_scope, compact_edges) == (scope, edges)
+    assert compact_proofs["HarborDesk"]["judge_scope_available"] is False
+    assert all(any(name in key for key in compact_proofs["HarborDesk"]["scope_sources"])
+               for name in ("Covenant", "Shipyard", "Watchtower"))
+    registered = module.candidate_spec(scope, edges, json.loads(CASES.read_text()))
+    ecosystem_path.write_text(json.dumps({"HarborCloud": registered}))
+    assert module.original_scope(tmp_path)[:2] == (scope, edges)
+    registered["facts"] += " conflicting facts"
+    ecosystem_path.write_text(json.dumps({"HarborCloud": registered}))
+    with pytest.raises(ValueError, match="disagree"):
+        module.original_scope(tmp_path)
+    registered["facts"] = scope
+    registered["handoffs"][0]["payload"] = {}
+    ecosystem_path.write_text(json.dumps({"HarborCloud": registered}))
+    with pytest.raises(ValueError, match="handoffs disagree"):
+        module.original_scope(tmp_path)
+    ecosystem_path.write_text("{}")
+    judge_path = tmp_path / "envs_new/judges/HarborDesk.json"
+    judge = json.loads(judge_path.read_text())
+    for scenario in judge["scenarios"]:
+        scenario["decision"] = False
+    judge_path.write_text(json.dumps(judge))
+    with pytest.raises(ValueError, match="passing current source-bound Judge"):
+        module.original_scope(tmp_path)
 
 
 def test_cases_cover_every_receiver_and_document_post_decision_refusal():
@@ -140,27 +178,57 @@ def test_cli_reports_semantic_failure_without_admission(tmp_path):
     assert next(case for case in summary["cases"] if case["id"] == cases[-2]["id"])["passed"] is False
 
 
-def test_native_cases_pass_but_incompatible_source_wires_keep_quarantine(tmp_path):
+def test_native_cases_enforce_exact_canonical_source_regime(tmp_path):
     protected = [ROOT / "configs/environment_config.json", ROOT / "configs/ecosystem_config.json",
                  ROOT / "envs_new/publication_manifest.json"]
     protected += [ROOT / "envs_new/judges" / f"{name}.json" for name in replay_module().MEMBERS]
     _, _, proofs = replay_module().original_scope(ROOT)
     protected += [Path(proof["source"]) for proof in proofs.values()]
     before = {path: path.read_bytes() for path in protected}
+    identities = {name: proofs[name]["sha256"] for name in ("HarborDesk", "Ledgerline")}
+    old = {"HarborDesk": "4a040a0015be1ba02d7b38dbbce63bc85407a4811db6701b97cc6848e8a54946",
+           "Ledgerline": "30369fb8cf5c2dd788c7dfeb280ae99494465efdfe5ed3b899657191abeab01e"}
+    fixed = {"HarborDesk": "a382040956331cb3abf9ae477d9b603ce82f11b2e5c2b1c1ef552aee291d9041",
+             "Ledgerline": "eaf62697ad14fbe1e68c9d8e30917451b47540e7dc6c68b7d3b8459a1614b108"}
+    assert identities == old or identities == fixed, "Unknown or partially restored canonical sources"
+    restored = identities == fixed
+    registry_before = json.loads(before[ROOT / "configs/ecosystem_config.json"])
+    assert ("HarborCloud" in registry_before) is restored
+    if restored:
+        module = replay_module()
+        scope, edges, _ = module.original_scope(ROOT)
+        declared = registry_before["HarborCloud"]
+        expected = module.candidate_spec(scope, edges, json.loads(CASES.read_text()))
+        for key in ("facts", "initial_time", "environments", "acceptance_cases"):
+            assert declared[key] == expected[key]
     completed = subprocess.run([sys.executable, str(SCRIPT), "--output-folder", str(tmp_path)],
                                cwd=ROOT, capture_output=True, text=True, timeout=120)
-    assert completed.returncode == 1, completed.stderr + completed.stdout
+    assert completed.returncode == (0 if restored else 1), completed.stderr + completed.stdout
     summary = json.loads((tmp_path / "summary.json").read_text())
     assert summary["diagnostic_only"] is True
-    registry_before = json.loads(before[ROOT / "configs/ecosystem_config.json"])
-    assert summary["registered"] is ("HarborCloud" in registry_before)
+    assert summary["registered"] is restored
     assert summary["publication_unchanged"] is True
     assert summary["blocked_execution_attempts"] == {"network": 0, "model": 0}
     assert summary["model_requests"] == 0
-    assert summary["status"] == "invalid_sources"
+    assert summary["status"] == ("passed" if restored else "invalid_sources")
     assert summary["native_regression_status"] == "passed"
+    assert len(summary["source_checks"]) == 9
     incompatible = [row for row in summary["source_checks"] if row["status"] == "incompatible"]
-    assert {row["recipient"] for row in incompatible} == {"HarborDesk", "Ledgerline"}
+    assert {row["recipient"] for row in incompatible} == (set() if restored else {"HarborDesk", "Ledgerline"})
+    if restored:
+        from src.gen.eco_gen.registry import native_handoff_passed
+
+        assert all(row["status"] in {"compatible", "needs_evidence"} for row in summary["source_checks"])
+        published = registry_before["HarborCloud"]
+        native_path = published["handoff_validation"]["artifact"]
+        assert native_path in summary["publication_hashes_before"]
+        assert native_path in summary["publication_hashes_after"]
+        native = json.loads((ROOT / native_path).read_text())
+        assert native_handoff_passed(published, native)
+        assert native["source_hashes"] == {name: proof["sha256"] for name, proof in proofs.items()}
+        assert len(native["checks"]) == 9 and all(check["passed"] for check in native["checks"])
+    else:
+        assert sum(row["status"] == "compatible" and row["passed"] for row in summary["source_checks"]) == 7
     assert all(row["producer"] == "Covenant" for row in incompatible)
     assert all({conflict["field"] for conflict in row["conflicts"]} == {"sla_target_minutes"}
                for row in incompatible)

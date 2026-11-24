@@ -585,9 +585,12 @@ class EcoGen(Gen):
                 return "stale_snapshot: published recovery requirements changed during handoff validation."
             receipt = {"passed": passed, "contract_hash": handoff_fingerprint(receipt_spec),
                        "source_hashes": dict(hashes) if passed else {},
-                       "artifact": str(Path(audit["artifact"]).resolve())}
+                       "artifact": str(Path(audit["artifact"]))}
             latest[spec["name"]] = {**deepcopy(receipt_spec), "handoff_validation": receipt}
-            files[destination] = json_bytes(latest)
+            files[destination] = json_bytes({
+                name: {key: value for key, value in definition.items() if key != "name"}
+                for name, definition in latest.items()
+            })
             if regression_cases:
                 files[Path(audit["artifact"]).parent / "regression_suite.json"] = json_bytes({
                     "published": True, "ecosystem": receipt_spec["name"], "source_hashes": hashes,

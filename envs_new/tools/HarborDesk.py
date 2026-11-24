@@ -463,7 +463,7 @@ class CreditDecision(BaseModel):
     outcome: Literal["APPROVED", "PARTIAL", "DENIED"] = Field(description="Credit outcome.")
     credit_amount: float = Field(ge=0, description="Decimal USD quantized to two places.")
     currency: Literal["USD"] = Field(description="USD.")
-    sla_target_minutes: int = Field(ge=0, description="Covenant's SLA target evidence; read-only.")
+    sla_target_minutes: Optional[int] = Field(ge=0, description="Covenant's SLA target evidence; read-only.")
     actual_minutes: int = Field(ge=0, description="Covenant's measured actual minutes; read-only.")
     reason_code: ReasonCode = Field(description="Covenant reason code.")
     decided_at: str = Field(description="Instant Covenant decided.")
@@ -2572,7 +2572,7 @@ class HarborDesk:
         outcome: Literal["APPROVED", "PARTIAL", "DENIED"],
         credit_amount: float,
         currency: Literal["USD"],
-        sla_target_minutes: int,
+        sla_target_minutes: Optional[int],
         actual_minutes: int,
         reason_code: Literal[
             "SLA_RESPONSE_BREACH",
@@ -2622,7 +2622,10 @@ class HarborDesk:
             outcome_value = _enum(outcome, OUTCOME_VALUES, "outcome")
             amount = _money(credit_amount, "credit_amount")
             currency_value = _enum(currency, ("USD",), "currency")
-            target_minutes = _int_arg(sla_target_minutes, "sla_target_minutes", minimum=0)
+            target_minutes = (
+                None if sla_target_minutes is None
+                else _int_arg(sla_target_minutes, "sla_target_minutes", minimum=0)
+            )
             actual_minutes_value = _int_arg(actual_minutes, "actual_minutes", minimum=0)
             reason_value = _enum(reason_code, REASON_CODE_VALUES, "reason_code")
             decided_value = _norm_instant(decided_at, "decided_at")

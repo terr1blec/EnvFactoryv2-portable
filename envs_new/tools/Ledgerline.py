@@ -160,7 +160,7 @@ class ReceivedCreditDecision(BaseModel):
         description="Decimal USD amount quantized to two places; DENIED is 0.00. Copied, never recomputed.",
     )
     currency: Literal["USD"] = Field(description="USD, uppercase ISO code fixed by the shared contract.")
-    sla_target_minutes: int = Field(
+    sla_target_minutes: Optional[int] = Field(
         ge=0, description="Covenant plan/SLA snapshot in minutes, carried unchanged and never recomputed."
     )
     actual_minutes: int = Field(
@@ -554,7 +554,7 @@ class Ledgerline:
         outcome: Literal["APPROVED", "PARTIAL", "DENIED"],
         credit_amount: float,
         currency: str,
-        sla_target_minutes: int,
+        sla_target_minutes: Optional[int],
         actual_minutes: int,
         reason_code: Literal[
             "SLA_RESPONSE_BREACH",
@@ -608,13 +608,18 @@ class Ledgerline:
         for value, field, minimum in (
             (decision_version, "decision_version", 1),
             (review_request_version, "review_request_version", 1),
-            (sla_target_minutes, "sla_target_minutes", 0),
             (actual_minutes, "actual_minutes", 0),
         ):
             if not _is_int(value):
                 return _refuse("INVALID_ARGUMENT", f"{field} must be an integer", field)
             if value < minimum:
                 return _refuse("INVALID_ARGUMENT", f"{field} must be at least {minimum}", field)
+        if sla_target_minutes is not None:
+            if not _is_int(sla_target_minutes) or sla_target_minutes < 0:
+                return _refuse(
+                    "INVALID_ARGUMENT", "sla_target_minutes must be a nonnegative integer or null",
+                    "sla_target_minutes",
+                )
         if supersedes_version is not None and not _is_int(supersedes_version):
             return _refuse(
                 "INVALID_ARGUMENT", "supersedes_version must be an integer or null", "supersedes_version"

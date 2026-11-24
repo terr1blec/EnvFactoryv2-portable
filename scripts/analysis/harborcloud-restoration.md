@@ -1,98 +1,103 @@
-# HarborCloud restoration diagnosis
+# HarborCloud restoration
 
-HarborCloud remains quarantined. This change supplies offline evidence and an isolated candidate repair, not ecosystem admission.
+HarborCloud is re-admitted on this branch. The saved-ecosystem selector can choose its five support operators. No other quarantined chain is changed.
 
-## Current source identities
+## Source identities
 
-The [publication manifest](../../envs_new/publication_manifest.json) records `receipt_passed=false` and `source_matches=false` for HarborCloud. All five published member files nevertheless match both the [environment registry](../../configs/environment_config.json) and their saved member Judges. The missing ecosystem proof cannot be inferred from member admission alone.
+All five source hashes match the [environment registry](../../configs/environment_config.json), current member Judges, and [native joint proof](../../envs_new/verification/ecosystem/HarborCloud/802df6fabc744acd8748285605e1eafe/replay.json).
 
-| Member | SHA-256 |
+| Member | Current SHA-256 |
 | --- | --- |
-| HarborDesk | `4a040a0015be1ba02d7b38dbbce63bc85407a4811db6701b97cc6848e8a54946` |
+| HarborDesk | `a382040956331cb3abf9ae477d9b603ce82f11b2e5c2b1c1ef552aee291d9041` |
 | Shipyard | `6e6ffa521058c9c5425a2b57b7044b595f97635e7f3404389166c3674348df0f` |
 | Watchtower | `eb6b0b405de35b2c36f21077a99565dcc430133d8afa915c6fbb09b4e44a71dc` |
 | Covenant | `b65f88e6467531bce8345da7f7c77d138fb0c2477161a6535be7a412b7845775` |
-| Ledgerline | `30369fb8cf5c2dd788c7dfeb280ae99494465efdfe5ed3b899657191abeab01e` |
+| Ledgerline | `eaf62697ad14fbe1e68c9d8e30917451b47540e7dc6c68b7d3b8459a1614b108` |
 
-The saved Judge trajectories contain identical original shared scope in all five reports. The replay reconstructs responsibilities, opening facts, and nine directed handoffs from that scope. It preserves all six original handoff fields without adding requirements or changing the registry validator.
+HarborDesk previously had hash `4a040a0015be1ba02d7b38dbbce63bc85407a4811db6701b97cc6848e8a54946`. Ledgerline previously had `30369fb8cf5c2dd788c7dfeb280ae99494465efdfe5ed3b899657191abeab01e`. The other three members are unchanged.
 
-## Reproduce offline
+## What blocked admission
 
-Run from the repository root with the Python 3.12 environment described in the [root README](../../README.md#L272-L295). Choose a fresh output folder on each run.
+The original quarantine recorded no passing source-current ecosystem proof. An initial normal build in a private library ran all 14 cases successfully, then the independent source-compatibility gate refused strict admission.
+
+The existing [Covenant Judge](../../envs_new/judges/Covenant.json) contains a successful export at ledger event 44 with `outcome=DENIED`, `reason_code=OUT_OF_SCOPE`, `sla_target_minutes=null`, `actual_minutes=100`, and `credit_amount=0.0`. Covenant's [decision model](../../envs_new/tools/Covenant.py#L277) permits that null target. The old receiver schemas, stored models, and runtime guards required an integer.
+
+[HarborDesk](../../envs_new/tools/HarborDesk.py#L2563-L2629) and [Ledgerline](../../envs_new/tools/Ledgerline.py#L550-L625) now accept and preserve a null target. Non-null targets remain nonnegative integers. `actual_minutes` remains a nonnegative integer. The [exact repair patch](../../tests/fixtures/harborcloud/nullable_minutes.patch) is also used to reconstruct the old versions privately in regression tests. No canonical source is reverse-patched by a test.
+
+## Genuine admission, not a registry shortcut
+
+After explicit model authorization, each changed member received one fresh EnvGen Judge audit in a private library. Both passed with no incomplete verdict or unresolved check finding. They started at Judging with the prepared source, one iteration, `max_judge_rounds=1`, 80 interaction steps, zero output or connection retries, and a 16,384-token response cap. No Research, Code, model-driven ecosystem repair, or extra contract-alignment call was run.
+
+EnvGen's normal `terminate` generated the new source-bound Judge artifacts. Full live ledgers were retained privately before the current publication boundary shortened diagnostics. All 97 HarborDesk calls and 83 Ledgerline calls were then re-executed offline with exact result and before/after-state-hash comparisons. Both fresh audits include an actual successful null-target import, public readback, and held-state duplicate refusal. The bounded selected [execution witnesses and paid usage](../../envs_new/verification/ecosystem/HarborCloud/802df6fabc744acd8748285605e1eafe/paid-validation.json) preserve those observations without editing admission decisions. They also record the first successful event and state/result hashes for every public tool, covering all 18 HarborDesk tools and all 10 Ledgerline tools.
+
+The two member updates used the shared library's locked, crash-recoverable `commit`, with captured consumer state and consumer validation. They had no other verified ecosystem consumers. Generated source, sketch, and Judge bytes were copied without changing the Judge decisions. Their registry entries retain canonical relative source paths.
+
+The ecosystem definition was restored through `EcoGen._save_new` and `build_environments`. The latter required every declared case, froze current sources, performed strict native replay, and published its receipt through `_record_handoff_validation` and the normal guarded commit. No receipt was fabricated, retagged, or manually amended. Relative artifact paths are preserved so the proof remains usable in another checkout.
+
+The [publication manifest](../../envs_new/publication_manifest.json) now lists HarborCloud with its genuine proof and removes only its old withheld entry. A restoration record preserves that prior quarantine status. Published member diagnostic call counts distinguish retained calls from omitted calls and the independently replayed full ledgers.
+
+## Actual handoff evidence
+
+The generated [build report](../../envs_new/verification/ecosystem/HarborCloud/802df6fabc744acd8748285605e1eafe/build.json), [regressions](../../envs_new/verification/ecosystem/HarborCloud/802df6fabc744acd8748285605e1eafe/regressions.json), and [strict replay](../../envs_new/verification/ecosystem/HarborCloud/802df6fabc744acd8748285605e1eafe/replay.json) contain actual public arguments, outputs, state hashes, source bindings, and duplicate observations.
+
+All 14 mandatory cases pass. They cover three lifecycles, malformed-version refusal on each of the nine edges, documented post-decision refusal, and an 80-call combined scenario. The combined strict replay completes 25 receipt/readback/duplicate witnesses across all nine edges. The separate lifecycle cases also replay earlier actual outputs after retirement, require native refusal, and read back unchanged terminal status and version on all nine edges. Controller refusals are not counted as member evidence.
+
+Every case starts in fresh default worlds and uses shared-clock advancement. Normal imports forward actual producer outputs through `$result`. Integer-index reads occur only in the supported acceptance-case format, not an unregistrable terminal-contract extension. The original six handoff fields and settled business rules remain unchanged.
+
+HarborDesk still refuses another `SUBMITTED` review after receiving a decision. This is its documented existing contract, not a defect to remove. A post-decision withdrawal instead leads to Covenant's denial and Ledgerline's void. Those paths remain tested.
+
+## Selection and diversity
+
+The [reachability proof](../../envs_new/verification/ecosystem/HarborCloud/802df6fabc744acd8748285605e1eafe/reachability.json) runs the production saved-ecosystem filter and `EcoGen.select`, which ScenGen uses. All five HarborCloud targets are observed in deterministic named-selection trials. It makes no model calls.
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Usable saved ecosystems | 22 | 23 |
+| Reachable members | 109 | 114 |
+| Agriculture members | 52 | 52 |
+| Agriculture member share | 47.7% | 45.6% |
+| Agriculture ecosystems | 10/22 | 10/23 |
+
+The agricultural classification keeps the audit's original ten named ecosystems. Their membership sums to 52 under the current registry. This is a saved-selector diversity change, not a measured task-generation or training benefit.
+
+## Paid usage and limits
+
+The official model ID is `deepseek-flash`. The local LiteLLM route was `deepseek/deepseek-flash` with the `deepseek` provider alias. The proposed `deepseek-v4-flash` ID was not available and was not used.
+
+| Actual model usage | Count |
+| --- | --- |
+| Route probe requests | 1 |
+| HarborDesk Judge requests | 41 |
+| Ledgerline Judge requests | 30 |
+| Total completion requests | 72 |
+| Input tokens | 5,113,050 |
+| Output tokens | 60,133 |
+| Total tokens | 5,173,183 |
+| Observed official-account debit | CNY 0.47 |
+| Native joint replay model requests | 0 |
+
+The debit is the observed official balance difference at the post-audit check, with CNY 0.01 precision. It is not a repository-price estimate or a per-request invoice. The total includes this ticket's nine-token route probe. It excludes the operator's earlier connectivity test.
+
+The authorization ceiling was the lower of $5 and available account funds. Requests were serialized under a durable spend guard with before-request balance checks, conservative response reservations, a near-ceiling stop, and a request-count cap. The completed batch stayed far below the authorized ceiling. Credentials were loaded only in ticket-workspace processes. No secret was committed, printed, or written into artifacts. The original project checkout's working files were not modified.
+
+## Reproduce without model calls
+
+Run from the repository root with the Python 3.12 environment in the [root README](../../README.md#L272-L295). Use a fresh output folder.
 
 ```bash
 PYTHON_DOTENV_DISABLED=1 python3 scripts/analysis/replay_harborcloud.py \
   --output-folder "$(mktemp -d /tmp/harborcloud.XXXXXX)"
+PYTHON_DOTENV_DISABLED=1 LITELLM_LOCAL_MODEL_COST_MAP=True python3 -m pytest tests/ -ra
 ```
 
-The current command exits with code 1 because its source-compatibility checks find two incompatible credit-decision receivers. All 14 declared regression cases pass. The summary reports these two facts separately. Exit code 2 indicates an operational failure, an attempted network or model execution, or a publication-state change. Wrong working directories and reused artifact paths are refused before writing evidence.
+The replay exits 0 with all 14 cases passing, zero model or network attempts, and unchanged publication hashes. Its source-hint checks distinguish a compatible observed wire from a missing example in compact Judge diagnostics. The saved strict native proof independently covers all nine current-source edges. The script never publishes a receipt or replaces a missing observation with a claimed PASS.
 
-The generated summary and native report retain source checks, actual public arguments, outputs, state hashes, receiver readbacks, and native duplicate probes. Publication-file hashes before and after the run verify nonmutation. These reports are not publication receipts.
+Wrong working directories, reused output artifacts, incomplete evidence, attempted network/model execution, or changed publication files return exit code 2. A concrete source incompatibility or failed case returns 1. Current source/Judge hash mismatches fail before evidence execution.
 
-The command disables dotenv loading and blocks Python TCP connections, DNS lookups, and `socket.sendto` calls. It constructs no model client. It uses the existing native `EcoGen.audit_handoffs` regression driver. Each scenario starts with fresh default worlds and advances all clocks together. Normal transfers forward actual producer outputs through `$result`. Invalid-version imports and stale redelivery explicitly require native refusal and preserve receiver state.
+## Verification limits
 
-## The actual admission blocker is a nullable credit field
+The full README suite reports `4056 passed, 24 skipped`, with no failures. Before publication, the rebased branch reported `4055 passed, 24 skipped`; the additional test checks portable, name-free native publication. The same 24 optional upstream AutomationBench tests remain skipped. No test was removed or newly skipped.
 
-A normal `build_environments` attempt in a private temporary library ran the declared cases, then attempted strict native replay through `_recover_handoffs`. Its source-compatibility gate refused publication before model execution.
+The tests cover the old null refusal, current null preservation, duplicate atomicity, invalid-value rejection, compact-Judge scope recovery, source bindings, portable native proof paths, and unchanged-registry replay. Published Judge diagnostics follow the current bounded-history policy. Their retained call counts are not presented as complete live audit transcripts.
 
-The current, source-bound [Covenant Judge](../../envs_new/judges/Covenant.json) contains a successful `covenant_export_credit_decision` at ledger event 44. It emits a `DENIED`, `OUT_OF_SCOPE` correction with `sla_target_minutes=null`, `actual_minutes=100`, and `credit_amount=0.0`. Covenant's [decision model](../../envs_new/tools/Covenant.py#L277) explicitly permits the null target.
-
-Both [HarborDesk](../../envs_new/tools/HarborDesk.py#L2563-L2626) and [Ledgerline](../../envs_new/tools/Ledgerline.py#L550-L617) advertise `sla_target_minutes` as an integer and require an integer in their stored models and runtime guards. Their schemas cannot accept that genuine producer output. Seven source compatibility checks pass. The two Covenant decision edges fail on this field. Removing the null producer observation, weakening the source checks, or declaring success from the passing regression cases would bypass admission.
-
-The isolated [candidate patch](../../tests/fixtures/harborcloud/nullable_minutes.patch) changes only those receivers' nullable-target representation and validation. It does not make `actual_minutes` nullable. Candidate tests apply the patch to private source copies, not the published library. Fresh source-bound member Judges are still required before either changed source can replace its admitted version. The candidate test's Covenant replay uses saved peer-request inputs and prepared receiver prerequisites. It is a per-member regression, not fresh joint proof that HarborDesk produces every saved upstream request. Fresh targetless-case attempts are also tested and correctly retain Covenant's `MISSING_SEVERITY_TARGET` refusal.
-
-## Existing business rules are preserved
-
-An early diagnostic treated post-decision `SUBMITTED` review correction as a defect. Review found that this was an interpretation, not an explicit shared requirement. HarborDesk's settled Draft, [public documentation and implementation](../../envs_new/tools/HarborDesk.py#L2077-L2126), and accepted member Judge all refuse it. The explicitly supported post-decision version is withdrawal, followed by Covenant's denial and Ledgerline's void.
-
-The final cases assert the documented refusal and retain that actual output. They do not change the existing business rule. Normal pre-decision corrections and post-decision withdrawals are tested separately.
-
-The first diagnostic also used integer-index terminal paths that the registry validator rejects. The final specification does not use that augmentation. Instead, declared acceptance cases replay old producer outputs after retirement, require native refusal, and read back the unchanged terminal status and version. These cases are accepted by the unmodified registry validator and remain mandatory for publication.
-
-## Coverage and limits
-
-All 14 regression cases pass. They include three lifecycles, nine malformed-version refusal cases, the documented post-decision refusal, and one combined 80-call scenario. The combined scenario completes 25 native receipt/readback/duplicate witnesses across all nine edges. Individual lifecycle cases additionally prove nine stale-delivery refusals and terminal readbacks. No controller refusal is counted as member evidence.
-
-The cases do not exhaust every engineering status, partial-credit amount, incident recurrence, identity-replacement path, or concurrent delivery order. They do not measure task quality or training benefit. The independent source-compatibility checks still block admission on the nullable field described above.
-
-## Selection and diversity are unchanged
-
-Neither registry, the publication manifest, published member sources, nor saved Judges are changed by this PR. The normal publication attempt used a disposable private registry, not the canonical library. No receipt was forged or edited.
-
-On baseline `5564ca1`, the production saved-ecosystem filter returns 22 ecosystems and 109 members. HarborCloud is absent. Using the original audit's agriculture classification, agriculture remains 10/22 ecosystems and 52/109 members, or 47.7% of members. The classification's ten named ecosystems sum to 52 members in the current registry. A successful addition of HarborCloud would make the member share 52/114, or 45.6%. That is a projection, not an achieved improvement.
-
-## Verification record
-
-The full README test command, run with Python 3.12 and the pinned Slime source, reports `4036 passed, 24 skipped` with no failures. The unchanged baseline reports `4008 passed, 24 skipped`. The 28 added tests comprise nine replay checks and 19 isolated candidate checks. The 24 skips require the optional external AutomationBench installation.
-
-The final offline diagnostic exits 1 with `status=invalid_sources` and `native_regression_status=passed`. All 14 cases pass, all nine handoffs have completed native witnesses, both execution-attempt counters are zero, and publication hashes are unchanged. The two incompatible source checks remain visible rather than disappearing behind a passing regression subset.
-
-An earlier system Python 3.13 run lacked the pinned submodule and used incompatible dependency versions. Switching to the README's Python 3.12 environment resolved those test failures without changing tests or adding skips.
-
-## Model approval needed before admission
-
-The next paid steps are contract alignment and fresh member Judges for HarborDesk and Ledgerline after applying the tested candidate repair. Propose one Judge round per changed member. Preserve the other three members. Then rerun every declared case and strict joint replay under the normal guarded publication path. Stop rather than falling back to a model-driven ecosystem audit if offline joint evidence remains insufficient. Task generation is not part of this proposed batch.
-
-The proposed route is the `deepseek` provider alias with `DEEPSEEK_MODEL=deepseek-v4-flash`, if the operator confirms that model is available. Run locally in this isolated worktree. Inject this project's `DEEPSEEK_MODEL`, `DEEPSEEK_API_KEY`, and `DEEPSEEK_BASE_URL` into the authorized process. Do not copy another project's credentials or send keys in chat. HPC4 requires an explicitly supplied route and execution environment instead.
-
-The proposed first batch explicitly overrides both members' requalification configurations. It does not use the default four Judge audits per EnvGen attempt. Set `LITELLM_LOCAL_MODEL_COST_MAP=True` before importing the generation package to prevent an unrelated cost-map fetch.
-
-```python
-from src.gen import Gen
-from src.gen.env_gen import EnvGenConfig
-
-one_audit = Gen.load_config(
-    EnvGenConfig, "configs/gen/env_gen.yaml",
-    max_judge_rounds=1,
-    max_iterations=1,
-    max_interaction_steps=80,
-    output_max_retries=0,
-    connection_max_retries=0,
-)
-```
-
-Use that configuration for one Judge audit per changed member, starting at `EnvGenState.Judging` with the tested source already prepared. Do not start in Research or Coding, invoke `grade()` as a substitute, or run full generation or automatic EcoGen repair. Allow at most one contract-alignment call per member before preparing that state. A failure ends this first batch; further Judge rounds require another decision. Earlier admission took three Judge rounds and six iterations for HarborDesk, and two rounds and four iterations for Ledgerline. One round each may therefore be insufficient.
-
-Estimate 60–200 model requests for this bounded first attempt and contract alignment, with 2–15 million cumulative input tokens and 60,000–300,000 output tokens. This is a planning estimate, not a hard request bound. The 80 tool rounds apply per Judge audit, not per member across default retries. The unchanged `max_sdk_turns=15` permits internal SDK turns, so even two audits can exceed the request estimate. The operator-enforced cost ceiling below must cover that uncertainty. For scale, the five members expose 57 public tools with 84,216 serialized schema characters. There is no measured prior API usage for these proposed runs.
-
-The [repository rates](../../src/utils/pricing.py#L7) estimate uncached `deepseek-v4-flash` input at $0.15 per million tokens and output at $0.60 per million. That yields approximately $0.34–$2.43 before gateway markup or additional rounds. Request an operator-enforced $5 first-batch ceiling. Stop for a new decision if another model route or further repair rounds are needed. These are repository estimates, not a provider quote. No paid project-model call has been made.
+The cases do not exhaust every engineering status, partial-credit amount, recurrence, identity-replacement path, or concurrent delivery order. No task-quality, solver-success, or training-benefit claim is made.

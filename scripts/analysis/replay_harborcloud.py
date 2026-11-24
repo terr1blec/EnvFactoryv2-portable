@@ -25,9 +25,16 @@ def original_scope(root):
     for name in MEMBERS:
         judge_path = root / "envs_new/judges" / f"{name}.json"
         judge = json.loads(judge_path.read_text())
-        text = judge["scenarios"][0]["trajectory"][0]["content"]
-        block = text[text.index("Ecosystem: HarborCloud"):text.index("\nBuild ONLY")].strip()
-        blocks[name] = block
+        scenarios = judge.get("scenarios", [])
+        for index, scenario in enumerate(scenarios):
+            trajectory = scenario.get("trajectory", [])
+            if not trajectory:
+                continue
+            text = trajectory[0].get("content", "")
+            if "Ecosystem: HarborCloud" not in text or "\nBuild ONLY" not in text:
+                raise ValueError(f"{name} available Judge trajectory lacks the original shared scope")
+            blocks[f"{name}/scenarios/{index}"] = text[
+                text.index("Ecosystem: HarborCloud"):text.index("\nBuild ONLY")].strip()
         entry = registry[name]
         source_path = Path(entry["path"])
         if not source_path.is_absolute():
@@ -35,13 +42,31 @@ def original_scope(root):
         digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
         if digest != entry["code_sha256"] or digest != judge["code_sha256"]:
             raise ValueError(f"{name} source differs from its registered or saved Judge hash")
-        proofs[name] = {"source": str(source_path), "sha256": digest,
-                        "judge": str(judge_path), "shared_scope_sha256": hashlib.sha256(block.encode()).hexdigest()}
-    if len(set(blocks.values())) != 1:
-        raise ValueError("The five original shared scopes disagree")
-    block = blocks[MEMBERS[0]]
+        if not any(scenario.get("decision") is True and scenario.get("code_hash") == digest
+                   and scenario.get("tool_ledger") for scenario in scenarios):
+            raise ValueError(f"{name} lacks a passing current source-bound Judge with native evidence")
+        proofs[name] = {"source": str(source_path), "sha256": digest, "judge": str(judge_path),
+                        "judge_scope_available": any(key.startswith(name + "/") for key in blocks)}
+    ecosystem_path = root / "configs/ecosystem_config.json"
+    registered = json.loads(ecosystem_path.read_text()).get("HarborCloud")
+    saved_blocks = dict(blocks)
+    if registered is not None:
+        blocks["configs/ecosystem_config.json/HarborCloud/facts"] = registered["facts"]
+    if not blocks or len(set(blocks.values())) != 1:
+        raise ValueError("Available original shared scopes and registered HarborCloud facts disagree or are missing")
+    block = next(iter(blocks.values()))
     handoffs = json.loads(next(line.split(": ", 1)[1] for line in block.splitlines()
                               if line.startswith("Shared handoff contracts ")))
+    if registered is not None:
+        keys = ("producer", "recipient", "produce_tool", "receive_tool", "payload_path", "payload")
+        registered_handoffs = [{key: edge[key] for key in keys} for edge in registered["handoffs"]]
+        if registered_handoffs != handoffs:
+            raise ValueError("Registered HarborCloud handoffs disagree with the original six-field contracts")
+    for proof in proofs.values():
+        proof.update(shared_scope_sha256=hashlib.sha256(block.encode()).hexdigest(),
+                     scope_sources=list(blocks), saved_original_scope_sources=list(saved_blocks),
+                     scope_binding="registered facts and original handoffs" if registered is not None
+                     else "available saved original Judge scopes")
     return block, handoffs, proofs
 
 
@@ -60,8 +85,9 @@ def candidate_spec(block, handoffs, cases):
 def publication_hashes(root):
     paths = [root / "configs/environment_config.json", root / "configs/ecosystem_config.json",
              root / "envs_new/publication_manifest.json",
-             *(root / "envs_new/verification/ecosystems").glob("*.json")]
-    return {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
+             *(root / "envs_new/verification").rglob("*")]
+    return {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in paths if path.is_file()}
 
 
 def output_folder(path):
