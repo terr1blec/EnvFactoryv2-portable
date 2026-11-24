@@ -21,6 +21,10 @@ from slime.utils.types import Sample
 from src.tools.tool_manager import get_snapshot_tool_manager
 from src.tools.tool_parser import get_tool_parser
 from src.utils.parser import to_JSON
+from src.utils.chat_template import (
+    _map_tokens_to_ids, _render_messages,
+    _render_new_messages, _strip_reasoning_in_history,
+)
 from src.rollout.slime.format_mask import locate_malformed_token_spans, locate_tool_call_token_spans
 from src.rollout.slime.local_feedback import feedback_enabled
 from src.rollout.slime.repetition import RepetitionTracker, state_digest
@@ -38,15 +42,9 @@ DEFAULT_STOP_ON_MALFORMED_TOOL_CALLS = True
 DEFAULT_REWARD = {"score": 0.0, "task_score": 0.0, "success": 0.0, "penalty": 0.0,
                   "penalty_length": 0.0, "penalty_format": 0.0, "penalty_repetition": 0.0,
                   "graded": 0.0, "grader_error": 0.0}
-DEFAULT_STRIP_REASONING = None
 TOOL_PARSE_ERROR = "Your previous messages look like a tool call but failed to parse. Please use the exact tool-calling format from your system prompt."
 
-_REASON_PROBE = "\x00reasoning\x00"
-
 _BLOCKING_EXECUTOR: ThreadPoolExecutor | None = None
-
-_TEMPLATE_PREFIX: str | None = None
-_TURN_SEPARATOR: str = ""
 
 
 def _cfg(args, name: str, default: Any = None) -> Any:
@@ -97,88 +95,6 @@ def _truncate(text: str | None, max_length: int, side: str) -> str | None:
     left = (max_length + 1) // 2
     right = max_length // 2
     return text[:left] + "...(truncated)..." + (text[-right:] if right else "")
-
-
-def _strip_reasoning_in_history(tokenizer, content: str) -> str:
-    """Strip the reasoning content based on the chat template. Qwen3 drops the reasoning block, Qwen3.5 keeps it."""
-    if "</think>" not in content:
-        return content
-
-    global DEFAULT_STRIP_REASONING
-    if DEFAULT_STRIP_REASONING is None:
-        probe_messages = [
-            {"role": "user", "content": "_"},
-            {"role": "assistant", "content": f"{_REASON_PROBE}\n</think>\n\n_"},
-            {"role": "tool", "content": "_"},
-        ]
-        try:
-            DEFAULT_STRIP_REASONING = _REASON_PROBE not in _render_messages(tokenizer, probe_messages, [], False)
-        except Exception:
-            DEFAULT_STRIP_REASONING = True
-
-    if DEFAULT_STRIP_REASONING:
-        return content.split("</think>")[-1].lstrip("\n")
-    return content
-
-
-def _map_tokens_to_ids(tokenizer, tokens: list[str] | str | None) -> list[int]:
-    """Map special tokens to ids, dropping any the tokenizer does not know as a real token."""
-    if not tokens:
-        return []
-    if isinstance(tokens, str):
-        tokens = [tokens]
-    unk_id = getattr(tokenizer, "unk_token_id", None)
-    ids = []
-    for token in tokens:
-        token_id = tokenizer.convert_tokens_to_ids(token)
-        if token_id is None or (unk_id is not None and token_id == unk_id):
-            logger.warning(f"⚠️ Token {token!r} is not in the tokenizer vocabulary; skip it.")
-            continue
-        ids.append(token_id)
-    return sorted(set(ids))
-
-
-def _render_messages(tokenizer, messages: list[dict], tools: list[dict], add_generation_prompt: bool) -> str:
-    """Render a conversation with the tokenizer's chat template."""
-    return tokenizer.apply_chat_template(
-        messages, tools=tools or None, tokenize=False, add_generation_prompt=add_generation_prompt
-    )
-
-
-def _render_delta(
-    tokenizer, messages: list[dict], new_messages: list[dict], tools: list[dict], eos: str,
-) -> str | None:
-    """Render the new messages by comparing the delta between full and history."""
-    before = _render_messages(tokenizer, messages, tools, False)
-    cut = before.rfind(eos)
-    if cut < 0:
-        return None
-    cut += len(eos)
-    after = _render_messages(tokenizer, messages + new_messages, tools, True)
-    if after[:cut] != before[:cut]:
-        return None
-    return after[cut:]
-
-
-def _render_new(tokenizer, new_messages: list[dict], eos: str) -> str:
-    """Directly render the new messages."""
-    global _TEMPLATE_PREFIX, _TURN_SEPARATOR
-    if _TEMPLATE_PREFIX is None:
-        probe = [{"role": "user", "content": ""}]
-        one = _render_messages(tokenizer, probe, [], False)
-        two = _render_messages(tokenizer, probe * 2, [], False)
-        _TEMPLATE_PREFIX = one[: len(one) - (len(two) - len(one))]
-        _TURN_SEPARATOR = one[one.rfind(eos) + len(eos) :]
-
-    text = _render_messages(tokenizer, new_messages, [], True)
-    return _TURN_SEPARATOR + text.removeprefix(_TEMPLATE_PREFIX)
-
-
-def _render_new_messages(
-    tokenizer, messages: list[dict], new_messages: list[dict], tools: list[dict], eos: str,
-) -> str:
-    """Render only the newly added messages, preferring the delta against the full history."""
-    return _render_delta(tokenizer, messages, new_messages, tools, eos) or _render_new(tokenizer, new_messages, eos)
 
 
 async def _append_messages(

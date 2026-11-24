@@ -208,7 +208,7 @@ def test_batch_provenance_is_local_and_does_not_bleed_between_destinations(tmp_p
 def test_resume_keeps_original_provenance_and_clears_stale_outcome(tmp_path, monkeypatch):
     from src.utils import provenance
     monkeypatch.setattr(provenance, "_RECORDS", {})
-    monkeypatch.setattr(provenance, "run_record", lambda: {"run_id": "first", "started_at": "T0", "commit": "abc"})
+    monkeypatch.setattr(provenance, "run_record", lambda identifier=None: {"run_id": identifier or "first", "started_at": "T0", "commit": "abc"})
     monkeypatch.setattr(provenance, "utc_now", lambda: "T1")
     path = tmp_path / "run.json"
     with pytest.raises(RuntimeError):
@@ -216,7 +216,7 @@ def test_resume_keeps_original_provenance_and_clears_stale_outcome(tmp_path, mon
             raise RuntimeError("boom")
     merge_run_metadata(tmp_path, evolution={"outcome": "unchanged"})
     monkeypatch.setattr(provenance, "_RECORDS", {})
-    monkeypatch.setattr(provenance, "run_record", lambda: {"run_id": "second", "started_at": "T0", "commit": "def"})
+    monkeypatch.setattr(provenance, "run_record", lambda identifier=None: {"run_id": identifier or "second", "started_at": "T0", "commit": "def"})
     monkeypatch.setattr(provenance, "utc_now", lambda: "T2")
     # A record starts when it is first saved, not when its process started
     with provenance.recorded("querygen", record_path=path):
@@ -283,3 +283,16 @@ def test_flat_task_discovery_keeps_committed_batches_only(tmp_path):
         folder.mkdir()
         (folder / artifact).write_text("{}")
     assert query_sample_paths(tmp_path) == [tmp_path / "done"]
+
+
+def test_configured_batch_id_survives_status_planning_and_resume(tmp_path):
+    merge_run_metadata(tmp_path, run_id="configured-first")
+    save_status(tmp_path, stage="setup", outcome="running")
+    save_plan(tmp_path, {"phases": [{}]})
+    original_plan = (tmp_path / "plan.json").read_bytes()
+    assert json.loads(original_plan)["run_id"] == "configured-first"
+    assert status_of(tmp_path)["run_id"] == "configured-first"
+    merge_run_metadata(tmp_path, run_id="configured-resume")
+    save_status(tmp_path, stage="query", outcome="running")
+    assert status_of(tmp_path)["run_id"] == "configured-resume"
+    assert (tmp_path / "plan.json").read_bytes() == original_plan

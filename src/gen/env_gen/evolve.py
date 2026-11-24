@@ -309,7 +309,7 @@ def revision_metadata(env, prior, history_content, *, action, reason, before_sha
     history = json.loads(history_content) if history_content else {"env_name": env, "revisions": prior.get("revisions", [])}
     if not isinstance(history, dict) or not isinstance(history.get("revisions", []), list):
         raise ValueError(f"Invalid evolution history for {env}; repair metadata before publishing")
-    revision = {"action": action, "reason": reason, "published_at": utc_now(), "run_id": run_id(),
+    revision = {"action": action, "reason": reason, "published_at": utc_now(), "run_id": run_id(context.pop("run_id", None)),
                 "before_sha256": before_sha256, "after_sha256": after_sha256, "edit_id": edit_id,
                 "report": str(report), "validation": validation, **context}
     history = {**history, "env_name": env, "revisions": [*history.get("revisions", []), revision]}
@@ -705,7 +705,7 @@ class EnvEvolution:
             from agents import Agent
             from .prompts import EDIT_REVIEW_PROMPT
             self.review_agent = Agent(name="ReviewAgent",
-                model=self._load_model(self.config.model_alias("review"), replay_reasoning=False),
+                model=self._load_model(self.config.model_alias("review")),
                 model_settings=self.agent_model_settings("review"), instructions=EDIT_REVIEW_PROMPT)
         return await self._review_stage(context, review, sub_id=sub_id)
 
@@ -740,10 +740,11 @@ class EnvEvolution:
         history, judge = revision_metadata(env, prior, baseline_files[history_path],
             action=decision.action, reason=decision.reason, before_sha256=sha256_bytes(before),
             after_sha256=sha256_bytes(candidate.source), edit_id=edit_id, report=report_path, validation=summary,
+            run_id=config.run_id,
             trigger_batch=folder.name, trigger_batch_path=str(folder), artifact_path=artifact,
             **({"review_notes": notes} if notes else {}),
             **({"regression": regression} if (regression := local_regression(env, decision.regression)) else {}))
-        publication_report = {**result.to_dict(), "operation_id": edit_id, "run_id": run_id(),
+        publication_report = {**result.to_dict(), "operation_id": edit_id, "run_id": run_id(config.run_id),
                               "batch": str(folder), "artifact_path": artifact, "attempts": list(attempts)}
         run_path = folder / "run.json"
         current = {**_action_record(result, decision, artifact), "attempts": list(attempts)}
@@ -767,7 +768,7 @@ class EnvEvolution:
             config.tool_folder, config.environment_config_path,
             files,
             lambda registry: {**registry, env: {**entry, "code_sha256": sha256_bytes(candidate.source),
-                                                "run_id": run_id(), "admitted_at": utc_now()}},
+                                                "run_id": run_id(config.run_id), "admitted_at": utc_now()}},
             guard=stale, batch_folder=folder, edit_id=edit_id,
             ecosystem_config_path=config.ecosystem_config_path,
         )
@@ -781,7 +782,7 @@ class EnvEvolution:
         if not history.is_file():
             history = self.config.judge_folder / f"{env}.json"
         revisions = json.loads(history.read_text()).get("revisions", []) if history.is_file() else []
-        return any(item.get("action") == "decompose" and item.get("run_id") == run_id() for item in revisions)
+        return any(item.get("action") == "decompose" and item.get("run_id") == run_id(self.config.run_id) for item in revisions)
 
     def _shared_environments(self, folder: Path):
         with _locks(self.config):
@@ -1124,7 +1125,7 @@ class EnvEvolution:
         self.logger.log_folder = agent_logs
         self.logger.task_logs[folder.name], self.logger.stage = agent_logs.parent, agent_logs.name
         atomic_bytes(logs / "operation.json", json_bytes({
-            **run_record(), "operation_id": operation_id, "run_id": run_id(), "mode": self.config.evolve_mode,
+            **run_record(self.config.run_id), "operation_id": operation_id, "mode": self.config.evolve_mode,
             "batch": str(folder), "log_folder": str(agent_logs), "started_at": utc_now(),
             "config": asdict(self.config),
         }))

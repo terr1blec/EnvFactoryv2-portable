@@ -12,7 +12,7 @@ from src.gen.grade_gen import GradeGenContext
 from src.gen.evidence import normalize_trajectory, render_state_diff
 from src.gen.grade_gen.state import _resolve_edit, select_evidence_envs
 from src.tools.tool_manager import ToolManager
-from src.tools.tool_template import render_tools
+from src.tools.tool_documentation import render_tools
 from src.utils.hashing import sha256_json
 from src.gen.query_gen.query import Task, Attempt, render_ladder, render_turns
 from src.gen.lifecycle.runtime import render_materialized_boundary

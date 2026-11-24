@@ -4,30 +4,30 @@ Run commands from the repository root. Installation and training entry points ar
 
 ## Configure models
 
-[configs/gen/gen.yaml](../../configs/gen/gen.yaml) contains shared model,
-transport and retry settings. Stage YAMLs contain only overrides; other
-controls use their Python dataclass defaults. Values resolve as Python defaults →
-`gen.yaml` → stage YAML → `GEN_*` environment → caller overrides. A custom YAML
-without a sibling `gen.yaml` remains self-contained.
+[`configs/gen/run.yaml`](../../configs/gen/run.yaml) is the single configuration source for
+shared model/transport defaults, shared library paths, batch runner scheduling, and every
+generation component (`scen_gen`, `eco_gen`, `env_gen`, `query_gen`, `grade_gen`).
+Values resolve as Python dataclass defaults → `shared` → `library` → component section →
+caller bindings (`Gen.load_config` keyword overrides, such as frozen checkpoint registries).
+Generation tuning no longer reads `GEN_*` launch variables or per-parameter CLI flags;
+provider credentials and machine-local gateway endpoints remain in `.env`.
 
 `model` selects a provider alias from [the mapping](../utils/mapping.py).
-`agent_settings` belongs in the corresponding stage YAML and can override
-`model`, `effort` and `max_tokens` per agent. Entries merge per field:
+`agent_settings` belongs in the corresponding component section (`scen_gen`, `eco_gen`,
+`env_gen`, `query_gen`, or `grade_gen`) and can override `model`, `effort` and `max_tokens`
+per agent. Entries merge per field:
 
 ```yaml
-agent_settings:
-  design: {model: deepseek, effort: high, max_tokens: 32768}
+query_gen:
+  agent_settings:
+    design: {model: deepseek, effort: high, max_tokens: 32768}
 ```
 
-Unknown fields and agent names fail validation. Unlisted agents inherit
-`reasoning_effort` and `max_tokens`; EnvGen Code retains a 262144 default budget,
-its interactive Judge uses 16384, and static Grade retains 65536. `effort_cap` and
-`max_tokens_cap` apply to all agents, including overrides.
+Unknown sections, unknown fields, and unknown agent names fail validation. Unlisted agents
+inherit `reasoning_effort` and `max_tokens`; EnvGen Code retains a 262144 default budget
+and its interactive Judge uses 16384. `effort_cap` and `max_tokens_cap` apply to all
+agents, including overrides.
 
-Static environment/ecosystem rubric grading uses `agent_settings.grade` in its stage
-YAML. Move any grade-specific overrides previously placed under `judge` or `ecosystem`
-to `grade`; those interactive overrides no longer control static diagnosis. Canonical
-model/effort/budgets are unchanged, and endpoint-wide caps still apply.
 
 The shared config uses `model: deepseek`. Configure
 `DEEPSEEK_MODEL`, `DEEPSEEK_API_KEY` and `DEEPSEEK_BASE_URL` in `.env`. Use a LiteLLM
@@ -37,26 +37,26 @@ Run `.venv/bin/python scripts/gen/run_gen.py`.
 On HPC4, select `deepseek-hpc4` for the cluster's DeepSeek Flash gateway.
 The HPC4 checkout links `.env` to `../deepseek/.env`. Set `HPC4_DEEPSEEK_BASE_URL`
 to the relay's `/internal/v1` URL, `HPC4_DEEPSEEK_MODEL=openai/internal/deepseek-v4.1-flash`,
-and supply `DS_API_KEY`. LiteLLM uses the `openai/` prefix to select Chat
-Completions and sends `internal/deepseek-v4.1-flash` to the relay.
-The `Native` configuration's 131,072-token request cap passed a short tool round trip.
+and supply `DS_API_KEY`. With `api_mode: chat_completions`, LiteLLM uses the `openai/` provider prefix
+and sends `internal/deepseek-v4.1-flash` to the relay. The request cap is 131,072 tokens.
 
 ```bash
-GEN_MODEL=deepseek-hpc4 .venv/bin/python scripts/gen/run_gen.py --ecosystem SocialPlatformOperationsCompany
+# Copy configs/gen/run.yaml to an experiment file, customize it, and pass --config.
+.venv/bin/python scripts/gen/run_gen.py --config path/to/experiment.yaml
 ```
 
-For the internal gateway, set `model: internal` in `gen.yaml` and `INTERNAL_MODEL_ID`
-in `.env`, then run `.venv/bin/python scripts/gen/run_gen_internal.py`. The launcher
-uses the host gateway in the sibling `benchmark` checkout (`BENCHMARK_ROOT`
-overrides its path) and injects temporary credentials into the process.
-For `internal/gpt-6.1-sol` and `internal/DeepSeek-V4-Pro`, also set
-`GEN_EFFORT_CAP=high`: these gateway models reject the `max` effort used by some
-shipped agents. This override is only needed for that launch.
+Generation selects a provider with `model` and an API with `api_mode`:
+`chat_completions` (default) or `responses`. The same structured SDK function tools
+are registered in either API's `tools` field; no model-specific function-calling
+markup is injected into system instructions. SDK callbacks dispatch to ToolManager,
+and the SDK owns native reasoning replay. The host pauses after each batch and owns
+tool-round budgets, isolated worlds and full replay evidence. Calls within a batch
+execute in source order, with function-tool concurrency fixed at one.
 
-`model_family: Native` passes function schemas through Chat Completions `tools`;
-SDK callbacks dispatch calls to ToolManager. GPT/Responses families use the same
-adapter over the Responses API. The host owns tool-round budgets, isolated worlds
-and replay evidence. `DeepSeek-V4` remains available for raw DSML text endpoints.
+Raw Slime and local evaluation remain separate: select their textual parser with
+`tool_format` and render tool schemas through the official tokenizer's tool support.
+MiMo is not a Qwen-equivalent full-history replay format. DeepSeek raw rendering
+requires its official encoder; do not substitute hand-written DSML templates.
 Unknown native tool names return an error to the model for correction within the
 existing turn limits.
 Chat Completions requests explicitly declare identity request/response encoding. This matches
@@ -94,30 +94,30 @@ wording and stale quote repairs remain possible. Review/Forward reject broken ca
 expensive Backward/no-op runs; viable candidates retain every judge.
 Seed sees the complete lifecycle requirements, and task authors/judges share phase materialization
 context without treating it as public solver evidence. Planning distinguishes replacement from
-declared keyed upsert. EnvGen reserves modest local tool room beyond required handoff endpoints;
-EcoGen repair uses fresh concrete native blockers without redundant static rubric grading.
-Audit preflights direct edits before execution. A final-source direct plan that cannot execute
-before judging may receive one accounted replacement per bound implementation; failed labels,
-duplicate cases and replay failures receive none. Consumer, witnessed repair and atomic
-publication guarantees remain unchanged. No extra model agent or evidence mode is added.
+declared keyed upsert. Audit preflights direct edits before execution. A final-source
+direct plan that cannot execute before judging may receive one accounted replacement
+per bound implementation; failed labels, duplicate cases and replay failures receive
+none. No extra model agent or evidence mode is added.
 
 
 ## Generate tasks
 
 ```bash
-.venv/bin/python scripts/gen/run_gen.py --ecosystem SocialPlatformOperationsCompany
+# Run with default configs/gen/run.yaml
+.venv/bin/python scripts/gen/run_gen.py
 
-# Create a new ecosystem for approximately 15% of batches (the default).
-.venv/bin/python scripts/gen/run_gen.py --num-batches 20 --concurrency 3 --enable-envs-extension
+# Run with an isolated experiment YAML (recommended when changing any parameter)
+.venv/bin/python scripts/gen/run_gen.py --config path/to/experiment.yaml
 
 # Resume a whole task, or branch from a saved phase.
 .venv/bin/python scripts/gen/run_gen.py --resume tasks/<task_name>/phase_1
 ```
 
 `run_gen.py` runs ScenGen → QueryGen → GradeGen
-on maintained environments. When enabled, EnvGen evolves the shared environments
-after each lifecycle. EcoGen designs new ecosystems and, when extension is enabled,
-assesses reused ecosystems before building missing members and validating handoffs.
+on maintained environments. When `env_gen.evolve: true`, EnvGen evolves the shared
+environments after each lifecycle. EcoGen assesses reused workflow ecosystems when
+`eco_gen.enable_envs_extension: true`, builds missing members and grades the resulting workflow.
+Create new ecosystems with `run_ecogen.py`.
 Reuse samples each currently usable ecosystem with probability proportional to its
 member count, then samples a target environment uniformly within that ecosystem.
 Weights are read from the current registry for every selection; previous scheduling
@@ -140,52 +140,198 @@ later phases may retain the same set or add at most one system. Their new events
 change the operational focus and make cross-system contributions explicit, rather than
 adding unused systems. Actual multi-environment use still needs validation from generated traces.
 
-Run controls use CLI flags. Defaults are one batch, three concurrent batch slots and
-`--ecosystem-probability 0.15`. Set it to `0` to reuse existing ecosystems only.
-A creation batch designs and builds its new ecosystem before generating a lifecycle.
-An explicit `--ecosystem` always reuses that ecosystem and cannot be combined with an
-explicit `--ecosystem-probability`; a YAML `ecosystem_name` requires probability `0`.
-A fixed `--seed` reproduces the creation choices; model outputs remain stochastic.
+All run controls live in `configs/gen/run.yaml` (`--config PATH` selects another file).
+Defaults are one batch and three concurrent batch slots (`runner.num_batches: 1`,
+`runner.concurrency: 3`). New batches always reuse an existing ecosystem;
+`scen_gen.ecosystem_name` selects a fixed name. A fixed `scen_gen.seed` reproduces
+selection RNG inputs; model outputs remain stochastic.
 
-`--env-config` selects the EnvGen YAML and shared library for all stages.
-`--eco-config` selects EcoGen settings for creation, extension and binding after
-evolution. They default to `configs/gen/env_gen.yaml` and `configs/gen/eco_gen.yaml`.
-`--enable-envs-extension` / `--no-enable-envs-extension` override its
-`enable_envs_extension` setting (default true). On reuse, extension runs the existing
-Design flow, which may add connected environments or leave the ecosystem unchanged.
-Creation and extension share the existing serialized development lock; task generation
-loads and freezes the resulting validated scope afterwards.
-`--environment-config` and `--ecosystem-config` override
-the selected library's registry paths. Stable stage budgets and agent settings stay
-in YAML; explicit CLI values override them.
+`library` in `run.yaml` sets the shared registries and library directories once for all
+stages (`environment_config_path`, `ecosystem_config_path`, `tool_folder`, `sketch_folder`,
+`research_folder`, `judge_folder`, `temp_folder`, `rejected_folder`, `interface_folder`).
+`eco_gen.enable_envs_extension` defaults to `false`; setting it to `true` lets Design
+assess adding connected environments on reuse. Extension uses the existing serialized
+development lock; task generation loads and freezes the resulting validated scope afterwards.
 
-Use `--max-phases` for the phase cap, `--save-folder` for new task output (default
-`tasks`), and `--evolve` / `--no-evolve` to override the EnvGen YAML's evolution
-switch. `--batch-timeout` bounds creation, its lock wait and scenario generation
-together; `--batch-soft-timeout` stops new phases and task evolution. Zero disables
-either timeout. `--health-url` optionally checks provider readiness before a batch.
+Use `scen_gen.max_phases` for the phase cap, `runner.save_folder` for new task output
+(default `tasks`), and `env_gen.evolve` for post-lifecycle evolution.
+`runner.batch_timeout` bounds ecosystem preparation, its lock wait and scenario generation
+together; `runner.batch_soft_timeout` stops new phases and task evolution. Zero or `null`
+disables either timeout. `runner.health_url` optionally checks provider readiness before a batch.
 Required evolution validation that fails or remains incomplete makes the generation
 command fail, while preserving completed task artifacts and its separate evolution outcome.
 
 `--resume PATH...` continues task folders in place; a phase folder starts a new task
 branched from that phase. Resumes run serially and use their frozen environment bindings.
-`run_envgen`, `run_ecogen` and `bind_eco_env` select their YAML with `--config`;
-EcoGen and binding also accept `--env-config` to select their member library.
+All generation scripts (`run_gen.py`, `run_envgen.py`, `run_ecogen.py`, and
+`run_rollout.py`) read the same unified `run.yaml` schema via `--config PATH`;
+CLI flags are limited to `--config` and imperative action/target selectors.
 
-Every entry point (run_gen, run_envgen, run_ecogen, bind_eco_env) reads model and transport
-overrides through `Gen.load_config`: `GEN_MODEL`, `GEN_MODEL_FAMILY`, `GEN_FREQUENCY_PENALTY`,
-`GEN_PRESENCE_PENALTY`, `GEN_MAX_TOKENS_CAP`, `GEN_EFFORT_CAP`,
-`GEN_MAX_CONCURRENT_REQUESTS`, `GEN_CONNECTION_MAX_RETRIES`, `GEN_REQUEST_TIMEOUT`
-and `GEN_IDLE_TIMEOUT`. Set
-`GEN_DISABLE_WEB_TOOLS=1` on a cluster without internet; web tools are also off without
-`ANYSEARCH_API_KEY`.
+### Unified `run.yaml` configuration
 
-The existing `GEN_MAX_CONCURRENT_REQUESTS` launch variable overrides
-`max_concurrent_agent_runs`; EcoGen shares this limit with its member builders, and
-QueryGen shares it with GradeGen. Separate generator instances have separate limits.
-`--concurrency` counts batches in run_gen, member builds in run_ecogen, or full
-environment pipelines in run_envgen; it is separate from the agent-run limit set by
-`GEN_MAX_CONCURRENT_REQUESTS`.
+[`configs/gen/run.yaml`](../../configs/gen/run.yaml) replaces the older separate stage YAMLs
+and shared CLI overrides. Settings under `shared` apply to all nested generation
+components in that run; `library` provides shared paths; `runner` configures `run_gen.py`;
+and each stage section (`scen_gen`, `eco_gen`, `env_gen`, `query_gen`, `grade_gen`) holds
+component settings and `agent_settings`.
+
+| `shared` field | Scope |
+|---|---|
+| `model`, `api_mode` | Provider alias / `chat_completions` or `responses`; both use native SDK tools. Component `agent_settings` overrides only `model`, `effort` and `max_tokens`. |
+| `temperature`, `top_p`, `presence_penalty`, `frequency_penalty` | Sampling settings, where supported by the provider. |
+| `max_tokens`, `reasoning_effort` | Fallback completion budget / effort for agents without explicit settings; built-in agent defaults also take precedence. |
+| `max_tokens_cap`, `effort_cap` | Ceilings for every agent, including explicit per-agent budgets. |
+| `request_timeout`, `idle_timeout` | Total request seconds (at least selected token budget / 15) / maximum streamed silence seconds. |
+| `connection_retry_delay`, `connection_max_retries` | Provider connection retry delay seconds / retries, not malformed-output or implementation repair attempts. |
+| `max_concurrent_agent_runs` | Concurrent agent runs per generator, not batch or member-build parallelism. |
+| `max_sdk_turns`, `output_max_retries` | SDK turns in one agent run / malformed-output retries; neither is the host interaction-round budget. |
+| `disable_web_tools`, `run_id`, `logging_level` | Runtime controls: disable web tools even when `ANYSEARCH_API_KEY` is set; fixed run identifier; root logging level. |
+
+API keys, concrete provider model identifiers and base URLs remain connection settings in
+`.env` or the launch environment, not YAML fields. Internal member identity and opening
+time (`expected_name`, `expected_initial_time`) are supplied by builders in code and
+rejected in YAML files.
+
+An explicit `shared.run_id` is a single filename component: `/`, `\` and NUL
+are rejected rather than sanitized. Batch status, planning records, admissions,
+publication history and evolution operations retain this identifier; resuming
+the same folder with a different identifier preserves the previous invocation.
+
+EcoGen shares its agent-run gate with member builders; QueryGen shares its gate
+with nested GradeGen. Separate generator instances have separate gates, not one
+process-global semaphore. `runner.concurrency` controls batches in `run_gen`,
+`eco_gen.concurrency` controls member builds/maintenance in `run_ecogen`, and
+`env_gen.concurrency` controls standalone environment construction and requested builds in `run_envgen`.
+These are independent of `shared.max_concurrent_agent_runs`.
+
+### Parameter inventory by component
+
+Defaults below are Python dataclass defaults, with shipped `configs/gen/run.yaml`
+differences shown as `→ YAML`. All generation scripts read `configs/gen/run.yaml` (or
+`--config PATH`). `agent_names` is class metadata, not a YAML argument.
+
+#### Runner (`runner` section & CLI)
+
+| Field / CLI flag | Default | Actual scope / behavior |
+|---|---|---|
+| `runner.num_batches`, `runner.concurrency` | `1`, `3` | New batches / rolling batch slots; not agent concurrency. |
+| `runner.save_folder` | `tasks` | New batch/branch parent; whole-task resume stays in place. |
+| `runner.batch_timeout`, `runner.batch_soft_timeout` | `null`, `null` | Hard batch deadline (seconds) / stop starting phases and task evolution. Zero or `null` disables. |
+| `runner.health_url` | `null` | Optional provider readiness endpoint checked before starting batches. |
+| CLI `--config PATH` | `configs/gen/run.yaml` | Selects the unified YAML file for the entire run. |
+| CLI `--resume PATH...` | `[]` | Serial QueryGen/GradeGen path using checkpoint bindings; bypasses ScenGen, ecosystem preparation, environment evolution, batch count/concurrency, health and batch deadlines. |
+
+CLI consumers: [runner](../../scripts/gen/run_gen.py). Resume still loads `query_gen` /
+`grade_gen` / `shared` from `--config` and preserves checkpoint environment bindings.
+
+#### Inherited public `GenConfig` (`shared` section)
+
+| Arguments | Default / shipped YAML | Consumption and caveat |
+|---|---|---|
+| `model`, `api_mode` | `deepseek`, `chat_completions` | Provider alias and API transport; `responses` is also supported. Tools are always structured SDK tools. |
+| `temperature`, `top_p` | `1.0`, `1.0` | Shared sampling; provider support determines whether knobs are honored. |
+| `presence_penalty`, `frequency_penalty` | `0.0`, `0.0` | Shared sampling. |
+| `max_tokens`, `reasoning_effort` | `131072`, `high` | Shared fallback budgets; `query_gen` YAML sets `max_tokens: 65536`; explicit per-agent settings and built-in agent budgets take precedence. |
+| `max_tokens_cap`, `effort_cap` | `None`, `None` | Shared agent caps, including explicit budgets. |
+| `agent_settings` | `{}` | Per-agent `model` / `effort` / `max_tokens` in each component section; not allowed in `shared`. |
+| `request_timeout`, `idle_timeout` | `900.0`, `300.0` | Shared request guard (raised to token budget / 15) and stream silence limit. |
+| `connection_retry_delay`, `connection_max_retries` | `10.0`, `5` | Shared connection backoff/retry. |
+| `max_concurrent_agent_runs`, `max_sdk_turns` | `4`, `15` | Shared agent gate / SDK-run turns. Not a global semaphore or host-round limit. |
+| `output_max_retries` | `3`; `grade_gen` YAML `4` | Shared structured-output retries, distinct from transport retries and component repairs. |
+| `disable_web_tools`, `run_id`, `logging_level` | `false`, `None`, `INFO` | Disable web tools; process provenance/folder identifier; root logger level. |
+| `log_folder` | `log` | Stage fallback logs; `run_gen` replaces batch logs under `<batch>/logs/<Stage>`. |
+| `environment_config_path` | `configs/environment_config.json` | Set once in `library`; injected into stages. GradeGen execution uses QueryGen's bound runner. |
+
+Consumers: [Gen](./__init__.py) `load_config`, `load_runner_config`, `load_section_runner_options`,
+`_load_model`, `_load_model_setting`, `_run_stage`; [web tools](../utils/agent_tools.py) `web_enabled`;
+[provenance](../utils/provenance.py) `run_record`.
+
+#### ScenGen (`scen_gen` section)
+
+| Arguments | Default / shipped YAML | Actual use |
+|---|---|---|
+| `seed`, `ecosystem_name` | `None → 30`, `None` | Selection RNG (batches add batch index) / fixed existing ecosystem. |
+| `max_phases`, `max_lifecycle_envs`, `max_ecosystem_envs` | `4 → 3`, `8`, `16` | Plan validation; cumulative lifecycle scope; usable ecosystem cap (EcoGen preparation uses `min`). |
+| `sketch_folder`, `ecosystem_config_path` | `envs/sketches → envs_new/sketches`, `configs/ecosystem_config.json` | Injected from `library`. |
+| inherited `log_folder` | `log → tasks_new/logs/ScenGen` | Replaced by batch log path in `run_gen`. |
+| `agent_settings` agents | `plan`, `seed`; `{}` | Plan and Seed generation, not ecosystem design. |
+
+#### QueryGen (`query_gen` section) and GradeGen (`grade_gen` section)
+
+| Component / arguments | Default / shipped YAML | Actual use |
+|---|---|---|
+| Query: `max_evidence_item_chars`, `max_tool_result_chars`, `max_history_chars` | `2048`, `16000`, `260000` | Evidence rendering, live results, session compaction; zero disables the latter two. |
+| Query: `max_interaction_steps`, `max_repeated_results`, `max_plan_calls` | `40`, `3`, `28` | Host interaction budget, repeated-result fuse and reference-plan calls. |
+| Query: `max_designs`, `max_repairs` | `3`, `2 → 1` | Design attempts and task repairs; fixable failures can receive one extra in-place repair. |
+| Query: `max_task_evolve`, `task_evolve_levels` | `2`, `[easy, medium]` | Task evolution only if rounds are nonzero, parent level is eligible and soft deadline allows starting it. |
+| Query: `save_folder` | `tasks` | Replaced by `runner.save_folder` in `run_gen`. |
+| Query: inherited `log_folder` | `log → tasks/logs/QueryGen` | Replaced with batch logs in `run_gen`. |
+| Query: `agent_settings` agents | `design`, `propose`, `review`, `backward_judge`, `forward_judge`, `advance`, `contrast`, `contrast_edit` | YAML: design `max/131072`; backward_judge tokens `49152`; review `low/65536`; forward_judge `low/32768`; contrast `low/16384`. Others inherit. |
+| Grade: `max_repairs` | `3` | Grade implementation repair budget, independent from Query repairs. |
+| Grade: inherited `log_folder`, `output_max_retries` | `log → log_v5/GradeGen`, `3 → 4` | Log path replaced in `run_gen`; output retry override remains active. |
+| Grade: `agent_settings` agents | `grade`, `audit` | YAML grade `max/98304`, audit `low/65536`. |
+
+#### EnvGen (`env_gen` section)
+
+| Arguments | Default / shipped YAML | Actual use / condition |
+|---|---|---|
+| `evolve`, `evolve_actions`, `evolve_mode` | `false`, `[repair, clarify, extend, request, decompose]`, `publish` | After-lifecycle EnvGen evolution only with `evolve: true`; modes also permit `dry_run`, `critique_only`. |
+| `max_evolve_actions`, `max_evolve_repairs`, `evolve_review` | `3`, `1`, `true` | Evolution/repair action and correction budgets, validated-edit review. |
+| `max_evidence_chars` | `60000` | Evolution critique evidence and code-view budget. |
+| `mode`, `max_iterations` | `real`, `20` | Research/Draft/Code/Judge member pipelines and revision budgets. |
+| `max_tools`, `max_guidelines`, `max_entities` | `30`, `8`, `10` | Draft surface ceilings. |
+| `max_judge_rounds`, `max_interaction_steps` | `4`, `80` | EnvGen implementation audit and interaction budgets. |
+| `num_envs`, `concurrency` | `1`, `2` | Standalone `run_envgen.py` generation count and construction/request concurrency. |
+| `library` paths (`tool_folder`, `sketch_folder`, `research_folder`, `judge_folder`, `temp_folder`, `rejected_folder`, `ecosystem_config_path`) | `envs_new/*`, `configs/ecosystem_config.json` | Set once in `library` and injected into EnvGen. |
+| `log_folder`, `report_folder` | `None → <tool parent>/logs/environments`, `None → <tool parent>/reports` | Derived paths; evolution logs overridden per batch. |
+| `environment_guidance`, `research_guidance` | `None`, `None` | Build brief and Research guidance. |
+| internal bindings (code-only): `expected_name`, `expected_initial_time` | `None`, `None` | Member identity and opening time supplied by EcoGen/builders in code; rejected if set in YAML. |
+| `member_case_limit` | `2` | Component self-test policy (`0..2`). Zero disables self-tests. |
+| `agent_settings` agents | `research`, `draft`, `code`, `judge`, `critique`, `review` | Additional Python defaults: code tokens `262144`, judge `low/16384`. |
+| CLI `--config PATH` | `configs/gen/run.yaml` | Selects the unified YAML; construction tuning stays in `env_gen`, `library`, and `shared`. |
+| CLI `--requests ROOT`, `--evolve FOLDER...` | unset | Mutually exclusive actions: build pending requested environments or evolve saved batches in order. Without either, generate `env_gen.num_envs` environments. |
+| CLI `--critique-only`, `--dry-run` | `false` | Mutually exclusive evolution modes; both require `--evolve`. |
+
+#### EcoGen (`eco_gen` section)
+
+| Arguments | Default / shipped YAML | Actual use / condition |
+|---|---|---|
+| `enable_envs_extension` | `false` | Assess selected reused ecosystem and build missing members. |
+| `max_ecosystem_envs` | `16` | Selection/design/binding cap; preparation clamps to ScenGen cap. |
+| `concurrency`, `max_env_retries`, `count` | `2`, `1`, `1` | Parallel missing member builds / extra build attempts / standalone `run_ecogen.py` count. |
+| `ecosystem_guidance`, `environment_guidance` | `None`, `None` | Ecosystem Design/binding brief and optional member build brief. |
+| `env_gen_config_path` | loaded `run.yaml` | Member build config source; defaults to the same `run.yaml` passed to EcoGen. |
+| `environment_config_path`, `sketch_folder`, `ecosystem_config_path`, `interface_folder` | from `library` | Injected from `library`; `eco_gen` values override `library` when set. |
+| `report_folder`, `log_folder` | `None → <sketch parent>/reports`, `None → <sketch parent>/logs/ecosystem` | Preparation reports/logs; post-evolution binding log path replaced per batch. |
+| `agent_settings` agents | `ecosystem`, `grade` | Design/matching/binding and public-tool workflow assessment; grade defaults to `low/16384`. |
+| CLI `--config PATH` | `configs/gen/run.yaml` | Selects the unified YAML; count, concurrency, guidance and extension tuning stay in YAML. |
+| CLI `--ecosystem NAME` | unset | Create the exact name or resume/optionally extend its saved workflow; requires `eco_gen.count: 1`. |
+| CLI `--grade` | `false` | Fresh workflow assessment for `--ecosystem NAME`, or every saved workflow ecosystem; requires `eco_gen.count: 1`, never runs Design or member builds. |
+
+#### Parameter ownership and naming recommendations
+
+These are audit recommendations, not field renames or deletion claims. No field
+was proved globally consumer-free; conditional use and caller replacement do not
+make a public setting dead.
+
+| Ownership | Boundary / recommendation |
+|---|---|
+| Shared model / transport | Configure `model` and `api_mode` in `run.yaml`; generation entrypoints accept `--config`, not shared per-parameter CLI flags. Per-agent overrides remain `model`, `effort` and `max_tokens`. |
+| Shared library | Registry paths and library directories propagate from EnvGen. Prefer future `*_registry_path` for registry files and `*_dir` for directories. Redundant shipped stage paths are profile-cleanup candidates, not automatic dataclass removals. |
+| Scen selection / ladder | Own selection RNG, phase and lifecycle caps. Scen's `max_ecosystem_envs` is a selection cap; Eco's is a design/build/bind cap, currently combined with `min`. A future entry-point name could be `--max-ecosystem-members`, without blindly merging the owners. |
+| Query task construction | Suggested names: `max_designs` → `max_design_attempts`, `max_repairs` → `max_task_repairs`, `max_interaction_steps` → `max_tool_rounds`, `max_plan_calls` → `max_reference_calls`. SDK turns, host rounds and reference calls remain distinct budgets. |
+| Grade implementation qualification | `max_repairs` counts implementation repairs (suggested `max_implementation_repairs`), not Query task repairs. Inherited `environment_config_path` is not an independent execution-library selector: Query supplies bound execution. Nested Grade uses Query's agent gate, not a second independent limit. |
+| Env research / Draft / admission | Suggested `max_iterations` → `max_code_judge_steps`, `max_interaction_steps` → `max_judge_steps`. Surface ceilings and self-test policy are active in construction, including missing-member builds when automatic evolution is off. |
+| Eco design / member build | Suggested `max_env_retries` → `member_build_retries`; member parallelism is separate from shared agent concurrency. Build knobs apply only when members need building. |
+| Maintenance / evolution | Keep proposal, evidence, repair and review budgets with their workflows; `max_evidence_chars` serves evolution critique. Disabling default evolution does not remove explicit `run_envgen --evolve` or ecosystem extension consumers. |
+| Runner options | Own batch scheduling, selection overrides, extension/evolution opt-ins, deadlines, readiness and resume. New-batch creation probability/callback/fallback were removed; ecosystem creation remains standalone with no replacement probability flag. |
+| Internal member bindings | Builders own `expected_name` and `expected_initial_time`; do not expose them as ordinary CLI tuning. |
+| Logs versus artifacts | `log_folder` is diagnostic logging; `report_folder` owns formal operation artifacts. Do not merge them. Runner-replaced log/output paths can be simplified in profiles while preserving direct/programmatic callers and resume bindings. |
+
+This migration changes the runtime tuning interface only; component fields retain
+their current names and behavior. Agent-specific settings remain stage-YAML policy.
+
+
 
 ## Shared runtime boundaries
 
@@ -209,36 +355,31 @@ extracted pages use 50,000 characters and explicitly mark truncation.
 MCP text blocks are combined before excerpting so later queries and sources remain visible.
 Domain discovery accepts either a single `domain` or a `domains` batch through the SDK.
 
-Shared handoff evidence requires finite JSON wire values, type-preserving public
-readback, and native duplicate refusal without writes. Missing evidence is not an
-implementation defect. See [execution evidence helpers](evidence.py).
 
 ## Develop environments and maintain membership
 
 ```bash
-python scripts/gen/run_ecogen.py --ecosystem-guidance "A university and its regular partners"
+python scripts/gen/run_ecogen.py --config path/to/experiment.yaml
 python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity
-python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --no-enable-envs-extension --max-env-retries 1
-python scripts/gen/run_envgen.py --environment-guidance "A payroll office" --num-envs 1
-python scripts/gen/bind_eco_env.py
+python scripts/gen/run_envgen.py --config path/to/experiment.yaml
 ```
 
-`ecosystem_guidance` describes the shared setting; `environment_guidance` describes
-the desired environment. EcoGen passes both the ecosystem brief and environment guidance
-to each member build. The shipped EcoGen YAML allows two parallel member builds,
-with a shared limit of four agent runs and one additional attempt per missing member.
-With a saved ecosystem name, `enable_envs_extension` defaults to true:
-Design may add compatible members to that saved ecosystem to close workflow gaps;
-it may also keep the ecosystem unchanged. Use `--no-enable-envs-extension` to resume
-missing builds without redesigning. Existing contracts stay fixed, missing
-members are built, and the expanded handoffs are validated together.
-Binding handles currently unbound admitted
-environments immediately, creating settings for those that fit no existing ecosystem.
-It derives unfinished work from the registries; there is no threshold, flush, or pending file.
-See [EcoGen](eco_gen/README.md) and [EnvGen](env_gen/README.md) for config and API details.
+`eco_gen.ecosystem_guidance` describes the shared setting; `eco_gen.environment_guidance`
+(or `env_gen.environment_guidance`) describes the desired environment. EcoGen passes both
+the ecosystem brief and environment guidance to each member build. The shipped `run.yaml`
+allows two parallel member builds (`eco_gen.concurrency: 2`), with a shared limit of four
+agent runs (`shared.max_concurrent_agent_runs: 4`) and one additional attempt per missing
+member (`eco_gen.max_env_retries: 1`). With `--ecosystem NAME`, the default is to resume
+missing builds without redesigning; set `eco_gen.enable_envs_extension: true` in YAML
+to let Design add compatible members that close workflow gaps. The existing workflow
+core and opening facts stay fixed; missing members are built and the final workflow is graded.
+Binding handles currently unbound admitted environments immediately, creating settings for
+those that fit no existing ecosystem. It derives unfinished work from the registries; there
+is no threshold, flush, or pending file. See [EcoGen](eco_gen/README.md) and
+[EnvGen](env_gen/README.md) for config and API details.
 
-EnvGen also evolves existing environments. The curated profile defaults to `evolve: false`;
-use `run_gen.py --evolve` to evolve after each lifecycle. Offline use `--evolve` or `--requests`:
+EnvGen also evolves existing environments. The curated profile defaults to `env_gen.evolve: false`;
+set `env_gen.evolve: true` in YAML to evolve after each lifecycle. Offline use `--evolve` or `--requests`:
 
 ```bash
 python scripts/gen/run_envgen.py --evolve tasks/<batch_a> tasks/<batch_b> --dry-run
@@ -258,7 +399,7 @@ do not build requested systems.
 
 These are separate development and maintenance commands. Ecosystem membership
 can overlap; it does not imply shared mutable state or automatic API integration.
-See [EcoGen](eco_gen/README.md) for admission, membership caps, persistence, and CLI overrides.
+See [EcoGen](eco_gen/README.md) for admission, membership caps, persistence, and YAML config.
 
 ## Replay and debug
 
@@ -287,26 +428,21 @@ Paths derive from the selected library; a named library uses the same layout as
 | Raw agent traces | `logs/environments/`, `logs/ecosystem/` |
 | Archived generation version and result | `reports/environments/<Env>/<operation_id>/{source.py,sketch.json,research.md,judge.json}` |
 | Published evolution index linking to batch evidence | `reports/environments/<Env>/<edit_id>/evolve.json` |
-| Standalone environment rubric grade and repair | `reports/environments/<Env>/<operation_id>/{grade.json,repair.json,plan.json,attempts/}` |
-| Ecosystem brief, build, handoff and grade evidence | `reports/ecosystem/<Name>/<operation_id>/{spec.json,build.json,handoff.json,grade.json}` |
-| Repair plan, reviews, sources and assessments | Same ecosystem operation folder: `repair.json`, `plan.json`, `baseline/`, `members/<Env>/candidate.py`, `candidate/`, `assessments/` |
-| Published recovery requirements | Repair operation's `regression_suite.json` |
+| Ecosystem brief, build and workflow grade evidence | `reports/ecosystem/<Name>/<operation_id>/{spec.json,build.json,interface.md,grade.json}` |
 | Membership binding report | `reports/ecosystem/_bindings/<operation_id>/bindings.json` |
 | Rejected generation artifacts | Uniquely named files in `rejected/` |
 
 Only relevant files exist. Operation IDs are distinct from the process `run_id`;
 multiple operations may share a run. Generation preserves the admitted version
-before later edits, including unnamed research when Draft fails. Rubric grades reference
-member assessments; native build summaries reference their joint ledger. Repair retains unchanged
-sources in `baseline/` and changed sources in `members/`; its report and recovery
-requirements publish in the same transaction as source and registries.
+before later edits, including unnamed research when Draft fails. Workflow grade reports
+retain the actual public calls, state changes and requirement verdicts for their frozen source.
 
 [Evolution](env_gen/README.md#evolution-storage) keeps each invocation's diagnostics under the
 triggering batch. Raw logs and diagnostic reports cannot serve as independent evidence
-for another evolution. Legacy files remain readable in place: repair still discovers
-blockers in `logs/EcoGen`, and the viewer accepts historical `logs/EnvEvo` references
-with the same path and symlink boundaries. Native handoff receipts remain the only
-structured-ecosystem selection authority; static rubric grades are diagnostic reports.
+for another evolution. Legacy files remain readable in place, and the viewer accepts
+historical `logs/EnvEvo` references with the same path and symlink boundaries.
+Workflow selection requires a passing grade tied to the current brief and member hashes;
+legacy structured-handoff ecosystems retain their published read-only selection receipts.
 
 `<library>/.pending_publication.json` is temporary rollback state, removed after
 commit or recovery. `temp/` and agent `in_progress` files are scratch/checkpoints,
@@ -314,7 +450,7 @@ not evidence archives, and are cleaned on normal completion.
 
 ## Read results
 
-Default production paths come from the stage YAML files:
+Default production paths come from `configs/gen/run.yaml`:
 
 | Artifact | Default location |
 |---|---|
@@ -353,9 +489,13 @@ nested test directories such as `tests/gen/`.
 
 Tests are organized by subsystem rather than individual fixes. Keep behavioral,
 boundary, publication and qualification regressions in those suites; do not add
-separate wording, forwarding or duplicated sample suites. After changing shared
-test fixtures, run the complete suite:
+separate wording, forwarding or duplicated sample suites.
 
+Native SDK rejection results use the same unknown-tool and JSON-object argument
+errors as host replay, so a corrected call does not invalidate its trajectory.
+
+Keep parser recovery in `tests/test_tool_parsers.py` and contract-bound stage-output
+and retry recovery in `tests/test_retry_contract.py`. After changing shared fixtures, run the complete suite:
 ```bash
 python -m pytest -q tests
 ```

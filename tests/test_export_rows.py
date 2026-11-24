@@ -1059,9 +1059,9 @@ def test_judge_export_uses_the_active_envgen_folder_and_accepts_an_override(tmp_
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(process_judge_sft, "ROOT", tmp_path)
     if not explicit_judges:
-        config = tmp_path / "configs/gen/env_gen.yaml"
+        config = tmp_path / "configs/gen/run.yaml"
         config.parent.mkdir(parents=True)
-        config.write_text("judge_folder: active_library/verdicts\n")
+        config.write_text("library:\n  judge_folder: active_library/verdicts\n")
     seen = {}
 
     def env_rows(registry, judges):

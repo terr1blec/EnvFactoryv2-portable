@@ -24,7 +24,7 @@ from src.gen.grade_gen.state import (
 from src.gen.query_gen import execute
 from src.gen.query_gen.query import Attempt, Task, render_turns
 from src.gen.task_contract import render_checks
-from src.tools.tool_template import render_tools
+from src.tools.tool_documentation import render_tools
 from src.utils.decorator import ModelOutputError, provider_failure_kind, retry
 from src.utils.parser import truncate
 from src.utils.tool_result import is_tool_error
@@ -155,7 +155,7 @@ async def rollout_case(gen, context, task, *, case_id, provenance, instruction,
                        contrast_against=(), baseline=None) -> Attempt:
     """Run one Audit case on disposable public-tool clients."""
     agent = gen.contrast_agent.clone(instructions=(
-        gen.template.build_system(CONTRAST_AGENT_PROMPT, context.assistant_tools)
+        CONTRAST_AGENT_PROMPT
         + current_time_note(context.current_time)
     ))
     spec = render_checks(task.spec) + "\n# Frozen bindings\n" + json.dumps(
@@ -204,8 +204,8 @@ async def execute_contrast_case(
     if edit is not None:
         if expected is False and _same_tool_calls(edit["tool_calls"], task.construction["tool_calls"]):
             raise ValueError("A reply-only edit cannot violate a check: graders read tool use and state only.")
-        parser = gen.template.tool_parser
-        if parser.extract_tool_calls(edit["reply"]) or parser.is_tool_call_attempt(edit["reply"]):
+        parser = gen.tool_parser
+        if parser.is_tool_call_attempt(edit["reply"]):
             raise ValueError("An edited reply must be a user-facing answer, not tool-call syntax.")
         prefix += ":edit"
         attempt, error = execute.execute_calls(
@@ -222,10 +222,10 @@ async def execute_contrast_case(
             instruction=instruction, contrast_against=contrast_against, baseline=baseline,
         )
         reply = final_reply_text(normalize_trajectory(attempt.trajectory)) or ""
-        parser = gen.template.tool_parser
+        parser = gen.tool_parser
         if attempt.termination_reason != "assistant_final":
             failure = f"{case_id} produced no final reply ({attempt.termination_reason})."
-        elif parser.extract_tool_calls(reply) or parser.is_tool_call_attempt(reply):
+        elif parser.is_tool_call_attempt(reply):
             # A malformed call left in the reply executed nothing; labeling that state is noise
             attempt.termination_reason = "malformed_tool_call"
             failure = f"{case_id} ended with tool-call syntax in its reply instead of executing it."

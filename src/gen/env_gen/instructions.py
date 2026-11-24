@@ -43,7 +43,8 @@ Distinguish observed simulator behavior from vendor API guarantees and required 
 adaptations. Unsupported or inaccessible details remain unknown. Scope retrieval to
 the selected environment and unresolved questions within the normal research budget.
 """
-    return prompt if web_enabled() and not getattr(ctx, "offline_research", False) else prompt + OFFLINE_RESEARCH_NOTE
+    online = web_enabled() and not getattr(ctx.config, "disable_web_tools", False) and not getattr(ctx, "offline_research", False)
+    return prompt if online else prompt + OFFLINE_RESEARCH_NOTE
 
 
 def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:

@@ -365,7 +365,7 @@ def collect_querygen_rows(data_dirs: List[str], environment_config_path: Optiona
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--environment-config-path", default="configs/environment_config.json")
-    parser.add_argument("--judges-dir", help="EnvGen verdict folder; defaults to judge_folder in configs/gen/env_gen.yaml.")
+    parser.add_argument("--judges-dir", help="EnvGen verdict folder; defaults to library.judge_folder in configs/gen/run.yaml.")
     parser.add_argument(
         "--data-dir", nargs="+", default=["tasks"],
         help="One or more QueryGen task roots or raw sample directories to process (default: tasks).",
@@ -382,8 +382,8 @@ def export_judge_sft(
     output_path: Path | str = "data/sft/judge_sft.jsonl",
 ) -> dict:
     if judges_dir is None:
-        config = yaml.safe_load((ROOT / "configs/gen/env_gen.yaml").read_text(encoding="utf-8"))
-        judges_dir = Path(config["judge_folder"])
+        config = yaml.safe_load((ROOT / "configs/gen/run.yaml").read_text(encoding="utf-8"))
+        judges_dir = Path((config.get("library") or {})["judge_folder"])
         if not judges_dir.is_absolute():
             judges_dir = ROOT / judges_dir
     environment_config_path = Path(environment_config_path)

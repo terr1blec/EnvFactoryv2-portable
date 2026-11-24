@@ -12,60 +12,35 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from src.gen import Gen
+from src.gen import Gen, apply_logging_level
 from src.gen.eco_gen import EcoGen, EcoGenConfig
 from src.gen.eco_gen.registry import load_ecosystems
 from src.utils.provenance import recorded, terminate
 
 
-def _positive_count(value):
-    count = int(value)
-    if count < 1:
-        raise argparse.ArgumentTypeError("--count must be positive")
-    return count
-
-
-def parser(*, binding=False):
-    result = argparse.ArgumentParser(description=(
-        "Bind unbound environments to existing ecosystems, creating settings when none fit."
-        if binding else __doc__
-    ))
-    result.add_argument("--config", default=str(ROOT / "configs/gen/eco_gen.yaml"))
-    result.add_argument("--ecosystem-config", dest="ecosystem_config_path")
-    result.add_argument("--environment-config", dest="environment_config_path")
-    result.add_argument("--env-config", dest="env_gen_config_path")
-    result.add_argument("--ecosystem-guidance")
-    result.add_argument("--log-folder")
-    if binding:
-        result.add_argument("--environments", nargs="+", help="Limit binding to these environment names.")
-    else:
-        result.add_argument("--ecosystem", help="Create this exact name, or resume/optionally extend its saved ecosystem.")
-        result.add_argument("--grade", action="store_true",
-                            help="Reassess all existing workflow ecosystems, or only --ecosystem NAME.")
-        result.add_argument("--enable-envs-extension", action=argparse.BooleanOptionalAction, default=None,
-                            help="Let Design optionally add members to the saved --ecosystem; defaults to config (true).")
-        result.add_argument("--environment-guidance")
-        result.add_argument("--max-env-retries", type=int, help="Additional attempts per missing environment; defaults to config.")
-        result.add_argument("--concurrency", type=int, help="Maximum parallel member builds or grade workers; defaults to config.")
-        result.add_argument("--count", type=_positive_count, default=1,
-                            help="Design this many ecosystems; a failed one does not stop the rest.")
+def parser():
+    result = argparse.ArgumentParser(description=__doc__)
+    result.add_argument("--config", default=str(ROOT / "configs/gen/run.yaml"),
+                        help="Path to generation run.yaml (default: configs/gen/run.yaml).")
+    result.add_argument("--ecosystem", help="Create this exact name, or resume/optionally extend its saved ecosystem.")
+    result.add_argument("--grade", action="store_true",
+                        help="Reassess all existing workflow ecosystems, or only --ecosystem NAME.")
     return result
 
 
 def load_settings(args):
-    overrides = {key: value for key, value in vars(args).items()
-                 if key not in {"config", "ecosystem", "environments", "count", "grade"}
-                 and value is not None}
-    return Gen.load_config(EcoGenConfig, args.config, **overrides)
+    return Gen.load_config(EcoGenConfig, args.config)
 
 
 async def main(args):
-    if (args.ecosystem or args.grade) and args.count != 1:
-        raise SystemExit("--ecosystem/--grade cannot be combined with --count")
     config = load_settings(args)
+    apply_logging_level(config.logging_level)
+    count = Gen.load_section_runner_options(args.config, "eco_gen")["count"]
+    if (args.ecosystem or args.grade) and count != 1:
+        raise SystemExit("--ecosystem/--grade requires eco_gen.count == 1")
     if args.grade and not args.ecosystem:
         return await run_maintenance(config)
-    with recorded("ecogen", config, ecosystem=args.ecosystem, count=args.count,
+    with recorded("ecogen", config, ecosystem=args.ecosystem, count=count,
                   mode="grade" if args.grade else "gen") as record:
         if args.grade:
             report = await EcoGen(config).grade(name=args.ecosystem)
@@ -77,20 +52,20 @@ async def main(args):
         built, failed = [], []
         record.update(ecosystems=built, failures=failed)
         generator = EcoGen(config)
-        for index in range(1, args.count + 1):
+        for index in range(1, count + 1):
             try:
                 spec = await generator.gen(name=args.ecosystem)
             except Exception as exc:
-                if args.count == 1:
+                if count == 1:
                     raise
                 failed.append(f"{type(exc).__name__}: {exc}"[:500])
-                print(f"Ecosystem {index}/{args.count} failed: {failed[-1]}")
+                print(f"Ecosystem {index}/{count} failed: {failed[-1]}")
                 continue
             built.append({"ecosystem": spec["name"], "environments": list(spec["environments"])})
             print(f"Ecosystem built: {spec['name']} ({len(spec['environments'])} environments)")
         if failed:
             record["outcome"] = "partial" if built else "failed"
-            raise RuntimeError(f"{len(failed)} of {args.count} ecosystems failed; {len(built)} completed")
+            raise RuntimeError(f"{len(failed)} of {count} ecosystems failed; {len(built)} completed")
 
 
 async def run_maintenance(config):
@@ -119,12 +94,12 @@ async def run_maintenance(config):
             raise
         record["results"] = reports
         record["outcome"] = "completed" if all(r["status"] == "passed" for r in reports) else "partial"
-    if any(r["status"] != "passed" for r in reports):
-        raise SystemExit(1)
+    if not all(r["status"] == "passed" for r in reports):
+        raise SystemExit(2 if any(r["status"] == "incomplete" for r in reports) else 1)
+
 
 
 if __name__ == "__main__":
-    args = parser().parse_args()
     os.chdir(ROOT)
     signal.signal(signal.SIGTERM, terminate)
-    asyncio.run(main(args))
+    asyncio.run(main(parser().parse_args()))

@@ -256,7 +256,6 @@ def _query_gen(tmp_path):
     generator.batch_folder = None
     generator._task_folders = {}
     generator.tool_manager = FakeToolManager()
-    generator.template = SimpleNamespace(build_system=lambda prompt, tools: prompt)
     generator.logger = SimpleNamespace(logger=logging.getLogger("test_lifecycle"), logs={}, task_logs={})
     generator.context_manager = SimpleNamespace(close_session=lambda id: None)
     generator.lifecycle_runtime = SimpleNamespace(

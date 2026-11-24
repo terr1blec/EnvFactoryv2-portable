@@ -4,10 +4,11 @@ See the [shared artifact layout](../README.md#environment-library-artifacts) for
 storage paths, per-operation reports and legacy compatibility.
 
 EnvGen researches, drafts, implements, checks and judges one environment, then admits
-it to the shared library. Settings live in
-[env_gen.yaml](../../../configs/gen/env_gen.yaml).
+it to the shared library. Settings live in the `env_gen`, `library`, and `shared`
+sections of [run.yaml](../../../configs/gen/run.yaml).
 
-Canonical generation settings use the configured DeepSeek Native model, request cap 4,
+Canonical generation settings use `model: deepseek` with `api_mode: chat_completions`
+and structured SDK tools (`responses` is also supported), agent-run cap 4,
 Draft ceilings of 30 tools / 10 entities / 8 guidelines, and four Judge rounds with
 80 interaction steps per round. Code does not reapply the Draft surface ceilings.
 Code may call `run_member_case(calls, assertions)` while writing. It runs the saved member
@@ -16,103 +17,47 @@ from an isolated default world, with up to six public calls and 1,200 characters
 construction retries. Each result gives the remaining allowance. Zero disables this tool.
 The submitted candidate still goes through Judge.
 
-Ecosystem members reserve six local tool slots beyond their **unique** mandatory
-producer/receiver endpoint names: the effective Draft ceiling is
-`max(max_tools, unique_handoff_endpoints + 6)`. Reused endpoints count once; standalone
-environments retain their configured ceiling. Prompt and host validation use the same limit.
-The curated profile disables automatic evolution; `--evolve` enables it explicitly,
-with the existing scope and publication checks.
+The curated profile disables automatic evolution; set `env_gen.evolve: true` in YAML
+to enable it after each task lifecycle.
 Source and admission artifacts commit before optional raw-log attachment. A later log I/O
 failure is reported but does not turn a durable admission into a failed requested build.
 
 ```bash
-python scripts/gen/run_envgen.py \
-  --environment-guidance "A payroll office with settlement and reconciliation" \
-  --num-envs 1 --concurrency 1
+python scripts/gen/run_envgen.py --config path/to/experiment.yaml
 ```
 
-`environment_guidance` is a short description of the desired environment. It remains
-visible during research, drafting, coding and judging. It is optional; `null` lets
-Research choose a gap in the available library. A CLI value overrides YAML; an empty
-string explicitly clears configured guidance. `--config`, `--environment-config`,
-and `--mode real|complex` select configuration, registry and construction style.
+`env_gen.environment_guidance` is a short description of the desired environment. It
+remains visible during research, drafting, coding and judging; `null` lets Research
+choose a gap in the available library. `env_gen.mode` (`real` | `complex`),
+`env_gen.num_envs`, `env_gen.concurrency`, `library.*`, and `shared.*` all live in the
+same `run.yaml` file (`--config PATH` selects an experiment file). `env_gen.concurrency`
+bounds parallel environment construction and requested builds, whereas
+`shared.max_concurrent_agent_runs` bounds agent runs within a generator. API keys,
+concrete provider model identifiers and base URLs remain connection settings in `.env`.
+
+`research_guidance` is consumed only by Research; Draft surface ceilings apply only
+when drafting; admission/Judge budgets apply when their validation runs. Evolution
+policy is separate and needs an enabled evolution path. EcoGen supplies member
+identity, opening time and the workflow brief in code as internal build bindings;
+user YAML files must not set `expected_name` or `expected_initial_time`. Self-test allowance is component policy,
+not permission to bypass required admission.
+
+`run_envgen.py` accepts only `--config PATH`, `--requests ROOT`, `--evolve FOLDER...`,
+`--critique-only` and `--dry-run`. Construction count, concurrency, guidance and budgets
+stay in YAML. The last two flags require `--evolve` and are mutually exclusive;
+`--requests` and `--evolve` are mutually exclusive. There is no standalone grade or
+repair command; `repair` remains an action of batch-driven evolution.
 
 ```python
 from src.gen import Gen
 from src.gen.env_gen import EnvGen, EnvGenConfig
 
-config = Gen.load_config(EnvGenConfig, "configs/gen/env_gen.yaml",
+config = Gen.load_config(EnvGenConfig, "configs/gen/run.yaml",
                          environment_guidance="A payroll office")
 name = await EnvGen(config).gen()  # Admitted name, or None if construction failed
 ```
 
-## Standalone grade and repair
-
-```bash
-python scripts/gen/run_envgen.py --grade --concurrency 3
-python scripts/gen/run_envgen.py --repair --concurrency 3
-# Add --environments NAME [NAME ...] to select members, or --dry-run to inspect a repair.
-```
-
-`await gen.grade(name=...)` judges frozen source and the original contract against
-four fixed LLM rubrics: contract, workflow, integrity and usability. Each rubric has
-its own verdict and findings; judges do not execute tools. A bound member's grade includes
-the shared facts and handoff rules. The grade cache includes that same interface. A local
-Draft that conflicts with it needs a finding that cites both clauses and the business consequence.
-Complete rubric rows survive a missing final `]}` on the reply. Missing rows stay unassessed.
-A single citation string is normalized to a one-item
-evidence list without another model call. One bounded correction requests unaccepted rubrics only,
-using at most low reasoning effort and 32,768 completion tokens without raising a lower
-configured budget. Accepted rubrics are never re-requested or discarded; missing rubrics remain
-unassessed, and partial evidence is never a complete (reusable) grade.
-
-`await gen.repair(name=..., dry_run=False)` plans from failed findings and requires a public
-witness that fails on baseline and preserves normal behavior. Plans contain a reason, exact scope
-and regression; intended behavior comes from every frozen failed finding, so related findings may
-share a revision and witness but all remain obligations for Code and the independent review.
-For failed findings scoped to `validate_authoring` or `AUTHORING_POLICY`, a witness can call
-`author_apply_changes` in seed or advance mode for the affected member. Each step runs a scoped
-WorldAuthor invocation; ordinary calls can read its resulting state. Accepted and refused edits
-remain replayable as part of the published regression.
-Reuse requires the same grade version, source, sketch/guidelines and saved research. A repair may
-also reuse concrete failed findings in a matching report when HTTP 502 accounts for every missing
-rubric. A member repair can publish a witnessed local fix while recording other frozen
-finding IDs and their owners or remaining witnesses in `deferred_findings`. The repair report
-records `incomplete`. A fresh grade assesses the published source.
-Eco Grade still requires complete member judgments. A judgment with no
-failed finding (incomplete or passed) never reaches planning. Static source grading is not admission or
-execution readiness. Repair runs the evolver's own action loop (`_run_action`): `revise`, deterministic
-validation, a mandatory independent review, publication, and up to `max_evolve_repairs` corrections in
-which the repair planner may correct its witness under the evolver's correction rules (including a
-review rejection owned by the plan). Withdrawn corrections and stale snapshots are not retried.
-Successful publication appends a standard `repair` revision to `evolution/<Env>.json`; rejected
-candidates and dry runs retain private evidence. Code and review receive frozen research,
-guidelines, shared contracts and diagnosis. Published local witnesses stay in evolution history
-(or, for unmigrated libraries, the admission record) and replay on later revisions without model calls.
-New member repairs may override individual top-level opening fields. The witness saves the complete
-validated opening, including fixtures supplied by the environment's constructor.
-Ecosystem repair replays the same published member-local witnesses before group publication.
-
-Currently native-verified structured consumers are captured before Code and validated
-in private worlds before source publication. Strict replay and retained regressions
-avoid model calls when they certify the change; divergence requires fresh joint execution.
-Incomplete or broken consumers withhold publication. Successful source/history/receipt
-updates share the existing recoverable commit; concurrent dependency changes reject stale edits.
-Unbound members incur no consumer audit. Static `grade` has its own agent alias/settings,
-separate from interactive `judge`; default model, effort and budgets remain unchanged.
-
-Every affected shared promise is frozen, including descriptive scopes with no handoffs;
-only verified structured consumers require native joint execution. Published recovery
-suites remain discoverable through their native receipt's artifact reference even when
-later maintenance uses a different report folder. Source and metadata destinations
-are frozen as well as their bytes; standalone repair cannot rewrite frozen task sources.
-The existing evolution critique receives the governing sketch, admission guidelines and
-research before proposing edits. It must identify a source contradiction, not treat a
-sketch-mandated refusal or missing/invalid Seed prerequisite as a bug. Witnessing a
-refusal alone does not justify loosening the rule; unsupported diagnoses choose unchanged.
-No extra model agent or pre-code gate is introduced.
-
-WorldAuthor consumer preflight preserves valid broad object prefixes. Root inspection
+WorldAuthor preflight preserves valid broad object prefixes. Root inspection
 explains writable prefixes and declared keyed collections: `replace` only targets existing
 paths, while new keyed rows require an exact
 `collections` declaration plus applicable permissions. Protected descendants still apply.
@@ -121,14 +66,27 @@ without misclassifying singleton objects or composite-keyed history.
 
 ## Research and Draft handoff
 
-`research_guidance` (or `run_envgen.py --research-guidance`) optionally supplies source
-URLs, reference environments and questions to Research only. EcoGen can supply a
-different target for each member through its saved brief's `research_guidance` map.
+`env_gen.research_guidance` in `run.yaml` optionally supplies source URLs, reference
+environments and questions to Research only. EcoGen can supply a different target
+for each member through its saved brief's `research_guidance` map.
 Omitting it preserves ordinary discovery. Benchmark simulations can be reproduction
 targets, with their observed behavior distinguished from vendor guarantees and needed
 local adaptations. Research checks the selected environment's models, implementations
 and tests within its existing retrieval budget; its findings reach later stages in the
 normal research report, without repeating raw research directions in each stage.
+
+Set the guidance in a copy of `configs/gen/run.yaml`, preserving the other run settings:
+
+```yaml
+env_gen:
+  research_guidance: >-
+    Inspect primary payroll documentation and comparable simulator implementations;
+    identify settlement, reconciliation and correction workflows and their constraints.
+```
+
+```bash
+python scripts/gen/run_envgen.py --config path/to/experiment.yaml
+```
 
 When guidance asks for caller-supplied calculations or analysis commands, the real-mode
 Draft defines the operations supported on simulated data. Judge uses a legal input
@@ -151,53 +109,9 @@ weakening a grounded rule to reproduce an impossible example. Wire structure, pr
 tags, units/enums, fixed references, meanings and identity/correction rules stay fixed;
 opening and actual transferred values remain unchanged. Material fixed-contract conflicts
 still stop the build.
-Producer lifecycle versions need not begin at 1 on the wire: a legal first received
-baseline retains its actual source version, and facts distinguish local predecessors
-from previously exported wires. Hold/reservation releases cover only the remaining
-unreleased amount; emission does not prove peer acceptance, so refused transfers retain
-the declared correction/re-emission path. Nullability follows declared producer status
-branches only, retaining value-required guards rather than making the whole wire nullable.
 Research identifies consequential source events and evidence, their applicability,
 and uncertainties in the existing sections.
-Structured ecosystem handoffs fix the operation names, wire keys, envelope extraction
-and replacement identity. Research and Draft cannot independently add wire metadata.
-Opening presence follows the shared facts and `initial_time`, not the presence of a
-literal wire example. Preserve stated existing records; an unsent record is absent
-from its recipient. Valid source prerequisites and drafts may exist without their
-later exports, approvals or receipts having occurred. Future schedules and expiry
-dates are allowed; they do not justify a clock-skew or future-event waiver. The shared
-opening/conflict instruction is used by Research, Draft and Code; incompatible fixed
-facts still use the existing `contract_conflict` exit.
-Producer Judge audits must exercise the named operation on an in-scope record reached
-through public tools, using a new subject when the opening record is consumed or terminal,
-and correct it when corrections exist. After each tool batch, successful producer outputs
-use the same exact-path/key/finite-JSON check as EcoGen's source check. An exact `no_transfer`
-response with unchanged producer state is a successful empty lookup. Delivery evidence still requires a real wire. A definite violation
-preserves partial evidence and routes to the existing Code repair path before another
-Judge request. Refused prerequisites and tools outside the declared handoffs are unaffected.
-The normal post-repair Judge path and round limits remain; no checklist or admission is
-fabricated from the partial audit. Recipient audits require
-fresh receipt, public readback and a repeat matching the handoff policy; a generic getter
-with documented arguments is valid. A refusal the shared facts do not authorize fails
-even when the Draft prescribes it. After construction, EcoGen separately prepares one
-bounded joint native workflow in separate member worlds, with legitimate local
-prerequisites and one fresh actual transfer per declared edge. This replaces replaying
-all independently prepared Judge payloads into an unprepared receiver default; it does
-not replace per-member semantic review. Where the brief is silent about a peer field's
-meaning, no stage may build a rule on a guess or place an obligation on the peer.
 
-Before installing a Draft, declared producer/receiver tools, flat receiving parameters,
-literal wire JSON types/nullability and structured producer example projections are
-checked against the handoff. Optional extra receiver parameters are allowed; extra
-required parameters, wrappers or dropped wire keys are not. This checks the shared
-boundary without comparing new record values with the literal example or adding Code caps.
-
-Before Code, receiver Drafts also check every available successful producer payload
-across all passing audit scenarios whose hashes match the current published source. Incompatible
-null or numeric variants enter the ordinary Draft retry feedback together; required
-fields do not become optional. Missing, stale or malformed producer evidence supplies
-no drafting constraint and cannot certify a handoff. Concurrent producers may not yet
-be available, so the full native joint gate remains mandatory.
 
 After Code repairs a judged candidate, the existing deterministic replay checks run the
 previous Judge's actual calls against the new implementation and its current default
@@ -299,7 +213,6 @@ from any real `default` and explicit `nullable` semantics, using JSON Schema typ
 Actual defaults must match their declared JSON type and explicit nullability; a
 contradictory default is rejected before replacing the accepted Draft context.
 Ordinary tools need complete return contracts, not a copied success example per tool.
-Declared handoff producers still require structured examples with the agreed wire projection.
 The guidelines block must be present and non-empty. Draft is installed only after all
 structural checks pass; a failed Draft cannot make its report eligible for reuse.
 Fresh environment names use the shared routing grammar and cannot shadow host environments.
@@ -317,9 +230,9 @@ Fresh admissions cannot replace an existing library entry; deliberate changes us
 Existing sketches remain readable; mechanical checks
 use legacy name/prose inference only when a `writes` declaration is absent.
 
-The canonical EnvGen config carries both registry paths and the curated library folders.
-`run_gen --env-config PATH` can select a custom profile; `--environment-config` and
-`--ecosystem-config` explicitly override its registry paths across generation and binding.
+The `library` section of `configs/gen/run.yaml` carries both registry paths and the curated
+library folders; `run_gen --config PATH` selects a custom `run.yaml` across generation,
+evolution, and binding.
 
 ## Budgets and checks
 
@@ -369,7 +282,7 @@ For members generated from a workflow guide, Judge receives the role, shared gui
 
 On a workflow rejudge the host replays the previous call sequence in a separate fresh world, comparing each result and state transition. A changed result stops reuse at that step. Only an earlier directly tested PASS with fully reproduced evidence is eligible for item reuse after diff review. For partial L1 coverage, matching calls to unchanged tools may be combined with fresh calls to the remaining tools. A changed Draft, earlier failure or untested obligation needs a fresh check. A workflow Judge can mark an item `decision: null` when the required call is still missing. That keeps the audit incomplete; only concrete failures are sent for repair.
 
-Standalone and structured-handoff Judges receive the complete current sketch and saved Research alongside the code.
+Standalone Judges receive the complete current sketch and saved Research alongside the code.
 The Draft defines scope and specific rules, but cannot waive the workflow invariants.
 Research-stated consequences of selected workflows remain expected unless explicitly excluded
 with a grounded scope reason. It tests applicable amendments, recovery across records, effective-time boundaries,
@@ -378,9 +291,6 @@ nearby variant per contrast, and distinguish Observed, Inferred and Not tested e
 Its hidden clock control tests an external event, not a recovery available to the operator.
 These executed cases strengthen coverage;
 they do not certify every business rule or replace independent regression fixtures.
-Joint ecosystem audits additionally exercise materially different legal wire statuses and
-new authorization after newer contradictory evidence but before local re-evaluation.
-These cases reuse existing audit rounds; they add neither a new serial Judge nor a schema DSL.
 Once a tool crashes inside its own code, the controller leaves the audit 3 more tool
 rounds to report the blocker rather than spending its budget around it. A re-verification
 must include every checklist item. An explicit `Reused:` PASS reviews the unchanged
@@ -394,34 +304,6 @@ Host-preverified reads may supplement operability coverage, but mixed L1 still r
 a successful public call by the current Judge. A fresh overflow finalizer receives complete
 calls, results and state hashes; evidence that cannot fit its existing budget leaves the
 audit incomplete and cannot publish a source.
-Ecosystem builds pass their relevant shared handoffs internally as `handoff_contracts`.
-Every admitted audit, including a rejudge, needs fresh producer calls or a recipient's
-fresh receipt, full public readback and an exact repeat with no write in the original
-accepting state. A legacy or explicit `reject` contract requires native refusal.
-A `return_existing` contract requires the original identifier and its public record. Readback may follow other writes through a continuous hash chain;
-later expiry/prerequisite refusals never establish duplicate safety. Only explicitly
-schema-declared date-time fields may normalize offset spelling while preserving the
-instant and its full fractional-second precision. Source forwarding, other wire fields
-and exact repeat arguments stay exact.
-Repeated PASS claims missing this evidence get at most two correction prompts, then
-finalization; unresolved omissions leave an incomplete audit rather than blaming Code.
-A partial audit with a concrete failure routes that failure immediately, retaining only
-validated items as the next rejudge baseline. Missing-call PASS claims are removed;
-an audit with no live calls cannot lend any fresh live or guideline PASS.
-An executed exact-repeat success, crash or write anchored to a fresh receipt fails S1
-and returns to Code; only a Judge-identified defective Draft rule or omission triggers
-Draft revision. Missing or inconsistent state hashes remain evidence gaps. Other
-failures and the full ledger are preserved, with bounded representative feedback.
-Declared optional receiver hints may accompany the wire. They remain part of the exact
-repeat arguments; producer provenance and public readback compare the complete wire.
-The controller immediately repeats each fresh receiving call before any other mutation,
-records the real native result as `duplicate_probe`, and tells the Judge its outcome.
-The Judge supplies public readback without repeating that probe for coverage. Missing
-evidence feedback identifies incomplete receipts and components; valid current-audit
-evidence survives a correction prompt. Dict and list tool results both serialize as JSON.
-PASS evidence stays concise and shared sequences are cited once; FAIL reproduction,
-expected behavior and repair details remain complete.
-
 The Judge reads tool documentation from the tool schemas, so its copy of the source
 omits tool docstrings, and it sees at most 4,000 characters of a tool result (its
 ledger keeps the whole result). The audit control `advance_time` (through the
@@ -516,8 +398,8 @@ Excluding such environments hid them from 50 of 98 critiques in run 224521.
 
 ### Evolution configuration
 
-Evolution overrides are in `configs/gen/env_gen.yaml`; common settings come from
-the sibling `gen.yaml` and omitted controls use their Python defaults.
+Evolution overrides live in the `env_gen` section of `configs/gen/run.yaml`; common
+settings come from `shared` and omitted controls use their Python defaults.
 
 All five actions are enabled by default: `repair`, `clarify`, `extend`, `request`, and
 `decompose`. Each batch still exposes only the actions eligible for its evidence and mode.
@@ -529,7 +411,7 @@ stay frozen. There is no maintenance queue, threshold, or flush operation.
 
 | Key | Meaning |
 |---|---|
-| `evolve` | run_gen evolves after each lifecycle (`--evolve` / `--no-evolve` override) |
+| `evolve` | `run_gen` evolves after each lifecycle when `env_gen.evolve: true` |
 | `evolve_actions` | allowed subset of repair, clarify, extend, request, decompose |
 | `evolve_mode` | `publish`, `dry_run` (validate, never publish) or `critique_only` |
 | `max_evolve_actions` | at most 3 parallel actions from one critique, one per environment, by default |
@@ -542,15 +424,14 @@ stay frozen. There is no maintenance queue, threshold, or flush operation.
 ### Evolution entry points
 
 ```bash
-python scripts/gen/run_gen.py --num-batches 6 --evolve          # evolves after each lifecycle
+python scripts/gen/run_gen.py --config path/to/experiment.yaml   # set env_gen.evolve: true in YAML
 python scripts/gen/run_envgen.py --evolve tasks/<a> tasks/<b> --dry-run
-python scripts/gen/run_envgen.py --requests tasks               # build envs evolution requested
+python scripts/gen/run_envgen.py --requests tasks                # build envs evolution requested
 ```
 
 `--evolve` processes folders in order. After an earlier folder publishes, later folders critique that
-environment on its current source (`changed_since_batch`, see below). Both entry points accept
-`--environment-config PATH` to select the shared environment registry. Use `run_gen --env-config`
-or `run_envgen --config` to select another EnvGen YAML.
+environment on its current source (`changed_since_batch`, see below). Pass `--config PATH` to
+either entry point to select a custom `run.yaml` (including `library.environment_config_path`).
 
 `--evolve` and `--requests` are mutually exclusive. `--dry-run` and `--critique-only`
 require `--evolve`.
@@ -669,7 +550,7 @@ reference's replay. So were new business rules: they change outcomes of old traj
   never run a line of the scoped definitions (or a function line naming a scoped constant) fails for
   another reason, so it goes back to the critique before Code runs (0043, 0046 in run 235040).
 - **Published preservation.** Successful member-local public witnesses are retained in evolution history and
-  replayed on later environment repairs/extensions and ecosystem repairs, with duplicate cases
+  replayed on later environment repairs/extensions, with duplicate cases
   checked once through the same baseline-opening witness runner. Calls, opening states and state assertion roots must all
   belong to that member; cross-member cases stay in the triggering batch rather than becoming an
   unusable standalone regression. A failed replay blocks the candidate.
@@ -685,9 +566,7 @@ reference's replay. So were new business rules: they change outcomes of old traj
   or probe executed. These are facts for review, never a rejection by themselves.
 - **Review.** A ReviewAgent (`evolve_review`) reads the decision, the batch evidence it cites, the
   complete original implementation, sketch and research, prior publications, the complete diff,
-  witness observations, behavior diff and decomposition counts. Standalone repair always requires
-  this independent blocking review, even if ordinary evolution review is disabled; it no longer
-  adds a whole-file candidate rubric grade. Each finding is marked `blocking`; any blocking finding
+  witness observations, behavior diff and decomposition counts. Each finding is marked `blocking`; any blocking finding
   rejects the edit (the verdict is derived, so a defect cannot publish as a note, as 0026 and 0076 did in
   run 224521). A reject names its owner (critique or code); it becomes `failure_stage: "review"` and takes
   the correction path below. An interrupted review with no verdict can resume using its saved action
@@ -717,17 +596,6 @@ reference's replay. So were new business rules: they change outcomes of old traj
   lock it can only be a dead committer's) or the next run_gen start. run_gen locks every shared
   environment in the lifecycle's frozen scope during evolution; overlapping scopes serialize,
   while disjoint scopes can evolve concurrently.
-- **Verified consumers.** Before a source-changing revision, capture currently native-verified
-  structured ecosystems using that member. Validate their private candidate worlds with strict
-  source-bound replay where possible, fresh full joint execution on divergence, and applicable
-  published regressions. Incomplete or broken consumer proof withholds publication. Descriptive
-  zero-handoff scopes and unbound members require no consumer audit, but their shared promise
-  contracts remain frozen. Successful receipts join the source/history group commit.
-  An ecosystem repair declares its independently audited target at capture, excluding only a
-  duplicate native consumer audit, never that target's shared promise contract.
-  Consumer refreshes also publish all retained ecosystem recovery cases beside their native audit.
-  The receipt's diagnostic artifact reference keeps these obligations discoverable when a later
-  maintenance operation uses a different report root; it is not additional readiness proof.
 - **Stale check.** Recheck the edited source/metadata and affected peer sources, briefs,
   receipts and newly added dependencies under library→ecosystem locks. Frozen shared business
   contracts include every shared scope and an initially empty set; adding any shared scope during
@@ -735,21 +603,17 @@ reference's replay. So were new business rules: they change outcomes of old traj
   business-contract changes. Independent writers remain mergeable; conflicting edits are
   rejected without publishing their candidates. Resolved source, metadata and registry destinations
   are frozen too: identical bytes at a retargeted symlink do not authorize writing its new target.
-  Standalone repair accepts source files only from the exact configured tool directory, never frozen
-  task snapshots or another library.
 - **History.** A publication keeps the original Judge admission/current validation in
   `envs/judges/<env>.json` and appends to `revisions` in `envs/evolution/<env>.json`. Each revision
   records the action and reason, publication timestamp, triggering batch name/path, before/after code
   hashes, edit/run IDs, validation summary, reusable local regression and any non-blocking `review_notes`.
-  Cross-member regressions remain the ecosystem repair suite's responsibility. Existing judge revisions move to the history on the
+  Existing judge revisions move to the history on the
   first successful publication. Source, history, judge, registry and batch outcome share the rollback
   receipt; dry runs and rejected changes add no published history. This is a change record, not an
   complete source archive by itself: versioned attempt folders preserve baseline/candidate
   bytes, and historical tasks retain their frozen `tasks/<batch>/envs/` code.
   Recovery of an interrupted later publication preserves previously committed actions and records
   the rolled-back edit separately as `recovered_edit_id`.
-  Standalone environment repair and ecosystem repair share this revision format and
-  append action `repair`; ecosystem revisions also record `trigger_ecosystem`.
   Rejections stay in their batch (`run.json` `evolution.actions` and each action's logs);
   the critique sees the newest three on the same baseline source (`earlier_rejections`), and the
   revise agent sees those of the same action and overlapping tools/bindings first. The same reader

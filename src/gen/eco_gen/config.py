@@ -16,14 +16,14 @@ class EcoGenConfig(GenConfig):
 
     ecosystem_guidance: str | None = None
     environment_guidance: str | None = None
-    enable_envs_extension: bool = True
+    enable_envs_extension: bool = False
     max_ecosystem_envs: int = 16
     max_env_retries: int = 1
     concurrency: int = 2
     environment_config_path: str | None = None
     sketch_folder: str | None = None
     ecosystem_config_path: str | None = None
-    env_gen_config_path: str = "configs/gen/env_gen.yaml"
+    env_gen_config_path: str = "configs/gen/run.yaml"
 
     def __post_init__(self):
         # Inherit omitted library paths; explicit EcoGen values keep precedence.

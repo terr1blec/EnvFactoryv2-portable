@@ -2,6 +2,7 @@ import asyncio
 import contextvars
 import json
 import logging
+import math
 import os
 import random
 import re
@@ -22,7 +23,7 @@ from dotenv import load_dotenv
 from openai import APIConnectionError, APITimeoutError, AsyncOpenAI, InternalServerError, RateLimitError
 from openai.types.shared import Reasoning
 
-from agents import Agent, ModelSettings, RunConfig, Runner, SQLiteSession, set_tracing_disabled
+from agents import Agent, ModelSettings, RunConfig, Runner, SQLiteSession, ToolExecutionConfig, set_tracing_disabled
 from agents.extensions.models.litellm_model import LitellmModel
 from agents.items import (
     MessageOutputItem, ReasoningItem, ToolCallItem, ToolCallOutputItem
@@ -32,36 +33,11 @@ from agents.result import RunResult
 from src.gen.prompts import EMPTY_REPLY_PROMPT, FINALIZING_PROMPT, MISSING_TAG_PROMPT, TOOL_PARSE_ERROR
 from src.tools.tool_manager import AUTHOR_ENV
 from src.tools.world_author import WorldAuthor
-from src.tools.tool_template import get_template
+from src.tools.native_tools import NativeToolParser, build_tools, pause_after_tools
 from src.utils.litellm import DegenGuardLitellmModel, DegenGuardResponsesModel
 from src.utils.mapping import PROVIDER_MAPPING, PROVIDER_MAX_TOKENS
-from src.utils.parser import json_error_context, json_object, parse_bare_json, parse_structured_output, strip_code_fences
+from src.utils.parser import json_error_context, parse_bare_json, parse_structured_output, strip_code_fences
 from src.utils.pricing import estimate_cost
-
-def runtime_overrides() -> dict:
-    """Serving settings from the environment, shared by every entry point that loads a Gen config."""
-    overrides = {}
-    if model := os.getenv("GEN_MODEL"):
-        overrides["model"] = model
-    if family := os.getenv("GEN_MODEL_FAMILY"):
-        overrides["model_family"] = family
-    for env, name in (("GEN_FREQUENCY_PENALTY", "frequency_penalty"), ("GEN_PRESENCE_PENALTY", "presence_penalty")):
-        if (value := os.getenv(env)) is not None:
-            overrides[name] = float(value)
-    if cap := os.getenv("GEN_MAX_TOKENS_CAP"):
-        overrides["max_tokens_cap"] = int(cap)
-    if effort := os.getenv("GEN_EFFORT_CAP"):
-        overrides["effort_cap"] = effort
-    if concurrency := os.getenv("GEN_MAX_CONCURRENT_REQUESTS"):
-        overrides["max_concurrent_agent_runs"] = int(concurrency)
-    if retries := os.getenv("GEN_CONNECTION_MAX_RETRIES"):
-        overrides["connection_max_retries"] = int(retries)
-    # Seconds: total cap per request (raised to max_tokens / 15) and longest silence between streamed chunks
-    for env, name in (("GEN_REQUEST_TIMEOUT", "request_timeout"), ("GEN_IDLE_TIMEOUT", "idle_timeout")):
-        if (value := os.getenv(env)) is not None:
-            overrides[name] = float(value)
-    return overrides
-
 
 _FENCED_CODE = re.compile(r"^```([\w-]*)[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 
@@ -71,6 +47,31 @@ litellm.drop_params = True
 
 ConfigT = TypeVar("ConfigT", bound="GenConfig")
 EFFORTS = ("none", "low", "medium", "high", "xhigh", "max")
+_LOGGING_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+_RUN_SECTIONS = frozenset({
+    "shared", "library", "runner",
+    "scen_gen", "eco_gen", "env_gen", "query_gen", "grade_gen",
+})
+_LIBRARY_FIELDS = frozenset({
+    "environment_config_path", "ecosystem_config_path",
+    "tool_folder", "sketch_folder", "research_folder",
+    "judge_folder", "temp_folder", "rejected_folder", "interface_folder",
+})
+_INTERNAL_ONLY_FIELDS = frozenset({
+    "expected_name", "expected_initial_time",
+})
+_SECTION_RUNNER_FIELDS = {
+    "env_gen": frozenset({"num_envs", "concurrency"}),
+    "eco_gen": frozenset({"count"}),
+}
+_SECTION_BY_CONFIG = {
+    "GenConfig": None,
+    "ScenGenConfig": "scen_gen",
+    "EcoGenConfig": "eco_gen",
+    "EnvGenConfig": "env_gen",
+    "QueryGenConfig": "query_gen",
+    "GradeGenConfig": "grade_gen",
+}
 
 
 _BLOCKED_PLACEHOLDER = "specific unsupported requirement"  # The prompt's example reason, never a real one
@@ -430,16 +431,32 @@ class GenConfig:
     log_folder: str = "log"
     environment_config_path: str = "configs/environment_config.json"
 
-    # Tool configuration
-    model_family: str = "Qwen3"
+    # API transport; tool schemas are always passed through native SDK tools.
+    api_mode: str = "chat_completions"
+
+    # Runtime options
+    disable_web_tools: bool = False
+    run_id: Optional[str] = None
+    logging_level: str = "INFO"
 
     def __post_init__(self):
         if not isinstance(self.model, str) or not self.model.strip():
             raise ValueError("model must be a non-empty provider alias.")
+        if self.api_mode not in ("chat_completions", "responses"):
+            raise ValueError("api_mode must be 'chat_completions' or 'responses'.")
         if self.reasoning_effort not in EFFORTS:
             raise ValueError(f"reasoning_effort must be one of {EFFORTS}")
         if self.effort_cap is not None and self.effort_cap not in EFFORTS:
             raise ValueError(f"effort_cap must be one of {EFFORTS}")
+        if type(self.disable_web_tools) is not bool:
+            raise ValueError("disable_web_tools must be a boolean.")
+        if self.run_id is not None and (not isinstance(self.run_id, str) or not self.run_id.strip()):
+            raise ValueError("run_id must be a non-empty string or null.")
+        if self.run_id is not None and any(char in self.run_id for char in ("/", "\\", "\0")):
+            raise ValueError("run_id must be a single filename component (no '/', '\\' or NUL).")
+        if not isinstance(self.logging_level, str) or self.logging_level.upper() not in _LOGGING_LEVELS:
+            raise ValueError(f"logging_level must be one of {_LOGGING_LEVELS}")
+        self.logging_level = self.logging_level.upper()
         for name in ("output_max_retries", "connection_max_retries"):
             value = getattr(self, name)
             if type(value) is not int or value < 0:
@@ -469,6 +486,38 @@ class GenConfig:
     def model_alias(self, agent: str) -> str:
         """Resolve an agent's provider alias from its override or the shared default."""
         return self.agent_settings.get(agent, {}).get("model", self.model)
+
+
+@dataclass
+class RunnerConfig:
+    """Batch runner settings configured under the `runner` section of run.yaml."""
+
+    num_batches: int = 1
+    concurrency: int = 3
+    save_folder: Path | str = "tasks"
+    batch_timeout: Optional[float] = None
+    batch_soft_timeout: Optional[float] = None
+    health_url: Optional[str] = None
+
+    def __post_init__(self):
+        for name in ("num_batches", "concurrency"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{name} must be a positive integer.")
+        for name in ("batch_timeout", "batch_soft_timeout"):
+            value = getattr(self, name)
+            if value is not None:
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                    raise ValueError(f"{name} must be finite and nonnegative or null.")
+                setattr(self, name, float(value))
+        if self.health_url is not None and (not isinstance(self.health_url, str) or not self.health_url.strip()):
+            raise ValueError("health_url must be a non-empty string or null.")
+        self.save_folder = Path(self.save_folder)
+
+
+def apply_logging_level(level: str) -> None:
+    """Apply the configured logging level to the root logger."""
+    logging.getLogger().setLevel(getattr(logging, level.upper(), logging.INFO))
 
 
 class GenContextManager:
@@ -561,6 +610,8 @@ class GenContextManager:
 class Gen(ABC):
     """Base generation class."""
 
+    tool_parser = NativeToolParser()
+
     def __init__(self, config: GenConfig):
         self.config = config
         self.context_manager = GenContextManager()
@@ -569,13 +620,12 @@ class Gen(ABC):
             log_folder = self.config.log_folder,
             stage = type(self).__name__,
         )
-        self.template = get_template(self.config.model_family)
 
         self.load_models()
         self.load_agents()
 
-    def _load_model(self, model_name: str, replay_reasoning: bool = True) -> LitellmModel | DegenGuardResponsesModel:
-        """Load the configured transport; LiteLLM can omit prior reasoning on replay."""
+    def _load_model(self, model_name: str) -> LitellmModel | DegenGuardResponsesModel:
+        """Load the selected API transport with native SDK function calling."""
         if model_name in PROVIDER_MAPPING:
             MODEL_KEY, API_KEY, URL_KEY = PROVIDER_MAPPING[model_name]
             model = os.environ.get(MODEL_KEY)
@@ -590,7 +640,7 @@ class Gen(ABC):
             api_key = os.environ.get("BASE_API")
             base_url = os.environ.get("BASE_URL")
 
-        if getattr(getattr(self, "template", None), "responses_api", False):
+        if self.config.api_mode == "responses":
             if not model:
                 raise ValueError("Responses transport requires a configured model identifier")
             loaded = DegenGuardResponsesModel(
@@ -602,12 +652,9 @@ class Gen(ABC):
             if model_name in ("openai", "deepseek-hpc4") and model and "/" not in model:
                 model = f"openai/{model}"
             loaded = DegenGuardLitellmModel(
-                model = model,
-                api_key = api_key,
-                base_url = base_url,
-                # Native interleaved tool turns retain the reasoning attached to their calls.
-                should_replay_reasoning_content = None if replay_reasoning or self.template.native_tool_calls
-                else (lambda ctx: False),
+                model=model,
+                api_key=api_key,
+                base_url=base_url,
             )
             loaded.hpc4_sse = model_name == "deepseek-hpc4"
         loaded.idle_timeout = self.config.idle_timeout
@@ -632,7 +679,7 @@ class Gen(ABC):
         max_tokens = self.config.max_tokens if max_tokens is None else max_tokens
         if self.config.max_tokens_cap:
             max_tokens = min(max_tokens, self.config.max_tokens_cap)
-        if getattr(getattr(self, "template", None), "responses_api", False):
+        if self.config.api_mode == "responses":
             return ModelSettings(
                 reasoning=Reasoning(effort=effort), parallel_tool_calls=False,
                 max_tokens=max_tokens,
@@ -668,32 +715,94 @@ class Gen(ABC):
         raise NotImplementedError
 
     @staticmethod
-    def load_config(config_cls: Type[ConfigT], path: str | Path, **overrides) -> ConfigT:
-        """Child defaults < sibling gen.yaml < child YAML < serving env < keywords.
+    def _load_yaml_mapping(path: Path, description: str) -> dict:
+        values = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if values is None:
+            return {}
+        if not isinstance(values, dict):
+            raise ValueError(f"{path} must define a YAML mapping of {description}")
+        return values
 
-        Agent overrides merge per field, so changing effort keeps that agent's model and token limit.
-        A custom config without a sibling gen.yaml remains self-contained.
+    @staticmethod
+    def load_config(config_cls: Type[ConfigT], path: str | Path, **overrides) -> ConfigT:
+        """Load either a unified run.yaml or a standalone stage YAML.
+
+        Unified run.yaml order: dataclass defaults < shared < library < component section < overrides.
+        Standalone stage YAML order: dataclass defaults < sibling gen.yaml < stage YAML < overrides.
         """
         path = Path(path)
         config_fields = fields(config_cls)
+        config_field_names = {f.name for f in config_fields}
         payload = {"agent_settings": {}}
-        common = path.with_name("gen.yaml")
-        sources = [(common, GenConfig)] if common != path and common.is_file() else []
-        sources.append((path, config_cls))
+        raw = Gen._load_yaml_mapping(path, f"{config_cls.__name__} fields")
         layers = []
-        for source, schema in sources:
-            values = yaml.safe_load(source.read_text(encoding="utf-8"))
-            if values is None:
-                values = {}
-            if not isinstance(values, dict):
-                raise ValueError(f"{source} must define a YAML mapping of {schema.__name__} fields")
-            if source != path and "agent_settings" in values:
-                raise ValueError(f"{source}: agent_settings belongs in the stage config, not gen.yaml")
-            unknown = sorted(set(values) - {f.name for f in fields(schema)})
-            if unknown:
-                raise ValueError(f"{source} sets unknown {schema.__name__} fields: {unknown}")
-            layers.append(values)
-        layers.extend((runtime_overrides(), overrides))
+
+        if set(raw) & _RUN_SECTIONS:
+            unknown_sections = sorted(set(raw) - _RUN_SECTIONS)
+            if unknown_sections:
+                raise ValueError(f"{path} sets unknown run.yaml sections: {unknown_sections}")
+            sections = {}
+            for name, content in raw.items():
+                if content is None:
+                    content = {}
+                if not isinstance(content, dict):
+                    raise ValueError(f"{path} section {name!r} must be a YAML mapping")
+                sections[name] = content
+
+            shared = dict(sections.get("shared", {}))
+            if "agent_settings" in shared:
+                raise ValueError(f"{path}: agent_settings belongs in the component section, not shared")
+            forbidden_shared = sorted(set(shared) & _INTERNAL_ONLY_FIELDS)
+            if forbidden_shared:
+                raise ValueError(f"{path} sets internal-only fields in shared: {forbidden_shared}")
+            unknown_shared = sorted(set(shared) - {f.name for f in fields(GenConfig)})
+            if unknown_shared:
+                raise ValueError(f"{path} sets unknown GenConfig fields in shared: {unknown_shared}")
+            if shared:
+                layers.append(shared)
+
+            library = dict(sections.get("library", {}))
+            unknown_lib = sorted(set(library) - _LIBRARY_FIELDS)
+            if unknown_lib:
+                raise ValueError(f"{path} sets unknown library fields: {unknown_lib}")
+            lib_layer = {k: v for k, v in library.items() if k in config_field_names}
+            if lib_layer:
+                layers.append(lib_layer)
+
+            section_name = _SECTION_BY_CONFIG.get(config_cls.__name__)
+            if section_name is not None:
+                component = dict(sections.get(section_name, {}))
+                forbidden = sorted(set(component) & _INTERNAL_ONLY_FIELDS)
+                if forbidden:
+                    raise ValueError(f"{path} section {section_name!r} sets internal-only fields: {forbidden}")
+                for key in _SECTION_RUNNER_FIELDS.get(section_name, ()):
+                    component.pop(key, None)
+                unknown_comp = sorted(set(component) - config_field_names)
+                if unknown_comp:
+                    raise ValueError(f"{path} section {section_name!r} sets unknown {config_cls.__name__} fields: {unknown_comp}")
+                if config_cls.__name__ == "EcoGenConfig" and "env_gen_config_path" not in component and "env_gen_config_path" not in overrides:
+                    layers.append({"env_gen_config_path": str(path)})
+                if component:
+                    layers.append(component)
+            elif config_cls.__name__ == "EcoGenConfig" and "env_gen_config_path" not in overrides:
+                layers.append({"env_gen_config_path": str(path)})
+        else:
+            common = path.with_name("gen.yaml")
+            sources = [(common, GenConfig)] if common != path and common.is_file() else []
+            sources.append((path, config_cls))
+            for source, schema in sources:
+                values = raw if source == path else Gen._load_yaml_mapping(source, f"{schema.__name__} fields")
+                if source != path and "agent_settings" in values:
+                    raise ValueError(f"{source}: agent_settings belongs in the stage config, not gen.yaml")
+                forbidden = sorted(set(values) & _INTERNAL_ONLY_FIELDS)
+                if forbidden:
+                    raise ValueError(f"{source} sets internal-only fields: {forbidden}")
+                unknown = sorted(set(values) - {f.name for f in fields(schema)})
+                if unknown:
+                    raise ValueError(f"{source} sets unknown {schema.__name__} fields: {unknown}")
+                layers.append(values)
+
+        layers.append(overrides)
         for values in layers:
             values = dict(values)
             if "agent_settings" in values:
@@ -705,10 +814,50 @@ class Gen(ABC):
                         raise ValueError(f"agent_settings.{name} must be a mapping.")
                     payload["agent_settings"][name] = {**payload["agent_settings"].get(name, {}), **setting}
             payload.update(values)
-        unknown = sorted(set(payload) - {f.name for f in config_fields})
+        unknown = sorted(set(payload) - config_field_names)
         if unknown:
             raise ValueError(f"{path} sets unknown {config_cls.__name__} fields: {unknown}")
         return config_cls(**payload)
+
+    @staticmethod
+    def load_runner_config(path: str | Path, **overrides) -> RunnerConfig:
+        """Load the `runner` section from a unified run.yaml (or defaults for standalone YAML)."""
+        path = Path(path)
+        raw = Gen._load_yaml_mapping(path, "RunnerConfig fields")
+        if set(raw) & _RUN_SECTIONS:
+            unknown_sections = sorted(set(raw) - _RUN_SECTIONS)
+            if unknown_sections:
+                raise ValueError(f"{path} sets unknown run.yaml sections: {unknown_sections}")
+            section = raw.get("runner")
+            if section is None:
+                section = {}
+            if not isinstance(section, dict):
+                raise ValueError(f"{path} section 'runner' must be a YAML mapping")
+            allowed = {f.name for f in fields(RunnerConfig)}
+            unknown = sorted(set(section) - allowed)
+            if unknown:
+                raise ValueError(f"{path} section 'runner' sets unknown RunnerConfig fields: {unknown}")
+            return RunnerConfig(**{**section, **overrides})
+        return RunnerConfig(**overrides)
+
+    @staticmethod
+    def load_section_runner_options(path: str | Path, section: str) -> dict:
+        """Load runner-only counts (`num_envs`, `concurrency`, `count`) for standalone stage scripts."""
+        path = Path(path)
+        defaults = {"env_gen": {"num_envs": 1, "concurrency": 2}, "eco_gen": {"count": 1}}[section]
+        raw = Gen._load_yaml_mapping(path, f"{section} options")
+        if not (set(raw) & _RUN_SECTIONS):
+            return dict(defaults)
+        content = raw.get(section)
+        if content is None:
+            content = {}
+        if not isinstance(content, dict):
+            raise ValueError(f"{path} section {section!r} must be a YAML mapping")
+        result = {key: content.get(key, default) for key, default in defaults.items()}
+        for key, value in result.items():
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{section}.{key} must be a positive integer.")
+        return result
 
     def _replace_config(self, **overrides) -> GenConfig:
         """Apply per-run config overrides; an unknown key raises TypeError. Agents are not rebuilt."""
@@ -726,24 +875,34 @@ class Gen(ABC):
         """Main generation pipeline."""
         raise NotImplementedError
 
-    async def _run_agent(self, agent: Agent, *, tool_schemas=None, call_tool=None, shown_result=None, **kwargs) -> RunResult:
-        """Runner.run with retries on connection errors; a session run resumes from its persisted turns instead of resending the input."""
-        if getattr(getattr(self, "template", None), "native_tool_calls", False):
-            kwargs["run_config"] = replace(
-                kwargs.get("run_config") or RunConfig(), tool_not_found_behavior="return_error_to_model",
-            )
-            if tool_schemas is not None:
-                agent = agent.clone(
-                    tools=self.template.build_tools(tool_schemas, call_tool),
-                    tool_use_behavior=self.template.pause_after_tools,
-                )
+    @staticmethod
+    def _bind_tools(agent: Agent, tool_schemas: list, call_tool) -> Agent:
+        """Bind one loop's scoped tools once; the original agent stays tool-free."""
+        return agent.clone(tools=build_tools(tool_schemas, call_tool), tool_use_behavior=pause_after_tools)
+
+    async def _run_agent(self, agent: Agent, *, shown_result=None, **kwargs) -> RunResult:
+        """Run native SDK tools with retry-safe sessions and full executed evidence."""
+        run_config = kwargs.get("run_config") or RunConfig()
+        def tool_error(error):
+            if error.kind == "tool_not_found":
+                return f"Error calling {error.tool_name}: unknown tool."
+            formatter = run_config.tool_error_formatter
+            return formatter(error) if formatter else error.default_message
+
+        kwargs["run_config"] = replace(
+            run_config,
+            tool_not_found_behavior="return_error_to_model",
+            tool_error_formatter=tool_error,
+            tool_execution=replace(
+                run_config.tool_execution or ToolExecutionConfig(), max_function_tool_concurrency=1,
+            ),
+        )
         session = kwargs.get("session")
         baseline = len(await session.get_items()) if session else None
         with self.logger.run_in_flight():
             output = await self._run_agent_attempts(agent, baseline, **kwargs)
-        if session and shown_result and getattr(self.template, "native_tool_calls", False):
-            # Runner already persisted the raw results. Cap only the model's session copy;
-            # RunResult and the replay/audit trajectory keep the full tool output.
+        if session and shown_result:
+            # Cap only the model's session copy, never the replay/audit output.
             call_ids = {item.raw_item["call_id"] for item in output.new_items
                         if isinstance(item, ToolCallOutputItem)}
             if call_ids:
@@ -931,56 +1090,23 @@ class Gen(ABC):
         return messages
 
     def _handle_agent_output(
-        self, trajectory: list, output: str | RunResult, reasoning_content: str, call_tool: Callable[..., str],
-        shown_result: Optional[Callable[[str], str]] = None,
+        self, trajectory: list, output: RunResult, reasoning_content: str,
     ) -> Tuple[Optional[str | list], Optional[str]]:
-        """Process an agent output with tool manager; `shown_result` shortens only what the model is sent back."""
-        parser = self.template.tool_parser
+        """Record SDK-executed calls; textual tool syntax never dispatches a call."""
+        if self.tool_parser.is_tool_call_attempt(output):
+            trajectory.extend(self.tool_parser.reconstruct_trajectory(output))
+            if str(output.final_output or "").strip():
+                return None, "assistant_final"
+            return [], None
 
-        if getattr(getattr(self, "template", None), "native_tool_calls", False):
-            if parser.extract_tool_calls(output):
-                trajectory.extend(parser.reconstruct_trajectory(output))
-                # Runner already executed the calls and persisted their native results.
-                if isinstance(output, RunResult) and str(output.final_output or "").strip():
-                    return None, "assistant_final"
-                return [], None
-            output = output.final_output if isinstance(output, RunResult) else output
-
-        # Malformed tool calls: reasoning trap
-        if not output:
-            tool_calls = parser.extract_tool_calls(reasoning_content)
-            source = reasoning_content
-        else:
-            tool_calls = parser.extract_tool_calls(output)
-            source = output
-
-        if tool_calls:
-            trajectory.append({
-                "role": "assistant",
-                "content": parser.strip_tool_calls(source),
-                "reasoning_content": reasoning_content,
-                "tools": [{"name": tc.name, "arguments": json_object(tc.arguments)} for tc in tool_calls],
-            })
-            tool_responses = [{"name": tc.name, "result": call_tool(tc)} for tc in tool_calls]
-
-            trajectory.append({"role": "tool", "content": "", "tools": tool_responses})
-            formatted_tool_responses = parser.format_tool_responses([
-                {**response, "result": shown_result(response["result"])} if shown_result else response
-                for response in tool_responses
-            ])
-            return formatted_tool_responses, None
-
-        trajectory.append({"role": "assistant", "content": output, "reasoning_content": reasoning_content, "tools": []})
-
-        # Malformed tool calls: invalid format
-        if parser.is_tool_call_attempt(output) or (not output and parser.is_tool_call_attempt(reasoning_content)):
+        text = output.final_output or ""
+        trajectory.append({"role": "assistant", "content": text, "reasoning_content": reasoning_content, "tools": []})
+        if self.tool_parser.is_tool_call_attempt(text):
             trajectory.append({"role": "user", "content": TOOL_PARSE_ERROR})
             return TOOL_PARSE_ERROR, None
-        # An empty message (e.g. reasoning cut by the token cap) is not a final reply
-        if not (output or "").strip():
+        if not text.strip():
             trajectory.append({"role": "user", "content": EMPTY_REPLY_PROMPT})
             return EMPTY_REPLY_PROMPT, None
-
         return None, "assistant_final"
 
     async def _finalize(
@@ -1017,7 +1143,7 @@ class Gen(ABC):
         sub_id = f"{sub_id}:{uuid4().hex[:8]}"
         contract = prompt + f"\n\n# Authoring mode\n{mode}\n\n# Runtime authoring policy\n" + json.dumps(author.policies, ensure_ascii=False)
         tools = self.tool_manager.filter_tools([AUTHOR_ENV])
-        context.world_prompt = self.template.build_system(system_prompt, tools)
+        context.world_prompt = system_prompt.strip()
         session = self.context_manager.get_session(id=id, sub_id=sub_id)
         trajectory = [{"role": "user", "content": contract}]
         calls = []
@@ -1045,18 +1171,16 @@ class Gen(ABC):
             except (ValueError, KeyError, TypeError, IndexError) as exc:
                 return json.dumps({"error": str(exc)})
 
+        agent = self._bind_tools(agent, tools, call_tool)
+
         try:
             prompt = contract
             for _ in range(max_steps):
                 output = await self._run_agent(
                     agent, input=prompt, session=session, context=context, max_turns=self.config.max_sdk_turns,
-                    tool_schemas=tools, call_tool=call_tool,
                 )
                 output_json = await self.log(id=id, sub_id=sub_id, agent=agent, output=output, aggregate=True)
-                prompt, _ = self._handle_agent_output(
-                    trajectory, output if getattr(getattr(self, "template", None), "native_tool_calls", False) else output.final_output,
-                    output_json["reasoning_content"], call_tool,
-                )
+                prompt, _ = self._handle_agent_output(trajectory, output, output_json["reasoning_content"])
                 if prompt is not None:
                     continue
                 if reason := _final_blocked_reason(output.final_output, output_json):

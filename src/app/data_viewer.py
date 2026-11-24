@@ -266,7 +266,7 @@ def _judge_sft_preview(attempt, judge_config):
         'metadata': {
             'judge_backend': judge_config.get('backend'),
             'agent_model': judge_config.get('agent_model'),
-            'model_family': judge_config.get('model_family'),
+            'api_mode': judge_config.get('api_mode'),
             'trajectory_mode': trajectory_mode,
             'trajectory_compression': trajectory_compression,
             'termination_reason': attempt.get('termination_reason', ''),

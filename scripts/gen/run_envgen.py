@@ -12,27 +12,19 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from src.gen import Gen
+from src.gen import Gen, apply_logging_level
 from src.gen.env_gen import EnvGen, EnvGenConfig
 from src.utils.provenance import recorded, terminate
 
 logger = logging.getLogger(__name__)
 
-
-NUM_ENVS = 1
-CONCURRENCY = 2
-
 ROOT = Path(__file__).resolve().parents[2]
-CONFIG_FOLDER = ROOT / "configs" / "gen"
+CONFIG_PATH = ROOT / "configs" / "gen" / "run.yaml"
 
 
-def build_config(mode: str | None, guidance: str | None, path=None, **overrides) -> EnvGenConfig:
-    """Build the EnvGenConfig for one example run, applying CLI overrides onto the yaml base."""
-    if mode is not None:
-        overrides["mode"] = mode
-    if guidance is not None:
-        overrides["environment_guidance"] = guidance
-    return Gen.load_config(EnvGenConfig, path or CONFIG_FOLDER / "env_gen.yaml", **overrides)
+def build_config(path=None, **overrides) -> EnvGenConfig:
+    """Build the EnvGenConfig from run.yaml (or a custom stage YAML)."""
+    return Gen.load_config(EnvGenConfig, path or CONFIG_PATH, **overrides)
 
 
 async def run_one(index: int, config: EnvGenConfig, semaphore: asyncio.Semaphore) -> bool:
@@ -65,7 +57,7 @@ async def _run_parallel(coroutines):
 
 async def main(config: EnvGenConfig, num_envs: int, concurrency: int) -> None:
     if num_envs < 1 or concurrency < 1:
-        raise ValueError("--num-envs and --concurrency must be positive.")
+        raise ValueError("env_gen.num_envs and env_gen.concurrency must be positive.")
     semaphore = asyncio.Semaphore(concurrency)
     with recorded("envgen", config, num_envs=num_envs, concurrency=concurrency) as record:
         succeeded = await _run_parallel(
@@ -79,7 +71,7 @@ async def main(config: EnvGenConfig, num_envs: int, concurrency: int) -> None:
 
 async def run_evolve(folders: list[str], mode: str, config=None) -> int:
     """Evolve shared envs from saved batch folders, one after another."""
-    config = config or build_config(None, None)
+    config = config or build_config()
     config = replace(config, evolve=True, evolve_mode=mode)
     outcomes = Counter()
     for task in folders:
@@ -94,7 +86,7 @@ async def run_evolve(folders: list[str], mode: str, config=None) -> int:
 
 def requested_envs(root: str, config=None) -> dict[str, str]:
     """Environments evolution requested in saved batches and not yet registered: name -> reasons."""
-    registry = json.loads((config or build_config(None, None)).environment_config_path.read_text(encoding="utf-8"))
+    registry = json.loads((config or build_config()).environment_config_path.read_text(encoding="utf-8"))
     requests: dict[str, list[str]] = {}
     for path in sorted(Path(root).glob("*/run.json")):
         evolution = json.loads(path.read_text(encoding="utf-8")).get("evolution") or {}
@@ -106,7 +98,7 @@ def requested_envs(root: str, config=None) -> dict[str, str]:
 
 async def run_requests(root: str, config: EnvGenConfig, concurrency: int) -> None:
     if concurrency < 1:
-        raise ValueError("--concurrency must be positive.")
+        raise ValueError("env_gen.concurrency must be positive.")
     requests = requested_envs(root, config)
     logger.info("📮 %d requested environment(s): %s", len(requests), ", ".join(requests) or "none")
     semaphore = asyncio.Semaphore(concurrency)
@@ -118,35 +110,35 @@ async def run_requests(root: str, config: EnvGenConfig, concurrency: int) -> Non
             settings = replace(config, expected_name=name, evolve=False,
                                environment_guidance="\n\n".join(filter(None, (config.environment_guidance, guidance))))
             try:
-                return await EnvGen(settings).gen() == name
+                built = await EnvGen(settings).gen()
             except Exception:
-                logger.exception("❌ Requested environment %s failed", name)
+                logger.exception("❌ Requested %s failed", name)
                 return False
+            if built != name:
+                logger.error("❌ Requested %s built %s instead", name, built)
+                return False
+            logger.info("✅ Built requested environment %s", name)
+            return True
 
-    with recorded("envgen", config, requests=list(requests)) as record:
-        results = await _run_parallel(build(name, reasons) for name, reasons in requests.items())
-        record.update(admitted=results.count(True), failed=results.count(False))
-        if not all(results):
-            record["outcome"] = "partial" if any(results) else "failed"
-            raise RuntimeError(f"{results.count(False)} requested environment(s) failed.")
+    with recorded("envgen_requests", config, root=root, requested=list(requests)) as record:
+        succeeded = await _run_parallel(build(name, reasons) for name, reasons in requests.items())
+        record.update(admitted=succeeded.count(True), failed=succeeded.count(False))
+        if not all(succeeded):
+            record["outcome"] = "partial" if any(succeeded) else "failed"
+            raise RuntimeError(f"{succeeded.count(False)} requested environment(s) failed.")
 
 
 def parser():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default=str(CONFIG_FOLDER / "env_gen.yaml"))
-    parser.add_argument("--environment-config", dest="environment_config_path")
-    parser.add_argument("--mode", choices=["real", "complex"], help="Environment mode; defaults to config.")
-    parser.add_argument("--environment-guidance", help="Describe the desired environment; defaults to config.")
-    parser.add_argument("--research-guidance", help="Source targets and questions for Research only; defaults to config.")
-    parser.add_argument("--num-envs", type=int, default=NUM_ENVS, help=f"How many envs to generate (default: {NUM_ENVS}).")
-    parser.add_argument("--concurrency", type=int, default=CONCURRENCY, help=f"Maximum parallel runs (default: {CONCURRENCY}).")
-    operations = parser.add_mutually_exclusive_group()
+    result = argparse.ArgumentParser(description=__doc__)
+    result.add_argument("--config", default=str(CONFIG_PATH),
+                        help="Path to generation run.yaml (default: configs/gen/run.yaml).")
+    operations = result.add_mutually_exclusive_group()
     operations.add_argument("--requests", metavar="ROOT", help="Build envs that evolution requested in ROOT/*/run.json.")
     operations.add_argument("--evolve", nargs="+", metavar="FOLDER", help="Evolve shared envs from saved batch folders.")
-    modes = parser.add_mutually_exclusive_group()
+    modes = result.add_mutually_exclusive_group()
     modes.add_argument("--critique-only", action="store_true", help="With --evolve: stop after decision.json")
     modes.add_argument("--dry-run", action="store_true", help="With --evolve: validate without publishing")
-    return parser
+    return result
 
 
 if __name__ == "__main__":
@@ -160,16 +152,14 @@ if __name__ == "__main__":
     args.requests = args.requests and str(Path(args.requests).resolve())
     os.chdir(ROOT)
     signal.signal(signal.SIGTERM, terminate)
-    config = build_config(args.mode, args.environment_guidance, args.config,
-                          **({"environment_config_path": args.environment_config_path}
-                             if args.environment_config_path is not None else {}),
-                          **({"research_guidance": args.research_guidance}
-                             if args.research_guidance is not None else {}))
+    config = build_config(args.config)
+    apply_logging_level(config.logging_level)
+    opts = Gen.load_section_runner_options(args.config, "env_gen")
 
     if args.evolve:
         mode = "critique_only" if args.critique_only else "dry_run" if args.dry_run else "publish"
         raise SystemExit(asyncio.run(run_evolve(args.evolve, mode, config)))
     elif args.requests:
-        asyncio.run(run_requests(args.requests, config, args.concurrency))
+        asyncio.run(run_requests(args.requests, config, opts["concurrency"]))
     else:
-        asyncio.run(main(config, args.num_envs, args.concurrency))
+        asyncio.run(main(config, opts["num_envs"], opts["concurrency"]))

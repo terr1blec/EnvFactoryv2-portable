@@ -26,13 +26,13 @@ EXTRACT_CHARS = 50000
 
 
 def web_enabled() -> bool:
-    """Web tools need a search key; GEN_DISABLE_WEB_TOOLS turns them off (air-gapped clusters)."""
-    return bool(ANYSEARCH_API_KEY) and not os.environ.get("GEN_DISABLE_WEB_TOOLS")
+    """Web tools require an API key."""
+    return bool(ANYSEARCH_API_KEY)
 
 
-def web_tools(*tools) -> list:
+def web_tools(*tools, disabled: bool = False) -> list:
     """The given web tools when the run can reach the web, else none (failing calls only burn turns)."""
-    return list(tools) if web_enabled() else []
+    return list(tools) if (not disabled and web_enabled()) else []
 
 
 # ═══════════════════════════════════════════════════════════════════════════

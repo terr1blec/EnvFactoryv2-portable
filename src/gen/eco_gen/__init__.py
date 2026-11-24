@@ -3,6 +3,8 @@
 import asyncio
 import hashlib
 import json
+import logging
+import random
 import re
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -42,7 +44,7 @@ class EcoGenContext:
 
 class EcoGen(Gen):
     def load_models(self):
-        self.model = self._load_model(self.config.model_alias("ecosystem"), replay_reasoning=False)
+        self.model = self._load_model(self.config.model_alias("ecosystem"))
 
     def load_agents(self):
         settings = self.agent_model_settings("ecosystem")
@@ -52,7 +54,7 @@ class EcoGen(Gen):
         )
         self.design_agent = Agent(
             name="EcosystemDesignAgent", model=self.model, model_settings=settings,
-            instructions=SETTING_RULES, tools=[read_sketch, *web_tools(search, extract)],
+            instructions=SETTING_RULES, tools=[read_sketch, *web_tools(search, extract, disabled=self.config.disable_web_tools)],
         )
         self.bind_agent = Agent(
             name="EcosystemBindAgent", model=self.model, model_settings=settings,
@@ -633,8 +635,71 @@ class EcoGen(Gen):
             spec = choices[name]
         else:
             if not choices:
-                raise ValueError("No usable ecosystem. Run scripts/gen/bind_eco_env.py or run_ecogen.py first.")
+                raise ValueError("No usable ecosystem. Run scripts/gen/run_ecogen.py first.")
             candidates = [choices[key] for key in sorted(choices)]
             spec = rng.choices(candidates, weights=[len(s["environments"]) for s in candidates], k=1)[0]
         target = rng.choice(sorted(spec["environments"]))
         return deepcopy(spec), target
+
+
+_logger = logging.getLogger(__name__)
+
+
+async def _require_workflow_grade(generator, spec: dict, ecosystem_config_path) -> None:
+    if not spec.get("workflow"):
+        return
+    # 建好成员只说明可运行；进入任务生成前才需要这份源码对应的协作评分。
+    saved = load_ecosystems(ecosystem_config_path)[spec["name"]]
+    receipt = saved.get("workflow_grade", {})
+    if (receipt.get("contract_hash") == ecosystem_fingerprint(saved)
+            and set(receipt["source_hashes"]) == set(saved["environments"])
+            and receipt["source_hashes"] == await asyncio.to_thread(generator._library_hashes, saved["environments"])):
+        if receipt["passed"]:
+            return
+        raise RuntimeError(f"Workflow Grade failed for {spec['name']}: {receipt.get('artifact', '')}")
+    grade = await generator.grade(name=saved["name"])
+    if grade["status"] != "passed":
+        raise RuntimeError(f"Workflow Grade {grade['status']} for {spec['name']}: {grade.get('artifact', '')}")
+
+
+async def prepare_ecosystem(
+    config: EcoGenConfig,
+    *,
+    ecosystem_name: str | None = None,
+    seed: int | None = None,
+    eco_cls=None,
+) -> tuple[dict, list[str]] | None:
+    """Select/extend a reusable ecosystem and verify its workflow grade for scenario generation."""
+    if not config.enable_envs_extension and not ecosystem_name:
+        return None
+    eco_cls = eco_cls or EcoGen
+    registry = load_ecosystems(config.ecosystem_config_path)
+    requested = registry.get(ecosystem_name, {})
+    if requested.get("workflow") and len(requested["environments"]) > config.max_ecosystem_envs:
+        raise ValueError(f"Ecosystem {requested['name']!r} exceeds the scenario member cap")
+    if not config.enable_envs_extension:
+        if requested.get("workflow"):
+            await _require_workflow_grade(eco_cls(config), requested, config.ecosystem_config_path)
+        return None
+    generator = eco_cls(config)
+    if requested.get("workflow"):
+        # 指名的生态先完成扩员，再验收最终版本，避免扩员前后各评一次。
+        spec = requested
+    else:
+        admitted, _ = await asyncio.to_thread(generator._admit)
+        hashes = await asyncio.to_thread(generator._library_hashes, admitted)
+        spec, _ = eco_cls.select(
+            registry, admitted, max_envs=config.max_ecosystem_envs,
+            name=ecosystem_name,
+            rng=random.Random(f"ecosystem:{seed}" if seed is not None else None),
+            source_hashes=hashes,
+        )
+    if spec.get("handoffs") and not spec.get("workflow"):
+        _logger.info("Reusing legacy read-only ecosystem %s (%d environments) without extension",
+                     spec["name"], len(spec["environments"]))
+        return spec, []
+    _logger.info("Reusing ecosystem %s (%d environments); Design will assess extension",
+                 spec["name"], len(spec["environments"]))
+    prepared = await generator.gen(name=spec["name"])
+    await _require_workflow_grade(generator, prepared, config.ecosystem_config_path)
+    return prepared, sorted(set(prepared["environments"]) - set(spec["environments"]))

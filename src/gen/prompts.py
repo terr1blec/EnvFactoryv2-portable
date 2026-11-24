@@ -1,6 +1,6 @@
 """Share prompts for Gen"""
 
-TOOL_PARSE_ERROR = "Your previous messages look like a tool call but failed to parse. Please use the exact tool-calling format from your system prompt."
+TOOL_PARSE_ERROR = "Tool-call text was not executed. Request the tool through the native tools interface, not XML or JSON call markup in your message."
 
 MISSING_TAG_PROMPT = "Your reply has no {tags} block, so nothing was submitted. Reply now with only the complete block your instructions require."
 

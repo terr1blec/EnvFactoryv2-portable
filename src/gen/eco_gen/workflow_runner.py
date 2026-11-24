@@ -11,7 +11,7 @@ from agents import function_tool
 from src.gen.env_gen.checks import CLOCK_FIELDS, _parse_clock
 from src.gen.query_gen.execute import _decode_tool_result
 from src.tools.tool_manager import ENVIRONMENT_NAME, ToolManager
-from src.tools.tool_template import NativeToolTemplate
+from src.tools.native_tools import build_tools
 from src.utils.tool_result import is_tool_error
 
 
@@ -163,4 +163,4 @@ class WorkflowRunner:
             """Move every clocked member's clock forward to new_time (ISO 8601 with timezone, e.g. 2026-08-02T09:00:00Z) in the current scenario, applying time-driven effects. Call by itself."""
             return json.dumps(self.advance_time(new_time), ensure_ascii=False)
 
-        return [*NativeToolTemplate.build_tools(list(self._schemas.values()), invoke), start_scenario, advance_time]
+        return [*build_tools(list(self._schemas.values()), invoke), start_scenario, advance_time]

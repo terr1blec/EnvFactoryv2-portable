@@ -27,24 +27,31 @@ conda activate toolagent
 pip install -r requirements.txt
 ```
 
-Configure model credentials in `.env`, then select models and output paths in
-`configs/gen/*.yaml`.
+Configure provider API keys, concrete model identifiers and base URLs in `.env`.
+All generation model/runtime defaults, per-agent settings, shared library paths,
+runner scheduling and output paths live in [`configs/gen/run.yaml`](configs/gen/run.yaml);
+pass `--config PATH` to select a different YAML file for an experiment.
+Legacy `GEN_*` generation tuning variables and per-parameter CLI overrides are removed;
+provider connection settings remain in `.env`.
+Generation config selects `model` and `api_mode` (`chat_completions` by default, or
+`responses`). Both APIs receive structured SDK tools; system instructions contain
+business guidance, not model-specific function-calling templates.
 
 ## Generate
 
-Generate tasks using an existing ecosystem:
+Generate tasks using the configured `run.yaml`:
 
 ```bash
-python scripts/gen/run_gen.py --ecosystem SocialPlatformOperationsCompany
+python scripts/gen/run_gen.py
+python scripts/gen/run_gen.py --config path/to/experiment.yaml
 ```
 
 This runs ScenGen, QueryGen, GradeGen, and phase advancement. Environment development
 and ecosystem maintenance are separate commands:
 
 ```bash
-python scripts/gen/run_ecogen.py --ecosystem-guidance "A university and its partners"
-python scripts/gen/run_envgen.py --environment-guidance "A payroll office" --num-envs 1
-python scripts/gen/bind_eco_env.py
+python scripts/gen/run_ecogen.py --config configs/gen/run.yaml
+python scripts/gen/run_envgen.py --config configs/gen/run.yaml
 ```
 
 See the [generation guide](src/gen/README.md) for model identifiers, registry
@@ -90,7 +97,10 @@ TOOLAGENT_ROOT="$PWD/data/slime_rl" python -m src.eval.toolagent --input data/sl
 TOOLAGENT_ROOT="$PWD/data/slime_rl" python -m src.eval.toolagent --input data/slime_rl/train.jsonl --backend sglang
 ```
 
-These runs measure performance on the exported training tasks.
+These runs measure performance on the exported training tasks. Raw local evaluation
+and Slime select a textual parser with `tool_format` and use the official tokenizer
+to render tools. MiMo is not Qwen-equivalent for full-history replay; DeepSeek raw
+rendering requires the official encoder rather than hand-written DSML.
 
 An async pipeline can call the same runner after exporting RL data:
 
