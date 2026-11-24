@@ -1,10 +1,24 @@
 import inspect
+import json
+import re
 import types
 import typing
 from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 from transformers.utils import get_json_schema
+from typing_extensions import is_typeddict
+
+
+LEGACY_SCHEMA_EXPORTER_VERSION = 1
+SCHEMA_EXPORTER_VERSION = 2
+
+
+def validate_schema_exporter_version(value: int) -> int:
+    """Exporter identity is host-owned metadata, not a JSON Schema keyword."""
+    if type(value) is not int or value not in (LEGACY_SCHEMA_EXPORTER_VERSION, SCHEMA_EXPORTER_VERSION):
+        raise ValueError(f"Unsupported schema exporter version: {value!r}")
+    return value
 
 
 class OpenAIFunctionPropertySchema(BaseModel):
@@ -96,6 +110,204 @@ def _annotation_schema(annotation) -> dict | None:
     return None
 
 
+def _json_annotation_schema(annotation, *, path="parameter", active=()) -> dict:
+    origin, args = typing.get_origin(annotation), typing.get_args(annotation)
+    scalars = {str: "string", int: "integer", float: "number", bool: "boolean", type(None): "null"}
+    if origin is None and annotation in scalars:
+        return {"type": scalars[annotation]}
+    if annotation in (list, dict, object):
+        return {"type": "array" if annotation is list else "object"}
+    if origin is typing.Annotated:
+        schema = _json_annotation_schema(args[0], path=path, active=active)
+        if temporal_format := _temporal_format(annotation):
+            schema["format"] = temporal_format
+        return schema
+    if is_typeddict(annotation):
+        if annotation in active:
+            raise ValueError(f"{path}: recursive TypedDict {annotation.__name__} is not supported")
+        try:
+            fields = typing.get_type_hints(annotation, include_extras=True)
+        except Exception as exc:
+            raise ValueError(f"{path}: cannot resolve TypedDict {annotation.__name__}: {exc}") from exc
+        properties, required = {}, []
+        for name, field in fields.items():
+            # Resolved wrappers override key metadata: with future annotations,
+            # __required_keys__/__optional_keys__ can be incorrect. For inherited
+            # unwrapped fields, the key sets retain the declaring class's totality.
+            needed = name in annotation.__required_keys__
+            wrappers = []
+            while typing.get_origin(field) in (typing.Annotated, typing.Required, typing.NotRequired):
+                kind, children = typing.get_origin(field), typing.get_args(field)
+                if kind is typing.Required:
+                    needed = True
+                elif kind is typing.NotRequired:
+                    needed = False
+                else:
+                    wrappers.extend(children[1:])
+                field = children[0]
+            if wrappers:
+                field = typing.Annotated[field, *wrappers]
+            properties[name] = _json_annotation_schema(field, path=f"{path}.{name}", active=(*active, annotation))
+            if needed:
+                required.append(name)
+        return {"type": "object", "properties": properties, "required": required}
+    if origin in (typing.Union, types.UnionType):
+        branches = [_json_annotation_schema(arg, path=path, active=active) for arg in args if arg is not type(None)]
+        if len(branches) == 1:
+            schema = branches[0]
+        elif all(set(branch) == {"type"} and isinstance(branch["type"], str) for branch in branches):
+            schema = {"type": sorted({branch["type"] for branch in branches})}
+        else:
+            schema = {"anyOf": branches}
+        if type(None) in args:
+            schema["nullable"] = True
+        return schema
+    if origin in (list, dict):
+        schema = {"type": "array" if origin is list else "object"}
+        if not args:
+            return schema
+        if origin is dict and args[0] is not str:
+            raise ValueError(f"{path}.<key>: dict keys must be str, not {args[0]!r}")
+        child = args[0] if origin is list else args[1]
+        schema["items" if origin is list else "additionalProperties"] = _json_annotation_schema(
+            child, path=f"{path}[]" if origin is list else f"{path}.*", active=active)
+        return schema
+    if origin is typing.Literal and args and all(type(value) in (str, int) for value in args):
+        kinds = list(dict.fromkeys(scalars[type(value)] for value in args))
+        return {"type": kinds[0] if len(kinds) == 1 else kinds, "enum": list(args)}
+    raise ValueError(f"{path}: unsupported JSON parameter annotation {annotation!r}")
+
+
+def _upstream_hint(annotation):
+    """A private callable facade keeps unsupported leaves out of Transformers.
+
+    It is used only for docstrings/choices/requiredness. Never mutate the public
+    callable, or ask upstream to understand a TypedDict (including return hints).
+    """
+    origin, args = typing.get_origin(annotation), typing.get_args(annotation)
+    if origin is typing.Annotated:
+        return _upstream_hint(args[0])
+    if origin in (typing.Union, types.UnionType):
+        return typing.Union[tuple(_upstream_hint(arg) for arg in args)]
+    if origin is list and args:
+        return list[_upstream_hint(args[0])]
+    if origin is dict and args:
+        return dict[str, _upstream_hint(args[1])]
+    if origin is tuple and args:
+        return tuple[tuple(_upstream_hint(arg) for arg in args)]
+    if origin is None and annotation not in (str, int, float, bool, type(None), Any, list, dict):
+        return dict
+    return annotation
+
+
+def _docstring_schema(fn, sig, hints, exporter_version):
+    def facade():
+        pass
+
+    facade.__name__ = fn.__name__
+    facade.__doc__ = inspect.getdoc(fn)
+    if facade.__doc__ and exporter_version == SCHEMA_EXPORTER_VERSION:
+        # Normalize fixed v2 docs before upstream sees them: old SDK parsers
+        # otherwise reject typed argument labels or truncate colon continuations.
+        main, descriptions, returns = _parse_exporter_docs(facade.__doc__, exporter_version)
+        facade.__doc__ = main + "\n\nArgs:\n" + "\n".join(
+            f"    {name}: {description}" for name, description in descriptions.items())
+        if returns is not None:
+            facade.__doc__ += "\n\nReturns:\n" + returns
+    facade.__annotations__ = {
+        name: _upstream_hint(hint) for name, hint in hints.items()
+        if name in sig.parameters or name == "return"
+    }
+    facade.__signature__ = sig.replace(parameters=[
+        p.replace(annotation=facade.__annotations__.get(name, p.annotation))
+        for name, p in sig.parameters.items()
+    ], return_annotation=facade.__annotations__.get("return", sig.return_annotation))
+    return get_json_schema(facade)
+
+
+def _parse_exporter_docs(doc, exporter_version):
+    """Frozen Google-doc semantics: historical 5.13 v1, fixed 5.24 v2.
+
+    Both are owned by exporter identity, never the installed SDK's version.
+    """
+    doc = doc.strip()
+    main = re.search(r"^(.*?)[\n\s]*(Args:|Returns:|Raises:|\Z)", doc, re.DOTALL)
+    args_pattern = (r"\n\s*Args:\n\s*(.*?)[\n\s]*(Returns:|Raises:|\Z)"
+                    if exporter_version == LEGACY_SCHEMA_EXPORTER_VERSION else
+                    r"\n\s*Args:\n(.*?)[\n\s]*(Returns:|Raises:|\Z)")
+    arguments = re.search(args_pattern, doc, re.DOTALL)
+    returns = re.search(r"\n\s*Returns:\n\s*(.*?)[\n\s]*(Raises:|\Z)", doc, re.DOTALL)
+    block = arguments.group(1) if arguments else ""
+    if exporter_version == LEGACY_SCHEMA_EXPORTER_VERSION:
+        block = block.strip()
+    block = "\n".join(line for line in block.split("\n") if line.strip())
+    if exporter_version == LEGACY_SCHEMA_EXPORTER_VERSION:
+        matches = re.findall(r"(?:^|\n)\s*(\w+):\s*(.*?)\s*(?=\n\s*\w+:|\Z)", block, re.DOTALL)
+    else:
+        matches = [(name, description) for _indent, name, description in re.findall(
+            r"(?:^|\n)([ \t]*)(\w+)(?:[ \t]*\([^()\n]*\))?:\s*"
+            r"(.*?)\s*(?=\n(?!\1[ \t])[ \t]*\w+(?:[ \t]*\([^()\n]*\))?:|\Z)", block, re.DOTALL)]
+    descriptions = {name: re.sub(r"\s*\n+\s*", " ", description.strip()) for name, description in matches}
+    return (main.group(1).strip() if main else "", descriptions,
+            returns.group(1).strip() if returns else None)
+
+
+def _freeze_exporter_docs(raw, fn, exporter_version):
+    main, descriptions, returns = _parse_exporter_docs(inspect.getdoc(fn), exporter_version)
+    function = raw["function"]
+    function["description"] = main
+    for name, prop in function["parameters"]["properties"].items():
+        if name not in descriptions:
+            raise ValueError(f"Cannot generate JSON schema for {fn.__name__} because the docstring has no description for the argument '{name}'")
+        description = descriptions[name]
+        choices = re.search(r"\(choices:\s*(.*?)\)\s*$", description, flags=re.IGNORECASE)
+        # The local shape restores Literal enums; these are documentation choices.
+        prop.pop("enum", None)
+        if choices:
+            prop["enum"] = [value.strip() if isinstance(value, str) else value for value in json.loads(choices.group(1))]
+            description = description[:choices.start()].strip()
+        prop["description"] = description
+    if "return" in function:
+        function["return"].pop("description", None)
+        if returns is not None:
+            function["return"]["description"] = returns
+
+
+def _legacy_upstream_schema(annotation):
+    """Frozen Transformers 5.13 fallback, for trees local v1 could not rebuild.
+
+    In particular, unions containing TypedDict used to discard child constraints.
+    Letting a newer upstream reinterpret those trees would change frozen identity.
+    """
+    origin, args = typing.get_origin(annotation), typing.get_args(annotation)
+    if origin is typing.Annotated:
+        return _legacy_upstream_schema(args[0])
+    if origin in (typing.Union, types.UnionType):
+        branches = [_legacy_upstream_schema(arg) for arg in args if arg is not type(None)]
+        if len(branches) == 1:
+            schema = branches[0]
+        elif all("type" in branch and isinstance(branch["type"], str) for branch in branches):
+            schema = {"type": sorted(branch["type"] for branch in branches)}
+        else:
+            schema = {"anyOf": branches}
+        if type(None) in args:
+            schema["nullable"] = True
+        return schema
+    if origin in (list, dict):
+        schema = {"type": "array" if origin is list else "object"}
+        if args:
+            schema["items" if origin is list else "additionalProperties"] = _legacy_upstream_schema(
+                args[0] if origin is list else args[1])
+        return schema
+    if origin is tuple:
+        return {"type": "array", "prefixItems": [_legacy_upstream_schema(arg) for arg in args]}
+    if origin is typing.Literal:
+        return _annotation_schema(annotation)
+    if annotation is Any:
+        return {}
+    return {"type": {str: "string", int: "integer", float: "number", bool: "boolean", type(None): "null"}.get(annotation, "object")}
+
+
 def _temporal_format(annotation):
     """transformers drops Annotated metadata; keep explicit temporal string formats."""
     args = typing.get_args(annotation)
@@ -133,20 +345,23 @@ def _declare_json_null(schema: dict) -> None:
         schema["enum"].append(None)
 
 
-def build_schema_from_fn(fn: Callable, tool_name: Optional[str] = None) -> OpenAIFunctionToolSchema:
-    """Infer the OpenAI tool schema for *fn* via ``transformers``.
+def build_schema_from_fn(
+    fn: Callable, tool_name: Optional[str] = None, *, exporter_version: int = SCHEMA_EXPORTER_VERSION,
+) -> OpenAIFunctionToolSchema:
+    """Infer a versioned OpenAI tool schema with upstream documentation parsing.
 
-    Signature inspection and Google-style docstring parsing are delegated to
-    :func:`transformers.utils.get_json_schema`. Supported parameter type trees
-    are rebuilt locally to preserve constrained unions across transformers versions.
+    V1 freezes historical parameter shapes; v2 describes finite nested JSON data.
+    A private facade avoids passing unsupported original hints to Transformers.
 
     Args:
         fn: The function to extract schema from.
         tool_name: Override tool name. Defaults to ``fn.__name__``.
+        exporter_version: Explicit schema identity; defaults to nested JSON v2.
 
     Returns:
         OpenAIFunctionToolSchema for the function.
     """
+    validate_schema_exporter_version(exporter_version)
     sig = inspect.signature(fn)
     variadic = [
         name
@@ -159,7 +374,18 @@ def build_schema_from_fn(fn: Callable, tool_name: Optional[str] = None) -> OpenA
             f"which can't be expressed in JSON Schema. Use explicit named parameters."
         )
 
-    raw = get_json_schema(fn)
+    hints = typing.get_type_hints(fn, include_extras=True)
+    shapes = {}
+    for name in sig.parameters:
+        if name not in hints:
+            continue  # Upstream retains its missing-annotation diagnostic.
+        if exporter_version == LEGACY_SCHEMA_EXPORTER_VERSION:
+            shape = _annotation_schema(hints[name])
+            shapes[name] = shape if shape is not None else _legacy_upstream_schema(hints[name])
+        else:
+            shapes[name] = _json_annotation_schema(hints[name], path=name)
+    raw = _docstring_schema(fn, sig, hints, exporter_version)
+    _freeze_exporter_docs(raw, fn, exporter_version)
     # Transformers also reads annotations for arguments omitted from a decorated public signature.
     parameters = raw["function"]["parameters"]
     properties = parameters.get("properties", {})
@@ -167,18 +393,16 @@ def build_schema_from_fn(fn: Callable, tool_name: Optional[str] = None) -> OpenA
         del properties[name]
     if "required" in parameters:
         parameters["required"] = [name for name in parameters["required"] if name in properties]
-    # Rebuild supported type trees locally; transformers versions can discard union constraints.
-    try:
-        hints = typing.get_type_hints(fn, include_extras=True)
-    except Exception:
-        hints = {}
     for name, prop in properties.items():
-        if (shape := _annotation_schema(hints.get(name))) is not None:
+        if name in shapes:
+            shape = shapes[name]
             if "enum" in prop:
                 shape["enum"] = prop["enum"]
-            for key in ("type", "anyOf", "items", "additionalProperties", "prefixItems", "nullable"):
-                prop.pop(key, None)
+            description = prop.get("description")
+            prop.clear()
             prop.update(shape)
+            if description is not None:
+                prop["description"] = description
         if temporal_format := _temporal_format(hints.get(name)):
             prop["format"] = temporal_format
         _declare_json_null(prop)

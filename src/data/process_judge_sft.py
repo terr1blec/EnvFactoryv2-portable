@@ -18,6 +18,7 @@ import yaml
 from src.data.process_data import _write_jsonl, turns_with_phases, unlocked_envs
 from src.gen.env_gen.prompts import AGENT_JUDGE_PROMPT as ENVGEN_AGENT_JUDGE_PROMPT
 from src.gen.query_gen.prompts import JUDGE_AGENT_PROMPT as QUERYGEN_AGENT_JUDGE_PROMPT
+from src.tools.schema_version import task_schema_exporter_version
 from src.tools.tool_manager import ToolManager
 from src.utils.query_sample import load_query_sample, query_sample_paths, selected_task_turn
 
@@ -270,7 +271,7 @@ def judge_attempt_status(attempt: dict) -> dict:
 def _fallback_tools(sample: dict, tool_manager: Optional[ToolManager]) -> List[dict]:
     if tool_manager is None:
         return []
-    return tool_manager.filter_tools(sample.get("envs") or [])
+    return tool_manager.filter_tools(sample.get("envs") or [], exporter_version=1)
 
 
 def convert_querygen_sample_to_rows(
@@ -296,11 +297,14 @@ def convert_querygen_sample_to_rows(
             envs = sample.get("envs") or []
         elif tool_manager is not None:
             envs = unlocked_envs(phases, turn, turn.get("init_state") or {})
-            tools = tool_manager.filter_tools(envs)
+            tools = None
         else:
             envs = sample.get("envs") or []
             tools = fallback_tools or []
         for task in turn.get("tasks") or []:
+            exporter_version = task_schema_exporter_version(task)
+            task_tools = (tool_manager.filter_tools(envs, exporter_version=exporter_version)
+                          if tool_manager is not None and not configured_tools else tools)
             attempt = task.get("reference")
             if not isinstance(attempt, dict):
                 continue
@@ -311,8 +315,9 @@ def convert_querygen_sample_to_rows(
             judge = attempt.get("judge") or {}
             rows.append({
                 "messages": trajectory_to_sft_messages(system_prompt, judge["trajectory"]),
-                "tools": tools,
+                "tools": task_tools,
                 "meta_info": {
+                    "schema_exporter_version": exporter_version,
                     "source": "QueryGen",
                     "envs": envs,
                     "decision": judge["decision"],

@@ -20,7 +20,8 @@ from typing import Any, Dict, List, Optional, get_args
 from pydantic import BaseModel
 from src.utils.data_root import resolve_data_path
 
-from .tool_schema import OpenAIFunctionToolSchema
+from .tool_schema import (OpenAIFunctionToolSchema, build_schema_from_fn,
+                          SCHEMA_EXPORTER_VERSION, validate_schema_exporter_version)
 from .tool_validation import release_module, validate_env_file
 
 logger = logging.getLogger(__name__)
@@ -127,6 +128,7 @@ class ToolManager:
         self._servers: Dict[str, Dict[str, Any]] = {}  # server_name -> {tool_class, tool_names, database_schema, module}
         self._clients: Dict[str, Dict[str, Any]] = {}   # client_id -> {instance, tools}
         self._tool_schemas: Dict[str, OpenAIFunctionToolSchema] = {}  # full_name -> schema
+        self._versioned_tool_schemas = {}
         self._builtin_servers: List[str] = []  # Registered from environment_builtin_config.json, hidden from the planners
         self._check_determinism = check_determinism
         self._require_snapshot_hashes = require_snapshot_hashes
@@ -214,6 +216,7 @@ class ToolManager:
             full_name = tool_name if tool_name.lower().startswith(prefix) else f"{prefix}{tool_name}"
             schema.function.name = full_name
             self._tool_schemas[full_name] = schema
+        self._versioned_tool_schemas.clear()
         return True
 
     def unregister_server(self, server_name: str) -> bool:
@@ -232,6 +235,7 @@ class ToolManager:
         for full_name in stale_schemas:
             self._tool_schemas.pop(full_name, None)
 
+        self._versioned_tool_schemas.clear()
         release_module((self._servers.pop(server_name, None) or {}).get("module"))
         return True
 
@@ -262,16 +266,33 @@ class ToolManager:
         return self.filter_tools()
 
     def filter_tools(
-        self, servers: Optional[List[str]] = None, return_dict: bool = True
+        self, servers: Optional[List[str]] = None, return_dict: bool = True,
+        *, exporter_version: int = SCHEMA_EXPORTER_VERSION,
     ) -> List[dict] | List[OpenAIFunctionToolSchema]:
         """Return public tools by default, or explicitly requested servers (including builtins)."""
+        exporter_version = validate_schema_exporter_version(exporter_version)
+        if exporter_version == SCHEMA_EXPORTER_VERSION:
+            versioned = self._tool_schemas
+        else:
+            if exporter_version not in self._versioned_tool_schemas:
+                schemas = {}
+                for server, info in self._servers.items():
+                    instance = info["tool_class"]({})
+                    prefix = f"{server.lower()}_"
+                    for name in info["tool_names"]:
+                        full_name = name if name.lower().startswith(prefix) else prefix + name
+                        schemas[full_name] = build_schema_from_fn(
+                            getattr(instance, name), full_name, exporter_version=exporter_version,
+                        )
+                self._versioned_tool_schemas[exporter_version] = schemas
+            versioned = self._versioned_tool_schemas[exporter_version]
         server_names = {s.lower() for s in (self.servers if servers is None else servers)}
         # Servers in snapshot-binding (sorted name) order, so a reloaded task hashes the same tool list
         rank = {name.lower(): name for name in self._servers}
         schemas = [
             schema
             for full_name, schema in sorted(
-                self._tool_schemas.items(), key=lambda item: rank.get(item[0].split("_", 1)[0], ""),
+                versioned.items(), key=lambda item: rank.get(item[0].split("_", 1)[0], ""),
             )
             if full_name.split("_", 1)[0] in server_names
         ]
