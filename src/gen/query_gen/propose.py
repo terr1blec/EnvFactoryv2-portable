@@ -14,6 +14,7 @@ from src.gen.lifecycle.runtime import render_materialized_boundary
 from src.gen.query_gen.prompts import PROPOSE_CONTEXT_USER_PROMPT, PROPOSE_START_PLAN, PROPOSE_USER_PROMPT
 
 from .execute import run_public_tool_loop
+from .writing import phase_writing_style
 
 if TYPE_CHECKING:
     from .run import QueryGenContext
@@ -45,6 +46,10 @@ async def propose(
     preserved_evidence: dict | None = None,
 ) -> dict:
     """Realize the task's Design spec after exploring public tools on a disposable world."""
+    style = phase_writing_style(context, task)
+    if style is not None:
+        task.construction["writing_style"] = deepcopy(style)
+    context._propose_writing_style = deepcopy(style)
     agent = gen.propose_agent
     prompt = PROPOSE_USER_PROMPT.format(
         context=render_context(gen, context),

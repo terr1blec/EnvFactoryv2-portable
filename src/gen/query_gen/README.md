@@ -92,6 +92,83 @@ summary. This is private provenance, not solver evidence or permission: material
 public readback resolve differences from the planned event. Empty author edits remain valid when
 the boundary needs no additional event writes; there is no blanket no-op Advance rejection.
 
+## Writing diversity
+
+Writing diversity is enabled by default. The host assigns an optional `Phase.writing_style`
+object, independently of goal selection, with four axes:
+
+| Axis | Values and default weights |
+| --- | --- |
+| `length` | `short` 40, `medium` 40, `detailed` 20 |
+| `form` | `casual` 30, `ticket` 25, `bullets` 25, `forwarded` 20 |
+| `organization` | `goal_first` 40, `background_first` 30, `distributed` 30 |
+| `protection` | `explicit` 35, `summary` 35, `omitted` 30 |
+
+The defaults favor short and medium requests to reduce dense prose for the intended
+Qwen3.5-4B learner, while retaining detailed requests. All four forms remain common.
+Organization weights keep the goal easy to locate in 40 percent of assignments without
+forcing it first everywhere. Protection weights split explicit wording, one-sentence
+summaries, and ordinary-default omissions without making omission the dominant style.
+These are starting choices, not measured training gains. Actual diversity improvement
+requires a paired comparison on the next generated batch.
+
+`writing_diversity_enabled`, `writing_seed`, and `writing_weights` belong to `ScenGenConfig`
+and [scenario YAML](<../../../configs/gen/scen_gen.yaml>). CLI overrides are
+`--no-writing-diversity`, `--writing-seed INTEGER`, and `--writing-weights JSON`.
+The weight object must contain exactly the four axes and every registered value. Each
+weight must be an integer from 0 through 100, with each axis summing to 1 through 100.
+Zero-weight values receive no assignments. Weights are relative, not necessarily percentages.
+The writing seed is independent of `seed`; when omitted, one random integer is resolved
+once per CLI run and recorded in each batch's schedule. Set both seeds to reproduce both
+writing assignments and the existing goal/ecosystem selection. Direct `ScenGen` use resolves
+and records its own single-opening schedule without changing its existing goal RNG.
+
+For each axis, largest-remainder allocation gives exact rounded marginal quotas, with
+SHA256-derived independent RNG streams for tie-breaking and shuffling. Changing one axis's
+weights does not perturb the others. There is no joint-profile quota. Opening-phase quotas
+use the number of scheduled batches as their denominator, before any batch starts. Once a
+plan is accepted, its actual later-phase count receives a separate suffix allocation under
+that batch index's namespace. Suffix quotas apply per lifecycle, not across the whole run.
+Rejected plans do not change the opening assignment. Plan, seed, proposal, grading and
+advance losses, interruption, and filtering can change the committed distribution. These
+quotas describe assigned opportunities, not a guarantee about committed or exported tasks.
+
+Labels are host annotations added only after parsing the original PlanAgent schema. They
+are stored on the phases, in the saved plan's `phases` and `writing_schedule`, and copied
+into `Task.construction.writing_style` before proposal. Repairs resolve the task's covered
+phase, including already committed phases, rather than borrowing the next pending phase.
+Old checkpoints load missing labels as `None` and are never relabeled on resume. Labeled
+checkpoints retain their saved assignment on resume. The off switch applies to new runs;
+disabled and historical unlabeled phases use the original system and user prompts unchanged.
+
+For labeled phases, the real Propose instructions callback replaces only the original
+Shape writing sentence. It does not append a conflicting user instruction or edit static
+prompts. Short, medium and detailed target 2-4, 5-8 and 9-12 sentences respectively;
+completeness takes precedence. All required information and genuine user decisions must
+survive. Summary uses one sentence. Summary and omission apply only to ordinary business-default preservation, such
+as unrelated objects and ordinary no-collateral expectations. User-only restrictions,
+irreversible no-touch/history requirements, non-obvious exclusions, and material restrictions
+must not be hidden or removed. Public rules may remain implied only when publicly
+discoverable; writing style cannot create graded hidden conditions. Forwarded form must
+not fabricate a received message or fact. No form may leak tool syntax or internal checks.
+
+### Writing safety review
+
+New runtime Review responses additionally require `query_writing` with two lists:
+
+- `decisions` items contain `quote`, `judgment` (`solver_conclusion` or `user_decision`), and `reason`.
+- `omissions` items contain `quote`, `basis` (`ordinary_business_default`, `public_fact`,
+  `hidden_rule`, or `unsupported`), `required_information` (`query_and_public` or `missing`), and `reason`.
+
+Quotes must be nonempty exact request spans. For an omitted restriction, the quote anchors
+the broad goal it constrains. Review judges these meanings from the request and public basis,
+not from keywords or the assigned style. The host routes solver conclusions, hidden or
+unsupported restrictions, and missing information to Propose for rewriting. A genuine user
+choice, such as withdrawing their own application, does not block. Both lists may be empty.
+Malformed or missing structured output retries Review rather than blaming the proposal.
+Stored old Review items remain readable. Offline fixtures prove parsing and routing, not
+live semantic judgment accuracy.
+
 ## Saved tasks
 
 `save_folder` is the task root (production: `tasks`; older runs live in `task`). `run_gen.py` allocates one direct

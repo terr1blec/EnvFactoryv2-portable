@@ -2,10 +2,16 @@
 
 from agents import Agent, RunContextWrapper
 
+from .writing import ORIGINAL_WRITING_RULE, render_writing_rules
+
 
 def get_propose_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
     """Give Propose the public tool syntax and active tool boundary."""
-    return context.context.propose_prompt
+    ctx = context.context
+    style = getattr(ctx, "_propose_writing_style", None)
+    if style is None:
+        return ctx.propose_prompt
+    return ctx.propose_prompt.replace(ORIGINAL_WRITING_RULE, render_writing_rules(style), 1)
 
 
 def get_backward_judge_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
