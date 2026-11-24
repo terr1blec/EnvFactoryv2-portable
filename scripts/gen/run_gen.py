@@ -23,6 +23,7 @@ from src.data.task_bundle import save_status
 from src.utils.run_metadata import merge_run_metadata, read_run_metadata
 from src.gen import BATCH_SOFT_DEADLINE, LOG_BATCH, Gen
 from src.gen.env_gen import EnvGen, EnvGenConfig, recover_pending_publication
+from src.gen.env_gen.evidence import tool_refusals
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
 from src.gen.scen_gen import ScenGen, ScenGenConfig
@@ -282,7 +283,24 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
 async def _evolve(index: int, folder: Path, evo_config: EnvGenConfig, args) -> Exception | None:
     """Failed generations are evidence too; the outcome is recorded apart from generation."""
     if not evo_config.evolve:
-        merge_run_metadata(folder, evolution={"outcome": "disabled", "changed_environments": []})
+        refusals, scan = {}, {"tool_refusals_status": "scanned"}
+        try:
+            for path, summary in tool_refusals(folder).items():
+                # Error messages and even error codes may echo credentials or tool arguments.
+                rows = [f"{name} -> {'exception' if code == 'exception' else 'refusal'} x{count}"
+                        for name, code, count in re.findall(
+                            r"^([A-Za-z_][A-Za-z0-9_.-]{0,119}) -> (.*?) x([0-9]{1,12}):", summary, re.M)]
+                if not rows:
+                    continue
+                candidate = {**refusals, path: "\n".join(rows[:12])}
+                if len(json.dumps(candidate, ensure_ascii=False)) > 16000:
+                    scan["tool_refusals_status"] = "truncated"
+                    break
+                refusals = candidate
+        except Exception:
+            scan = {"tool_refusals_status": "failed", "tool_refusals_error": "Refusal scan failed."}
+        merge_run_metadata(folder, tool_refusals=refusals, **scan,
+                           evolution={"outcome": "disabled", "changed_environments": []})
         return None
     try:
         result = await EnvGen.for_evolution(replace(evo_config, log_folder=folder / "logs" / "environments")).evolve(folder)
