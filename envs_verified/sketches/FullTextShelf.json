@@ -1,0 +1,2198 @@
+{
+  "name": "FullTextShelf",
+  "description": "The repository curator's file-version and locator desk at Marston Library, Calder University. It records numbered, checksummed file versions of held PDFs, encyclopedia volumes and LaTeX bundles, validates a page, section anchor or line range against a named version, issues citable locators bound to that version's SHA-256, and withdraws versions so their locators stop resolving and must be re-located.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "Deposit",
+      "role": "The repository object the library holds and the thing a locator points into; one deposit per held object, no matter how many identifiers (DOI, ISBN, study registration) point at it.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_deposit with no versions. The head advances only through record_file_version; record_linked_identifier adds or supersedes identifier records; correct_version_metadata, verify_version_checksum and withdraw_file_version act on its versions. Its status is derived at read time from those versions: ACTIVE while at least one recorded version is locatable, UNLOCATABLE once every recorded version is withdrawn — restored by void_withdrawal or by recording a replacement version. The holding accession is internal and never leaves the desk.",
+      "fields": [
+        {
+          "name": "deposit_ref",
+          "type": "string",
+          "description": "Opaque repository reference (e.g. dep_7f3a91c2) minted by register_deposit; the key every identifier, version and locator carries."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title of the held object as deposited, used for keyword search."
+        },
+        {
+          "name": "object_kind",
+          "type": "string",
+          "description": "Closed set PUBLISHED_ARTICLE_PDF, ENCYCLOPEDIA_VOLUME, LATEX_SOURCE_BUNDLE; fixes which structural facts each recorded version must supply and therefore which locator types can validate."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE while at least one recorded version is locatable (not withdrawn at current_time), UNLOCATABLE when every recorded version is withdrawn; computed at read time, so recording a replacement version or voiding a withdrawal restores ACTIVE with no separate call."
+        },
+        {
+          "name": "head_version",
+          "type": "integer",
+          "description": "Highest recorded version number, null before the first version; moves forward only when record_file_version succeeds."
+        },
+        {
+          "name": "version_count",
+          "type": "integer",
+          "description": "Number of recorded file versions including withdrawn and superseded ones; determines the next version number."
+        },
+        {
+          "name": "accession",
+          "type": "string",
+          "description": "Internal holding accession of the library's copy; never returned by any tool and never part of a citable locator."
+        },
+        {
+          "name": "created_at",
+          "type": "object",
+          "description": "{local: America/Chicago ISO-8601 with offset, utc: ISO-8601 Z}, set at registration."
+        },
+        {
+          "name": "updated_at",
+          "type": "object",
+          "description": "Same {local, utc} shape; refreshed on every version, identifier or status-affecting change."
+        }
+      ]
+    },
+    {
+      "name": "LinkedIdentifier",
+      "role": "Records which exact DOI, ISBN or study registration value points at a deposit, with the desk that supplied it, so lookup and citation provenance are both checkable without FullTextShelf validating the identifier itself.",
+      "visibility": "indirect",
+      "lifecycle": "Created ACTIVE by register_deposit or record_linked_identifier. Recording a new value for the same scheme on the same deposit supersedes the prior record (SUPERSEDED with superseded_at and superseded_by) instead of rewriting it; the superseded record stays readable through get_deposit but no longer matches find_deposit_by_identifier. Identifier changes never touch existing locators.",
+      "fields": [
+        {
+          "name": "identifier_id",
+          "type": "string",
+          "description": "Opaque identifier record reference (e.g. idn_2c81), used as the supersession link target."
+        },
+        {
+          "name": "deposit_ref",
+          "type": "string",
+          "description": "The deposit this identifier points at."
+        },
+        {
+          "name": "scheme",
+          "type": "string",
+          "description": "Closed set DOI, ISBN, STUDY_REGISTRATION; the three are distinct and never substituted for one another."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "Opaque identifier value, stored trimmed and matched exactly with no other normalisation."
+        },
+        {
+          "name": "supplying_desk",
+          "type": "string",
+          "description": "Provenance only: SCHOLAR_INDEX, TITLE_INDEX, STUDY_REGISTRY or READER_CITATION — the desk that gave the librarian this value."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE while this value is the deposit's current value for its scheme; SUPERSEDED once a replacement was recorded."
+        },
+        {
+          "name": "recorded_at",
+          "type": "object",
+          "description": "{local, utc} instant the value was recorded."
+        },
+        {
+          "name": "superseded_at",
+          "type": "object",
+          "description": "{local, utc} instant the replacement was recorded, or null while ACTIVE."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "identifier_id of the replacement record, or null while ACTIVE."
+        }
+      ]
+    },
+    {
+      "name": "FileVersion",
+      "role": "The exact bytes a claim rests on: one numbered, immutable version of a deposit carrying its SHA-256 checksum and the structural facts (page count, section list, bundle file list) that a locator target is validated against.",
+      "visibility": "direct",
+      "lifecycle": "Created only by record_file_version at the next number in sequence; a version is never edited, renumbered or deleted. A new version supersedes the prior ACTIVE head (prior ACTIVE becomes SUPERSEDED; its locators keep resolving). withdraw_file_version attaches a withdrawal record whose effective_at may be in the future — reads report the status as WITHDRAWN only once current_time reaches that instant and expose the pending withdrawal meanwhile; void_withdrawal retires that record and restores the prior status (SUPERSEDED instead of ACTIVE when a later version now exists). correct_version_metadata may repair a mis-keyed checksum, page count or bundle line count, recording before/after and never changing bytes or media type. ACTIVE and SUPERSEDED versions are locatable; WITHDRAWN versions are not.",
+      "fields": [
+        {
+          "name": "deposit_ref",
+          "type": "string",
+          "description": "The deposit this version belongs to."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Monotonic version number from 1; never reused, never renumbered."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Name of the deposited file (e.g. article.pdf, vol2.pdf, residence-time-analysis.zip)."
+        },
+        {
+          "name": "media_type",
+          "type": "string",
+          "description": "IANA media type as deposited, e.g. application/pdf, application/zip; immutable after recording."
+        },
+        {
+          "name": "byte_size",
+          "type": "integer",
+          "description": "Size of the deposited bytes in bytes, greater than zero."
+        },
+        {
+          "name": "checksum",
+          "type": "object",
+          "description": "{algorithm: \"SHA-256\", value: 64-character lowercase hex digest}; copied into every locator issued against this version and never rewritten by verification."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE (head), SUPERSEDED, or WITHDRAWN; a version with a future-dated withdrawal still reads as its prior status until the effective instant."
+        },
+        {
+          "name": "deposited_at",
+          "type": "object",
+          "description": "{local: America/Chicago ISO-8601 with offset, utc: ISO-8601 Z} instant the version was recorded."
+        },
+        {
+          "name": "depositor",
+          "type": "string",
+          "description": "Who deposited the bytes (staff name or desk), as supplied by the curator."
+        },
+        {
+          "name": "supersedes",
+          "type": "integer",
+          "description": "Previous version number this version replaced, or null for version 1."
+        },
+        {
+          "name": "superseded_by",
+          "type": "integer",
+          "description": "Version number that replaced this one, or null while this version is the head."
+        },
+        {
+          "name": "page_count",
+          "type": "integer",
+          "description": "Physical page count of the file (1-based PDF page tree), required for PUBLISHED_ARTICLE_PDF and ENCYCLOPEDIA_VOLUME; the upper bound of a PDF_PAGE target."
+        },
+        {
+          "name": "section_count",
+          "type": "integer",
+          "description": "Number of SectionEntry anchors in this version (0 for kinds without a section list)."
+        },
+        {
+          "name": "bundle_file_count",
+          "type": "integer",
+          "description": "Number of files in this version's LaTeX bundle file list (0 for other kinds)."
+        },
+        {
+          "name": "verification_status",
+          "type": "string",
+          "description": "UNVERIFIED until verify_version_checksum runs, then VERIFIED or FAILED; a FAILED version accepts no new locators until its checksum is metadata-corrected or it is withdrawn."
+        },
+        {
+          "name": "last_verified_at",
+          "type": "object",
+          "description": "{local, utc} of the last checksum verification, or null."
+        },
+        {
+          "name": "withdrawal",
+          "type": "object",
+          "description": "Null unless withdrawn: {reason_code, effective_at{local,utc}, notice_ref, recorded_at{local,utc}, note, voided_at{local,utc}|null, void_reason|null}."
+        }
+      ]
+    },
+    {
+      "name": "Locator",
+      "role": "The issued, citable handoff value: a reference bound to exactly one file version and that version's checksum at issue, naming a PDF page, an encyclopedia section anchor, or a LaTeX file line range.",
+      "visibility": "direct",
+      "lifecycle": "Previewed (uncitable, nothing stored) by preview_locator, then minted only by issue_locator or relocate_locator. A locator never changes deposit, version, checksum or target after issue. Reads compute the effective status: stored RESOLVING becomes UNRESOLVED with reason VERSION_WITHDRAWN once its bound version's withdrawal takes effect, and returns to RESOLVING if that withdrawal is voided and no replacement was issued. void_locator makes it VOID for a wrong target, version, deposit or mis-keyed identifier; correct_version_metadata voids it with CHECKSUM_CORRECTED when the version's checksum was mis-keyed. A non-resolving locator is recovered only by relocate_locator, which mints a new reference carrying the new version's checksum and sets replaced_by_locator_ref; voided and unresolved locators stay readable forever.",
+      "fields": [
+        {
+          "name": "locator_ref",
+          "type": "string",
+          "description": "Opaque reference minted by FullTextShelf (e.g. loc_5d81a3f7); the single value RequestDesk cites."
+        },
+        {
+          "name": "deposit_ref",
+          "type": "string",
+          "description": "Deposit the locator points into."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "The one file version this locator is bound to."
+        },
+        {
+          "name": "checksum",
+          "type": "object",
+          "description": "{algorithm: \"SHA-256\", value} copied from the version at issue time; it is the checksum the bibliography carries."
+        },
+        {
+          "name": "locator_type",
+          "type": "string",
+          "description": "Closed set PDF_PAGE, SECTION_ANCHOR, LATEX_LINE_RANGE; must suit the deposit's object kind."
+        },
+        {
+          "name": "target",
+          "type": "object",
+          "description": "PDF_PAGE: {page, named_destination|null}; SECTION_ANCHOR: {anchor_id}; LATEX_LINE_RANGE: {file_path, start_line, end_line} — 1-based, inclusive."
+        },
+        {
+          "name": "target_label",
+          "type": "string",
+          "description": "Curator-facing descriptor: printed folio plus physical page, heading text, or file path with line range."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RESOLVING (citable), UNRESOLVED (bound version withdrawn, checksum re-keyed, or structure corrected past the target), or VOID (curator voided it)."
+        },
+        {
+          "name": "status_reason",
+          "type": "string",
+          "description": "Null while RESOLVING; otherwise the code that stopped resolution, e.g. VERSION_WITHDRAWN, CHECKSUM_CORRECTED, STRUCTURE_CORRECTED, WRONG_TARGET, WRONG_VERSION, WRONG_DEPOSIT, IDENTIFIER_MISKEYED, CURATOR_VOIDED, REPLACED_BY_RELOCATION."
+        },
+        {
+          "name": "status_detail",
+          "type": "string",
+          "description": "Human-readable detail of the non-resolving reason, including the withdrawal's effective instant or notice reference where relevant."
+        },
+        {
+          "name": "needs_revalidation",
+          "type": "boolean",
+          "description": "True when a structural correction on the bound version means the curator must re-check the target before citing it."
+        },
+        {
+          "name": "issued_at",
+          "type": "object",
+          "description": "{local: America/Chicago with offset, utc: Z} instant the locator was issued."
+        },
+        {
+          "name": "request_ref",
+          "type": "string",
+          "description": "Reader evidence-request reference supplied by the librarian, for traceability only; FullTextShelf asserts nothing about case state."
+        },
+        {
+          "name": "replaces_locator_ref",
+          "type": "string",
+          "description": "The earlier locator this one replaces after relocation, or null."
+        },
+        {
+          "name": "replaced_by_locator_ref",
+          "type": "string",
+          "description": "The locator that superseded this one after relocation, or null."
+        }
+      ]
+    },
+    {
+      "name": "VersionEvent",
+      "role": "Append-only curator trail proving what happened to each deposit, version and locator, including withdrawals that were later voided and checksum observations that never overwrite recorded values.",
+      "visibility": "internal",
+      "lifecycle": "Appended by every mutating tool and read back through list_version_events; never edited or deleted, so a voided withdrawal keeps both its VERSION_WITHDRAWN and WITHDRAWAL_VOIDED rows. Event types: DEPOSIT_REGISTERED, IDENTIFIER_RECORDED, VERSION_RECORDED, VERSION_METADATA_CORRECTED, VERSION_WITHDRAWN, WITHDRAWAL_VOIDED, LOCATOR_ISSUED, LOCATOR_VOIDED, LOCATOR_RELOCATED, CHECKSUM_VERIFIED.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Opaque append-only event reference (e.g. evt_00913), also the tiebreaker for events sharing an instant."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of the closed event types listed above."
+        },
+        {
+          "name": "deposit_ref",
+          "type": "string",
+          "description": "Deposit the event concerns."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Version concerned, or null for deposit-level events."
+        },
+        {
+          "name": "locator_ref",
+          "type": "string",
+          "description": "Locator concerned, or null."
+        },
+        {
+          "name": "at",
+          "type": "object",
+          "description": "{local: America/Chicago with offset, utc: Z} instant the event was recorded."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "The signed-in repository curator who performed the action."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Reason code supplied with the action, or null."
+        },
+        {
+          "name": "cited_notice_ref",
+          "type": "string",
+          "description": "Corrections librarian's notice reference when a withdrawal was correction-driven, or null."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Curator-supplied note, or null."
+        },
+        {
+          "name": "details",
+          "type": "object",
+          "description": "Event-specific values, e.g. {before, after} for a metadata correction, {observed_checksum, recorded_checksum, match} for a verification, {effective_at} for a withdrawal."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_version_metadata",
+      "goal": "Repairs a mis-keyed checksum, page count or bundle file line count on a version so the record matches the deposited bytes, and forces re-issue of any locator that was issued against the wrong checksum value.",
+      "behavior": "Preconditions: deposit and version exist; at least one of checksum_value, page_count or bundle_files is supplied; reason is required; byte_size and media_type cannot be changed here. Effects: the supplied field is corrected with before/after values recorded on VERSION_METADATA_CORRECTED and in the version's history. If checksum_value changes, every locator issued against this version reads UNRESOLVED with status_reason CHECKSUM_CORRECTED and needs_revalidation true, because the checksum it cites is no longer the version's; the curator must relocate each one so the bibliography can cite the corrected checksum. If page_count or a bundle file's line_count shrinks so an issued target now falls outside the corrected bounds, those locators read UNRESOLVED with STRUCTURE_CORRECTED and needs_revalidation true; otherwise structural corrections leave locators resolving but the returned list names them so the curator can re-check. Returns the corrected version fields, the before/after pairs and the affected locator references. Refuses an unknown deposit or version, a missing reason, a malformed checksum, a page_count below 1, an unknown bundle path, and a request that changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Deposit holding the version to correct.",
+          "name": "deposit_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version whose recorded metadata is wrong.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the correction is needed, e.g. \"checksum mistyped at deposit\".",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected SHA-256 digest as 64 lowercase hex characters.",
+          "nullable": true,
+          "name": "checksum_value",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected physical page count, at least 1.",
+          "nullable": true,
+          "name": "page_count",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "For LATEX_SOURCE_BUNDLE: replacement entries {path, media_type, line_count, byte_size}; every path must match the existing bundle.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "bundle_files",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deposit_ref": "dep_7f3a91c2",
+            "version_number": 2,
+            "changes": [
+              {
+                "field": "checksum",
+                "before": "9f2c1b7e4a6d0c83f5b2e9a17c4d6083b5e2f9a1c7d4068b3e5f2a9c1d7b4068",
+                "after": "1a44c0e5b7d94f0a8c2e6d1b3f5a7902c48e6b1d0f3a5c7e9b2d4f6081a3c5e7"
+              }
+            ],
+            "invalidated_locator_refs": [
+              "loc_5d81a3f7"
+            ],
+            "revalidation_required_locator_refs": [],
+            "verification_status": "UNVERIFIED",
+            "corrected_at": {
+              "local": "2026-07-20T10:40:00-05:00",
+              "utc": "2026-07-20T15:40:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTHING_TO_CORRECT",
+              "message": "Supply checksum_value, page_count or bundle_files.",
+              "field": "checksum_value"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "find_deposit_by_identifier",
+      "goal": "Exact-match lookup answering whether the library holds a file for the DOI the index editor gave, the ISBN or edition the cataloguer gave, or the registration identifier the registry officer gave, so the librarian can hand the curator an identifier instead of a title.",
+      "behavior": "Pure read. Requires both scheme and value; scheme must be DOI, ISBN or STUDY_REGISTRATION and the value is matched exactly after trimming against ACTIVE identifier records only, so a SUPERSEDED value no longer matches. No cross-scheme fallback and no closest match: an unknown value returns items [] with total 0 rather than a refusal or a guess. Returns matching deposits in the same row shape as search_deposits, plus the matched identifier and the desk that supplied it.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DOI, ISBN or STUDY_REGISTRATION.",
+          "enum": [
+            "DOI",
+            "ISBN",
+            "STUDY_REGISTRATION"
+          ],
+          "name": "scheme",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Identifier value exactly as the supplying desk gave it; matched after trimming, with no other normalisation.",
+          "name": "value",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "deposit_ref": "dep_7f3a91c2",
+                "title": "Hydrologic residence time in small Cascade streams",
+                "object_kind": "PUBLISHED_ARTICLE_PDF",
+                "status": "ACTIVE",
+                "head_version": 2,
+                "version_count": 2,
+                "matched_identifier": {
+                  "identifier_id": "idn_9b40",
+                  "scheme": "DOI",
+                  "value": "10.5555/cascade.2021.0142",
+                  "supplying_desk": "SCHOLAR_INDEX"
+                },
+                "head_checksum": {
+                  "algorithm": "SHA-256",
+                  "value": "1a44c0e5b7d94f0a8c2e6d1b3f5a7902c48e6b1d0f3a5c7e9b2d4f6081a3c5e7"
+                },
+                "head_version_status": "ACTIVE"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_deposit",
+      "goal": "Reads a deposit's header, all its identifier records with supplying desks, and its full version list with statuses, checksums and structural counts, so the curator can pick the exact version a claim rests on before previewing a locator.",
+      "behavior": "Pure read. Returns the deposit header with its derived status (ACTIVE while any recorded version is locatable, UNLOCATABLE once all are withdrawn at current_time), every LinkedIdentifier including SUPERSEDED ones with supersession links, and every version summary ordered by version number including WITHDRAWN and SUPERSEDED versions, since a locator may need re-locating away from one. The internal accession is never returned. Refuses an unknown deposit_ref.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Deposit from register_deposit, search_deposits or find_deposit_by_identifier.",
+          "name": "deposit_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deposit_ref": "dep_7f3a91c2",
+            "title": "Hydrologic residence time in small Cascade streams",
+            "object_kind": "PUBLISHED_ARTICLE_PDF",
+            "status": "ACTIVE",
+            "head_version": 2,
+            "version_count": 2,
+            "created_at": {
+              "local": "2026-07-20T10:05:00-05:00",
+              "utc": "2026-07-20T15:05:00Z"
+            },
+            "updated_at": {
+              "local": "2026-07-20T10:20:00-05:00",
+              "utc": "2026-07-20T15:20:00Z"
+            },
+            "identifiers": [
+              {
+                "identifier_id": "idn_2c81",
+                "scheme": "DOI",
+                "value": "10.5555/cascade.2021.014",
+                "supplying_desk": "SCHOLAR_INDEX",
+                "status": "SUPERSEDED",
+                "recorded_at": {
+                  "local": "2026-07-20T10:05:00-05:00",
+                  "utc": "2026-07-20T15:05:00Z"
+                },
+                "superseded_at": {
+                  "local": "2026-07-20T10:12:00-05:00",
+                  "utc": "2026-07-20T15:12:00Z"
+                },
+                "superseded_by": "idn_9b40"
+              },
+              {
+                "identifier_id": "idn_9b40",
+                "scheme": "DOI",
+                "value": "10.5555/cascade.2021.0142",
+                "supplying_desk": "SCHOLAR_INDEX",
+                "status": "ACTIVE",
+                "recorded_at": {
+                  "local": "2026-07-20T10:12:00-05:00",
+                  "utc": "2026-07-20T15:12:00Z"
+                },
+                "superseded_at": null,
+                "superseded_by": null
+              }
+            ],
+            "versions": [
+              {
+                "version_number": 1,
+                "file_name": "article.pdf",
+                "media_type": "application/pdf",
+                "byte_size": 4211002,
+                "checksum": {
+                  "algorithm": "SHA-256",
+                  "value": "9f2c1b7e4a6d0c83f5b2e9a17c4d6083b5e2f9a1c7d4068b3e5f2a9c1d7b4068"
+                },
+                "status": "SUPERSEDED",
+                "deposited_at": {
+                  "local": "2026-03-02T10:00:00-06:00",
+                  "utc": "2026-03-02T16:00:00Z"
+                },
+                "depositor": "repository curator",
+                "supersedes": null,
+                "superseded_by": 2,
+                "page_count": 264,
+                "section_count": 0,
+                "bundle_file_count": 0,
+                "verification_status": "VERIFIED",
+                "last_verified_at": {
+                  "local": "2026-03-02T10:05:00-06:00",
+                  "utc": "2026-03-02T16:05:00Z"
+                },
+                "withdrawal": null
+              },
+              {
+                "version_number": 2,
+                "file_name": "article.pdf",
+                "media_type": "application/pdf",
+                "byte_size": 4213377,
+                "checksum": {
+                  "algorithm": "SHA-256",
+                  "value": "1a44c0e5b7d94f0a8c2e6d1b3f5a7902c48e6b1d0f3a5c7e9b2d4f6081a3c5e7"
+                },
+                "status": "ACTIVE",
+                "deposited_at": {
+                  "local": "2026-07-20T10:20:00-05:00",
+                  "utc": "2026-07-20T15:20:00Z"
+                },
+                "depositor": "repository curator",
+                "supersedes": 1,
+                "superseded_by": null,
+                "page_count": 268,
+                "section_count": 0,
+                "bundle_file_count": 0,
+                "verification_status": "VERIFIED",
+                "last_verified_at": {
+                  "local": "2026-07-20T10:22:00-05:00",
+                  "utc": "2026-07-20T15:22:00Z"
+                },
+                "withdrawal": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DEPOSIT_NOT_FOUND",
+              "message": "No deposit with reference dep_00000000.",
+              "field": "deposit_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_file_version",
+      "goal": "Reads one file version in full — media type, size, checksum, status, supersession link, verification state, withdrawal record and structural counts — so the curator can confirm exactly which revision a locator binds to.",
+      "behavior": "Pure read. Returns the complete version record for a deposit and version number. A version whose withdrawal has not yet reached its effective instant reports its prior status plus scheduled_withdrawal with that instant; a voided withdrawal stays visible in the record with voided_at and void_reason while the restored status reads ACTIVE or SUPERSEDED. Refuses an unknown deposit_ref or version_number.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Deposit the version belongs to.",
+          "name": "deposit_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number from get_deposit, at least 1.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version": {
+              "deposit_ref": "dep_7f3a91c2",
+              "version_number": 2,
+              "file_name": "article.pdf",
+              "media_type": "application/pdf",
+              "byte_size": 4213377,
+              "checksum": {
+                "algorithm": "SHA-256",
+                "value": "1a44c0e5b7d94f0a8c2e6d1b3f5a7902c48e6b1d0f3a5c7e9b2d4f6081a3c5e7"
+              },
+              "status": "ACTIVE",
+              "deposited_at": {
+                "local": "2026-07-20T10:20:00-05:00",
+                "utc": "2026-07-20T15:20:00Z"
+              },
+              "depositor": "repository curator",
+              "supersedes": 1,
+              "superseded_by": null,
+              "page_count": 268,
+              "section_count": 0,
+              "bundle_file_count": 0,
+              "verification_status": "VERIFIED",
+              "last_verified_at": {
+                "local": "2026-07-20T10:22:00-05:00",
+                "utc": "2026-07-20T15:22:00Z"
+              },
+              "withdrawal": null,
+              "scheduled_withdrawal": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_FOUND",
+              "message": "Deposit dep_7f3a91c2 has no version 4.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_locator",
+      "goal": "Reads back the locator the bibliography cites — reference, bound version, checksum at issue, target and descriptor, effective status with its reason, and any replacement link — so the librarian can quote a stable value and see whether it still resolves.",
+      "behavior": "Pure read that never persists expiry: the effective status is computed from current_time and the bound version's withdrawal record on every call, so a RESOLVING locator whose version's future-dated withdrawal has taken effect reads UNRESOLVED with status_reason VERSION_WITHDRAWN and the withdrawal's effective instant in status_detail; if that withdrawal is later voided and no replacement was issued, it reads RESOLVING again. A checksum re-keyed by correct_version_metadata, or a structural correction that no longer covers the target, reads UNRESOLVED with CHECKSUM_CORRECTED or STRUCTURE_CORRECTED and needs_revalidation true. VOID and UNRESOLVED locators stay readable forever with their reason and replacement link. Refuses an unknown locator_ref.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Locator reference from issue_locator, relocate_locator or list_locators.",
+          "name": "locator_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "locator_ref": "loc_5d81a3f7",
+            "deposit_ref": "dep_7f3a91c2",
+            "version_number": 2,
+            "checksum": {
+              "algorithm": "SHA-256",
+              "value": "1a44c0e5b7d94f0a8c2e6d1b3f5a7902c48e6b1d0f3a5c7e9b2d4f6081a3c5e7"
+            },
+            "locator_type": "PDF_PAGE",
+            "target": {
+              "page": 214,
+              "named_destination": null
+            },
+            "target_label": "physical page 214 of 268",
+            "status": "UNRESOLVED",
+            "status_reason": "VERSION_WITHDRAWN",
+            "status_detail": "Version 2 withdrawn effective 2026-07-21T09:00:00-05:00, reason CORRECTION_NOTICE_CITED, notice EN-2026-08.",
+            "needs_revalidation": false,
+            "issued_at": {
+              "local": "2026-07-20T10:31:00-05:00",
+              "utc": "2026-07-20T15:31:00Z"
+            },
+            "request_ref": "REQ-2026-0714",
+            "replaces_locator_ref": null,
+            "replaced_by_locator_ref": "loc_9a2f40bb"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LOCATOR_NOT_FOUND",
+              "message": "No locator with reference loc_00000000.",
+              "field": "locator_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_version_structure",
+      "goal": "Returns the structural facts a target must validate against — the ordered section anchors and headings of an encyclopedia volume, or the bundle file list with line counts of a LaTeX bundle — because \"section 4.2\" is meaningless without knowing which anchors and line counts this version actually has.",
+      "behavior": "Pure read. For ENCYCLOPEDIA_VOLUME returns sections[] with anchor_id, heading, ordinal and parent_anchor plus section_count and page_count; for LATEX_SOURCE_BUNDLE returns files[] with path, media_type, line_count and byte_size plus file_count; for PUBLISHED_ARTICLE_PDF returns page_count with empty lists, since a PDF target is bounded by page count alone. The facts are those of the named version, so an anchor present in v1 and dropped in v2 fails on v2 and forces re-location. Refuses an unknown deposit_ref or version_number.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Deposit whose version structure is needed.",
+          "name": "deposit_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The exact version whose structure applies.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deposit_ref": "dep_5b20c4de",
+            "version_number": 1,
+            "object_kind": "ENCYCLOPEDIA_VOLUME",
+            "page_count": 940,
+            "section_count": 5,
+            "file_count": 0,
+            "sections": [
+              {
+                "anchor_id": "sec-4",
+                "heading": "Residence time and channel morphology",
+                "ordinal": 4,
+                "parent_anchor": null
+              },
+              {
+                "anchor_id": "sec-4.2",
+                "heading": "Transient storage in step-pool reaches",
+                "ordinal": 5,
+                "parent_anchor": "sec-4"
+              }
+            ],
+            "files": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_FOUND",
+              "message": "Deposit dep_5b20c4de has no version 3.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_locator",
+      "goal": "Mints the citable locator reference the reference librarian carries into the bibliography: a reference bound to one version and that version's checksum, naming a validated PDF page, section anchor or LaTeX line range.",
+      "behavior": "Preconditions: the version exists, is not WITHDRAWN at current_time and is not FAILED verification; the target passes exactly the same validation as preview_locator; request_ref is optional and stored for traceability only. Effects: allocates a locator_ref, copies the version's current checksum into the locator, sets status RESOLVING with status_reason null, sets issued_at from current_time in America/Chicago and UTC, and appends LOCATOR_ISSUED. The locator is immutable afterwards. Returns the full locator record. Refuses a WITHDRAWN or FAILED-verification version and any target that fails validation; no reference is minted on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Deposit the locator points into.",
+          "name": "deposit_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The exact file version to bind; its checksum is copied at issue.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PDF_PAGE, SECTION_ANCHOR or LATEX_LINE_RANGE.",
+          "enum": [
+            "PDF_PAGE",
+            "SECTION_ANCHOR",
+            "LATEX_LINE_RANGE"
+          ],
+          "name": "locator_type",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "PDF_PAGE only: physical 1-based page index within the version's page count.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PDF_PAGE only: optional PDF named destination.",
+          "nullable": true,
+          "name": "named_destination",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SECTION_ANCHOR only: an anchor present in this version's section list.",
+          "nullable": true,
+          "name": "anchor_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LATEX_LINE_RANGE only: a path present in this version's bundle.",
+          "nullable": true,
+          "name": "file_path",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "LATEX_LINE_RANGE only: 1-based inclusive first line.",
+          "nullable": true,
+          "name": "start_line",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "LATEX_LINE_RANGE only: 1-based inclusive last line within line_count.",
+          "nullable": true,
+          "name": "end_line",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The reader's evidence-request reference supplied by the reference librarian, kept for traceability only.",
+          "nullable": true,
+          "name": "request_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "locator_ref": "loc_5d81a3f7",
+            "deposit_ref": "dep_7f3a91c2",
+            "version_number": 2,
+            "checksum": {
+              "algorithm": "SHA-256",
+              "value": "1a44c0e5b7d94f0a8c2e6d1b3f5a7902c48e6b1d0f3a5c7e9b2d4f6081a3c5e7"
+            },
+            "locator_type": "PDF_PAGE",
+            "target": {
+              "page": 214,
+              "named_destination": null
+            },
+            "target_label": "physical page 214 of 268",
+            "status": "RESOLVING",
+            "status_reason": null,
+            "status_detail": null,
+            "needs_revalidation": false,
+            "issued_at": {
+              "local": "2026-07-20T10:31:00-05:00",
+              "utc": "2026-07-20T15:31:00Z"
+            },
+            "request_ref": "REQ-2026-0714",
+            "replaces_locator_ref": null,
+            "replaced_by_locator_ref": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_WITHDRAWN",
+              "message": "Version 1 of dep_7f3a91c2 was withdrawn effective 2026-07-20T09:00:00-05:00; locate against a current version instead.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_locators",
+      "goal": "Lists locators filtered by deposit, version, effective status or reader request reference, so the curator can see which citations a withdrawal would break before withdrawing the version.",
+      "behavior": "Pure read. Filters combine with AND; status filters on the effective status computed at current_time, so a RESOLVING locator whose version's future-dated withdrawal has already taken effect is listed under UNRESOLVED. Returns locator rows ordered by issued_at then locator_ref, with limit/offset pagination, each carrying the bound version, checksum, type, target_label, status, status_reason, needs_revalidation and replacement links. Refuses an unknown deposit_ref when one is supplied.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to locators bound into this deposit.",
+          "nullable": true,
+          "name": "deposit_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Restrict to locators bound to this version; requires deposit_ref.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RESOLVING, UNRESOLVED or VOID as currently effective.",
+          "enum": [
+            "RESOLVING",
+            "UNRESOLVED",
+            "VOID",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to locators issued for this reader request reference.",
+          "nullable": true,
+          "name": "request_ref",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching locators to skip.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "locator_ref": "loc_5d81a3f7",
+                "deposit_ref": "dep_7f3a91c2",
+                "version_number": 2,
+                "checksum": {
+                  "algorithm": "SHA-256",
+                  "value": "1a44c0e5b7d94f0a8c2e6d1b3f5a7902c48e6b1d0f3a5c7e9b2d4f6081a3c5e7"
+                },
+                "locator_type": "PDF_PAGE",
+                "target_label": "physical page 214 of 268",
+                "status": "RESOLVING",
+                "status_reason": null,
+                "needs_revalidation": false,
+                "issued_at": {
+                  "local": "2026-07-20T10:31:00-05:00",
+                  "utc": "2026-07-20T15:31:00Z"
+                },
+                "request_ref": "REQ-2026-0714",
+                "replaces_locator_ref": null,
+                "replaced_by_locator_ref": null
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_version_events",
+      "goal": "Reads the append-only curator trail for a deposit, version or locator, so the librarian can show what was withdrawn, voided, corrected or verified and when — including a withdrawal that was later voided.",
+      "behavior": "Pure read. Filters combine with AND on deposit_ref, version_number, locator_ref and event_type (one of DEPOSIT_REGISTERED, IDENTIFIER_RECORDED, VERSION_RECORDED, VERSION_METADATA_CORRECTED, VERSION_WITHDRAWN, WITHDRAWAL_VOIDED, LOCATOR_ISSUED, LOCATOR_VOIDED, LOCATOR_RELOCATED, CHECKSUM_VERIFIED). Returns events ordered by at then event_id with limit/offset pagination; events are never edited or deleted, so a voided withdrawal shows both its VERSION_WITHDRAWN and WITHDRAWAL_VOIDED rows. Refuses a request with no filter and an unknown deposit_ref or locator_ref.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to events for this deposit.",
+          "nullable": true,
+          "name": "deposit_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Restrict to events for this version; requires deposit_ref.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to events for this locator.",
+          "nullable": true,
+          "name": "locator_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "DEPOSIT_REGISTERED, IDENTIFIER_RECORDED, VERSION_RECORDED, VERSION_METADATA_CORRECTED, VERSION_WITHDRAWN, WITHDRAWAL_VOIDED, LOCATOR_ISSUED, LOCATOR_VOIDED, LOCATOR_RELOCATED or CHECKSUM_VERIFIED.",
+          "enum": [
+            "DEPOSIT_REGISTERED",
+            "IDENTIFIER_RECORDED",
+            "VERSION_RECORDED",
+            "VERSION_METADATA_CORRECTED",
+            "VERSION_WITHDRAWN",
+            "WITHDRAWAL_VOIDED",
+            "LOCATOR_ISSUED",
+            "LOCATOR_VOIDED",
+            "LOCATOR_RELOCATED",
+            "CHECKSUM_VERIFIED",
+            null
+          ],
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching events to skip.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_id": "evt_00913",
+                "event_type": "VERSION_WITHDRAWN",
+                "deposit_ref": "dep_7f3a91c2",
+                "version_number": 2,
+                "locator_ref": null,
+                "at": {
+                  "local": "2026-07-20T10:52:00-05:00",
+                  "utc": "2026-07-20T15:52:00Z"
+                },
+                "actor": "repository curator",
+                "reason_code": "CORRECTION_NOTICE_CITED",
+                "cited_notice_ref": "EN-2026-08",
+                "note": "ErrataDesk notice for the published article.",
+                "details": {
+                  "effective_at": {
+                    "local": "2026-07-21T09:00:00-05:00",
+                    "utc": "2026-07-21T14:00:00Z"
+                  }
+                }
+              },
+              {
+                "event_id": "evt_00920",
+                "event_type": "WITHDRAWAL_VOIDED",
+                "deposit_ref": "dep_7f3a91c2",
+                "version_number": 2,
+                "locator_ref": null,
+                "at": {
+                  "local": "2026-07-21T10:02:00-05:00",
+                  "utc": "2026-07-21T15:02:00Z"
+                },
+                "actor": "repository curator",
+                "reason_code": null,
+                "cited_notice_ref": null,
+                "note": "Notice EN-2026-08 applies to a different DOI.",
+                "details": {
+                  "restored_status": "ACTIVE"
+                }
+              }
+            ],
+            "total": 2,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_locator",
+      "goal": "Validates a candidate target against one version's recorded structure and returns the resolved descriptor without minting a reference, so the curator can tell that \"p. 214\" or \"section 4.2\" is checkable before anything is citable.",
+      "behavior": "Pure read that stores nothing: a previewed locator leaves no citable artifact. Preconditions: the version exists, is not WITHDRAWN at current_time (a version with a future-dated withdrawal still previews) and is not FAILED verification; the target validates against this version. Validation by locator_type: PDF_PAGE requires 1 <= page <= page_count and is only valid for PUBLISHED_ARTICLE_PDF or ENCYCLOPEDIA_VOLUME; SECTION_ANCHOR requires anchor_id to appear in this version's section list and is only valid for ENCYCLOPEDIA_VOLUME; LATEX_LINE_RANGE requires file_path to appear in this version's bundle file list with 1 <= start_line <= end_line <= that file's line_count and is only valid for LATEX_SOURCE_BUNDLE. Returns the resolved descriptor, the version's current checksum and the fragment the locator would express (page=214, sec-4.2, main.tex#line=112,148). Refuses a page beyond page_count, an anchor absent from this version, an unknown bundle path, an inverted or out-of-range line range, a locator type that does not suit the object kind, a withdrawn version and a FAILED-verification version; nothing is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Deposit the candidate locator would point into.",
+          "name": "deposit_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The exact file version the claim rests on.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PDF_PAGE, SECTION_ANCHOR or LATEX_LINE_RANGE; it must suit the deposit's object kind.",
+          "enum": [
+            "PDF_PAGE",
+            "SECTION_ANCHOR",
+            "LATEX_LINE_RANGE"
+          ],
+          "name": "locator_type",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "PDF_PAGE only: physical 1-based page index, at least 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PDF_PAGE only: optional PDF named destination.",
+          "nullable": true,
+          "name": "named_destination",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SECTION_ANCHOR only: the anchor that must exist in this version, e.g. sec-4.2.",
+          "nullable": true,
+          "name": "anchor_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LATEX_LINE_RANGE only: path of a file in this version's bundle, e.g. main.tex.",
+          "nullable": true,
+          "name": "file_path",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "LATEX_LINE_RANGE only: 1-based inclusive first line.",
+          "nullable": true,
+          "name": "start_line",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "LATEX_LINE_RANGE only: 1-based inclusive last line, not before start_line and not beyond the file's line_count.",
+          "nullable": true,
+          "name": "end_line",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "valid": true,
+            "deposit_ref": "dep_7f3a91c2",
+            "version_number": 2,
+            "locator_type": "PDF_PAGE",
+            "target": {
+              "page": 214,
+              "named_destination": null
+            },
+            "target_label": "physical page 214 of 268",
+            "fragment": "page=214",
+            "checksum": {
+              "algorithm": "SHA-256",
+              "value": "1a44c0e5b7d94f0a8c2e6d1b3f5a7902c48e6b1d0f3a5c7e9b2d4f6081a3c5e7"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TARGET_OUT_OF_RANGE",
+              "message": "Page 214 exceeds this version's page count of 201.",
+              "field": "page"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_file_version",
+      "goal": "Adds the next numbered, immutable file version to a deposit with its SHA-256 checksum and the structural facts a locator is validated against, which is how the curator records v1, a corrected replacement file, or a re-locatable version after a withdrawal.",
+      "behavior": "Preconditions: deposit exists; media_type suits the kind (application/pdf for PUBLISHED_ARTICLE_PDF and ENCYCLOPEDIA_VOLUME; application/zip, application/gzip or application/x-tar for LATEX_SOURCE_BUNDLE); checksum_value is 64 lowercase hex characters; byte_size > 0. Structural facts are mandatory by kind: page_count >= 1 for PDF kinds; a non-empty sections list for ENCYCLOPEDIA_VOLUME where each item is {anchor_id, heading, ordinal, parent_anchor} with unique anchor_ids, unique positive ordinals and any parent_anchor naming another anchor in the same list; a non-empty bundle_files list for LATEX_SOURCE_BUNDLE where each item is {path, media_type, line_count, byte_size} with unique paths and line_count >= 1. Effects: a new version is recorded at version_count+1 with status ACTIVE and supersedes the previous number, the previous ACTIVE version becomes SUPERSEDED (its locators keep resolving), head_version and version_count advance, verification_status starts UNVERIFIED, VERSION_RECORDED is appended, and a deposit with no locatable version reads ACTIVE again. Bytes are never overwritten: a corrected file is always a higher version number. Returns the complete version record plus the deposit's resulting head and the version it superseded. Refuses a media type that does not suit the kind, a malformed checksum, missing or malformed structural facts, and duplicate anchor_ids or paths.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Deposit the version belongs to.",
+          "name": "deposit_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name of the deposited file, e.g. article.pdf.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "application/pdf for the PDF kinds; application/zip, application/gzip or application/x-tar for LATEX_SOURCE_BUNDLE.",
+          "name": "media_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Size of the deposited bytes, greater than zero.",
+          "name": "byte_size",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHA-256 digest as 64 lowercase hex characters.",
+          "name": "checksum_value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Who deposited the bytes (staff name or desk).",
+          "name": "depositor",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Required for PUBLISHED_ARTICLE_PDF and ENCYCLOPEDIA_VOLUME; the upper bound of any PDF_PAGE target on this version.",
+          "nullable": true,
+          "name": "page_count",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Required for ENCYCLOPEDIA_VOLUME: ordered objects {anchor_id, heading, ordinal, parent_anchor}. anchor_ids and ordinals are unique; parent_anchor names another anchor in the same list or is null.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "sections",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Required for LATEX_SOURCE_BUNDLE: ordered objects {path, media_type, line_count, byte_size}; paths are unique and line_count bounds end_line.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "bundle_files",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version": {
+              "deposit_ref": "dep_7f3a91c2",
+              "version_number": 2,
+              "file_name": "article.pdf",
+              "media_type": "application/pdf",
+              "byte_size": 4213377,
+              "checksum": {
+                "algorithm": "SHA-256",
+                "value": "1a44c0e5b7d94f0a8c2e6d1b3f5a7902c48e6b1d0f3a5c7e9b2d4f6081a3c5e7"
+              },
+              "status": "ACTIVE",
+              "deposited_at": {
+                "local": "2026-07-20T10:20:00-05:00",
+                "utc": "2026-07-20T15:20:00Z"
+              },
+              "depositor": "repository curator",
+              "supersedes": 1,
+              "superseded_by": null,
+              "page_count": 268,
+              "section_count": 0,
+              "bundle_file_count": 0,
+              "verification_status": "UNVERIFIED",
+              "last_verified_at": null,
+              "withdrawal": null
+            },
+            "deposit": {
+              "deposit_ref": "dep_7f3a91c2",
+              "status": "ACTIVE",
+              "head_version": 2,
+              "version_count": 2
+            },
+            "superseded_version": {
+              "version_number": 1,
+              "status": "SUPERSEDED",
+              "superseded_by": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STRUCTURE_MISSING",
+              "message": "page_count is required for object kind PUBLISHED_ARTICLE_PDF.",
+              "field": "page_count"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_linked_identifier",
+      "goal": "Records a DOI, ISBN or study registration value against an existing deposit when the librarian later supplies it or supplies a corrected value, so find_deposit_by_identifier matches the deposit the librarian is actually holding.",
+      "behavior": "Preconditions: deposit exists; scheme in the closed set; value non-empty after trimming; supplying_desk in the closed set. If the deposit already has an ACTIVE identifier with the same scheme, that record becomes SUPERSEDED with superseded_at and superseded_by pointing at the new record instead of being rewritten, so the earlier value stays readable in get_deposit but no longer matches by lookup. Existing locators are untouched and no locator status changes. Returns the new identifier record plus the superseded one when there was one. Refuses an unknown deposit_ref, an unknown scheme or desk, an empty value, and a value identical to the deposit's current ACTIVE value for that scheme.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Deposit from register_deposit, search_deposits or find_deposit_by_identifier.",
+          "name": "deposit_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DOI, ISBN or STUDY_REGISTRATION; the three are never substituted.",
+          "enum": [
+            "DOI",
+            "ISBN",
+            "STUDY_REGISTRATION"
+          ],
+          "name": "scheme",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Identifier value exactly as the supplying desk gave it; stored trimmed.",
+          "name": "value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provenance only: SCHOLAR_INDEX, TITLE_INDEX, STUDY_REGISTRY or READER_CITATION.",
+          "enum": [
+            "SCHOLAR_INDEX",
+            "TITLE_INDEX",
+            "STUDY_REGISTRY",
+            "READER_CITATION"
+          ],
+          "name": "supplying_desk",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "identifier": {
+              "identifier_id": "idn_9b40",
+              "deposit_ref": "dep_7f3a91c2",
+              "scheme": "DOI",
+              "value": "10.5555/cascade.2021.0142",
+              "supplying_desk": "SCHOLAR_INDEX",
+              "status": "ACTIVE",
+              "recorded_at": {
+                "local": "2026-07-20T10:12:00-05:00",
+                "utc": "2026-07-20T15:12:00Z"
+              },
+              "superseded_at": null,
+              "superseded_by": null
+            },
+            "superseded_identifier": {
+              "identifier_id": "idn_2c81",
+              "scheme": "DOI",
+              "value": "10.5555/cascade.2021.014",
+              "status": "SUPERSEDED",
+              "superseded_at": {
+                "local": "2026-07-20T10:12:00-05:00",
+                "utc": "2026-07-20T15:12:00Z"
+              },
+              "superseded_by": "idn_9b40"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "IDENTIFIER_UNCHANGED",
+              "message": "This DOI value is already the deposit's current identifier.",
+              "field": "value"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_deposit",
+      "goal": "Creates the repository object a locator will point into, when the curator receives a held file (article PDF, encyclopedia volume or LaTeX bundle) together with the identifiers the librarian supplied from ScholarIndex, TitleIndex or StudyRegistry. The returned deposit_ref is the key every later version, identifier and locator call uses.",
+      "behavior": "Preconditions: title non-empty, object_kind in the closed set PUBLISHED_ARTICLE_PDF | ENCYCLOPEDIA_VOLUME | LATEX_SOURCE_BUNDLE. Optional identifiers[] are recorded as ACTIVE LinkedIdentifier records with their supplying desk as provenance; FullTextShelf never validates or normalises the value beyond trimming, and two entries with the same scheme in one call are refused. The deposit starts with head_version null and version_count 0 and derives status ACTIVE once its first locatable version is recorded; DEPOSIT_REGISTERED is appended. Returns the deposit header with its identifiers and an empty versions list. Refuses a missing title, an unknown object_kind, an unknown scheme or supplying desk, and duplicate schemes in the request; nothing is created.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Title of the held object as deposited, used for keyword search.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PUBLISHED_ARTICLE_PDF, ENCYCLOPEDIA_VOLUME or LATEX_SOURCE_BUNDLE.",
+          "enum": [
+            "PUBLISHED_ARTICLE_PDF",
+            "ENCYCLOPEDIA_VOLUME",
+            "LATEX_SOURCE_BUNDLE"
+          ],
+          "name": "object_kind",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional list of objects {scheme, value, supplying_desk}; scheme is DOI, ISBN or STUDY_REGISTRATION and supplying_desk is SCHOLAR_INDEX, TITLE_INDEX, STUDY_REGISTRY or READER_CITATION. At most one value per scheme.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "identifiers",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deposit_ref": "dep_7f3a91c2",
+            "title": "Hydrologic residence time in small Cascade streams",
+            "object_kind": "PUBLISHED_ARTICLE_PDF",
+            "status": "UNLOCATABLE",
+            "head_version": null,
+            "version_count": 0,
+            "identifiers": [
+              {
+                "identifier_id": "idn_2c81",
+                "scheme": "DOI",
+                "value": "10.5555/cascade.2021.0142",
+                "supplying_desk": "SCHOLAR_INDEX",
+                "status": "ACTIVE",
+                "recorded_at": {
+                  "local": "2026-07-20T10:05:00-05:00",
+                  "utc": "2026-07-20T15:05:00Z"
+                },
+                "superseded_at": null,
+                "superseded_by": null
+              }
+            ],
+            "versions": [],
+            "created_at": {
+              "local": "2026-07-20T10:05:00-05:00",
+              "utc": "2026-07-20T15:05:00Z"
+            },
+            "updated_at": {
+              "local": "2026-07-20T10:05:00-05:00",
+              "utc": "2026-07-20T15:05:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_SCHEME",
+              "message": "identifiers may carry at most one value per scheme.",
+              "field": "identifiers"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "relocate_locator",
+      "goal": "The recovery path after a withdrawal, a checksum re-key or a mistaken locator: re-establishes the same claim against a current file version, minting a new reference carrying the new checksum while the old locator stays readable and points at its replacement.",
+      "behavior": "Preconditions: the locator exists and its effective status at current_time is not RESOLVING (UNRESOLVED because the bound version was withdrawn or its checksum was re-keyed, or VOID because the curator voided it) — a still-resolving locator must be voided first, since relocation is recovery rather than an in-place edit; the target version exists, is not WITHDRAWN at current_time and is not FAILED verification; the target validates against that version exactly as preview_locator requires, with locator_type defaulting to the original locator's type. Effects: a new locator_ref is minted with the new version's checksum and status RESOLVING, replaces_locator_ref set to the old reference, and the original request_ref unless overridden; the old locator gains replaced_by_locator_ref and, if it was UNRESOLVED, status_reason REPLACED_BY_RELOCATION while staying UNRESOLVED (a VOID locator stays VOID); LOCATOR_RELOCATED is appended. Returns the new locator and the old locator's resulting state. Refuses an unknown locator_ref, an effectively RESOLVING locator, a withdrawn or FAILED-verification target version, and any invalid target — in which cases no reference is minted and the old locator keeps its existing state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The non-resolving locator being replaced, from get_locator or list_locators.",
+          "name": "locator_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The file version to re-locate against, normally the head version.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PDF_PAGE, SECTION_ANCHOR or LATEX_LINE_RANGE; omit to reuse the original locator's type.",
+          "enum": [
+            "PDF_PAGE",
+            "SECTION_ANCHOR",
+            "LATEX_LINE_RANGE",
+            null
+          ],
+          "nullable": true,
+          "name": "locator_type",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "PDF_PAGE only: physical 1-based page index within the new version.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PDF_PAGE only: optional PDF named destination.",
+          "nullable": true,
+          "name": "named_destination",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SECTION_ANCHOR only: an anchor that exists in the new version.",
+          "nullable": true,
+          "name": "anchor_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LATEX_LINE_RANGE only: a path present in the new version's bundle.",
+          "nullable": true,
+          "name": "file_path",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "LATEX_LINE_RANGE only: 1-based inclusive first line.",
+          "nullable": true,
+          "name": "start_line",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "LATEX_LINE_RANGE only: 1-based inclusive last line within line_count.",
+          "nullable": true,
+          "name": "end_line",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reader request reference for the replacement; omit to carry over the original locator's value.",
+          "nullable": true,
+          "name": "request_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "locator": {
+              "locator_ref": "loc_9a2f40bb",
+              "deposit_ref": "dep_7f3a91c2",
+              "version_number": 3,
+              "checksum": {
+                "algorithm": "SHA-256",
+                "value": "b73d1c9e4a2f60c85d1b3e7f90a24c6d8e1f3b5a7c9d0e2f4a6b8c1d3e5f7091"
+              },
+              "locator_type": "PDF_PAGE",
+              "target": {
+                "page": 216,
+                "named_destination": null
+              },
+              "target_label": "physical page 216 of 271",
+              "status": "RESOLVING",
+              "status_reason": null,
+              "status_detail": null,
+              "needs_revalidation": false,
+              "issued_at": {
+                "local": "2026-07-21T09:14:00-05:00",
+                "utc": "2026-07-21T14:14:00Z"
+              },
+              "request_ref": "REQ-2026-0714",
+              "replaces_locator_ref": "loc_5d81a3f7",
+              "replaced_by_locator_ref": null
+            },
+            "previous_locator": {
+              "locator_ref": "loc_5d81a3f7",
+              "status": "UNRESOLVED",
+              "status_reason": "REPLACED_BY_RELOCATION",
+              "replaced_by_locator_ref": "loc_9a2f40bb"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TARGET_NOT_IN_VERSION",
+              "message": "Anchor sec-4.2 does not exist in version 3 of dep_5b20c4de.",
+              "field": "anchor_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_deposits",
+      "goal": "Lets the curator find the held deposit when the librarian arrives with only a citation as the reader holds it — by title words, depositor, object kind or deposit status — and get deposit references to read or locate into.",
+      "behavior": "Pure read. Filters combine with AND: query matches case-insensitively against any word of the deposit title; depositor matches the depositor recorded on any version; object_kind and status must equal the derived values (ACTIVE or UNLOCATABLE, computed from the versions at current_time). UNLOCATABLE deposits are included when no status filter is given, since their withdrawn versions stay readable. Returns one row per deposit with kind, status, head version, version count, ACTIVE identifier values and the head version's checksum and status, ordered by title, with limit/offset pagination. No fuzzy or cross-scheme identifier fallback: identifier lookup belongs to find_deposit_by_identifier.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive words matched against the deposit title, e.g. \"residence time cascade\".",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive exact match against the depositor recorded on any version of the deposit.",
+          "nullable": true,
+          "name": "depositor",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PUBLISHED_ARTICLE_PDF, ENCYCLOPEDIA_VOLUME or LATEX_SOURCE_BUNDLE.",
+          "enum": [
+            "PUBLISHED_ARTICLE_PDF",
+            "ENCYCLOPEDIA_VOLUME",
+            "LATEX_SOURCE_BUNDLE",
+            null
+          ],
+          "nullable": true,
+          "name": "object_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE or UNLOCATABLE; omit to include both.",
+          "enum": [
+            "ACTIVE",
+            "UNLOCATABLE",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching deposits to skip.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "deposit_ref": "dep_7f3a91c2",
+                "title": "Hydrologic residence time in small Cascade streams",
+                "object_kind": "PUBLISHED_ARTICLE_PDF",
+                "status": "ACTIVE",
+                "head_version": 2,
+                "version_count": 2,
+                "identifiers": [
+                  {
+                    "scheme": "DOI",
+                    "value": "10.5555/cascade.2021.0142",
+                    "supplying_desk": "SCHOLAR_INDEX"
+                  }
+                ],
+                "head_checksum": {
+                  "algorithm": "SHA-256",
+                  "value": "1a44c0e5b7d94f0a8c2e6d1b3f5a7902c48e6b1d0f3a5c7e9b2d4f6081a3c5e7"
+                },
+                "head_version_status": "ACTIVE",
+                "updated_at": {
+                  "local": "2026-07-20T10:20:00-05:00",
+                  "utc": "2026-07-20T15:20:00Z"
+                }
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_version_checksum",
+      "goal": "Recomputes the stored file's SHA-256 and compares it with the value recorded on the version, so the curator can confirm the bytes a locator binds to are intact before citing them, and can flag a corrupt deposit for withdrawal or replacement.",
+      "behavior": "Preconditions: deposit and version exist; version is not WITHDRAWN. Effects: sets verification_status to VERIFIED when the observed digest equals the recorded checksum, or FAILED when it differs, sets last_verified_at from current_time, and appends CHECKSUM_VERIFIED with details {observed_checksum, recorded_checksum, match}. A mismatch never rewrites the recorded checksum and never voids an existing locator — it flags the version, and from then on issue_locator and relocate_locator refuse it while the curator must withdraw it or record a corrected replacement version. Re-verifying after a metadata correction overwrites the flag with the new result. Returns the version's verification state and the comparison. Refuses an unknown deposit or version and an already-withdrawn version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Deposit holding the version to verify.",
+          "name": "deposit_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version whose held bytes are re-digested.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deposit_ref": "dep_7f3a91c2",
+            "version_number": 2,
+            "match": true,
+            "observed_checksum": {
+              "algorithm": "SHA-256",
+              "value": "1a44c0e5b7d94f0a8c2e6d1b3f5a7902c48e6b1d0f3a5c7e9b2d4f6081a3c5e7"
+            },
+            "recorded_checksum": {
+              "algorithm": "SHA-256",
+              "value": "1a44c0e5b7d94f0a8c2e6d1b3f5a7902c48e6b1d0f3a5c7e9b2d4f6081a3c5e7"
+            },
+            "verification_status": "VERIFIED",
+            "verified_at": {
+              "local": "2026-07-20T10:22:00-05:00",
+              "utc": "2026-07-20T15:22:00Z"
+            }
+          }
+        },
+        {
+          "label": "mismatch",
+          "writes": true,
+          "return": {
+            "deposit_ref": "dep_7f3a91c2",
+            "version_number": 2,
+            "match": false,
+            "observed_checksum": {
+              "algorithm": "SHA-256",
+              "value": "0b19fe2c8d47a5631e9f0c2b8d47a5631e9f0c2b8d47a5631e9f0c2b8d47a563"
+            },
+            "recorded_checksum": {
+              "algorithm": "SHA-256",
+              "value": "1a44c0e5b7d94f0a8c2e6d1b3f5a7902c48e6b1d0f3a5c7e9b2d4f6081a3c5e7"
+            },
+            "verification_status": "FAILED",
+            "verified_at": {
+              "local": "2026-07-20T10:22:00-05:00",
+              "utc": "2026-07-20T15:22:00Z"
+            },
+            "note": "Recorded checksum unchanged; withdraw this version or record a corrected replacement before issuing new locators."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_WITHDRAWN",
+              "message": "Version 1 is withdrawn and cannot be verified.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_locator",
+      "goal": "Retires a locator issued against the wrong target, wrong version, wrong deposit or a mis-keyed identifier so it can never be cited, and leaves the record readable with a pointer to its replacement.",
+      "behavior": "Preconditions: locator exists, is not already VOID, and reason_code is one of WRONG_TARGET, WRONG_VERSION, WRONG_DEPOSIT, IDENTIFIER_MISKEYED, CURATOR_VOIDED; a note is required. Effects: status becomes VOID with status_reason and status_detail, the locator stops resolving, LOCATOR_VOIDED is appended, and the record stays readable forever. The replacement is a separate relocate_locator call on this reference, which mints a new reference and sets this locator's replaced_by_locator_ref. Refuses an unknown locator_ref, a locator already VOID, and an unknown reason_code; nothing changes on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Locator to void, from issue_locator or list_locators.",
+          "name": "locator_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_TARGET, WRONG_VERSION, WRONG_DEPOSIT, IDENTIFIER_MISKEYED or CURATOR_VOIDED.",
+          "enum": [
+            "WRONG_TARGET",
+            "WRONG_VERSION",
+            "WRONG_DEPOSIT",
+            "IDENTIFIER_MISKEYED",
+            "CURATOR_VOIDED"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Curator explanation recorded on the event and in status_detail.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "locator_ref": "loc_5d81a3f7",
+            "status": "VOID",
+            "status_reason": "WRONG_VERSION",
+            "status_detail": "Claim rests on the 2019 printing; re-locating against version 2.",
+            "replaced_by_locator_ref": null,
+            "voided_at": {
+              "local": "2026-07-20T10:44:00-05:00",
+              "utc": "2026-07-20T15:44:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LOCATOR_ALREADY_VOID",
+              "message": "Locator loc_5d81a3f7 is already VOID.",
+              "field": "locator_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_withdrawal",
+      "goal": "The mistaken-withdrawal correction path: retires a withdrawal record so the version becomes locatable again and its locators return to resolving, without deleting the original withdrawal event.",
+      "behavior": "Preconditions: deposit and version exist and carry a withdrawal record that is not already voided; reason is required. Effects: the withdrawal record gains voided_at and void_reason, the version's status is restored to SUPERSEDED when a higher version now exists, otherwise ACTIVE, WITHDRAWAL_VOIDED is appended alongside the untouched VERSION_WITHDRAWN event, and every locator bound to the version that has not been voided, re-located or checksum-invalidated reads RESOLVING again; a locator already replaced by relocation stays UNRESOLVED with REPLACED_BY_RELOCATION. A scheduled future withdrawal may be voided the same way before it takes effect. Returns the version's restored status and the locator references that resumed resolving. Refuses an unknown deposit or version, a version with no withdrawal record, an already-voided withdrawal, and a missing reason.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Deposit holding the version whose withdrawal is mistaken.",
+          "name": "deposit_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The withdrawn or pending-withdrawal version to restore.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the withdrawal was mistaken; recorded on the WITHDRAWAL_VOIDED event.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deposit_ref": "dep_7f3a91c2",
+            "version_number": 2,
+            "status": "ACTIVE",
+            "withdrawal": {
+              "reason_code": "CORRECTION_NOTICE_CITED",
+              "effective_at": {
+                "local": "2026-07-21T09:00:00-05:00",
+                "utc": "2026-07-21T14:00:00Z"
+              },
+              "notice_ref": "EN-2026-08",
+              "voided_at": {
+                "local": "2026-07-21T10:02:00-05:00",
+                "utc": "2026-07-21T15:02:00Z"
+              },
+              "void_reason": "Notice EN-2026-08 applies to a different DOI."
+            },
+            "restored_locator_refs": [
+              "loc_5d81a3f7"
+            ],
+            "deposit_status": "ACTIVE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "WITHDRAWAL_ALREADY_VOIDED",
+              "message": "The withdrawal of version 2 is already voided.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_file_version",
+      "goal": "Withdraws one file version for a stated reason so every locator bound to it stops resolving and must be re-located against a current version, recording the corrections librarian's notice reference when a correction drove the withdrawal.",
+      "behavior": "Preconditions: deposit exists; version exists and is not already WITHDRAWN; reason_code is one of DEPOSITOR_REQUEST, REPLACED_BY_NEW_VERSION, RIGHTS_RESTRICTION, CORRECTION_NOTICE_CITED, FILE_CORRUPT_OR_INCOMPLETE, DEPOSIT_ERROR; notice_ref is required when reason_code is CORRECTION_NOTICE_CITED and refused otherwise. effective_at is optional and defaults to current_time; a later instant schedules the withdrawal — the withdrawal record is stored, the version keeps its current status, and its locators keep resolving until that instant, when reads begin reporting WITHDRAWN and UNRESOLVED without any further call; an instant earlier than current_time is a back-dated withdrawal and requires note. Effects: a withdrawal record {reason_code, effective_at, notice_ref, note, recorded_at} is attached, VERSION_WITHDRAWN is appended, and from the effective instant every locator bound to the version reads UNRESOLVED with VERSION_WITHDRAWN. FullTextShelf records only the fact and the cited notice; it never judges the correction's standing. Returns the version with its current status and withdrawal record, the locator references bound to it, and whether the deposit has any locatable version. Refuses an unknown deposit or version, an already-withdrawn version, an unknown reason_code, a missing or unexpected notice_ref, and a back-dated effective_at without note.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Deposit holding the version to withdraw.",
+          "name": "deposit_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The version to withdraw; a corrected file is a new version instead.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DEPOSITOR_REQUEST, REPLACED_BY_NEW_VERSION, RIGHTS_RESTRICTION, CORRECTION_NOTICE_CITED, FILE_CORRUPT_OR_INCOMPLETE or DEPOSIT_ERROR.",
+          "enum": [
+            "DEPOSITOR_REQUEST",
+            "REPLACED_BY_NEW_VERSION",
+            "RIGHTS_RESTRICTION",
+            "CORRECTION_NOTICE_CITED",
+            "FILE_CORRUPT_OR_INCOMPLETE",
+            "DEPOSIT_ERROR"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The corrections librarian's notice reference; required for CORRECTION_NOTICE_CITED and refused for any other reason.",
+          "nullable": true,
+          "name": "notice_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 instant with a UTC offset at which the withdrawal takes effect; omit for now.",
+          "nullable": true,
+          "name": "effective_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Curator note stored on the withdrawal record and shown in status_detail; required for a back-dated withdrawal.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version": {
+              "deposit_ref": "dep_7f3a91c2",
+              "version_number": 2,
+              "status": "ACTIVE",
+              "checksum": {
+                "algorithm": "SHA-256",
+                "value": "1a44c0e5b7d94f0a8c2e6d1b3f5a7902c48e6b1d0f3a5c7e9b2d4f6081a3c5e7"
+              },
+              "withdrawal": {
+                "reason_code": "CORRECTION_NOTICE_CITED",
+                "effective_at": {
+                  "local": "2026-07-21T09:00:00-05:00",
+                  "utc": "2026-07-21T14:00:00Z"
+                },
+                "notice_ref": "EN-2026-08",
+                "note": "ErrataDesk notice for the published article.",
+                "recorded_at": {
+                  "local": "2026-07-20T10:52:00-05:00",
+                  "utc": "2026-07-20T15:52:00Z"
+                },
+                "voided_at": null,
+                "void_reason": null
+              }
+            },
+            "scheduled": true,
+            "affected_locator_refs": [
+              "loc_5d81a3f7"
+            ],
+            "deposit_locatable": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTICE_REF_REQUIRED",
+              "message": "notice_ref is required when reason_code is CORRECTION_NOTICE_CITED.",
+              "field": "notice_ref"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

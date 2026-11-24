@@ -1,0 +1,1928 @@
+{
+  "name": "StayFinder",
+  "description": "Toronto lodging network's room-offer and inventory desk. An operator searches properties and per-night inventory, issues time-limited CAD room offers priced from versioned rate plans with cancellation deadlines, revalidates them before purchase, withdraws bad quotes and reissues replacement offers when a rail change moves check-in or needs another room.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "Hotel",
+      "role": "Toronto property reference whose local time zone and check-in/check-out times fix offer and cancellation-deadline arithmetic.",
+      "visibility": "direct",
+      "lifecycle": "Created as opening fixtures and read by list_hotels, get_hotel and search_room_offers; only active properties are quotable. No create or update operation is exposed.",
+      "fields": [
+        {
+          "name": "hotel_id",
+          "type": "string",
+          "description": "Amadeus-style 8-character property code; opening fixtures TCYTO101, TCYTO102 and TCYTO103."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Property display name."
+        },
+        {
+          "name": "chain_code",
+          "type": "string",
+          "description": "Two-character chain code, e.g. TC or QI."
+        },
+        {
+          "name": "city_code",
+          "type": "string",
+          "description": "IATA city code; Toronto is YTO."
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "ISO country code; CA for all opening properties."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "Property IANA time zone, America/Toronto, used to convert local check-in time to a UTC instant."
+        },
+        {
+          "name": "latitude",
+          "type": "number",
+          "description": "Property latitude."
+        },
+        {
+          "name": "longitude",
+          "type": "number",
+          "description": "Property longitude."
+        },
+        {
+          "name": "rating",
+          "type": "string",
+          "description": "Property rating as a string, e.g. \"4\" or \"3\"."
+        },
+        {
+          "name": "check_in_time",
+          "type": "string",
+          "description": "Local wall-clock check-in time HH:MM in the property time zone; fixes cancellation-deadline arithmetic."
+        },
+        {
+          "name": "check_out_time",
+          "type": "string",
+          "description": "Local wall-clock check-out time HH:MM in the property time zone."
+        },
+        {
+          "name": "amenities",
+          "type": "array",
+          "description": "Amenity code strings such as WIFI, GYM or KITCHEN."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active in all opening fixtures; search and quoting include active hotels only."
+        }
+      ]
+    },
+    {
+      "name": "RoomType",
+      "role": "Per-hotel room configuration, occupancy cap and simulator-local rate multiplier used to price and validate offers.",
+      "visibility": "direct",
+      "lifecycle": "Created as opening fixtures; read through get_hotel and embedded in offers; consumed by search_room_offers and reissue_room_offer for occupancy and pricing.",
+      "fields": [
+        {
+          "name": "hotel_id",
+          "type": "string",
+          "description": "Owning hotel property code."
+        },
+        {
+          "name": "room_type_code",
+          "type": "string",
+          "description": "Amadeus-style short room code; fixtures A1K, A2Q, S1K and A1T."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "STANDARD_ROOM, DELUXE_ROOM or SUITE."
+        },
+        {
+          "name": "beds",
+          "type": "integer",
+          "description": "Number of beds in the room."
+        },
+        {
+          "name": "bed_type",
+          "type": "string",
+          "description": "KING, QUEEN or TWIN."
+        },
+        {
+          "name": "max_adults",
+          "type": "integer",
+          "description": "Maximum adults per room."
+        },
+        {
+          "name": "max_occupancy",
+          "type": "integer",
+          "description": "Maximum total occupants per room, including children."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable room description."
+        },
+        {
+          "name": "rate_multiplier",
+          "type": "string",
+          "description": "Simulator-local decimal multiplier applied to a rate plan's nightly_rate to derive the per-room nightly amount; rounded to two decimals."
+        }
+      ]
+    },
+    {
+      "name": "RatePlan",
+      "role": "Immutable versioned rate, board and cancellation rule that prices offers and supplies the cancellation deadline and penalty basis.",
+      "visibility": "direct",
+      "lifecycle": "publish_rate_plan creates version 1; revise_rate_plan creates an immutable successor and marks the prior current version superseded. list_rate_plans reads all versions; new searches quote only the current version, while offers retain the version they were priced against.",
+      "fields": [
+        {
+          "name": "rate_plan_code",
+          "type": "string",
+          "description": "Rate plan identifier, e.g. FLEX48, FLEX24 or SAVER."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Immutable version number starting at 1 and increasing by one on each revision."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Display label for the rate plan version."
+        },
+        {
+          "name": "board_type",
+          "type": "string",
+          "description": "ROOM_ONLY, BREAKFAST or HALF_BOARD."
+        },
+        {
+          "name": "refundable",
+          "type": "boolean",
+          "description": "Whether the plan permits free cancellation up to the deadline."
+        },
+        {
+          "name": "free_cancellation_hours_before_check_in",
+          "type": "integer",
+          "description": "Hours before local check-in when free cancellation ends; null for non-refundable plans."
+        },
+        {
+          "name": "nightly_rate",
+          "type": "string",
+          "description": "Base nightly rate in CAD as a decimal string, before the room-type multiplier and room quantity."
+        },
+        {
+          "name": "cancellation_penalty_amount",
+          "type": "string",
+          "description": "For refundable plans, the per-room first-night penalty in CAD before the room-type multiplier; 0.00 for non-refundable plans because the full-stay total is the penalty."
+        },
+        {
+          "name": "penalty_applies_inside_window",
+          "type": "boolean",
+          "description": "True for refundable plans, false for non-refundable plans."
+        },
+        {
+          "name": "min_nights",
+          "type": "integer",
+          "description": "Minimum stay length accepted for the plan."
+        },
+        {
+          "name": "max_nights",
+          "type": "integer",
+          "description": "Maximum stay length accepted for the plan."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current or superseded; superseded versions remain readable but are not used for new offers."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Version number of the successor that superseded this version, or null while current."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC instant when this version was published."
+        }
+      ]
+    },
+    {
+      "name": "RoomAvailability",
+      "role": "Append-only per-night inventory observation per hotel and room type; the gate for issuing offers, revalidating them and reissuing replacements.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with opening observations dated 2026-07-20T14:00:00+00:00 and extended by update_room_availability, which appends a new observation that supersedes the earlier one for the same hotel_id + room_type_code + stay_date without deleting it. The effective row is the latest as_of; reads surface the effective row plus the latest superseded observation.",
+      "fields": [
+        {
+          "name": "hotel_id",
+          "type": "string",
+          "description": "Property the observation applies to."
+        },
+        {
+          "name": "room_type_code",
+          "type": "string",
+          "description": "Room type the observation applies to."
+        },
+        {
+          "name": "stay_date",
+          "type": "date",
+          "description": "Single night date in the property local calendar, e.g. 2026-09-18."
+        },
+        {
+          "name": "rooms_remaining",
+          "type": "integer",
+          "description": "Rooms sellable for that night; quoting does not decrement it, only a new observation changes it."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "available, sold_out or closed; derived as sold_out when rooms_remaining is 0 and closed only when an observation reports closure."
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "UTC instant of the observation; the latest as_of wins."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Operator-supplied reason recorded with the observation, e.g. correction of a mistaken sold-out row."
+        }
+      ]
+    },
+    {
+      "name": "RoomOffer",
+      "role": "Immutable time-limited priced room quote in CAD that TripDesk registers as a provider offer reference and BookingDesk revalidates before purchase; also the source of a replacement offer after a rail change.",
+      "visibility": "direct",
+      "lifecycle": "Created only by search_room_offers (status issued, expiry issued_at + 24 hours) or reissue_room_offer (reissued_from set to the original offer). withdraw_room_offer moves it to withdrawn; expiry is computed from current_time and reported as expired without writing. Revalidation records checks but never mutates the offer; a replacement never mutates the original.",
+      "fields": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Opaque offer identifier, e.g. SF-8K3M2QPD, carried downstream as the provider offer reference."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC instant the quote was issued."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "UTC instant 24 hours after issuance; an unwithdrawn offer past this instant reports status expired and cannot revalidate as confirmed."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "issued, expired or withdrawn; expired is derived from expires_at against the clock."
+        },
+        {
+          "name": "hotel_id",
+          "type": "string",
+          "description": "Quoted property."
+        },
+        {
+          "name": "room_type_code",
+          "type": "string",
+          "description": "Quoted room type."
+        },
+        {
+          "name": "rate_plan_code",
+          "type": "string",
+          "description": "Rate plan the offer was priced against."
+        },
+        {
+          "name": "rate_plan_version",
+          "type": "integer",
+          "description": "Exact immutable rate-plan version the offer was priced against."
+        },
+        {
+          "name": "check_in_date",
+          "type": "date",
+          "description": "Stay check-in date in property local calendar."
+        },
+        {
+          "name": "check_out_date",
+          "type": "date",
+          "description": "Stay check-out date in property local calendar."
+        },
+        {
+          "name": "nights",
+          "type": "integer",
+          "description": "Number of stay nights between check-in and check-out."
+        },
+        {
+          "name": "adults",
+          "type": "integer",
+          "description": "Adults covered by the quote, per room."
+        },
+        {
+          "name": "children",
+          "type": "integer",
+          "description": "Children covered by the quote, per room."
+        },
+        {
+          "name": "rooms",
+          "type": "integer",
+          "description": "Room quantity quoted; total price covers all rooms."
+        },
+        {
+          "name": "currency_code",
+          "type": "string",
+          "description": "Quote currency, CAD for all offers issued by this network."
+        },
+        {
+          "name": "price",
+          "type": "object",
+          "description": "Amadeus-shaped price object: currency, base and total decimal strings, variations.average, and variations.changes[] entries {start_date, end_date, base, total} per stay night for one room."
+        },
+        {
+          "name": "rooms_remaining_at_issuance",
+          "type": "integer",
+          "description": "Minimum rooms remaining across the stay nights at issuance, kept as evidence after later inventory corrections."
+        },
+        {
+          "name": "free_cancellation_deadline",
+          "type": "string",
+          "description": "UTC instant of local check-in minus the plan's cancellation hours; null for non-refundable plans."
+        },
+        {
+          "name": "cancellation_penalty_amount",
+          "type": "string",
+          "description": "Penalty in CAD carried from the priced rate-plan version, for one room; the full-stay total when non-refundable."
+        },
+        {
+          "name": "board_type",
+          "type": "string",
+          "description": "Board basis copied from the priced rate-plan version."
+        },
+        {
+          "name": "reissued_from",
+          "type": "string",
+          "description": "Original offer_id when this offer is a replacement, otherwise null."
+        },
+        {
+          "name": "reissue_reason",
+          "type": "string",
+          "description": "Operator-supplied reason for a replacement, otherwise null."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Reason recorded by withdraw_room_offer, otherwise null."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant of withdrawal, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "RevalidationCheck",
+      "role": "Stored audit of a pre-purchase check of one offer, giving BookingDesk a verdict plus the amount and rate-plan version now in force, and the coordinator a readable history of why a purchase gate failed or passed.",
+      "visibility": "direct",
+      "lifecycle": "Created only by revalidate_room_offer; append-only and never overwritten, so a failing check stays readable after an inventory correction or rate-plan revision produces a later passing check. Read through list_revalidation_checks and by offer_id.",
+      "fields": [
+        {
+          "name": "check_id",
+          "type": "string",
+          "description": "Opaque check identifier, e.g. RV-2P7Q4Z."
+        },
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Offer that was checked."
+        },
+        {
+          "name": "checked_at",
+          "type": "string",
+          "description": "UTC instant of the check."
+        },
+        {
+          "name": "rooms",
+          "type": "integer",
+          "description": "Room quantity the caller asked to confirm."
+        },
+        {
+          "name": "expected_total",
+          "type": "string",
+          "description": "Total the caller expected, as a decimal string."
+        },
+        {
+          "name": "expected_currency",
+          "type": "string",
+          "description": "Currency the caller expected."
+        },
+        {
+          "name": "confirmed_total",
+          "type": "string",
+          "description": "Total stored on the offer, recomputed from its immutable priced nightly amounts and room quantity."
+        },
+        {
+          "name": "confirmed_currency",
+          "type": "string",
+          "description": "Currency of the confirmed total, CAD."
+        },
+        {
+          "name": "current_total",
+          "type": "string",
+          "description": "Total the current rate-plan version would produce for the same dates, room type and rooms; null when the offer's version is still current."
+        },
+        {
+          "name": "rate_plan_version_checked",
+          "type": "integer",
+          "description": "Rate-plan version the offer was priced against."
+        },
+        {
+          "name": "current_rate_plan_version",
+          "type": "integer",
+          "description": "Rate-plan version in force at check time, which differs only when the offer's version was superseded."
+        },
+        {
+          "name": "check_in_date",
+          "type": "date",
+          "description": "Offer check-in date checked."
+        },
+        {
+          "name": "check_out_date",
+          "type": "date",
+          "description": "Offer check-out date checked."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "confirmed, amount_changed, expired, withdrawn, sold_out, rate_plan_superseded, invalid_party or invalid_dates."
+        },
+        {
+          "name": "reasons",
+          "type": "array",
+          "description": "Human-readable explanation strings naming the blocking night or mismatch; empty when confirmed."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_room_availability",
+      "goal": "Read per-night inventory for one hotel and room type before quoting, so a coordinator can see which night blocks a party of rooms.",
+      "behavior": "Read-only and evaluated over every stay night from check_in_date to check_out_date minus one day. Returns each night's effective observation and a stay verdict: available only when rooms_remaining >= rooms on every night. Unknown hotel or room type is a 404 refusal; check_out_date not after check_in_date is a 400 refusal. No inventory row for a night is reported as status closed with rooms_remaining 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Property code, e.g. TCYTO101.",
+          "name": "hotel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Room type at that property, e.g. A1K.",
+          "name": "room_type_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First stay night YYYY-MM-DD (property local).",
+          "name": "check_in_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exclusive check-out date YYYY-MM-DD, after check-in.",
+          "name": "check_out_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Rooms the party needs per night; default 1.",
+          "name": "rooms",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "hotelId": "TCYTO101",
+              "roomTypeCode": "A1K",
+              "checkInDate": "2026-09-18",
+              "checkOutDate": "2026-09-20",
+              "roomsRequested": 2,
+              "available": false,
+              "nights": [
+                {
+                  "stayDate": "2026-09-18",
+                  "roomsRemaining": 4,
+                  "status": "available",
+                  "asOf": "2026-07-20T14:00:00+00:00"
+                },
+                {
+                  "stayDate": "2026-09-19",
+                  "roomsRemaining": 2,
+                  "status": "available",
+                  "asOf": "2026-07-20T14:00:00+00:00"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "check_out_date must be after check_in_date",
+              "field": "check_out_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_hotel",
+      "goal": "Read one property with its room types, occupancy caps and current per-night availability, so a coordinator can pick a room type for a replacement or explain why a search returned no offers.",
+      "behavior": "Read-only. Returns the property, its room types with occupancy caps and rate multipliers, and the effective per-night availability observations for every room type on every night from check_in_date to check_out_date minus one day. When dates are omitted only the property and room types are returned. Unknown hotel_id is a 404 refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Property code from list_hotels, e.g. TCYTO101.",
+          "name": "hotel_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional first stay night YYYY-MM-DD (property local); must be supplied together with check_out_date.",
+          "nullable": true,
+          "name": "check_in_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exclusive check-out date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "check_out_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "hotelId": "TCYTO101",
+              "chainCode": "TC",
+              "iataCode": "YTO",
+              "name": "Harbourfront Grand Hotel",
+              "geoCode": {
+                "latitude": 43.64,
+                "longitude": -79.38
+              },
+              "address": {
+                "countryCode": "CA"
+              },
+              "rating": "4",
+              "timezone": "America/Toronto",
+              "checkInTime": "15:00",
+              "checkOutTime": "11:00",
+              "amenities": [
+                "WIFI",
+                "GYM"
+              ],
+              "status": "active",
+              "roomTypes": [
+                {
+                  "roomTypeCode": "A1K",
+                  "category": "DELUXE_ROOM",
+                  "beds": 1,
+                  "bedType": "KING",
+                  "maxAdults": 2,
+                  "maxOccupancy": 2,
+                  "description": "Deluxe Room, 1 King Bed",
+                  "rateMultiplier": "1.00"
+                }
+              ],
+              "availability": [
+                {
+                  "roomTypeCode": "A1K",
+                  "stayDate": "2026-09-18",
+                  "roomsRemaining": 4,
+                  "status": "available",
+                  "asOf": "2026-07-20T14:00:00+00:00"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No hotel with hotel_id TCYTO999",
+              "field": "hotel_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Resolve the closed vocabularies (board types, room categories, bed types, offer and revalidation statuses) that other StayFinder inputs and outputs use.",
+      "behavior": "Pure read of static catalogue values; no state change. Returns board types, room categories, bed types, offer statuses, revalidation results, availability statuses and the property time zone used for local-date arithmetic. Unknown query values are simply absent from the returned lists.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional single vocabulary to return: board_types, room_categories, bed_types, offer_statuses, revalidation_results or availability_statuses. Omit to return every vocabulary.",
+          "nullable": true,
+          "name": "category",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "board_types": [
+                "ROOM_ONLY",
+                "BREAKFAST",
+                "HALF_BOARD"
+              ],
+              "room_categories": [
+                "STANDARD_ROOM",
+                "DELUXE_ROOM",
+                "SUITE"
+              ],
+              "bed_types": [
+                "KING",
+                "QUEEN",
+                "TWIN"
+              ],
+              "offer_statuses": [
+                "issued",
+                "expired",
+                "withdrawn"
+              ],
+              "revalidation_results": [
+                "confirmed",
+                "amount_changed",
+                "expired",
+                "withdrawn",
+                "sold_out",
+                "rate_plan_superseded",
+                "invalid_party",
+                "invalid_dates"
+              ],
+              "availability_statuses": [
+                "available",
+                "sold_out",
+                "closed"
+              ],
+              "property_timezone": "America/Toronto",
+              "offer_currency": "CAD",
+              "offer_lifetime_hours": 24
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "category must be one of board_types, room_categories, bed_types, offer_statuses, revalidation_results, availability_statuses",
+              "field": "category"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_room_offer",
+      "goal": "Read back one offer in full terms so TripDesk's registered provider reference and BookingDesk's pre-purchase check resolve the same record without re-searching.",
+      "behavior": "Read-only. Returns the complete RoomOffer as stored, with status recomputed against current_time (an unwithdrawn offer past expires_at reports expired while its stored record is unchanged) and a superseded_by_offer_id pointing at any replacement offer issued from it. Unknown offer_id is a 404 refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Offer identifier from search_room_offers or reissue_room_offer, e.g. SF-000001.",
+          "name": "offer_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "offerId": "SF-8K3M2QPD",
+              "issuedAt": "2026-07-20T14:05:00+00:00",
+              "expiresAt": "2026-07-21T14:05:00+00:00",
+              "status": "issued",
+              "hotelId": "TCYTO101",
+              "hotelName": "Harbourfront Grand Hotel",
+              "roomTypeCode": "A1K",
+              "roomCategory": "DELUXE_ROOM",
+              "ratePlanCode": "FLEX48",
+              "ratePlanVersion": 1,
+              "checkInDate": "2026-09-18",
+              "checkOutDate": "2026-09-20",
+              "nights": 2,
+              "adults": 2,
+              "children": 0,
+              "rooms": 1,
+              "currencyCode": "CAD",
+              "price": {
+                "currency": "CAD",
+                "base": "578.00",
+                "total": "578.00",
+                "variations": {
+                  "average": "289.00",
+                  "changes": [
+                    {
+                      "startDate": "2026-09-18",
+                      "endDate": "2026-09-19",
+                      "base": "289.00",
+                      "total": "289.00"
+                    },
+                    {
+                      "startDate": "2026-09-19",
+                      "endDate": "2026-09-20",
+                      "base": "289.00",
+                      "total": "289.00"
+                    }
+                  ]
+                }
+              },
+              "boardType": "ROOM_ONLY",
+              "freeCancellationDeadline": "2026-09-16T19:00:00+00:00",
+              "cancellationPenaltyAmount": "289.00",
+              "penaltyAppliesInsideWindow": true,
+              "refundable": true,
+              "roomsRemainingAtIssuance": 2,
+              "availabilityStatus": "available",
+              "reissuedFrom": null,
+              "reissuedTo": null,
+              "reissueReason": null,
+              "withdrawalReason": null,
+              "withdrawnAt": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No room offer with offer_id SF-UNKNOWN",
+              "field": "offer_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_hotels",
+      "goal": "Resolve Toronto property codes and their local check-in/check-out times, which the coordinator and BookingDesk need before searching rooms or explaining an empty result.",
+      "behavior": "Read-only; paginated by limit/offset over active properties. Filters are combined with AND: city_code (default YTO), chain_code, and a case-insensitive name substring. Returns Amadeus Hotel List v1-shaped items plus simulator-local timezone, checkInTime, checkOutTime, amenities and status. An unknown city_code or chain_code returns an empty data array with count 0, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "IATA city code; defaults to YTO (Toronto).",
+          "nullable": true,
+          "name": "city_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional two-character chain code filter, e.g. TC.",
+          "nullable": true,
+          "name": "chain_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case-insensitive substring of the property name.",
+          "nullable": true,
+          "name": "name",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-50; default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching properties to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "hotelId": "TCYTO101",
+                "chainCode": "TC",
+                "iataCode": "YTO",
+                "name": "Harbourfront Grand Hotel",
+                "geoCode": {
+                  "latitude": 43.64,
+                  "longitude": -79.38
+                },
+                "address": {
+                  "countryCode": "CA"
+                },
+                "rating": "4",
+                "timezone": "America/Toronto",
+                "checkInTime": "15:00",
+                "checkOutTime": "11:00",
+                "amenities": [
+                  "WIFI",
+                  "GYM"
+                ],
+                "status": "active"
+              }
+            ],
+            "meta": {
+              "count": 1,
+              "offset": 0,
+              "limit": 20
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "limit must be between 1 and 50",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_rate_plans",
+      "goal": "Resolve the published rate/board/cancellation catalogue, including the exact version an offer or BookingDesk reservation names and whether it has been superseded.",
+      "behavior": "Read-only, paginated. Filters combine with AND: rate_plan_code, exact version, and status (current or superseded). Every version of every code stays readable after revision. Results are ordered by rate_plan_code then version ascending. Unknown code or version returns an empty data array, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional plan identifier filter, e.g. FLEX48.",
+          "nullable": true,
+          "name": "rate_plan_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional exact immutable version number, e.g. 1.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional current or superseded filter.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-50; default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "ratePlanCode": "FLEX48",
+                "version": 1,
+                "label": "Flexible 48-hour cancellation",
+                "boardType": "ROOM_ONLY",
+                "refundable": true,
+                "freeCancellationHoursBeforeCheckIn": 48,
+                "nightlyRate": "289.00",
+                "cancellationPenaltyAmount": "289.00",
+                "penaltyAppliesInsideWindow": true,
+                "minNights": 1,
+                "maxNights": 7,
+                "status": "current",
+                "supersededByVersion": null,
+                "publishedAt": "2026-07-20T14:00:00+00:00"
+              }
+            ],
+            "meta": {
+              "count": 1,
+              "offset": 0,
+              "limit": 20
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "status must be current or superseded",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_revalidation_checks",
+      "goal": "Show which check gated a purchase and how an earlier failing result was later resolved, for the coordinator's readback and BookingDesk's audit.",
+      "behavior": "Read-only, paginated, newest checked_at first. Filters combine with AND: offer_id and result. Every stored check for the offer is returned, including failing rows that a later passing check did not overwrite. Unknown offer_id yields an empty data array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional offer filter, e.g. SF-000001.",
+          "nullable": true,
+          "name": "offer_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional verdict filter: confirmed, amount_changed, expired, withdrawn, sold_out, rate_plan_superseded, invalid_party or invalid_dates.",
+          "nullable": true,
+          "name": "result",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-50; default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "checkId": "RV-3M8Q1T",
+                "offerId": "SF-8K3M2QPD",
+                "checkedAt": "2026-08-02T09:00:00+00:00",
+                "rooms": 2,
+                "expectedTotal": "578.00",
+                "expectedCurrency": "CAD",
+                "confirmedTotal": "578.00",
+                "confirmedCurrency": "CAD",
+                "currentTotal": null,
+                "ratePlanVersionChecked": 1,
+                "currentRatePlanVersion": 1,
+                "checkInDate": "2026-09-18",
+                "checkOutDate": "2026-09-20",
+                "result": "sold_out",
+                "reasons": [
+                  "2026-09-19 has 1 room remaining, 2 requested"
+                ]
+              }
+            ],
+            "meta": {
+              "count": 1,
+              "offset": 0,
+              "limit": 20
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "result must be one of the documented revalidation results",
+              "field": "result"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_room_offers",
+      "goal": "Recover an offer reference from a previous session and see whether offers were issued, expired or withdrawn, so the coordinator can find the offer registered in TripDesk again.",
+      "behavior": "Read-only, paginated, newest issued_at first. Filters combine with AND: hotel_id, city_code, check_in_date, status (issued, expired or withdrawn evaluated against current_time), and an issued_from/issued_to instant window. Only offers matching every supplied filter are returned; an unknown hotel_id or city_code yields an empty data array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional property code filter, e.g. TCYTO101.",
+          "nullable": true,
+          "name": "hotel_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional IATA city code filter across properties, e.g. YTO.",
+          "nullable": true,
+          "name": "city_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact offer check-in date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "check_in_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional issued, expired or withdrawn, evaluated against the clock.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional inclusive lower bound on issuedAt as an ISO-8601 instant.",
+          "format": "date-time",
+          "name": "issued_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional inclusive upper bound on issuedAt as an ISO-8601 instant.",
+          "format": "date-time",
+          "name": "issued_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-50; default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "offerId": "SF-8K3M2QPD",
+                "hotelId": "TCYTO101",
+                "roomTypeCode": "A1K",
+                "ratePlanCode": "FLEX48",
+                "ratePlanVersion": 1,
+                "checkInDate": "2026-09-18",
+                "checkOutDate": "2026-09-20",
+                "rooms": 1,
+                "currencyCode": "CAD",
+                "total": "578.00",
+                "status": "issued",
+                "issuedAt": "2026-07-20T14:05:00+00:00",
+                "expiresAt": "2026-07-21T14:05:00+00:00",
+                "reissuedFrom": null
+              }
+            ],
+            "meta": {
+              "count": 1,
+              "offset": 0,
+              "limit": 20
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "status must be issued, expired or withdrawn",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_rate_plan",
+      "goal": "Publish a brand-new rate plan at version 1 so the network can quote that board and cancellation rule in later searches.",
+      "behavior": "Creates a RatePlan at version 1 with status current, published_at = current_time, penalty_applies_inside_window derived from refundable (true when refundable, false otherwise). Refuses with 409 when the rate_plan_code already exists at any version; refuses with 400 when refundable is true and free_cancellation_hours_before_check_in is missing or not positive, when refundable is false and a cancellation window is supplied, when min_nights > max_nights, when nightly_rate or cancellation_penalty_amount is not a non-negative decimal string, or when board_type is not one of the closed values. A refundable plan's cancellation_penalty_amount defaults to \"0.00\"; a non-refundable plan stores \"0.00\" because the full-stay total is the penalty. The new plan is immediately quotable by search_room_offers.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New plan identifier not already published, e.g. FLEX72.",
+          "name": "rate_plan_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display label, e.g. \"Flexible 72-hour cancellation\".",
+          "name": "label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROOM_ONLY, BREAKFAST or HALF_BOARD.",
+          "name": "board_type",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether free cancellation applies up to the deadline.",
+          "name": "refundable",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Base nightly rate in CAD as a decimal string, e.g. \"289.00\".",
+          "name": "nightly_rate",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Positive hours before local check-in; required for refundable plans, omit or null otherwise.",
+          "nullable": true,
+          "name": "free_cancellation_hours_before_check_in",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Per-room CAD penalty inside the window as a decimal string; defaults to \"0.00\".",
+          "nullable": true,
+          "name": "cancellation_penalty_amount",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Minimum stay length; default 1.",
+          "name": "min_nights",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum stay length; default 7.",
+          "name": "max_nights",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "ratePlanCode": "FLEX72",
+              "version": 1,
+              "label": "Flexible 72-hour cancellation",
+              "boardType": "BREAKFAST",
+              "refundable": true,
+              "freeCancellationHoursBeforeCheckIn": 72,
+              "nightlyRate": "299.00",
+              "cancellationPenaltyAmount": "299.00",
+              "penaltyAppliesInsideWindow": true,
+              "minNights": 1,
+              "maxNights": 7,
+              "status": "current",
+              "supersededByVersion": null,
+              "publishedAt": "2026-07-20T14:00:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "conflict",
+              "message": "Rate plan FLEX48 already exists; use revise_rate_plan for a new version",
+              "field": "rate_plan_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reissue_room_offer",
+      "goal": "Issue a fresh replacement quote from an existing offer when a rail timetable change forces a later check-in or a different room, or when the wrong room type or dates were quoted.",
+      "behavior": "Creates a new RoomOffer with reissued_from = original offer_id, its own issued_at = current_time, expires_at = issued_at + 24 hours, freshly computed price, availability snapshot and free_cancellation_deadline; the original offer is never mutated. The original's expiry does not block reissue (offers are normally expired by the time a rail change arrives), but an original with status withdrawn is a 409 refusal. Any of new_check_in_date, new_check_out_date or room_type_code may be omitted, in which case the original's value is reused. Refuses with 400 when the new stay is not a valid date range, nights fall outside the plan's min_nights/max_nights, the party exceeds the room type's occupancy, the requested rooms exceed rooms_remaining on any new stay night, or the named room type does not belong to the hotel; refusal creates no offer. reason is stored on the new offer and distinguishes a timetable-change replacement from a quotation correction.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Original offer to replace, e.g. SF-000001; it may already be expired, but a withdrawn original cannot be replaced.",
+          "name": "offer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why it is replaced, e.g. \"rail schedule change requires 19 Sep check-in\" or \"wrong room type quoted\".",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement first stay night YYYY-MM-DD; omit to reuse the original check-in.",
+          "nullable": true,
+          "name": "new_check_in_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement exclusive check-out YYYY-MM-DD; omit to reuse the original check-out.",
+          "nullable": true,
+          "name": "new_check_out_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement room type at the same hotel, e.g. A2Q; omit to reuse the original room type.",
+          "nullable": true,
+          "name": "room_type_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "offerId": "SF-Q7R4T1XB",
+              "issuedAt": "2026-08-05T16:20:00+00:00",
+              "expiresAt": "2026-08-06T16:20:00+00:00",
+              "status": "issued",
+              "hotelId": "TCYTO101",
+              "roomTypeCode": "A1K",
+              "ratePlanCode": "FLEX48",
+              "ratePlanVersion": 1,
+              "checkInDate": "2026-09-19",
+              "checkOutDate": "2026-09-20",
+              "nights": 1,
+              "adults": 2,
+              "children": 0,
+              "rooms": 1,
+              "currencyCode": "CAD",
+              "price": {
+                "currency": "CAD",
+                "base": "289.00",
+                "total": "289.00",
+                "variations": {
+                  "average": "289.00",
+                  "changes": [
+                    {
+                      "startDate": "2026-09-19",
+                      "endDate": "2026-09-20",
+                      "base": "289.00",
+                      "total": "289.00"
+                    }
+                  ]
+                }
+              },
+              "boardType": "ROOM_ONLY",
+              "freeCancellationDeadline": "2026-09-17T19:00:00+00:00",
+              "cancellationPenaltyAmount": "289.00",
+              "roomsRemainingAtIssuance": 2,
+              "reissuedFrom": "SF-8K3M2QPD",
+              "reissueReason": "rail schedule change requires 19 Sep check-in"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "conflict",
+              "message": "Offer SF-8K3M2QPD was withdrawn and cannot be reissued",
+              "field": "offer_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revalidate_room_offer",
+      "goal": "Gate the purchase: BookingDesk re-checks a registered offer against the clock, offer status, current rate-plan version, occupancy and per-night inventory, and receives a verdict plus the confirmed total.",
+      "behavior": "Appends a RevalidationCheck and never mutates the offer or inventory. Evaluation order: (1) unknown offer_id is a 404 refusal; (2) offer withdrawn -> result withdrawn; (3) expires_at not after current_time -> expired; (4) nights outside the plan's min/max or check-in not before check-out -> invalid_dates; (5) adults/children beyond room type occupancy for the requested rooms -> invalid_party; (6) any stay night with rooms_remaining < rooms -> sold_out; (7) offer's rate_plan_version no longer current -> rate_plan_superseded with current_rate_plan_version and current_total; (8) expected_total or expected_currency differing from the confirmed values -> amount_changed; otherwise confirmed. rooms defaults to the offer's room quantity. A non-confirmed verdict is a stored business outcome returned successfully, not a refusal. Re-running after a correction appends a new row and leaves the failing row readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Offer to revalidate, e.g. SF-000001.",
+          "name": "offer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Total about to be authorized, as a decimal string such as \"578.00\"; a mismatch yields amount_changed.",
+          "name": "expected_total",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Currency expected, CAD for a match.",
+          "name": "expected_currency",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rooms to confirm; defaults to the offer's room quantity.",
+          "nullable": true,
+          "name": "rooms",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "data": {
+              "checkId": "RV-2P7Q4Z",
+              "offerId": "SF-8K3M2QPD",
+              "checkedAt": "2026-07-20T15:10:00+00:00",
+              "rooms": 1,
+              "expectedTotal": "578.00",
+              "expectedCurrency": "CAD",
+              "confirmedTotal": "578.00",
+              "confirmedCurrency": "CAD",
+              "currentTotal": null,
+              "ratePlanVersionChecked": 1,
+              "currentRatePlanVersion": 1,
+              "checkInDate": "2026-09-18",
+              "checkOutDate": "2026-09-20",
+              "result": "confirmed",
+              "reasons": [],
+              "offerStatus": "issued",
+              "expiresAt": "2026-07-21T14:05:00+00:00",
+              "freeCancellationDeadline": "2026-09-16T19:00:00+00:00",
+              "cancellationPenaltyAmount": "289.00",
+              "hotelId": "TCYTO101",
+              "roomTypeCode": "A1K",
+              "ratePlanCode": "FLEX48"
+            }
+          }
+        },
+        {
+          "label": "success_sold_out",
+          "writes": true,
+          "return": {
+            "data": {
+              "checkId": "RV-3M8Q1T",
+              "offerId": "SF-8K3M2QPD",
+              "checkedAt": "2026-08-02T09:00:00+00:00",
+              "rooms": 2,
+              "expectedTotal": "578.00",
+              "expectedCurrency": "CAD",
+              "confirmedTotal": "578.00",
+              "confirmedCurrency": "CAD",
+              "currentTotal": null,
+              "ratePlanVersionChecked": 1,
+              "currentRatePlanVersion": 1,
+              "checkInDate": "2026-09-18",
+              "checkOutDate": "2026-09-20",
+              "result": "sold_out",
+              "reasons": [
+                "2026-09-19 has 1 room remaining, 2 requested"
+              ],
+              "offerStatus": "issued",
+              "expiresAt": "2026-07-21T14:05:00+00:00",
+              "freeCancellationDeadline": "2026-09-16T19:00:00+00:00",
+              "cancellationPenaltyAmount": "289.00",
+              "hotelId": "TCYTO101",
+              "roomTypeCode": "A1K",
+              "ratePlanCode": "FLEX48"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No room offer with offer_id SF-UNKNOWN",
+              "field": "offer_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_rate_plan",
+      "goal": "Create an immutable successor version of an existing rate plan when its rate, board or cancellation terms change, leaving the earlier version readable for offers and reservations that cite it.",
+      "behavior": "Appends version n+1 of the named code with the supplied terms and status current, and marks the previously current version superseded with superseded_by_version = n+1; published_at = current_time. Existing offers keep their rate_plan_version and price, while search_room_offers quotes only the new current version. Refuses with 404 for an unknown rate_plan_code and with 409 when the code's current version has been retired or the supplied terms are identical to the current version; the same field validations as publish_rate_plan apply. penalty_applies_inside_window is derived from refundable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing plan code to revise, e.g. FLEX48.",
+          "name": "rate_plan_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display label for the new version.",
+          "name": "label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROOM_ONLY, BREAKFAST or HALF_BOARD.",
+          "name": "board_type",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the new version permits free cancellation.",
+          "name": "refundable",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New base nightly rate in CAD as a decimal string, e.g. \"309.00\".",
+          "name": "nightly_rate",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Positive hours before local check-in; required for refundable versions, omit or null otherwise.",
+          "nullable": true,
+          "name": "free_cancellation_hours_before_check_in",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Per-room CAD penalty inside the window as a decimal string; defaults to \"0.00\".",
+          "nullable": true,
+          "name": "cancellation_penalty_amount",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Minimum stay length; default 1.",
+          "name": "min_nights",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum stay length; default 7.",
+          "name": "max_nights",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "ratePlanCode": "FLEX48",
+              "version": 2,
+              "label": "Flexible 48-hour cancellation (repriced)",
+              "boardType": "ROOM_ONLY",
+              "refundable": true,
+              "freeCancellationHoursBeforeCheckIn": 48,
+              "nightlyRate": "309.00",
+              "cancellationPenaltyAmount": "309.00",
+              "penaltyAppliesInsideWindow": true,
+              "minNights": 1,
+              "maxNights": 7,
+              "status": "current",
+              "supersededByVersion": null,
+              "publishedAt": "2026-08-01T12:00:00+00:00",
+              "supersedes": {
+                "version": 1,
+                "status": "superseded",
+                "supersededByVersion": 2
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No rate plan with rate_plan_code FLEX99",
+              "field": "rate_plan_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_room_offers",
+      "goal": "Issue one priced, time-limited CAD room offer per bookable hotel, room type and current rate plan for a stay, so the coordinator can register a provider offer reference in TripDesk.",
+      "behavior": "Provide exactly one of city_code or hotel_ids. Issuance requires check_in_date before check_out_date, nights within the plan's min_nights/max_nights, adults/children within the room type's max_adults and max_occupancy for room_quantity, a current rate-plan version, and rooms_remaining >= room_quantity on every stay night; otherwise that hotel/room/plan combination is simply omitted (hotels with no bookable combination appear with available=false and empty offers). Price per night per room = rate plan nightly_rate x room type rate_multiplier, rounded to two decimals; price.base and price.total equal the sum of nightly amounts x room_quantity, and variations.changes lists one entry per stay night with base and total for a single room. Each offer is stored with status issued and expires_at = issued_at + 24 hours, free_cancellation_deadline = local check-in instant (property check_in_time in America/Toronto) minus the plan's hours (null when non-refundable), and rooms_remaining_at_issuance = minimum rooms across the stay nights. Quoting does not decrement inventory. currency_code must be CAD. board_type and refundable_only filter the rate plans quoted. max_total filters on the CAD total. Bad dates, a currency other than CAD, or neither/both of city_code and hotel_ids are 400 refusals; an unknown hotel id is a 404 refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "First stay night YYYY-MM-DD (property local).",
+          "name": "check_in_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exclusive check-out date YYYY-MM-DD, after check-in.",
+          "name": "check_out_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "IATA city code to search, e.g. YTO; exactly one of city_code or hotel_ids is required.",
+          "nullable": true,
+          "name": "city_code",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Property codes to search, e.g. [\"TCYTO101\"]; mutually exclusive with city_code.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "hotel_ids",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Adults per room; default 1.",
+          "name": "adults",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Children per room; default 0.",
+          "name": "children",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rooms needed per night; default 1.",
+          "name": "room_quantity",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Quote currency; must be CAD, the market currency.",
+          "name": "currency_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ROOM_ONLY, BREAKFAST or HALF_BOARD restriction.",
+          "nullable": true,
+          "name": "board_type",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, quote refundable rate plans only; default false.",
+          "name": "refundable_only",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional maximum CAD total as a decimal string, e.g. \"700.00\".",
+          "nullable": true,
+          "name": "max_total",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum hotel rows returned 1-50; default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Hotel rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "type": "hotel-offers",
+                "hotel": {
+                  "type": "hotel",
+                  "hotelId": "TCYTO101",
+                  "chainCode": "TC",
+                  "name": "Harbourfront Grand Hotel",
+                  "cityCode": "YTO",
+                  "latitude": 43.64,
+                  "longitude": -79.38,
+                  "checkInTime": "15:00",
+                  "timezone": "America/Toronto"
+                },
+                "available": true,
+                "offers": [
+                  {
+                    "id": "SF-8K3M2QPD",
+                    "offerId": "SF-8K3M2QPD",
+                    "issuedAt": "2026-07-20T14:05:00+00:00",
+                    "expiresAt": "2026-07-21T14:05:00+00:00",
+                    "status": "issued",
+                    "checkInDate": "2026-09-18",
+                    "checkOutDate": "2026-09-20",
+                    "ratePlanCode": "FLEX48",
+                    "ratePlanVersion": 1,
+                    "room": {
+                      "type": "A1K",
+                      "typeEstimated": {
+                        "category": "DELUXE_ROOM",
+                        "beds": 1,
+                        "bedType": "KING"
+                      },
+                      "description": {
+                        "text": "Deluxe Room, 1 King Bed",
+                        "lang": "EN"
+                      }
+                    },
+                    "guests": {
+                      "adults": 2,
+                      "children": 0
+                    },
+                    "rooms": 1,
+                    "price": {
+                      "currency": "CAD",
+                      "base": "578.00",
+                      "total": "578.00",
+                      "variations": {
+                        "average": "289.00",
+                        "changes": [
+                          {
+                            "startDate": "2026-09-18",
+                            "endDate": "2026-09-19",
+                            "base": "289.00",
+                            "total": "289.00"
+                          },
+                          {
+                            "startDate": "2026-09-19",
+                            "endDate": "2026-09-20",
+                            "base": "289.00",
+                            "total": "289.00"
+                          }
+                        ]
+                      }
+                    },
+                    "boardType": "ROOM_ONLY",
+                    "freeCancellationDeadline": "2026-09-16T19:00:00+00:00",
+                    "cancellationPenaltyAmount": "289.00",
+                    "roomsRemainingAtIssuance": 2,
+                    "reissuedFrom": null
+                  }
+                ]
+              }
+            ],
+            "meta": {
+              "count": 1,
+              "offset": 0,
+              "limit": 20
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "Provide exactly one of city_code or hotel_ids",
+              "field": "hotel_ids"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_room_availability",
+      "goal": "Record a new per-night inventory observation for a hotel room type, including correcting a mistaken sold-out row so fresh searches and revalidations see the corrected inventory.",
+      "behavior": "Appends a RoomAvailability row with as_of = current_time and the supplied reason; the previous effective observation for the same hotel_id + room_type_code + stay_date is kept and marked superseded. rooms_remaining must be an integer >= 0 (0 yields derived status sold_out, otherwise available). Already-issued offers keep their recorded rooms_remaining_at_issuance and price; only their revalidation reads the new inventory. Unknown hotel or room type is a 404 refusal; a malformed stay_date is a 400 refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Property code, e.g. TCYTO101.",
+          "name": "hotel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Room type at that property, e.g. A1K.",
+          "name": "room_type_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Single night date YYYY-MM-DD in the property local calendar.",
+          "name": "stay_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Rooms sellable for that night; 0 means sold out.",
+          "name": "rooms_remaining",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the observation changed, e.g. \"correct mistaken sold-out entry\".",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "hotelId": "TCYTO101",
+              "roomTypeCode": "A1K",
+              "stayDate": "2026-09-19",
+              "roomsRemaining": 3,
+              "status": "available",
+              "asOf": "2026-07-22T10:00:00+00:00",
+              "reason": "correct mistaken sold-out entry",
+              "supersedes": {
+                "roomsRemaining": 0,
+                "status": "sold_out",
+                "asOf": "2026-07-21T09:00:00+00:00"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No room type A9Z at hotel TCYTO101",
+              "field": "room_type_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_room_offer",
+      "goal": "Pull a wrongly issued or no-longer-sellable offer from circulation while keeping it readable as evidence for the coordinator and BookingDesk.",
+      "behavior": "Moves an offer with status issued or expired to withdrawn, recording withdrawal_reason and withdrawn_at = current_time; the stored price, dates and rate-plan version are untouched. Repeating the call on an already withdrawn offer is a 409 refusal, and an unknown offer_id is a 404 refusal. After withdrawal, revalidate_room_offer returns result withdrawn and reissue_room_offer refuses.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Offer to withdraw, e.g. SF-000001.",
+          "name": "offer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the network pulls the offer, e.g. \"rate loaded in error\".",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": {
+              "offerId": "SF-8K3M2QPD",
+              "status": "withdrawn",
+              "withdrawalReason": "rate loaded in error",
+              "withdrawnAt": "2026-07-20T15:00:00+00:00",
+              "hotelId": "TCYTO101",
+              "roomTypeCode": "A1K",
+              "ratePlanCode": "FLEX48",
+              "ratePlanVersion": 1,
+              "checkInDate": "2026-09-18",
+              "checkOutDate": "2026-09-20",
+              "total": "578.00",
+              "currencyCode": "CAD"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "conflict",
+              "message": "Offer SF-8K3M2QPD is already withdrawn",
+              "field": "offer_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

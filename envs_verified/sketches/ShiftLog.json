@@ -1,0 +1,1922 @@
+{
+  "name": "ShiftLog",
+  "description": "Shift-handover log for the shift lead at Millbrook Community Advice's telephone advice line. The lead opens a shift summary, appends referral, appointment, callback and message statuses by opaque peer reference, publishes before or after the 17:00 deadline, then corrects, clears or restores entries and reads the audit trail.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ShiftSummary",
+      "role": "The handover record for one shift: the unit the next shift reads, owning the free handover text, the publication/late/clear/acknowledgement metadata and the list of handover entries. It holds only handover text plus opaque peer references and ShiftLog's own observation labels.",
+      "visibility": "direct",
+      "lifecycle": "Created as draft by open_shift_summary for one (shift_date, shift_code) slot, editable by update_shift_summary, published by publish_shift_summary, amended by amend_shift_summary, acknowledged by acknowledge_handover, and terminally cleared by clear_shift_summary. Its entries are added, updated, discarded, corrected, cleared and restored by the entry tools; each of those calls increments revision. A cleared summary stays readable but leaves read_current_handover and surfaces as a gap. Only draft or published summaries occupy a shift slot, so a clear releases the slot for a replacement summary with a new id.",
+      "fields": [
+        {
+          "name": "shift_summary_id",
+          "type": "string",
+          "description": "Local identifier assigned sequentially at open (e.g. SS-0001); never reused, even after the summary is cleared."
+        },
+        {
+          "name": "shift_date",
+          "type": "string",
+          "description": "Local Europe/London calendar date the shift belongs to, as supplied at open (YYYY-MM-DD)."
+        },
+        {
+          "name": "shift_code",
+          "type": "string",
+          "description": "Closed catalogue value MORNING or AFTERNOON; with shift_date it identifies the shift slot."
+        },
+        {
+          "name": "shift_start_local",
+          "type": "string",
+          "description": "Offset-aware local instant derived from shift_date and shift_code (e.g. 2026-07-20T13:00:00+01:00); start of the observation staleness window and the earliest instant the summary may be opened."
+        },
+        {
+          "name": "shift_end_local",
+          "type": "string",
+          "description": "Offset-aware local instant derived from shift_date and shift_code; the publication deadline used to compute publication_late and minutes_late."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "draft | published | cleared. draft is freely editable, published is frozen for editing and changeable only by amendment/late entry/correction/clear/restore/acknowledgement, cleared is terminal and read-only."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Starts at 0 at open and increments by exactly 1 on every successful call that changes the summary or any of its entries; expected_revision guards summary-level writes."
+        },
+        {
+          "name": "lead_staff_id",
+          "type": "string",
+          "description": "Staff id of the signed-in shift lead who owns the summary (fixed operator SL-01); set at open, never caller-supplied."
+        },
+        {
+          "name": "lead_name",
+          "type": "string",
+          "description": "Display name of the owning shift lead, rendered in list and read results."
+        },
+        {
+          "name": "overview_text",
+          "type": "string",
+          "description": "Short SBAR-style situation/background narrative, at most 2000 characters; empty string means no overview was written. Must carry no case content (content guard)."
+        },
+        {
+          "name": "next_shift_actions",
+          "type": "string",
+          "description": "Short narrative of what the incoming shift must do, at most 1000 characters; may be empty. Must carry no case content."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the draft was opened, rendered as an ISO-8601 Z timestamp."
+        },
+        {
+          "name": "created_by",
+          "type": "string",
+          "description": "Staff id of the lead who opened the draft."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the most recent change to the summary or any of its entries."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC instant the summary was published; null while draft."
+        },
+        {
+          "name": "published_by",
+          "type": "string",
+          "description": "Staff id of the lead who published the summary; null while draft."
+        },
+        {
+          "name": "publication_late",
+          "type": "boolean",
+          "description": "True when published_at falls after shift_end_local; a late handover is recorded, not refused."
+        },
+        {
+          "name": "minutes_late",
+          "type": "integer",
+          "description": "Whole minutes between shift_end_local and published_at, 0 when publication was on time."
+        },
+        {
+          "name": "cleared_at",
+          "type": "string",
+          "description": "UTC instant the summary was cleared; null while it has not been cleared."
+        },
+        {
+          "name": "cleared_by",
+          "type": "string",
+          "description": "Staff id of the lead who cleared the summary; null while uncleared."
+        },
+        {
+          "name": "clear_reason_code",
+          "type": "string",
+          "description": "One of RAISED_IN_ERROR, WRONG_SHIFT, DUPLICATE, NO_HANDOVER, retained for the life of the record so the next shift can see why the shift has no handover."
+        },
+        {
+          "name": "clear_note",
+          "type": "string",
+          "description": "Mandatory short explanation supplied with the clear, retained read-only."
+        },
+        {
+          "name": "acknowledged_at",
+          "type": "string",
+          "description": "UTC instant the incoming lead recorded read-back of this published summary; null until acknowledge_handover is called."
+        },
+        {
+          "name": "acknowledged_by",
+          "type": "string",
+          "description": "Staff id that acknowledged the handover; null until acknowledged."
+        },
+        {
+          "name": "corrections",
+          "type": "array",
+          "description": "Append-only amendment history for summary text: objects with corrected_at, corrected_by, reason_code, reason_note, changed_fields, prior_values and new_values. Never removed, including after a clear."
+        }
+      ]
+    },
+    {
+      "name": "HandoverEntry",
+      "role": "One appended status line handed over by reference: which case item was handed over, what status the shift lead read from the owning member, when they read it, and the next step. It is an assertion snapshot and never authority over the peer record.",
+      "visibility": "direct",
+      "lifecycle": "Created by add_handover_entry in a draft summary (added_after_publication false) or appended to a published summary (added_after_publication true). While the summary is draft the entry can be edited by update_handover_entry or hard-deleted by discard_handover_entry; once published it can only be changed by correct_handover_entry, cleared by clear_handover_entry and brought back by restore_handover_entry. Cleared entries leave current reads but stay readable in get_shift_summary with their observed status and clear reason.",
+      "fields": [
+        {
+          "name": "entry_id",
+          "type": "string",
+          "description": "Local identifier assigned sequentially at creation (e.g. HE-0001); never reused."
+        },
+        {
+          "name": "shift_summary_id",
+          "type": "string",
+          "description": "Owning summary; determines the shift slot, the observation window and the duplicate-reference scope."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Closed catalogue referral | appointment | callback | message | general; fixes which reference types and observation labels are legal."
+        },
+        {
+          "name": "reference_type",
+          "type": "string",
+          "description": "REFERRAL | PERSON | HOUSEHOLD | APPOINTMENT | CALLBACK | MESSAGE, legal only when listed for the category; null for a general entry."
+        },
+        {
+          "name": "reference_value",
+          "type": "string",
+          "description": "Opaque reference string exactly as issued by the owning member, stored verbatim, never parsed, normalised or generated by ShiftLog; null for a general entry."
+        },
+        {
+          "name": "peer_status_observed",
+          "type": "string",
+          "description": "ShiftLog's own observation label from the category catalogue, recording what the lead read from the peer at status_observed_at; null for a general entry."
+        },
+        {
+          "name": "status_observed_at",
+          "type": "string",
+          "description": "UTC instant the lead read the peer status; must not be later than now and must fall within 24 hours before the summary's shift_start_local; null for a general entry."
+        },
+        {
+          "name": "carry_forward",
+          "type": "boolean",
+          "description": "True when the item is still open and the next shift must pick it up; carry-forward entries are listed first by read_current_handover."
+        },
+        {
+          "name": "next_step",
+          "type": "string",
+          "description": "Short action for the incoming shift, at most 300 characters; empty string when none. Must carry no case content."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Short status narrative, at most 500 characters; empty string when none. Must carry no case content."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "active | cleared. Only active entries appear in read_current_handover; cleared entries remain readable with their observed status and clear reason."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Starts at 1 at creation and increments on every subsequent change to the entry."
+        },
+        {
+          "name": "added_after_publication",
+          "type": "boolean",
+          "description": "True when the entry was appended to an already published summary; false when added to the draft."
+        },
+        {
+          "name": "created_by",
+          "type": "string",
+          "description": "Staff id of the lead who appended the entry."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the entry was appended."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the most recent change to the entry."
+        },
+        {
+          "name": "corrections",
+          "type": "array",
+          "description": "Append-only correction history: objects with corrected_at, corrected_by, reason_code, reason_note, changed_fields, prior_values and new_values; the wrong reference or status survives here after correction."
+        },
+        {
+          "name": "cleared_at",
+          "type": "string",
+          "description": "UTC instant the entry was cleared; retained even if the entry is later restored."
+        },
+        {
+          "name": "cleared_by",
+          "type": "string",
+          "description": "Staff id of the lead who cleared the entry."
+        },
+        {
+          "name": "clear_reason_code",
+          "type": "string",
+          "description": "One of RESOLVED, SUPERSEDED, WITHDRAWN_UPSTREAM, RAISED_IN_ERROR, STALE."
+        },
+        {
+          "name": "clear_note",
+          "type": "string",
+          "description": "Mandatory short explanation supplied with the clear."
+        },
+        {
+          "name": "restored_at",
+          "type": "string",
+          "description": "UTC instant a mistaken clear was undone; null unless restored."
+        },
+        {
+          "name": "restored_by",
+          "type": "string",
+          "description": "Staff id of the lead who restored the entry; null unless restored."
+        },
+        {
+          "name": "restore_note",
+          "type": "string",
+          "description": "Mandatory short explanation supplied with the restore."
+        }
+      ]
+    },
+    {
+      "name": "HandoverEvent",
+      "role": "Append-only audit trail of every action taken on a summary or entry, so a handover can be reconstructed for a complaint or a disputed shift.",
+      "visibility": "indirect",
+      "lifecycle": "Written internally by every mutating tool and never edited or deleted; readable only through list_handover_events, which filters by summary, entry, time range and event type.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Local identifier assigned sequentially (e.g. EV-0001)."
+        },
+        {
+          "name": "shift_summary_id",
+          "type": "string",
+          "description": "Summary the event belongs to."
+        },
+        {
+          "name": "entry_id",
+          "type": "string",
+          "description": "Entry the event belongs to, or null for summary-level events."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of summary_opened, summary_updated, entry_added, entry_updated, entry_discarded, summary_published, summary_amended, entry_corrected, entry_cleared, entry_restored, summary_cleared, summary_acknowledged."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant of the action."
+        },
+        {
+          "name": "actor_staff_id",
+          "type": "string",
+          "description": "Staff id of the signed-in shift lead who performed the action."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Reason code supplied with a correction, clear or restore; null for events that need no reason."
+        },
+        {
+          "name": "reason_note",
+          "type": "string",
+          "description": "Reason note supplied with a correction, clear or restore; null when not required."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Names of the fields the action changed, including reference_value and peer_status_observed after a correction; empty for pure state transitions."
+        },
+        {
+          "name": "prior_values",
+          "type": "object",
+          "description": "Field values before the action, including the full snapshot of a discarded draft entry; empty object when not applicable."
+        },
+        {
+          "name": "new_values",
+          "type": "object",
+          "description": "Field values after the action; empty object when not applicable."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "acknowledge_handover",
+      "goal": "Record the incoming shift lead's read-back of a published handover, making 'the next shift has received it' an observable fact rather than an assumption.",
+      "behavior": "Published, uncleared summaries only. Sets acknowledged_at to the current instant and acknowledged_by to the signed-in lead, increments revision and records a summary_acknowledged audit event; the acknowledgement is then visible in get_shift_summary and read_current_handover. Refused, with no state change, when: the summary is draft (not yet published) or cleared; the summary is already acknowledged — a second acknowledgement is refused so the original read-back stands.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published summary from read_current_handover or list_shift_summaries.",
+          "name": "shift_summary_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shift_summary_id": "SS-0001",
+            "state": "published",
+            "revision": 5,
+            "acknowledged_at": "2026-07-20T16:10:00Z",
+            "acknowledged_by": "SL-01",
+            "carry_forward_entries_acknowledged": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUMMARY_NOT_PUBLISHED",
+              "message": "Only a published summary can be acknowledged.",
+              "field": "shift_summary_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_handover_entry",
+      "goal": "Append one status line to a draft or published summary — which case item is handed over, the peer status the lead read and when, whether it carries forward, and the next step — so the next shift can follow the reference into the owning member.",
+      "behavior": "Appends an active entry, increments the summary revision and records an entry_added audit event. Allowed on draft and published summaries; on a published summary the entry is marked added_after_publication=true and summary revision and updated_at change, so a late cancellation or callback is not lost. category general forbids reference_type, reference_value, peer_status_observed and status_observed_at; every other category requires reference_type from that category's list, a non-empty reference_value stored verbatim, peer_status_observed from that category's observation list, and status_observed_at. Refused, with no state change, when: the summary is cleared; the category/reference-type/status combination is not in the catalogue; a general entry carries a reference or a non-general entry omits one; status_observed_at is later than the current instant or earlier than 24 hours before the summary's shift_start_local (re-read the peer status instead of handing over a stale one); an active entry already cites the same reference_value in the same summary — correct that entry instead of appending a second line; next_step exceeds 300 or note 500 characters; any text fails the content guard. The same reference may appear in consecutive summaries.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft or published summary to append to.",
+          "name": "shift_summary_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "referral, appointment, callback, message or general.",
+          "enum": [
+            "referral",
+            "appointment",
+            "callback",
+            "message",
+            "general"
+          ],
+          "name": "category",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "REFERRAL/PERSON/HOUSEHOLD for referral; APPOINTMENT/REFERRAL for appointment; CALLBACK/PERSON for callback; MESSAGE/PERSON for message; absent for general.",
+          "enum": [
+            "REFERRAL",
+            "PERSON",
+            "HOUSEHOLD",
+            "APPOINTMENT",
+            "CALLBACK",
+            "MESSAGE",
+            null
+          ],
+          "nullable": true,
+          "name": "reference_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque reference string exactly as issued by the owning member; absent for general.",
+          "nullable": true,
+          "name": "reference_value",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Observation label legal for the category; absent for general.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN",
+            "UNRESOLVED",
+            "BOOKED",
+            "RESCHEDULED",
+            "CANCELLED",
+            "COMPLETED",
+            "NO_ATTEND",
+            "REQUESTED",
+            "PENDING",
+            "DELIVERED",
+            "FAILED",
+            "QUEUED",
+            "SENT",
+            null
+          ],
+          "nullable": true,
+          "name": "peer_status_observed",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant the status was read, ISO-8601 with offset; not later than now and not earlier than 24 hours before the shift start; absent for general.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "status_observed_at",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True when the next shift must pick the item up; defaults to false.",
+          "nullable": true,
+          "name": "carry_forward",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short action for the incoming shift, at most 300 characters.",
+          "nullable": true,
+          "name": "next_step",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short status narrative, at most 500 characters.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "HE-0001",
+            "shift_summary_id": "SS-0001",
+            "category": "referral",
+            "reference_type": "REFERRAL",
+            "reference_value": "opaque-peer-value",
+            "peer_status_observed": "ACTIVE",
+            "status_observed_at": "2026-07-20T14:40:00Z",
+            "carry_forward": true,
+            "next_step": "Chase the housing repair escalation.",
+            "note": "Referral confirmed active.",
+            "state": "active",
+            "revision": 1,
+            "added_after_publication": false,
+            "created_by": "SL-01",
+            "created_at": "2026-07-20T14:45:00Z",
+            "corrections": [],
+            "cleared_at": null,
+            "summary_revision": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_ACTIVE_REFERENCE",
+              "message": "An active entry in this summary already cites that reference (entry_id HE-0001); correct that entry instead of appending a second line.",
+              "field": "reference_value"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "amend_shift_summary",
+      "goal": "Correct the published handover narrative as a new revision, retaining the prior text and the reason, so an inaccurate summary is rectified rather than overwritten.",
+      "behavior": "Published summaries only. Replaces overview_text and/or next_shift_actions, appends an entry to corrections with corrected_at, corrected_by, reason_code, reason_note, changed_fields, prior_values and new_values, increments revision and records a summary_amended audit event. The prior values are never removed, including after a later clear. Refused, with no state change, when: the summary is cleared or still draft (use update_shift_summary); reason_code is not in the correction catalogue (WRONG_REFERENCE, WRONG_CATEGORY, WRONG_STATUS, WRONG_TIME, WRONG_NOTE, OTHER) or reason_note is blank; no field is supplied; text limits or the content guard are breached.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published summary from publish_shift_summary or list_shift_summaries.",
+          "name": "shift_summary_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_REFERENCE, WRONG_CATEGORY, WRONG_STATUS, WRONG_TIME, WRONG_NOTE or OTHER.",
+          "enum": [
+            "WRONG_REFERENCE",
+            "WRONG_CATEGORY",
+            "WRONG_STATUS",
+            "WRONG_TIME",
+            "WRONG_NOTE",
+            "OTHER"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short mandatory explanation, at most 500 characters.",
+          "name": "reason_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected overview narrative, at most 2000 characters; omit to leave unchanged.",
+          "nullable": true,
+          "name": "overview_text",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected next-shift actions, at most 1000 characters; omit to leave unchanged.",
+          "nullable": true,
+          "name": "next_shift_actions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shift_summary_id": "SS-0001",
+            "state": "published",
+            "revision": 5,
+            "overview_text": "Quiet afternoon; three repeat callers handled.",
+            "next_shift_actions": "Follow up the carried referral and the requested callback.",
+            "updated_at": "2026-07-20T15:30:00Z",
+            "corrections": [
+              {
+                "corrected_at": "2026-07-20T15:30:00Z",
+                "corrected_by": "SL-01",
+                "reason_code": "WRONG_NOTE",
+                "reason_note": "Third caller omitted.",
+                "changed_fields": [
+                  "overview_text"
+                ],
+                "prior_values": {
+                  "overview_text": "Quiet afternoon; two repeat callers handled."
+                },
+                "new_values": {
+                  "overview_text": "Quiet afternoon; three repeat callers handled."
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REASON_NOTE_REQUIRED",
+              "message": "A reason_note is required to amend a published summary.",
+              "field": "reason_note"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "clear_handover_entry",
+      "goal": "Mark an entry no longer actionable — resolved, superseded, withdrawn upstream, raised in error or stale — so it leaves the incoming shift's current read while its observed status stays readable for audit.",
+      "behavior": "Works on an active entry in a draft or published summary. Sets state to cleared with cleared_at, cleared_by, clear_reason_code and clear_note, increments the entry and summary revisions and records an entry_cleared audit event. The observed status, reference and note are retained, so clearing cannot be used to erase an adverse outcome such as a FAILED callback. Refused, with no state change, when: the summary or entry is already cleared; reason_code is not in RESOLVED, SUPERSEDED, WITHDRAWN_UPSTREAM, RAISED_IN_ERROR or STALE; reason_note is blank.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active entry from get_shift_summary or read_current_handover.",
+          "name": "entry_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RESOLVED, SUPERSEDED, WITHDRAWN_UPSTREAM, RAISED_IN_ERROR or STALE.",
+          "enum": [
+            "RESOLVED",
+            "SUPERSEDED",
+            "WITHDRAWN_UPSTREAM",
+            "RAISED_IN_ERROR",
+            "STALE"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short mandatory explanation, at most 500 characters, retained with the entry.",
+          "name": "reason_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "HE-0002",
+            "shift_summary_id": "SS-0001",
+            "state": "cleared",
+            "revision": 2,
+            "cleared_at": "2026-07-20T15:45:00Z",
+            "cleared_by": "SL-01",
+            "clear_reason_code": "WITHDRAWN_UPSTREAM",
+            "clear_note": "Referral withdrawn upstream before booking.",
+            "peer_status_observed": "WITHDRAWN",
+            "status_observed_at": "2026-07-20T15:20:00Z",
+            "summary_revision": 7
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ENTRY_ALREADY_CLEARED",
+              "message": "Entry HE-0002 is already cleared; use restore_handover_entry if the clear was mistaken.",
+              "field": "entry_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "clear_shift_summary",
+      "goal": "Abandon a draft raised in error, or retire a published summary recorded against the wrong shift, date or duplicate, so the slot is released and the next shift sees a gap instead of a silently older handover.",
+      "behavior": "Sets state to cleared with cleared_at, cleared_by, clear_reason_code and clear_note, increments revision and records a summary_cleared audit event; entries, corrections and clear metadata stay readable through get_shift_summary with include_cleared=true. A cleared published summary disappears from read_current_handover, where its slot is reported in gap.missing_slots with reason cleared. The (shift_date, shift_code) slot becomes open again: open_shift_summary may create a replacement with a new shift_summary_id, which is how a summary raised against the wrong shift is fixed without reusing the old id. Refused, with no state change, when: the summary is already cleared; reason_code is not in RAISED_IN_ERROR, WRONG_SHIFT, DUPLICATE or NO_HANDOVER; reason_note is blank.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Summary from list_shift_summaries or get_shift_summary.",
+          "name": "shift_summary_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RAISED_IN_ERROR, WRONG_SHIFT, DUPLICATE or NO_HANDOVER.",
+          "enum": [
+            "RAISED_IN_ERROR",
+            "WRONG_SHIFT",
+            "DUPLICATE",
+            "NO_HANDOVER"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short mandatory explanation, at most 500 characters, retained read-only.",
+          "name": "reason_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shift_summary_id": "SS-0001",
+            "state": "cleared",
+            "revision": 9,
+            "cleared_at": "2026-07-20T16:05:00Z",
+            "cleared_by": "SL-01",
+            "clear_reason_code": "WRONG_SHIFT",
+            "clear_note": "This handover belonged to the morning shift; opening a replacement for the afternoon.",
+            "slot_released": true,
+            "shift_date": "2026-07-20",
+            "shift_code": "AFTERNOON"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUMMARY_ALREADY_CLEARED",
+              "message": "Summary SS-0001 is already cleared.",
+              "field": "shift_summary_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_handover_entry",
+      "goal": "The post-publication repair path: fix a wrong or cross-household reference, a wrong observed status, a wrong observed time, category, carry-forward flag, next step or note on an entry the next shift will read, keeping the old values in the correction history.",
+      "behavior": "Active entries in published or draft summaries. Applies any supplied fields with the same catalogue, duplicate-reference, staleness and content-guard validation as add_handover_entry, appends a correction record with reason_code, reason_note, changed_fields, prior_values and new_values, increments the entry and summary revisions and records an entry_corrected audit event. The wrong reference survives in prior_values; ShiftLog cannot detect that a reference belongs to another household, so the reason note is where the lead records that the next shift already read the wrong reference. Changing category requires reference fields legal for the new category. Refused, with no state change, when: the summary or entry is cleared (restore first); reason_code is not in the correction catalogue; reason_note is blank; a change to reference_value, reference_type, category or peer_status_observed is requested without a reason_note naming the problem; the change would leave two active entries citing the same reference in one summary; no field is supplied.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active entry from get_shift_summary or read_current_handover.",
+          "name": "entry_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_REFERENCE, WRONG_CATEGORY, WRONG_STATUS, WRONG_TIME, WRONG_NOTE or OTHER.",
+          "enum": [
+            "WRONG_REFERENCE",
+            "WRONG_CATEGORY",
+            "WRONG_STATUS",
+            "WRONG_TIME",
+            "WRONG_NOTE",
+            "OTHER"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short mandatory explanation, at most 500 characters; say so when the next shift already read the old value.",
+          "name": "reason_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement category.",
+          "enum": [
+            "referral",
+            "appointment",
+            "callback",
+            "message",
+            "general",
+            null
+          ],
+          "nullable": true,
+          "name": "category",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement reference type legal for the resulting category.",
+          "enum": [
+            "REFERRAL",
+            "PERSON",
+            "HOUSEHOLD",
+            "APPOINTMENT",
+            "CALLBACK",
+            "MESSAGE",
+            null
+          ],
+          "nullable": true,
+          "name": "reference_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement opaque reference exactly as issued by the owning member.",
+          "nullable": true,
+          "name": "reference_value",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement observation label legal for the resulting category.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN",
+            "UNRESOLVED",
+            "BOOKED",
+            "RESCHEDULED",
+            "CANCELLED",
+            "COMPLETED",
+            "NO_ATTEND",
+            "REQUESTED",
+            "PENDING",
+            "DELIVERED",
+            "FAILED",
+            "QUEUED",
+            "SENT",
+            null
+          ],
+          "nullable": true,
+          "name": "peer_status_observed",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement instant the status was read; must satisfy the 24-hour window.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "status_observed_at",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Replacement carry-forward flag.",
+          "nullable": true,
+          "name": "carry_forward",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement next step, at most 300 characters.",
+          "nullable": true,
+          "name": "next_step",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement note, at most 500 characters.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "HE-0001",
+            "shift_summary_id": "SS-0001",
+            "category": "referral",
+            "reference_type": "REFERRAL",
+            "reference_value": "opaque-peer-value-corrected",
+            "peer_status_observed": "ACTIVE",
+            "status_observed_at": "2026-07-20T15:25:00Z",
+            "carry_forward": true,
+            "next_step": "Chase the housing repair escalation.",
+            "note": "Referral confirmed active.",
+            "state": "active",
+            "revision": 2,
+            "updated_at": "2026-07-20T15:40:00Z",
+            "summary_revision": 6,
+            "corrections": [
+              {
+                "corrected_at": "2026-07-20T15:40:00Z",
+                "corrected_by": "SL-01",
+                "reason_code": "WRONG_REFERENCE",
+                "reason_note": "Cited a neighbour's referral; corrected to the caller's own. Incoming shift had not read it.",
+                "changed_fields": [
+                  "reference_value",
+                  "status_observed_at"
+                ],
+                "prior_values": {
+                  "reference_value": "opaque-peer-value",
+                  "status_observed_at": "2026-07-20T14:40:00Z"
+                },
+                "new_values": {
+                  "reference_value": "opaque-peer-value-corrected",
+                  "status_observed_at": "2026-07-20T15:25:00Z"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_ACTIVE_REFERENCE",
+              "message": "The corrected reference is already cited by active entry HE-0004 in this summary; clear or correct that entry first.",
+              "field": "reference_value"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_handover_entry",
+      "goal": "Remove an unsent draft entry that should never have existed, before the summary is published, leaving only its audit trail.",
+      "behavior": "Draft summaries only; hard-deletes the entry, increments the summary revision and records an entry_discarded audit event whose prior_values hold the complete discarded entry. The freed reference may then be appended again. Refused, with no state change, when the summary is published — the message directs the lead to clear_handover_entry, which keeps the observed status readable — or cleared, or the entry is already cleared.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft entry from add_handover_entry or get_shift_summary.",
+          "name": "entry_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "HE-0003",
+            "shift_summary_id": "SS-0001",
+            "discarded": true,
+            "summary_revision": 4,
+            "discarded_at": "2026-07-20T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ENTRY_NOT_DISCARDABLE",
+              "message": "The summary is published; use clear_handover_entry so the observed status stays readable.",
+              "field": "entry_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give the shift lead every closed catalogue and static setting ShiftLog validates against, so shift codes, categories, reference types, observation labels, reason codes and the current instant are read rather than guessed before any write.",
+      "behavior": "Pure read, no state change. Returns the shift catalogue with local start/end wall-clock times, the category table mapping each entry category to its accepted reference types and its observation-status labels, the correction / entry-clear / summary-clear reason-code lists, the Europe/London time zone, the current instant rendered both UTC and local, the advice-line hours, the publication-deadline rule, the 24-hour observation staleness window, the 14-day opening window, and a plain statement of the content guard. Never returns caller or case data.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "time_zone": "Europe/London",
+            "current_time_utc": "2026-07-20T14:00:00Z",
+            "current_time_local": "2026-07-20T15:00:00+01:00",
+            "advice_line_hours": {
+              "open_local": "09:00",
+              "close_local": "17:00"
+            },
+            "publication_deadline_rule": "Publishing after shift_end_local is recorded as publication_late with minutes_late, never refused.",
+            "observation_staleness_hours": 24,
+            "opening_window_days_back": 13,
+            "shifts": [
+              {
+                "shift_code": "MORNING",
+                "start_local": "09:00",
+                "end_local": "13:00"
+              },
+              {
+                "shift_code": "AFTERNOON",
+                "start_local": "13:00",
+                "end_local": "17:00"
+              }
+            ],
+            "entry_categories": {
+              "referral": {
+                "reference_types": [
+                  "REFERRAL",
+                  "PERSON",
+                  "HOUSEHOLD"
+                ],
+                "observation_statuses": [
+                  "ACTIVE",
+                  "WITHDRAWN",
+                  "UNRESOLVED"
+                ]
+              },
+              "appointment": {
+                "reference_types": [
+                  "APPOINTMENT",
+                  "REFERRAL"
+                ],
+                "observation_statuses": [
+                  "BOOKED",
+                  "RESCHEDULED",
+                  "CANCELLED",
+                  "COMPLETED",
+                  "NO_ATTEND"
+                ]
+              },
+              "callback": {
+                "reference_types": [
+                  "CALLBACK",
+                  "PERSON"
+                ],
+                "observation_statuses": [
+                  "REQUESTED",
+                  "PENDING",
+                  "DELIVERED",
+                  "FAILED",
+                  "CANCELLED"
+                ]
+              },
+              "message": {
+                "reference_types": [
+                  "MESSAGE",
+                  "PERSON"
+                ],
+                "observation_statuses": [
+                  "QUEUED",
+                  "SENT",
+                  "DELIVERED",
+                  "FAILED"
+                ]
+              },
+              "general": {
+                "reference_types": [],
+                "observation_statuses": []
+              }
+            },
+            "correction_reason_codes": [
+              "WRONG_REFERENCE",
+              "WRONG_CATEGORY",
+              "WRONG_STATUS",
+              "WRONG_TIME",
+              "WRONG_NOTE",
+              "OTHER"
+            ],
+            "entry_clear_reason_codes": [
+              "RESOLVED",
+              "SUPERSEDED",
+              "WITHDRAWN_UPSTREAM",
+              "RAISED_IN_ERROR",
+              "STALE"
+            ],
+            "summary_clear_reason_codes": [
+              "RAISED_IN_ERROR",
+              "WRONG_SHIFT",
+              "DUPLICATE",
+              "NO_HANDOVER"
+            ],
+            "content_guard": "overview_text, next_shift_actions, next_step and note must not contain an email-like address, a run of six or more consecutive digits, or a UK phone-shaped group of digits; cite an opaque reference instead."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INTERNAL_ERROR",
+              "message": "The reference data could not be read.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_shift_summary",
+      "goal": "Read one shift summary in full — header, publication and clear metadata, acknowledgement, every entry including cleared ones, and the per-entry and summary correction histories — to correct it or to defend a disputed handover.",
+      "behavior": "Pure read. An unknown shift_summary_id is refused. A cleared summary is refused with SUMMARY_CLEARED unless include_cleared is true, because a cleared summary is retained for audit rather than offered as the current handover. Returns the summary with entries ordered active first then cleared, carry-forward entries before others within each group, and each entry carrying its corrections, clear and restore records. Never returns peer payloads, case notes, preferences or message bodies.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Identifier from open_shift_summary or list_shift_summaries.",
+          "name": "shift_summary_id",
+          "required": true
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, a cleared summary is returned instead of refused; defaults to false.",
+          "nullable": true,
+          "name": "include_cleared",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shift_summary_id": "SS-0001",
+            "shift_date": "2026-07-20",
+            "shift_code": "AFTERNOON",
+            "state": "published",
+            "revision": 4,
+            "lead_staff_id": "SL-01",
+            "lead_name": "A. Whitfield",
+            "shift_start_local": "2026-07-20T13:00:00+01:00",
+            "shift_end_local": "2026-07-20T17:00:00+01:00",
+            "overview_text": "Quiet afternoon; two repeat callers handled.",
+            "next_shift_actions": "Follow up the carried referral and the requested callback.",
+            "created_at": "2026-07-20T14:05:00Z",
+            "updated_at": "2026-07-20T15:20:00Z",
+            "published_at": "2026-07-20T15:10:00Z",
+            "published_by": "SL-01",
+            "publication_late": false,
+            "minutes_late": 0,
+            "acknowledged_at": null,
+            "acknowledged_by": null,
+            "cleared_at": null,
+            "cleared_by": null,
+            "clear_reason_code": null,
+            "clear_note": null,
+            "corrections": [],
+            "entries": [
+              {
+                "entry_id": "HE-0001",
+                "category": "referral",
+                "reference_type": "REFERRAL",
+                "reference_value": "opaque-peer-value",
+                "peer_status_observed": "ACTIVE",
+                "status_observed_at": "2026-07-20T14:40:00Z",
+                "carry_forward": true,
+                "next_step": "Chase the housing repair escalation.",
+                "note": "Referral confirmed active.",
+                "state": "active",
+                "revision": 1,
+                "added_after_publication": false,
+                "created_by": "SL-01",
+                "created_at": "2026-07-20T14:45:00Z",
+                "updated_at": "2026-07-20T14:45:00Z",
+                "corrections": [],
+                "cleared_at": null,
+                "cleared_by": null,
+                "clear_reason_code": null,
+                "clear_note": null,
+                "restored_at": null,
+                "restored_by": null,
+                "restore_note": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUMMARY_CLEARED",
+              "message": "This summary was cleared and is retained for audit only; repeat with include_cleared=true to read it.",
+              "field": "include_cleared"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_handover_events",
+      "goal": "Read the append-only audit trail of one summary or one entry — who opened, updated, published, amended, corrected, cleared, restored or acknowledged what, when and why — to answer a complaint about a disputed handover.",
+      "behavior": "Pure read over HandoverEvent records, newest first. shift_summary_id is required; entry_id, occurred_from and occurred_to narrow the range and event_types filters to the listed event types. Returns a paginated page of events with their reason code, reason note, changed fields, prior and new values. Unknown shift_summary_id is refused. Events are never edited or deleted, and discarded draft entries remain visible here.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Summary whose audit trail is being read.",
+          "name": "shift_summary_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to events for one entry, including discarded or cleared history.",
+          "nullable": true,
+          "name": "entry_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest event instant to include, ISO-8601 with offset.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest event instant to include, ISO-8601 with offset.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_to",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Restrict to these event types, e.g. entry_corrected, entry_cleared, summary_published.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "summary_opened",
+              "summary_updated",
+              "entry_added",
+              "entry_updated",
+              "entry_discarded",
+              "summary_published",
+              "summary_amended",
+              "entry_corrected",
+              "entry_cleared",
+              "entry_restored",
+              "summary_cleared",
+              "summary_acknowledged"
+            ]
+          },
+          "nullable": true,
+          "name": "event_types",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-100; defaults to 50.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_id": "EV-0009",
+                "shift_summary_id": "SS-0001",
+                "entry_id": "HE-0001",
+                "event_type": "entry_corrected",
+                "occurred_at": "2026-07-20T15:40:00Z",
+                "actor_staff_id": "SL-01",
+                "reason_code": "WRONG_REFERENCE",
+                "reason_note": "Cited a neighbour's referral; corrected to the caller's own.",
+                "changed_fields": [
+                  "reference_value"
+                ],
+                "prior_values": {
+                  "reference_value": "opaque-peer-value"
+                },
+                "new_values": {
+                  "reference_value": "opaque-peer-value-corrected"
+                }
+              }
+            ],
+            "page": 1,
+            "page_size": 50,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUMMARY_NOT_FOUND",
+              "message": "No summary exists with that shift_summary_id.",
+              "field": "shift_summary_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shift_summaries",
+      "goal": "Find the summary to work on, or a prior shift's handover, by shift date range, shift code, state and owning lead; this is also how the lead discovers the shift_summary_id that a refused open_shift_summary points at.",
+      "behavior": "Pure read. Filters non-cleared summaries by default: when state is omitted only draft and published summaries are listed, and cleared summaries appear only when state=cleared is passed. from_local_date and to_local_date are inclusive local Europe/London dates and both default to the current local date. Results are ordered by shift_date then MORNING before AFTERNOON, newest date first. Returns a paginated page with the summary header fields, entry counts (active_entries, carry_forward_entries, cleared_entries), revision and publication metadata but not entry bodies.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest local shift date, YYYY-MM-DD; defaults to the current local date.",
+          "nullable": true,
+          "name": "from_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest local shift date, YYYY-MM-DD; defaults to the current local date.",
+          "nullable": true,
+          "name": "to_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to MORNING or AFTERNOON.",
+          "enum": [
+            "MORNING",
+            "AFTERNOON",
+            null
+          ],
+          "nullable": true,
+          "name": "shift_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to draft, published or cleared; omitted lists draft and published only.",
+          "enum": [
+            "draft",
+            "published",
+            "cleared",
+            null
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to summaries owned by this staff id.",
+          "nullable": true,
+          "name": "lead_staff_id",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-50; defaults to 20.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "shift_summary_id": "SS-0001",
+                "shift_date": "2026-07-20",
+                "shift_code": "AFTERNOON",
+                "state": "draft",
+                "revision": 2,
+                "lead_staff_id": "SL-01",
+                "lead_name": "A. Whitfield",
+                "shift_start_local": "2026-07-20T13:00:00+01:00",
+                "shift_end_local": "2026-07-20T17:00:00+01:00",
+                "published_at": null,
+                "publication_late": false,
+                "active_entries": 3,
+                "carry_forward_entries": 1,
+                "cleared_entries": 0
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_DATE_RANGE",
+              "message": "from_local_date must not be later than to_local_date.",
+              "field": "from_local_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_shift_summary",
+      "goal": "Create the draft handover summary for one shift slot so the shift lead can append referral, appointment, callback and message status lines by reference before the shift ends.",
+      "behavior": "Creates a draft owned by the signed-in shift lead with revision 0 and records a summary_opened audit event. shift_start_local and shift_end_local are derived from shift_date plus shift_code in Europe/London wall-clock time; the caller never supplies instants. Refused, with no state change, when: a draft or published summary already exists for the same (shift_date, shift_code) — the message names its shift_summary_id and list_shift_summaries finds it, so a summary must be cleared before the slot is re-used; the shift start is later than the current instant; shift_date is later than the current local date or earlier than 13 days before it; overview_text fails the content guard (no email-like text, no run of six or more consecutive digits, no UK phone-shaped digit group) or exceeds 2000 characters. A cleared summary for the slot does not block a new one, which receives a fresh shift_summary_id. Returns the created summary in the same shape as get_shift_summary with an empty entries list.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local Europe/London shift date, YYYY-MM-DD; between 13 days before the current local date and the current local date inclusive, and the shift must have started.",
+          "name": "shift_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MORNING (09:00-13:00 local) or AFTERNOON (13:00-17:00 local).",
+          "enum": [
+            "MORNING",
+            "AFTERNOON"
+          ],
+          "name": "shift_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short SBAR-style narrative, at most 2000 characters; defaults to empty. Cite opaque references, never caller names, numbers or case content.",
+          "nullable": true,
+          "name": "overview_text",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shift_summary_id": "SS-0001",
+            "shift_date": "2026-07-20",
+            "shift_code": "AFTERNOON",
+            "state": "draft",
+            "revision": 0,
+            "lead_staff_id": "SL-01",
+            "lead_name": "A. Whitfield",
+            "shift_start_local": "2026-07-20T13:00:00+01:00",
+            "shift_end_local": "2026-07-20T17:00:00+01:00",
+            "overview_text": "",
+            "next_shift_actions": "",
+            "created_at": "2026-07-20T14:05:00Z",
+            "published_at": null,
+            "publication_late": false,
+            "minutes_late": 0,
+            "cleared_at": null,
+            "acknowledged_at": null,
+            "corrections": [],
+            "entries": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SHIFT_SUMMARY_EXISTS",
+              "message": "A draft or published summary already exists for 2026-07-20 AFTERNOON (shift_summary_id SS-0002); clear it first to re-use the slot.",
+              "field": "shift_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_shift_summary",
+      "goal": "Hand the draft over to the incoming shift: publish the summary so read_current_handover returns it, recording whether it went out before or after the shift-end deadline.",
+      "behavior": "draft to published. Sets published_at to the current instant, published_by to the signed-in lead, publication_late and minutes_late computed against shift_end_local, increments revision and records a summary_published audit event. Publication after shift_end_local is accepted and flagged, never refused, so a slipped handover stays recordable. Refused, with no state change, when: expected_revision does not match the current revision; the summary is already published or cleared; the shift has not started (its shift_start_local is later than the current instant); there is no content at all, meaning no active entry and empty overview_text — an empty handover must be stated in words. Entries already added become frozen against update_handover_entry and discard_handover_entry. Returns the published summary header.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft summary from open_shift_summary or list_shift_summaries.",
+          "name": "shift_summary_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision the lead last read; publication is refused when it no longer matches.",
+          "name": "expected_revision",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shift_summary_id": "SS-0001",
+            "state": "published",
+            "revision": 3,
+            "published_at": "2026-07-20T15:10:00Z",
+            "published_by": "SL-01",
+            "shift_end_local": "2026-07-20T17:00:00+01:00",
+            "publication_late": false,
+            "minutes_late": 0,
+            "active_entries": 3,
+            "carry_forward_entries": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EMPTY_HANDOVER",
+              "message": "Add at least one active entry or a non-empty overview_text before publishing.",
+              "field": "overview_text"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_current_handover",
+      "goal": "The incoming shift's read: return the latest published summary in force at a given local instant with its active entries, the opaque references to follow into the owning members, and a gap indicator, so the next lead neither misses a handover nor treats an older one as current.",
+      "behavior": "Pure read; never promotes or edits anything. Returns the published, uncleared summary with the greatest shift_start_local at or before as_of_local. Active entries only, carry_forward true first. A gap is any finished shift slot — shift_end_local at or before as_of_local, shift_start_local later than the returned summary's shift_start_local, and within the 13-day retained window — that has no published uncleared summary; gap.missing_slots names each with reason no_summary or cleared. When no published summary exists at or before as_of_local, summary is null and every finished slot in the retained window is reported as missing. A shift still in progress is never reported as a gap. Also reports the returned summary's acknowledgement fields. as_of_local is interpreted in Europe/London unless it carries an explicit offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local instant to read as of, e.g. 2026-07-20T17:05:00+01:00; interpreted in Europe/London when no offset is given. Defaults to the current instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "as_of_local",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of_local": "2026-07-20T17:05:00+01:00",
+            "summary": {
+              "shift_summary_id": "SS-0001",
+              "shift_date": "2026-07-20",
+              "shift_code": "AFTERNOON",
+              "state": "published",
+              "revision": 4,
+              "lead_name": "A. Whitfield",
+              "published_at": "2026-07-20T15:10:00Z",
+              "publication_late": false,
+              "minutes_late": 0,
+              "acknowledged_at": null,
+              "acknowledged_by": null,
+              "overview_text": "Quiet afternoon; two repeat callers handled.",
+              "next_shift_actions": "Follow up the carried referral and the requested callback.",
+              "entries": [
+                {
+                  "entry_id": "HE-0001",
+                  "category": "referral",
+                  "reference_type": "REFERRAL",
+                  "reference_value": "opaque-peer-value",
+                  "peer_status_observed": "ACTIVE",
+                  "status_observed_at": "2026-07-20T14:40:00Z",
+                  "carry_forward": true,
+                  "next_step": "Chase the housing repair escalation.",
+                  "note": "Referral confirmed active."
+                }
+              ]
+            },
+            "references_to_follow": [
+              {
+                "entry_id": "HE-0001",
+                "category": "referral",
+                "reference_type": "REFERRAL",
+                "reference_value": "opaque-peer-value",
+                "carry_forward": true
+              }
+            ],
+            "gap": {
+              "has_gap": false,
+              "missing_slots": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_TIMESTAMP",
+              "message": "as_of_local is not a valid ISO-8601 instant.",
+              "field": "as_of_local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "restore_handover_entry",
+      "goal": "Undo a mistaken clear so a genuinely actionable item is visible to the incoming shift again, with the restore recorded alongside the original clear.",
+      "behavior": "Returns a cleared entry to active, sets restored_at, restored_by and restore_note, increments the entry and summary revisions and records an entry_restored audit event; the earlier cleared_at, clear_reason_code and clear_note stay in the record. Refused, with no state change, when: the entry is not cleared; the owning summary is cleared; reason_note is blank; another active entry in the same summary already cites the same reference — that newer entry is the current status, so the older one cannot revive beside it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cleared entry from get_shift_summary.",
+          "name": "entry_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short mandatory explanation of why the clear was mistaken, at most 500 characters.",
+          "name": "reason_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "HE-0002",
+            "shift_summary_id": "SS-0001",
+            "state": "active",
+            "revision": 3,
+            "restored_at": "2026-07-20T15:55:00Z",
+            "restored_by": "SL-01",
+            "restore_note": "Clear was premature; referral is still open upstream.",
+            "cleared_at": "2026-07-20T15:45:00Z",
+            "clear_reason_code": "WITHDRAWN_UPSTREAM",
+            "summary_revision": 8
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_ACTIVE_REFERENCE",
+              "message": "Active entry HE-0005 already cites that reference, so this older entry cannot be restored.",
+              "field": "entry_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_handover_entry",
+      "goal": "Fix a draft entry before publication — a typo, a wrong next step or note, or a mistaken carry-forward flag — while the summary is still editable.",
+      "behavior": "Draft summaries and active entries only. Applies any supplied fields with the same catalogue, reference-uniqueness, staleness and content-guard validation as add_handover_entry, increments the entry and summary revisions and records an entry_updated audit event with changed fields and prior values. Changing category must supply a reference_type and peer_status_observed legal for the new category, or the change is refused; switching to general requires omitting the reference fields and switching away from general requires supplying them. Refused, with no state change, when: the summary is published (use correct_handover_entry) or cleared; the entry is cleared (restore it first); no field is supplied; a resulting duplicate active reference exists in the same summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft entry from add_handover_entry or get_shift_summary.",
+          "name": "entry_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement category; omit to keep the current one.",
+          "enum": [
+            "referral",
+            "appointment",
+            "callback",
+            "message",
+            "general",
+            null
+          ],
+          "nullable": true,
+          "name": "category",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement reference type legal for the resulting category.",
+          "enum": [
+            "REFERRAL",
+            "PERSON",
+            "HOUSEHOLD",
+            "APPOINTMENT",
+            "CALLBACK",
+            "MESSAGE",
+            null
+          ],
+          "nullable": true,
+          "name": "reference_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement opaque reference, stored verbatim.",
+          "nullable": true,
+          "name": "reference_value",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement observation label legal for the resulting category.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN",
+            "UNRESOLVED",
+            "BOOKED",
+            "RESCHEDULED",
+            "CANCELLED",
+            "COMPLETED",
+            "NO_ATTEND",
+            "REQUESTED",
+            "PENDING",
+            "DELIVERED",
+            "FAILED",
+            "QUEUED",
+            "SENT",
+            null
+          ],
+          "nullable": true,
+          "name": "peer_status_observed",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement instant the status was read; must satisfy the 24-hour window.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "status_observed_at",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Replacement carry-forward flag.",
+          "nullable": true,
+          "name": "carry_forward",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement next step, at most 300 characters.",
+          "nullable": true,
+          "name": "next_step",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement note, at most 500 characters.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "HE-0001",
+            "shift_summary_id": "SS-0001",
+            "category": "referral",
+            "reference_type": "REFERRAL",
+            "reference_value": "opaque-peer-value",
+            "peer_status_observed": "ACTIVE",
+            "status_observed_at": "2026-07-20T14:40:00Z",
+            "carry_forward": false,
+            "next_step": "",
+            "note": "Referral confirmed active.",
+            "state": "active",
+            "revision": 2,
+            "updated_at": "2026-07-20T14:50:00Z",
+            "corrections": [],
+            "summary_revision": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ENTRY_NOT_EDITABLE",
+              "message": "This summary is published; correct the entry with correct_handover_entry instead.",
+              "field": "entry_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_shift_summary",
+      "goal": "Edit the handover narrative of a draft summary before it is published, so the outgoing shift's situation, background and next-shift actions are recorded accurately.",
+      "behavior": "Draft summaries only. Applies the supplied overview_text and/or next_shift_actions, increments revision by 1 and records a summary_updated audit event with the changed fields and prior values. Refused, with no state change, when: the summary is published (use amend_shift_summary) or cleared; expected_revision does not equal the current revision; no field is supplied; text exceeds 2000 characters (overview_text) or 1000 characters (next_shift_actions); text fails the content guard. Omitted fields are left unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft summary from open_shift_summary or list_shift_summaries.",
+          "name": "shift_summary_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision the lead last read; the update is refused when it no longer matches.",
+          "name": "expected_revision",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement overview narrative, at most 2000 characters; omit to leave unchanged.",
+          "nullable": true,
+          "name": "overview_text",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement next-shift actions, at most 1000 characters; omit to leave unchanged.",
+          "nullable": true,
+          "name": "next_shift_actions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shift_summary_id": "SS-0001",
+            "state": "draft",
+            "revision": 1,
+            "overview_text": "Quiet afternoon; two repeat callers handled.",
+            "next_shift_actions": "",
+            "updated_at": "2026-07-20T14:20:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_REVISION",
+              "message": "expected_revision 0 does not match the current revision 1; re-read the summary.",
+              "field": "expected_revision"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

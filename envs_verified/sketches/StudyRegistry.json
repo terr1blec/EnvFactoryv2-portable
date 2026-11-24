@@ -1,0 +1,2524 @@
+{
+  "name": "StudyRegistry",
+  "description": "Marston Library's public study registry desk at Calder University, where the signed-in registry officer records registered studies, numbered protocol versions and results postings, and answers an identifier exactly as a reference librarian holds it — recorded dates, sponsor, current protocol version and results standing, cited separately from any DOI.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "StudyRegistration",
+      "role": "The durable registry record for one registered study; the only object this desk cites, keyed by its registration identifier and answered against an as-of instant.",
+      "visibility": "direct",
+      "lifecycle": "Created only by register_study from a valid RegistrationDraft; read by get_study, resolve_registration, get_registration_standing and search_studies; amended append-only by correct_registration and update_overall_status; terminated by retire_registration, supersede_registration, or an overall status of WITHDRAWN while no results posting exists (which sets WITHDRAWN_BEFORE_ENROLLMENT). Every accepted change appends a RegistrationEvent and advances revision_number and last_update_posted_date. SUPERSEDED and RETIRED are terminal and frozen. Opening population: pre-2026-07-20 records covering every standing branch (one with two protocol versions and a current results posting, one whose later posting supersedes an earlier one, one superseded by a duplicate identifier, one with results NONE, one withdrawn before enrollment), all reachable through search_studies.",
+      "fields": [
+        {
+          "name": "registration_identifier",
+          "type": "string",
+          "description": "Registry-code prefix plus serial (e.g. NCT04000165, ISRCTN12345678) matching the registry_codes pattern for its code; recorded from the registrar or minted once at registration, never reused or renumbered."
+        },
+        {
+          "name": "registry_code",
+          "type": "string",
+          "description": "One of the eight registry_codes catalogue values: NCT, ISRCTN, EUCTR, ACTRN, DRKS, ChiCTR, CTRI, UMIN; fixed at registration."
+        },
+        {
+          "name": "registration_date",
+          "type": "string",
+          "description": "Date-only America/Chicago calendar date of registration; not later than first_posted_date when recorded, not later than the registry reference date, and not earlier than start_date."
+        },
+        {
+          "name": "registration_date_basis",
+          "type": "string",
+          "description": "Which date the registration_date cites: REGISTRY_REGISTRATION, FIRST_SUBMITTED or FIRST_POSTED; travels with every standing read."
+        },
+        {
+          "name": "first_submitted_date",
+          "type": "string",
+          "description": "Date-only date the record was first submitted, present only where the registry publishes submission and posting dates separately (per registry_codes); otherwise null."
+        },
+        {
+          "name": "first_posted_date",
+          "type": "string",
+          "description": "Date-only date the record first appeared publicly, same registry-publishing restriction as first_submitted_date; registration_date may not be later than it."
+        },
+        {
+          "name": "last_update_posted_date",
+          "type": "string",
+          "description": "Date-only date of the most recent accepted change to this registration, its protocol versions or its results postings; derived internally, never caller-supplied."
+        },
+        {
+          "name": "brief_title",
+          "type": "string",
+          "description": "Short title as registered; compared against the librarian's held title."
+        },
+        {
+          "name": "official_title",
+          "type": "string",
+          "description": "Full scientific title as registered, or null."
+        },
+        {
+          "name": "acronym",
+          "type": "string",
+          "description": "Study acronym as registered, or null."
+        },
+        {
+          "name": "conditions",
+          "type": "array",
+          "description": "Array of condition or disease term strings as registered, may be empty; searched by the condition filter of search_studies."
+        },
+        {
+          "name": "study_type",
+          "type": "string",
+          "description": "One of INTERVENTIONAL, OBSERVATIONAL, EXPANDED_ACCESS."
+        },
+        {
+          "name": "overall_status",
+          "type": "string",
+          "description": "One of the overall_status catalogue values (ACTIVE_NOT_RECRUITING, COMPLETED, ENROLLING_BY_INVITATION, NOT_YET_RECRUITING, RECRUITING, SUSPENDED, TERMINATED, UNKNOWN, WITHDRAWN); changed only by update_overall_status."
+        },
+        {
+          "name": "status_verified_date",
+          "type": "string",
+          "description": "Year-month (YYYY-MM) the sponsor last verified the status, or null."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Date-only study start date, or null; registration_date may not precede it."
+        },
+        {
+          "name": "start_date_type",
+          "type": "string",
+          "description": "ACTUAL or ANTICIPATED for start_date, or null when start_date is null."
+        },
+        {
+          "name": "lead_sponsor_name",
+          "type": "string",
+          "description": "Lead sponsor name as registered; corrected only through correct_registration and compared, never overwritten, against a caller-held sponsor name."
+        },
+        {
+          "name": "lead_sponsor_class",
+          "type": "string",
+          "description": "One of the sponsor_class catalogue values: NIH, FED, OTHER_GOV, INDIV, INDUSTRY, NETWORK, AMBIG, OTHER."
+        },
+        {
+          "name": "collaborators",
+          "type": "array",
+          "description": "Array of {name, class} collaborator objects, class from sponsor_class; may be empty."
+        },
+        {
+          "name": "secondary_identifiers",
+          "type": "array",
+          "description": "Array of {identifier, type, domain} sponsor protocol numbers and other-registry cross-references recorded for linkage only; never substituted for registration_identifier in a citation."
+        },
+        {
+          "name": "enrollment_count",
+          "type": "integer",
+          "description": "Target or actual enrollment count, or null."
+        },
+        {
+          "name": "enrollment_type",
+          "type": "string",
+          "description": "ACTUAL or ANTICIPATED for enrollment_count, or null."
+        },
+        {
+          "name": "has_results",
+          "type": "boolean",
+          "description": "Derived: true while at least one ResultsPosting is not withdrawn; recomputed on every posting and withdrawal."
+        },
+        {
+          "name": "results_first_posted_date",
+          "type": "string",
+          "description": "Date-only date the first non-withdrawn results posting was posted; set once and retained as a historical attribute even after that posting is withdrawn; null before any posting."
+        },
+        {
+          "name": "supersedes_registration_identifier",
+          "type": "string",
+          "description": "Identifier of the record this one replaces as the surviving duplicate, or null."
+        },
+        {
+          "name": "superseded_by_registration_identifier",
+          "type": "string",
+          "description": "Identifier of the surviving record that replaced this one, or null; once set the record is frozen and its standing read answers cite the survivor."
+        },
+        {
+          "name": "record_status",
+          "type": "string",
+          "description": "ACTIVE, SUPERSEDED (set by supersede_registration), WITHDRAWN_BEFORE_ENROLLMENT (set when overall_status becomes WITHDRAWN and no results posting exists; cleared when the status moves off WITHDRAWN) or RETIRED (set by retire_registration); SUPERSEDED and RETIRED are terminal and frozen."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Monotonic revision counter starting at 1 at registration and advancing on every accepted correction, status change, supersession, protocol version change and results posting change."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "America/Chicago date-time the record was registered."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "America/Chicago date-time of the most recent accepted change."
+        }
+      ]
+    },
+    {
+      "name": "ProtocolVersion",
+      "role": "One numbered version of the registered protocol; the fact the bibliography states as protocol version N effective on a date.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 is created with the registration by register_study; further versions are created by register_protocol_version, which marks the previous CURRENT version SUPERSEDED; corrected append-only by correct_protocol_version with prior values retained; recorded-in-error versions are VOIDED by void_protocol_version, which restores the highest remaining non-voided version to CURRENT. Exactly one non-voided version is CURRENT at any time; SUPERSEDED and VOIDED are terminal. Read through get_study and reflected in the standing read's current version.",
+      "fields": [
+        {
+          "name": "registration_identifier",
+          "type": "string",
+          "description": "Owning StudyRegistration identifier; the version is never cited without it."
+        },
+        {
+          "name": "protocol_version",
+          "type": "integer",
+          "description": "Version number, 1 at registration then max + 1 for each amendment; never renumbered or reused."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Date-only America/Chicago date the version takes effect; not before registration_date, not after the current date, and not before the previous non-voided version's effective_date."
+        },
+        {
+          "name": "version_label",
+          "type": "string",
+          "description": "Registrar version label such as v2.0, or null."
+        },
+        {
+          "name": "change_reason_code",
+          "type": "string",
+          "description": "One of AMENDMENT, PROTOCOL_CLARIFICATION, SAMPLE_SIZE_CHANGE, OUTCOME_CHANGE, ELIGIBILITY_CHANGE, ADMINISTRATIVE; null only for version 1, which is the initial registration."
+        },
+        {
+          "name": "change_summary",
+          "type": "string",
+          "description": "Plain statement of what changed in this version; required for every version after version 1."
+        },
+        {
+          "name": "primary_outcome_summary",
+          "type": "string",
+          "description": "Primary outcome measure summary recorded with this version, or null."
+        },
+        {
+          "name": "target_enrollment",
+          "type": "integer",
+          "description": "Target enrollment stated by this version, or null."
+        },
+        {
+          "name": "protocol_document",
+          "type": "object",
+          "description": "{filename, upload_date, document_type_code} of the protocol document filed with this version, or null; projects into documentSection.largeDocumentModule.largeDocs in the registration read. Carries no checksum, which is FullTextShelf's fact."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED or VOIDED; exactly one non-voided version is CURRENT."
+        },
+        {
+          "name": "supersedes_protocol_version",
+          "type": "integer",
+          "description": "Number of the version this one replaced, or null for version 1."
+        },
+        {
+          "name": "prior_values",
+          "type": "object",
+          "description": "Retained pre-correction values keyed by field name, set by correct_protocol_version, or null when never corrected."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "America/Chicago date-time the version was recorded."
+        }
+      ]
+    },
+    {
+      "name": "ResultsPosting",
+      "role": "One posting of results against a registration, with a version number and an explicit current/superseded/withdrawn standing so the librarian knows what results may be cited.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_results_posting, which supersedes the named current posting when one exists; the current posting is withdrawn by withdraw_results_posting, which restores its predecessor to CURRENT. Superseded postings stay readable but are never citable as current results. Read through get_study and summarized in get_registration_standing.",
+      "fields": [
+        {
+          "name": "results_posting_id",
+          "type": "string",
+          "description": "Opaque posting identifier of the form RP-<registration_identifier>-<posting_version>, stable for the life of the posting."
+        },
+        {
+          "name": "registration_identifier",
+          "type": "string",
+          "description": "Owning StudyRegistration identifier."
+        },
+        {
+          "name": "posting_version",
+          "type": "integer",
+          "description": "1 for the first posting then max + 1; never reused, including after a withdrawal."
+        },
+        {
+          "name": "posted_date",
+          "type": "string",
+          "description": "Date-only America/Chicago date the results were posted; not before registration_date, not in the future, and not before the predecessor's posted_date when it supersedes one."
+        },
+        {
+          "name": "posting_type",
+          "type": "string",
+          "description": "SUMMARY, TABLES or DOCUMENT."
+        },
+        {
+          "name": "posting_content",
+          "type": "array",
+          "description": "Non-empty array of results_content_codes values: participant_flow, baseline_characteristics, outcome_measures, adverse_events, more_info."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the newest non-withdrawn posting; cleared when a successor is recorded or the posting is withdrawn."
+        },
+        {
+          "name": "supersedes_posting_id",
+          "type": "string",
+          "description": "Posting this one replaced, or null."
+        },
+        {
+          "name": "superseded_by_posting_id",
+          "type": "string",
+          "description": "Posting that replaced this one, or null; set together with is_current false."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "America/Chicago date-time the posting was withdrawn as recorded in error, or null."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "correction_reason value supplied at withdrawal (RECORDED_IN_ERROR, DUPLICATE_REGISTRATION or TYPO), or null."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Free-text explanation supplied at withdrawal, or null."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "America/Chicago date-time the posting was recorded."
+        }
+      ]
+    },
+    {
+      "name": "RegistrationEvent",
+      "role": "Append-only audit trail of every accepted change to a registration, its protocol versions and its results postings; the officer's evidence of what was recorded when.",
+      "visibility": "indirect",
+      "lifecycle": "Appended internally by every mutating tool; never created, edited or deleted by a caller. Read only through list_registration_events, which filters by registration identifier, event type and instant range. Survives retirement and supersession so terminal records stay auditable.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Opaque sequential identifier of the form EV-000123, unique across the registry."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "REGISTERED, PROTOCOL_VERSION_RECORDED, PROTOCOL_VERSION_CORRECTED, PROTOCOL_VERSION_VOIDED, RESULTS_POSTED, RESULTS_POSTING_WITHDRAWN, REGISTRATION_CORRECTED, OVERALL_STATUS_UPDATED, SUPERSEDED, RETIRED."
+        },
+        {
+          "name": "registration_identifier",
+          "type": "string",
+          "description": "Registration the event belongs to."
+        },
+        {
+          "name": "protocol_version",
+          "type": "integer",
+          "description": "Protocol version affected, or null when the event is not protocol-scoped."
+        },
+        {
+          "name": "results_posting_id",
+          "type": "string",
+          "description": "Posting affected, or null when the event is not posting-scoped."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "America/Chicago date-time of the event, taken from the environment clock."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "The signed-in public study registry officer."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Catalogue code supplied with the change (protocol_change_reason, correction_reason or DUPLICATE_REGISTRATION), or null for creation events."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text note supplied with the change, or null."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Array of field names the event changed, empty for creation events."
+        },
+        {
+          "name": "prior_values",
+          "type": "object",
+          "description": "Object keyed by changed field name holding the value replaced by this event, so corrections remain reconstructable from the trail; empty for creation events."
+        }
+      ]
+    },
+    {
+      "name": "RegistrationDraft",
+      "role": "Unsent registration state so a mistyped identifier, date or sponsor is discarded before any identifier is consumed or any record becomes resolvable.",
+      "visibility": "internal",
+      "lifecycle": "Created or revised by save_registration_draft, listed by list_registration_drafts, consumed exactly once by register_study (which deletes it and mints the StudyRegistration with protocol version 1), or ended by discard_registration_draft with a reason. Drafts never appear in search_studies, resolve_registration, get_registration_standing or list_registration_events.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Opaque draft identifier of the form DRF-000045, unique per draft and never reused."
+        },
+        {
+          "name": "registry_code",
+          "type": "string",
+          "description": "One of the eight registry_codes values, or null while still undecided."
+        },
+        {
+          "name": "registration_identifier",
+          "type": "string",
+          "description": "Proposed identifier, or null when it is to be minted at registration from the registry_code pattern."
+        },
+        {
+          "name": "registration_date",
+          "type": "string",
+          "description": "Proposed date-only registration date, or null."
+        },
+        {
+          "name": "registration_date_basis",
+          "type": "string",
+          "description": "REGISTRY_REGISTRATION, FIRST_SUBMITTED or FIRST_POSTED, or null."
+        },
+        {
+          "name": "brief_title",
+          "type": "string",
+          "description": "Proposed short title, or null."
+        },
+        {
+          "name": "official_title",
+          "type": "string",
+          "description": "Proposed official title, or null."
+        },
+        {
+          "name": "acronym",
+          "type": "string",
+          "description": "Proposed acronym, or null."
+        },
+        {
+          "name": "conditions",
+          "type": "array",
+          "description": "Proposed condition term strings, empty by default."
+        },
+        {
+          "name": "study_type",
+          "type": "string",
+          "description": "INTERVENTIONAL, OBSERVATIONAL or EXPANDED_ACCESS, or null."
+        },
+        {
+          "name": "overall_status",
+          "type": "string",
+          "description": "Proposed overall_status catalogue value, or null."
+        },
+        {
+          "name": "lead_sponsor_name",
+          "type": "string",
+          "description": "Proposed lead sponsor name, or null."
+        },
+        {
+          "name": "lead_sponsor_class",
+          "type": "string",
+          "description": "Proposed sponsor_class value, or null."
+        },
+        {
+          "name": "collaborators",
+          "type": "array",
+          "description": "Array of {name, class} collaborator objects, empty by default."
+        },
+        {
+          "name": "secondary_identifiers",
+          "type": "array",
+          "description": "Array of {identifier, type, domain} linkage identifiers, empty by default."
+        },
+        {
+          "name": "enrollment_count",
+          "type": "integer",
+          "description": "Proposed enrollment count, or null."
+        },
+        {
+          "name": "enrollment_type",
+          "type": "string",
+          "description": "ACTUAL or ANTICIPATED, or null."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Proposed date-only study start date, or null."
+        },
+        {
+          "name": "start_date_type",
+          "type": "string",
+          "description": "ACTUAL or ANTICIPATED, or null."
+        },
+        {
+          "name": "status_verified_date",
+          "type": "string",
+          "description": "Proposed YYYY-MM status verification month, or null."
+        },
+        {
+          "name": "validation_errors",
+          "type": "array",
+          "description": "Array of {field, message} entries listing what still blocks register_study, recomputed on every save; empty when the draft is registrable."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "America/Chicago date-time of the last save."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_protocol_version",
+      "goal": "Fix a wrong date, label, summary or target on a recorded protocol version append-only so a mis-keyed amendment is repaired without renumbering or deleting the version.",
+      "behavior": "Applies the supplied fields to the named version, retains each replaced value in prior_values keyed by field name, advances revision_number and last_update_posted_date, and appends a PROTOCOL_VERSION_CORRECTED event naming the reason. Never renumbers the version and never changes its status except through void_protocol_version. A corrected effective_date must still satisfy the same bounds as registration (on or after registration_date, not after today) and must not invert ordering against the neighbouring versions. Refuses a SUPERSEDED or RETIRED registration, a VOIDED version, an unknown version number, no supplied field, and an unknown correction_reason_code.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Registration owning the version.",
+          "name": "registration_identifier",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The version number to correct, 1 or greater.",
+          "name": "protocol_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TYPO, WRONG_DATE, WRONG_SPONSOR, WRONG_IDENTIFIER or RECORDED_IN_ERROR.",
+          "name": "correction_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected date-only YYYY-MM-DD; omit to leave the current value.",
+          "nullable": true,
+          "name": "effective_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected registrar version label; omit to leave the current value.",
+          "nullable": true,
+          "name": "version_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected change summary; omit to leave the current value.",
+          "nullable": true,
+          "name": "change_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected primary outcome summary; omit to leave the current value.",
+          "nullable": true,
+          "name": "primary_outcome_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected target enrollment, zero or greater; omit to leave it.",
+          "nullable": true,
+          "name": "target_enrollment",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text explanation retained on the event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registrationIdentifier": "NCT04000165",
+            "protocolVersion": 2,
+            "status": "CURRENT",
+            "effectiveDate": "2020-03-09",
+            "priorValues": {
+              "effective_date": "2020-03-02"
+            },
+            "revisionNumber": 6,
+            "correctedAt": "2026-07-20T10:00:00-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_CORRECTABLE",
+              "message": "A VOIDED protocol version cannot be corrected; record a new version instead.",
+              "field": "protocol_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_registration",
+      "goal": "Repair a wrong registered fact — title, sponsor, registration date, study type, enrollment or conditions — append-only so a bibliography built on the old value can be superseded rather than silently changed.",
+      "behavior": "Applies only the supplied fields, retains each replaced value in the event's prior_values, advances revision_number and last_update_posted_date, and appends a REGISTRATION_CORRECTED event naming the reason. A corrected registration_date must still be date-only, not in the future, not later than first_posted_date when that is recorded, and not earlier than start_date; correcting it never changes registration_date_basis. Correcting a fact never touches protocol versions or results postings, and never rewrites the identifier — a wrong identifier is handled by retire_registration plus a fresh registration, or by supersede_registration against a survivor. Refuses a SUPERSEDED or RETIRED registration, no supplied field, an unknown correction_reason_code, an unknown sponsor class or study type, and a registration_date outside its bounds.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The registration to correct.",
+          "name": "registration_identifier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TYPO, WRONG_DATE, WRONG_SPONSOR, WRONG_IDENTIFIER or RECORDED_IN_ERROR.",
+          "name": "correction_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected short title; omit to leave the current value.",
+          "nullable": true,
+          "name": "brief_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected official title; omit to leave the current value.",
+          "nullable": true,
+          "name": "official_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected acronym; omit to leave the current value.",
+          "nullable": true,
+          "name": "acronym",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected lead sponsor name; omit to leave the current value.",
+          "nullable": true,
+          "name": "lead_sponsor_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "NIH, FED, OTHER_GOV, INDIV, INDUSTRY, NETWORK, AMBIG or OTHER.",
+          "nullable": true,
+          "name": "lead_sponsor_class",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected date-only YYYY-MM-DD; not in the future, not after first_posted_date and not before start_date.",
+          "nullable": true,
+          "name": "registration_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "INTERVENTIONAL, OBSERVATIONAL or EXPANDED_ACCESS.",
+          "nullable": true,
+          "name": "study_type",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected enrollment count, zero or greater.",
+          "nullable": true,
+          "name": "enrollment_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTUAL or ANTICIPATED.",
+          "nullable": true,
+          "name": "enrollment_type",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected condition terms, replacing the whole list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "conditions",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text explanation retained on the event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registrationIdentifier": "NCT04000165",
+            "changedFields": [
+              "lead_sponsor_name"
+            ],
+            "priorValues": {
+              "lead_sponsor_name": "Example Universty"
+            },
+            "leadSponsor": {
+              "name": "Example University",
+              "class": "OTHER"
+            },
+            "registrationDate": "2019-06-14",
+            "registrationDateBasis": "FIRST_POSTED",
+            "revisionNumber": 10,
+            "lastUpdatePostedDate": "2026-07-20",
+            "correctedAt": "2026-07-20T10:00:00-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECORD_FROZEN",
+              "message": "A SUPERSEDED or RETIRED registration cannot be corrected.",
+              "field": "registration_identifier"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_registration_draft",
+      "goal": "Throw away an unsent draft carrying a mistyped identifier, date or sponsor so nothing wrong is registered and no identifier is consumed.",
+      "behavior": "Deletes the named draft with its reason recorded. Consumes no identifier, mints no record, appends no RegistrationEvent and leaves every StudyRegistration unchanged; the draft's proposed identifier stays available for a corrected draft. Refuses an unknown draft id and refuses a draft already consumed or discarded.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to discard, from save_registration_draft or list_registration_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TYPO, WRONG_DATE, WRONG_SPONSOR, WRONG_IDENTIFIER or RECORDED_IN_ERROR.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text explanation retained with the discard.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draftId": "DRF-000045",
+            "discarded": true,
+            "reasonCode": "WRONG_IDENTIFIER",
+            "identifierConsumed": false,
+            "recordCreated": false,
+            "discardedAt": "2026-07-20T10:00:00-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_DRAFT",
+              "message": "No editable draft with this identifier exists.",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_registration_standing",
+      "goal": "Produce the single answer the reference librarian carries into a bibliography: the recorded registry facts, the current protocol version, the results-posting standing and the registration's supersession state as of one verification instant.",
+      "behavior": "Pure read scoped to one identifier and the environment clock's America/Chicago instant, which is stamped as as_of. Returns registry code and name, registration date and its basis, lead sponsor name and class, the current protocol version and effective date, results standing NONE (no posting ever recorded), POSTED (naming the current posting version, posted date and the chain of superseded posting ids), or WITHDRAWN (every posting withdrawn; the retained resultsFirstPostedDate and its standing are stated), registration supersession state, correction standing (whether the record has been corrected, with the most recent correction reason and date), the mismatch list built from any held values exactly as resolve_registration builds it, and a scopeNote stating that DOI, edition, full-text locator and correction notices are answered by other desks. Refuses malformed identifiers and foreign schemes; for a well-formed identifier with no record returns the unverifiable outcome with verifiable false and an explicit unverifiableAtDesk note rather than a partial answer; for a RETIRED record returns outcome UNVERIFIABLE_RETIRED with the retirement date and reason and no verified facts; for a SUPERSEDED record returns verifiable true with citeInstead naming the survivor.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The identifier to answer for, exactly as held.",
+          "name": "registration_identifier",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional held title compared against the brief and official title.",
+          "nullable": true,
+          "name": "held_title",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional four-digit held year compared with the recorded registration date year.",
+          "nullable": true,
+          "name": "held_publication_year",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional held sponsor name compared against the lead sponsor and collaborators.",
+          "nullable": true,
+          "name": "held_sponsor_name",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "outcome": "VERIFIED",
+            "verifiable": true,
+            "registrationIdentifier": "ISRCTN12345678",
+            "registryCode": "ISRCTN",
+            "registryName": "ISRCTN registry",
+            "registrationDate": "2018-02-05",
+            "registrationDateBasis": "REGISTRY_REGISTRATION",
+            "leadSponsor": {
+              "name": "Example Trust",
+              "class": "OTHER"
+            },
+            "currentProtocolVersion": 3,
+            "protocolEffectiveDate": "2021-09-14",
+            "resultsStanding": "POSTED",
+            "currentResultsPosting": {
+              "resultsPostingId": "RP-ISRCTN12345678-2",
+              "postingVersion": 2,
+              "postedDate": "2023-05-02",
+              "postingType": "TABLES",
+              "supersedesPostingId": "RP-ISRCTN12345678-1"
+            },
+            "supersededPostings": [
+              {
+                "resultsPostingId": "RP-ISRCTN12345678-1",
+                "postingVersion": 1,
+                "postedDate": "2022-01-18",
+                "withdrawnAt": null
+              }
+            ],
+            "resultsFirstPostedDate": "2022-01-18",
+            "registrationSupersession": {
+              "recordStatus": "ACTIVE",
+              "supersededBy": null,
+              "citeInstead": null
+            },
+            "correctionStanding": {
+              "corrected": true,
+              "lastCorrectionReason": "WRONG_SPONSOR",
+              "lastCorrectedAt": "2021-09-14T10:12:00-05:00"
+            },
+            "asOf": "2026-07-20T10:00:00-05:00",
+            "mismatches": [],
+            "scopeNote": "Covers registration identifier, registration date and basis, sponsor, protocol version and results standing only; DOI, ISBN, full-text locators and correction notices are answered by their own desks."
+          }
+        },
+        {
+          "label": "unverifiable",
+          "return": {
+            "outcome": "UNVERIFIABLE_RETIRED",
+            "verifiable": false,
+            "registrationIdentifier": "DRKS00012345",
+            "registryCode": "DRKS",
+            "registrationDate": null,
+            "registrationDateBasis": null,
+            "leadSponsor": null,
+            "currentProtocolVersion": null,
+            "protocolEffectiveDate": null,
+            "resultsStanding": null,
+            "currentResultsPosting": null,
+            "supersededPostings": [],
+            "resultsFirstPostedDate": null,
+            "registrationSupersession": {
+              "recordStatus": "RETIRED",
+              "supersededBy": null,
+              "citeInstead": null
+            },
+            "correctionStanding": {
+              "corrected": false,
+              "lastCorrectionReason": null,
+              "lastCorrectedAt": null
+            },
+            "asOf": "2026-07-20T10:00:00-05:00",
+            "mismatches": [],
+            "scopeNote": "Unverifiable at this desk: the record was retired on 2025-11-03 with reason RECORDED_IN_ERROR; carry an unverifiable note rather than a verified answer."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_IDENTIFIER",
+              "message": "No registration with this identifier is recorded at this desk.",
+              "field": "registration_identifier"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_registry_reference",
+      "goal": "Read the closed catalogues and the current registry clock values the officer must choose from before any write, and that bound every date the desk will accept.",
+      "behavior": "Pure read, no arguments. Returns the registry reference date (today's America/Chicago calendar date computed from the environment clock), the current America/Chicago verification instant with UTC offset, the time zone, and every closed catalogue with all of its members: the eight registry codes with name, operator, identifier pattern and whether that registry publishes submission and posting dates separately, plus overall status, sponsor class, study type, results content codes, registration date basis, protocol change reason, correction reason, record status, posting type, enrollment type and results standing. Never returns records or record counts; used by every other tool's caller to pick legal values.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referenceDate": "2026-07-20",
+            "currentLocalInstant": "2026-07-20T10:00:00-05:00",
+            "timeZone": "America/Chicago",
+            "registryCodes": [
+              {
+                "code": "NCT",
+                "name": "ClinicalTrials.gov",
+                "operator": "US NLM",
+                "identifierPattern": "^NCT\\d{8}$",
+                "publishesSubmissionAndPostingDates": true
+              },
+              {
+                "code": "ISRCTN",
+                "name": "ISRCTN registry",
+                "operator": "ISRCTN",
+                "identifierPattern": "^ISRCTN\\d{8}$",
+                "publishesSubmissionAndPostingDates": false
+              }
+            ],
+            "overallStatus": [
+              "ACTIVE_NOT_RECRUITING",
+              "COMPLETED",
+              "ENROLLING_BY_INVITATION",
+              "NOT_YET_RECRUITING",
+              "RECRUITING",
+              "SUSPENDED",
+              "TERMINATED",
+              "UNKNOWN",
+              "WITHDRAWN"
+            ],
+            "sponsorClass": [
+              "NIH",
+              "FED",
+              "OTHER_GOV",
+              "INDIV",
+              "INDUSTRY",
+              "NETWORK",
+              "AMBIG",
+              "OTHER"
+            ],
+            "studyType": [
+              "INTERVENTIONAL",
+              "OBSERVATIONAL",
+              "EXPANDED_ACCESS"
+            ],
+            "resultsContentCodes": [
+              "participant_flow",
+              "baseline_characteristics",
+              "outcome_measures",
+              "adverse_events",
+              "more_info"
+            ],
+            "registrationDateBasis": [
+              "REGISTRY_REGISTRATION",
+              "FIRST_SUBMITTED",
+              "FIRST_POSTED"
+            ],
+            "protocolChangeReason": [
+              "AMENDMENT",
+              "PROTOCOL_CLARIFICATION",
+              "SAMPLE_SIZE_CHANGE",
+              "OUTCOME_CHANGE",
+              "ELIGIBILITY_CHANGE",
+              "ADMINISTRATIVE"
+            ],
+            "correctionReason": [
+              "TYPO",
+              "WRONG_DATE",
+              "WRONG_SPONSOR",
+              "WRONG_IDENTIFIER",
+              "DUPLICATE_REGISTRATION",
+              "RECORDED_IN_ERROR",
+              "SUPERSEDED_BY"
+            ],
+            "recordStatus": [
+              "ACTIVE",
+              "SUPERSEDED",
+              "WITHDRAWN_BEFORE_ENROLLMENT",
+              "RETIRED"
+            ],
+            "postingType": [
+              "SUMMARY",
+              "TABLES",
+              "DOCUMENT"
+            ],
+            "enrollmentType": [
+              "ACTUAL",
+              "ANTICIPATED"
+            ],
+            "resultsStanding": [
+              "NONE",
+              "POSTED",
+              "WITHDRAWN"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STRING_CODE",
+              "message": "Human-readable reason the request was not accepted.",
+              "field": "offending_parameter_or_null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_study",
+      "goal": "Read one complete registration — ClinicalTrials.gov-shaped protocol modules plus the registry-local version, posting and supersession state — so the officer can report every fact the librarian needs from this desk.",
+      "behavior": "Pure read by identifier. Returns the verified ClinicalTrials.gov v2 module shape (identificationModule, statusModule, sponsorCollaboratorsModule, designModule, conditionsModule, documentSection) plus top-level hasResults and a registryModule carrying registrationDate and basis, record status and revision, secondary identifiers, every protocol version with its CURRENT/SUPERSEDED/VOIDED standing and retained prior values, every results posting with its current/superseded/withdrawn standing, and the derived results standing. studyFirstSubmitDate and studyFirstPostDateStruct are populated only where the registry publishes submission and posting dates separately, otherwise null. Refuses a malformed identifier or a foreign scheme (a 10.-prefixed DOI is referred to ScholarIndex, an ISBN-13 to TitleIndex) and refuses a well-formed identifier that has no record — this read never guesses a nearest match. Retired and superseded records remain fully readable here.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The identifier exactly as held, e.g. NCT04000165, ISRCTN12345678 or CTRI/2019/03/017895; must match one registry_codes pattern.",
+          "name": "registration_identifier",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "protocolSection": {
+              "identificationModule": {
+                "nctId": "NCT04000165",
+                "orgStudyIdInfo": {
+                  "id": "PROT-2019-014"
+                },
+                "briefTitle": "Example brief title",
+                "officialTitle": "Example official title",
+                "acronym": "EX"
+              },
+              "statusModule": {
+                "statusVerifiedDate": "2024-03",
+                "overallStatus": "COMPLETED",
+                "studyFirstSubmitDate": "2019-06-14",
+                "studyFirstPostDateStruct": {
+                  "date": "2019-07-01",
+                  "type": "ACTUAL"
+                },
+                "lastUpdatePostDateStruct": {
+                  "date": "2024-04-02",
+                  "type": "ACTUAL"
+                },
+                "resultsFirstPostDateStruct": {
+                  "date": "2023-01-10",
+                  "type": "ACTUAL"
+                }
+              },
+              "sponsorCollaboratorsModule": {
+                "leadSponsor": {
+                  "name": "Example University",
+                  "class": "OTHER"
+                },
+                "collaborators": [
+                  {
+                    "name": "Example Foundation",
+                    "class": "NETWORK"
+                  }
+                ]
+              },
+              "designModule": {
+                "studyType": "INTERVENTIONAL",
+                "enrollmentInfo": {
+                  "count": 120,
+                  "type": "ACTUAL"
+                }
+              },
+              "conditionsModule": {
+                "conditions": [
+                  "Example condition"
+                ]
+              },
+              "documentSection": {
+                "largeDocumentModule": {
+                  "largeDocs": [
+                    {
+                      "filename": "Prot_SAP_000.pdf",
+                      "typeAbbrev": "Prot_SAP_000",
+                      "uploadDate": "2019-06-20"
+                    }
+                  ]
+                }
+              }
+            },
+            "hasResults": true,
+            "registryModule": {
+              "registrationIdentifier": "NCT04000165",
+              "registryCode": "NCT",
+              "registrationDate": "2019-06-14",
+              "registrationDateBasis": "FIRST_POSTED",
+              "startDate": {
+                "date": "2019-05-01",
+                "type": "ACTUAL"
+              },
+              "recordStatus": "ACTIVE",
+              "revisionNumber": 4,
+              "supersedesRegistrationIdentifier": null,
+              "supersededByRegistrationIdentifier": null,
+              "supersessionEffectiveDate": null,
+              "secondaryIdentifiers": [
+                {
+                  "identifier": "PROT-2019-014",
+                  "type": "ORG_STUDY_ID",
+                  "domain": "Example University"
+                }
+              ],
+              "currentProtocolVersion": 2,
+              "resultsStanding": "POSTED",
+              "protocolVersions": [
+                {
+                  "protocolVersion": 1,
+                  "effectiveDate": "2019-06-14",
+                  "versionLabel": "v1.0",
+                  "changeReasonCode": null,
+                  "changeSummary": "Initial registration",
+                  "primaryOutcomeSummary": "Example primary outcome",
+                  "targetEnrollment": 100,
+                  "protocolDocument": {
+                    "filename": "Prot_SAP_000.pdf",
+                    "upload_date": "2019-06-20",
+                    "document_type_code": "Prot_SAP_000"
+                  },
+                  "status": "SUPERSEDED",
+                  "supersedesProtocolVersion": null,
+                  "priorValues": null,
+                  "recordedAt": "2019-06-14T11:20:00-05:00"
+                },
+                {
+                  "protocolVersion": 2,
+                  "effectiveDate": "2020-03-02",
+                  "versionLabel": "v2.0",
+                  "changeReasonCode": "SAMPLE_SIZE_CHANGE",
+                  "changeSummary": "Target enrollment raised from 100 to 120",
+                  "primaryOutcomeSummary": "Example primary outcome",
+                  "targetEnrollment": 120,
+                  "protocolDocument": null,
+                  "status": "CURRENT",
+                  "supersedesProtocolVersion": 1,
+                  "priorValues": null,
+                  "recordedAt": "2020-03-02T09:05:00-06:00"
+                }
+              ],
+              "resultsPostings": [
+                {
+                  "resultsPostingId": "RP-NCT04000165-1",
+                  "postingVersion": 1,
+                  "postedDate": "2023-01-10",
+                  "postingType": "SUMMARY",
+                  "postingContent": [
+                    "participant_flow",
+                    "outcome_measures"
+                  ],
+                  "isCurrent": true,
+                  "supersedesPostingId": null,
+                  "supersededByPostingId": null,
+                  "withdrawnAt": null,
+                  "withdrawalReasonCode": null,
+                  "withdrawalNote": null,
+                  "recordedAt": "2023-01-10T14:00:00-06:00"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_IDENTIFIER_SCHEME",
+              "message": "A DOI is owned by ScholarIndex; this desk answers only registration identifiers.",
+              "field": "registration_identifier"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_registration_drafts",
+      "goal": "List the unsent drafts the officer is still working on so a saved draft can be found again, revised, registered or discarded.",
+      "behavior": "Pure read over drafts only; drafts consumed by register_study or discarded are excluded. Returns newest-updated first, each row carrying the draft id, registry code, proposed identifier, proposed registration date, brief title, and the count of validation errors that still block registration. Optional registry_code filter. Returns an empty array when nothing is pending — never an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to drafts proposing this code: NCT, ISRCTN, EUCTR, ACTRN, DRKS, ChiCTR, CTRI or UMIN; omit for every code.",
+          "nullable": true,
+          "name": "registry_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draftId": "DRF-000045",
+                "registryCode": "NCT",
+                "registrationIdentifier": null,
+                "registrationDate": "2026-07-20",
+                "briefTitle": "Example brief title",
+                "validationErrorCount": 0,
+                "updatedAt": "2026-07-20T10:00:00-05:00"
+              }
+            ],
+            "totalCount": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REGISTRY_CODE",
+              "message": "Not one of the eight registry codes; see get_registry_reference.",
+              "field": "registry_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_registration_events",
+      "goal": "Read the append-only audit trail for one registration so the officer can show when each fact was recorded, corrected or retired — including for terminal records.",
+      "behavior": "Pure read by registration identifier, newest first, over events of that registration only. Optional event_type filter from the closed list REGISTERED, PROTOCOL_VERSION_RECORDED, PROTOCOL_VERSION_CORRECTED, PROTOCOL_VERSION_VOIDED, RESULTS_POSTED, RESULTS_POSTING_WITHDRAWN, REGISTRATION_CORRECTED, OVERALL_STATUS_UPDATED, SUPERSEDED, RETIRED; optional from_instant and to_instant as America/Chicago date-times bounding the event instant inclusively. Returns up to page_size rows with a nextPageToken when more exist. Serves RETIRED and SUPERSEDED registrations too. Refuses a malformed identifier and an unknown event_type.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Registration whose trail is read; must match a registry pattern.",
+          "name": "registration_identifier",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "REGISTERED, PROTOCOL_VERSION_RECORDED, PROTOCOL_VERSION_CORRECTED, PROTOCOL_VERSION_VOIDED, RESULTS_POSTED, RESULTS_POSTING_WITHDRAWN, REGISTRATION_CORRECTED, OVERALL_STATUS_UPDATED, SUPERSEDED or RETIRED.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound as a date-time with offset, e.g. 2026-01-01T00:00:00-06:00.",
+          "nullable": true,
+          "name": "from_instant",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound as a date-time with offset.",
+          "nullable": true,
+          "name": "to_instant",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1 to 100; defaults to 25.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque token from a previous response's nextPageToken; omit to start at the newest event.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registrationIdentifier": "NCT04000165",
+            "events": [
+              {
+                "eventId": "EV-000431",
+                "eventType": "OVERALL_STATUS_UPDATED",
+                "protocolVersion": null,
+                "resultsPostingId": null,
+                "at": "2026-07-20T10:00:00-05:00",
+                "actor": "public study registry officer",
+                "reasonCode": null,
+                "note": "Sponsor reported termination.",
+                "changedFields": [
+                  "overall_status",
+                  "status_verified_date"
+                ],
+                "priorValues": {
+                  "overall_status": "RECRUITING"
+                }
+              }
+            ],
+            "nextPageToken": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_EVENT_TYPE",
+              "message": "Not one of the recorded event types; see the parameter description.",
+              "field": "event_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_results_posting",
+      "goal": "Record results against a registration, superseding the current posting when one exists, so the librarian knows which posting may be cited as current results.",
+      "behavior": "Creates ResultsPosting max+1 with is_current true on an ACTIVE registration. When supersedes_posting_id is supplied it must be the registration's current posting and its posted_date must be on or after the predecessor's; when the registration already has a current posting and supersedes_posting_id is omitted the current posting is superseded automatically. The predecessor becomes is_current false with superseded_by_posting_id set and stays readable. The first non-withdrawn posting sets has_results true and sets results_first_posted_date once; every posting and later supersession moves only last_update_posted_date. posted_date must not precede registration_date and not be in the future. Advances revision_number and appends a RESULTS_POSTED event. Refuses SUPERSEDED, RETIRED and WITHDRAWN_BEFORE_ENROLLMENT registrations, an unknown or non-current supersedes_posting_id, a back-dated successor, a posting with an empty or unknown posting_content list, and an unknown posting_type.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The ACTIVE registration the results belong to.",
+          "name": "registration_identifier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date-only YYYY-MM-DD the results were posted; not before registration_date, not after today, and not before the predecessor's posted date when superseding.",
+          "name": "posted_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUMMARY, TABLES or DOCUMENT.",
+          "name": "posting_type",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array drawn from participant_flow, baseline_characteristics, outcome_measures, adverse_events and more_info.",
+          "items": {
+            "type": "string"
+          },
+          "name": "posting_content",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The current posting this one replaces, from get_study or get_registration_standing; omit to supersede the current posting automatically or to record the first posting.",
+          "nullable": true,
+          "name": "supersedes_posting_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resultsPostingId": "RP-ISRCTN12345678-3",
+            "registrationIdentifier": "ISRCTN12345678",
+            "postingVersion": 3,
+            "postedDate": "2026-07-20",
+            "postingType": "TABLES",
+            "postingContent": [
+              "participant_flow",
+              "adverse_events"
+            ],
+            "isCurrent": true,
+            "supersedesPostingId": "RP-ISRCTN12345678-2",
+            "supersededPosting": {
+              "resultsPostingId": "RP-ISRCTN12345678-2",
+              "isCurrent": false,
+              "supersededByPostingId": "RP-ISRCTN12345678-3"
+            },
+            "hasResults": true,
+            "resultsFirstPostedDate": "2022-01-18",
+            "lastUpdatePostedDate": "2026-07-20",
+            "revisionNumber": 8,
+            "recordedAt": "2026-07-20T10:00:00-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "BACKDATED_SUPERSESSION",
+              "message": "A successor posting's posted_date cannot precede the posting it supersedes.",
+              "field": "posted_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_protocol_version",
+      "goal": "Record an amendment as a new numbered protocol version so the bibliography can cite the version in force at its verification instant rather than an undated protocol.",
+      "behavior": "Creates ProtocolVersion max+1 on an ACTIVE registration, sets its status CURRENT, marks the previous CURRENT version SUPERSEDED with supersedes_protocol_version pointing at it, advances revision_number and last_update_posted_date, and appends a PROTOCOL_VERSION_RECORDED event. effective_date must be on or after registration_date, on or before today's America/Chicago date, and not earlier than the previous non-voided version's effective_date. Refuses a SUPERSEDED, RETIRED or WITHDRAWN_BEFORE_ENROLLMENT registration; refuses an unknown change_reason_code, a missing change_summary, a future or out-of-range effective_date, and a protocol_document with a future upload_date.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The ACTIVE registration the version belongs to.",
+          "name": "registration_identifier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date-only YYYY-MM-DD the version takes effect; not before registration_date, not after today, not before the current version's effective date.",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AMENDMENT, PROTOCOL_CLARIFICATION, SAMPLE_SIZE_CHANGE, OUTCOME_CHANGE, ELIGIBILITY_CHANGE or ADMINISTRATIVE.",
+          "name": "change_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plain statement of what changed; required and retained with the version.",
+          "name": "change_summary",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Registrar version label such as v2.0.",
+          "nullable": true,
+          "name": "version_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Primary outcome measure summary for this version.",
+          "nullable": true,
+          "name": "primary_outcome_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Target enrollment stated by this version, zero or greater.",
+          "nullable": true,
+          "name": "target_enrollment",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional object with keys filename, upload_date (YYYY-MM-DD, not in the future) and document_type_code.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "protocol_document",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registrationIdentifier": "NCT04000165",
+            "protocolVersion": 3,
+            "status": "CURRENT",
+            "effectiveDate": "2026-07-20",
+            "changeReasonCode": "SAMPLE_SIZE_CHANGE",
+            "changeSummary": "Target enrollment raised from 120 to 150",
+            "supersedesProtocolVersion": 2,
+            "supersededVersion": {
+              "protocolVersion": 2,
+              "status": "SUPERSEDED",
+              "effectiveDate": "2020-03-02"
+            },
+            "revisionNumber": 5,
+            "lastUpdatePostedDate": "2026-07-20",
+            "recordedAt": "2026-07-20T10:00:00-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EFFECTIVE_DATE_OUT_OF_RANGE",
+              "message": "effective_date must be on or after the registration date and no later than today.",
+              "field": "effective_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_study",
+      "goal": "Turn a validated draft into the durable registration the librarian can resolve, minting protocol version 1 in the same call so no registration ever exists without a citable protocol version.",
+      "behavior": "Consumes the named draft: validates every draft fact against the catalogue and the clock, then creates one StudyRegistration plus ProtocolVersion 1 (changeReasonCode null, status CURRENT, effective_date = registration_date), appends a REGISTERED RegistrationEvent, and deletes the draft. registration_identifier is minted in the registry_code pattern (NCT plus 8 digits, ISRCTN plus 8 digits, EUCTR{YYYY}-{6d}-{2d}-{CC}, ACTRN plus 14 digits, DRKS plus 8 digits, ChiCTR plus 10 digits, CTRI/{YYYY}/{MM}/{6d}, UMIN plus 9 digits) when the draft holds none, and the minted or recorded value is never reused or renumbered. Refuses without consuming the draft when: any draft validation_errors remain; the identifier is malformed or belongs to another scheme (a 10.-prefixed DOI is referred to ScholarIndex, an ISBN-13 to TitleIndex); the identifier already exists in any record_status; registration_date is in the future or before start_date or before the registry reference date requirement is violated; first_submitted_date or first_posted_date is supplied for a registry that does not publish them separately, or is later than the reference date; a date is in the future. On refusal the draft stays editable and unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The validated draft to register, from save_registration_draft or list_registration_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Primary outcome summary recorded on version 1.",
+          "nullable": true,
+          "name": "protocol_primary_outcome_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Target enrollment for version 1; omit to fall back to the draft's enrollment count.",
+          "nullable": true,
+          "name": "protocol_target_enrollment",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Registrar version label for version 1, e.g. v1.0.",
+          "nullable": true,
+          "name": "protocol_version_label",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional object with keys filename, upload_date (YYYY-MM-DD, not in the future) and document_type_code. No checksum is stored here.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "protocol_document",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registrationIdentifier": "NCT07234567",
+            "registryCode": "NCT",
+            "recordStatus": "ACTIVE",
+            "registrationDate": "2026-07-20",
+            "registrationDateBasis": "REGISTRY_REGISTRATION",
+            "leadSponsor": {
+              "name": "Example University",
+              "class": "OTHER"
+            },
+            "currentProtocolVersion": 1,
+            "protocolEffectiveDate": "2026-07-20",
+            "hasResults": false,
+            "resultsStanding": "NONE",
+            "revisionNumber": 1,
+            "draftConsumed": true,
+            "createdAt": "2026-07-20T10:00:00-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IDENTIFIER",
+              "message": "A registration with this identifier already exists; use get_study or resolve_registration.",
+              "field": "registration_identifier"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_registration",
+      "goal": "Resolve an identifier exactly as the reference librarian holds it, optionally alongside her held title, year and sponsor, so the case can carry the recorded facts plus an explicit disagreement list instead of a guess.",
+      "behavior": "Pure read. Parses the identifier against the eight registry_codes patterns and returns outcome RESOLVED when a record exists, SUPERSEDED when the record exists but a survivor replaced it (verifiable true, citeInstead naming the survivor), UNVERIFIABLE for a retired or withdrawn-before-enrollment record, or UNKNOWN_IDENTIFIER when the format is valid but no record exists (verifiable false, note plus a discoveryQuery the caller can pass to search_studies). Held values are compared, never written: a held year that differs from the recorded registration date year, a held title that matches neither brief nor official title, or a held sponsor name that matches neither lead sponsor nor a collaborator each produce one mismatch entry naming both readings, and a held year that agrees produces none. Caller assertions never change the record. Refuses a malformed identifier and any foreign scheme (10.-prefixed DOI, ISBN-13).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The identifier exactly as held, e.g. NCT04000165 or ISRCTN12345678; must match one registry_codes pattern.",
+          "name": "registration_identifier",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Title as the reader holds it; compared case-insensitively against the brief and official title to produce a TITLE_DISAGREEMENT mismatch.",
+          "nullable": true,
+          "name": "held_title",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Four-digit year the citation carries; compared with the recorded registration date year to produce a YEAR_DISAGREEMENT mismatch.",
+          "nullable": true,
+          "name": "held_publication_year",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Sponsor name as held; compared against the lead sponsor and collaborators to produce a SPONSOR_DISAGREEMENT mismatch.",
+          "nullable": true,
+          "name": "held_sponsor_name",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "outcome": "RESOLVED",
+            "verifiable": true,
+            "registrationIdentifier": "NCT04000165",
+            "registryCode": "NCT",
+            "registryName": "ClinicalTrials.gov",
+            "recordStatus": "ACTIVE",
+            "briefTitle": "Example brief title",
+            "officialTitle": "Example official title",
+            "registrationDate": "2019-06-14",
+            "registrationDateBasis": "FIRST_POSTED",
+            "leadSponsor": {
+              "name": "Example University",
+              "class": "OTHER"
+            },
+            "currentProtocolVersion": 2,
+            "protocolEffectiveDate": "2020-03-02",
+            "resultsStanding": "POSTED",
+            "resultsFirstPostedDate": "2023-01-10",
+            "supersededBy": null,
+            "citeInstead": null,
+            "asOf": "2026-07-20T10:00:00-05:00",
+            "mismatches": [
+              {
+                "field": "publicationYear",
+                "held": "2021",
+                "recorded": "2019",
+                "kind": "YEAR_DISAGREEMENT",
+                "message": "The reader's year does not match the recorded registration date year; the registry answers with 2019."
+              }
+            ],
+            "discoveryQuery": null,
+            "note": null
+          }
+        },
+        {
+          "label": "unknown_identifier",
+          "return": {
+            "outcome": "UNKNOWN_IDENTIFIER",
+            "verifiable": false,
+            "registrationIdentifier": "NCT99999999",
+            "registryCode": "NCT",
+            "recordStatus": null,
+            "registrationDate": null,
+            "leadSponsor": null,
+            "currentProtocolVersion": null,
+            "resultsStanding": null,
+            "supersededBy": null,
+            "citeInstead": null,
+            "asOf": "2026-07-20T10:00:00-05:00",
+            "mismatches": [],
+            "discoveryQuery": "NCT99999999",
+            "note": "No registration with this identifier is recorded at this desk; unverifiable at this desk. Search by title, condition or sponsor with search_studies."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MALFORMED_IDENTIFIER",
+              "message": "The identifier does not match any registration pattern; see get_registry_reference.",
+              "field": "registration_identifier"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_registration",
+      "goal": "Retire a registration created in error or carrying the wrong identifier so it can never be cited as verified, while it and its audit trail stay readable.",
+      "behavior": "Sets record_status RETIRED with the retirement reason, date and note retained, freezes the record against all further mutation (corrections, status changes, protocol versions, results postings and further supersession), advances revision_number and appends a RETIRED event. The registration identifier is never reused or renumbered; recovery is a fresh registration under a corrected identifier. Retirement does not consume or transfer protocol versions or results postings. Refuses a record already RETIRED or SUPERSEDED, and an unknown reason code. After retirement get_study still returns the full record and get_registration_standing returns UNVERIFIABLE_RETIRED with verifiable false.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The registration to retire.",
+          "name": "registration_identifier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RECORDED_IN_ERROR, WRONG_IDENTIFIER or DUPLICATE_REGISTRATION.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text explanation retained on the record and the event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registrationIdentifier": "DRKS00012345",
+            "recordStatus": "RETIRED",
+            "retirementReasonCode": "RECORDED_IN_ERROR",
+            "retirementDate": "2026-07-20",
+            "retirementNote": "Registered against the wrong sponsor; re-registered under the corrected identifier.",
+            "identifierReusable": false,
+            "revisionNumber": 3,
+            "retiredAt": "2026-07-20T10:00:00-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALREADY_TERMINAL",
+              "message": "The registration is already RETIRED or SUPERSEDED.",
+              "field": "registration_identifier"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_registration_draft",
+      "goal": "Hold a registration's facts unsent so a mistyped identifier, date or sponsor can be fixed or discarded before any identifier is consumed or any record becomes resolvable.",
+      "behavior": "Creates a draft when draft_id is omitted and revises the named draft when it is supplied, replacing only the fields supplied so a partial revision retains the rest. Nothing is validated fatally here: malformed identifiers, future or out-of-range dates, DOI or ISBN values and missing required facts are recorded in validation_errors instead of refusing, so a wrong value never has to be registered first. Drafts are invisible to search_studies, resolve_registration, get_study, get_registration_standing and list_registration_events. Refuses an unknown draft_id and refuses to revise a draft that has already been consumed or discarded.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Draft to revise, from a previous save or list_registration_drafts; omit to create a new draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "NCT, ISRCTN, EUCTR, ACTRN, DRKS, ChiCTR, CTRI or UMIN.",
+          "nullable": true,
+          "name": "registry_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Identifier recorded from the registrar; omit to have register_study mint one in the registry_code pattern.",
+          "nullable": true,
+          "name": "registration_identifier",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Date-only YYYY-MM-DD real calendar date, not after today and not before start_date.",
+          "nullable": true,
+          "name": "registration_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "REGISTRY_REGISTRATION, FIRST_SUBMITTED or FIRST_POSTED.",
+          "nullable": true,
+          "name": "registration_date_basis",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Date-only first submission date; only for a registry publishing submission and posting dates separately.",
+          "nullable": true,
+          "name": "first_submitted_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Date-only first public posting date; registration_date may not be later.",
+          "nullable": true,
+          "name": "first_posted_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short title as registered.",
+          "nullable": true,
+          "name": "brief_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Full scientific title.",
+          "nullable": true,
+          "name": "official_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Study acronym.",
+          "nullable": true,
+          "name": "acronym",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Condition or disease term strings.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "conditions",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "INTERVENTIONAL, OBSERVATIONAL or EXPANDED_ACCESS.",
+          "nullable": true,
+          "name": "study_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Overall status catalogue value.",
+          "nullable": true,
+          "name": "overall_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Lead sponsor name.",
+          "nullable": true,
+          "name": "lead_sponsor_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "NIH, FED, OTHER_GOV, INDIV, INDUSTRY, NETWORK, AMBIG or OTHER.",
+          "nullable": true,
+          "name": "lead_sponsor_class",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Objects with keys name and class (class from the sponsor catalogue).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "collaborators",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Objects with keys identifier, type and domain, for linkage only.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "secondary_identifiers",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Target or actual enrollment count, zero or greater.",
+          "nullable": true,
+          "name": "enrollment_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTUAL or ANTICIPATED.",
+          "nullable": true,
+          "name": "enrollment_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Date-only YYYY-MM-DD study start date.",
+          "nullable": true,
+          "name": "start_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTUAL or ANTICIPATED; required when start_date is given.",
+          "nullable": true,
+          "name": "start_date_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Real YYYY-MM month the sponsor verified the status, not after this month.",
+          "nullable": true,
+          "name": "status_verified_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draftId": "DRF-000045",
+            "registryCode": "NCT",
+            "registrationIdentifier": null,
+            "registrationDate": "2026-07-20",
+            "registrationDateBasis": "REGISTRY_REGISTRATION",
+            "briefTitle": "Example brief title",
+            "officialTitle": null,
+            "studyType": "INTERVENTIONAL",
+            "overallStatus": "RECRUITING",
+            "leadSponsorName": "Example University",
+            "leadSponsorClass": "OTHER",
+            "collaborators": [],
+            "secondaryIdentifiers": [],
+            "conditions": [
+              "Example condition"
+            ],
+            "enrollmentCount": 120,
+            "enrollmentType": "ANTICIPATED",
+            "startDate": "2026-06-01",
+            "startDateType": "ACTUAL",
+            "statusVerifiedDate": "2026-07",
+            "validationErrors": [],
+            "updatedAt": "2026-07-20T10:00:00-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAFT_NOT_EDITABLE",
+              "message": "This draft was already consumed by register_study or discarded.",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_studies",
+      "goal": "Find registrations when the librarian holds a title, condition or sponsor but no identifier, returning identifiers the officer can then resolve or read in full.",
+      "behavior": "Pure read over all registrations regardless of record_status. Filters combine with AND: query_term matches brief title, official title, acronym, conditions, lead sponsor name or any secondary identifier value case-insensitively; condition and sponsor are substring matches on their own fields; registry_code, overall_status, record_status and has_results are exact matches. Returns up to page_size rows newest-updated first; nextPageToken is a non-null string when more rows exist and null on the last page, and passing it returns the following page with the same filters. totalCount is included only when count_total is true. Unknown page_token is refused. Rows are summaries only; use get_study for the full record.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text term matched against titles, acronym, conditions, sponsor and secondary identifiers; omit for no free-text filter.",
+          "nullable": true,
+          "name": "query_term",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Substring matched against the condition terms.",
+          "nullable": true,
+          "name": "condition",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Substring matched against the lead sponsor name.",
+          "nullable": true,
+          "name": "sponsor",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact code: NCT, ISRCTN, EUCTR, ACTRN, DRKS, ChiCTR, CTRI or UMIN.",
+          "nullable": true,
+          "name": "registry_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact overall status catalogue value.",
+          "nullable": true,
+          "name": "overall_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact ACTIVE, SUPERSEDED, WITHDRAWN_BEFORE_ENROLLMENT or RETIRED; omit to return every status.",
+          "nullable": true,
+          "name": "record_status",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true returns only registrations with a non-withdrawn posting; false returns only those without.",
+          "nullable": true,
+          "name": "has_results",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1 to 100; defaults to 10.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque token from a previous response's nextPageToken; omit for page one.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true the response includes totalCount for the same filters.",
+          "nullable": true,
+          "name": "count_total",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "studies": [
+              {
+                "registrationIdentifier": "NCT04000165",
+                "registryCode": "NCT",
+                "briefTitle": "Example brief title",
+                "overallStatus": "COMPLETED",
+                "leadSponsorName": "Example University",
+                "studyType": "INTERVENTIONAL",
+                "registrationDate": "2019-06-14",
+                "recordStatus": "ACTIVE",
+                "hasResults": true,
+                "resultsStanding": "POSTED",
+                "currentProtocolVersion": 2,
+                "lastUpdatePostedDate": "2024-04-02"
+              }
+            ],
+            "nextPageToken": null,
+            "totalCount": 5
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PAGE_TOKEN",
+              "message": "The page token was not issued by this registry.",
+              "field": "page_token"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_registration",
+      "goal": "Mark a duplicate registration as replaced by the surviving identifier so a bibliography built on the losing identifier can be superseded instead of silently corrected, and the librarian is told which identifier to cite.",
+      "behavior": "Records superseded_by_registration_identifier and the effective date on the losing record, sets its record_status SUPERSEDED (freezing it), and sets supersedes_registration_identifier on the survivor, which stays ACTIVE. Both records advance revision_number; SUPERSEDED events are appended to both and last_update_posted_date moves on both. Requires the survivor to exist and be ACTIVE (not SUPERSEDED, RETIRED or WITHDRAWN_BEFORE_ENROLLMENT), requires the two identifiers to differ, and refuses any supersession that would form a cycle (the proposed survivor already being superseded, directly or transitively, by the losing record). effective_date is date-only, not in the future and not earlier than either registration_date. The losing record stays readable through get_study and its standing read answers citeInstead with the survivor; no identifier is deleted or reused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The losing duplicate registration, which becomes SUPERSEDED.",
+          "name": "registration_identifier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The surviving registration to cite instead; must be an existing ACTIVE identifier.",
+          "name": "superseded_by_registration_identifier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date-only YYYY-MM-DD the supersession takes effect; not in the future and not before either registration_date.",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text explanation, e.g. which registration the sponsor treats as authoritative.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registrationIdentifier": "NCT04000165",
+            "recordStatus": "SUPERSEDED",
+            "supersededByRegistrationIdentifier": "NCT04111222",
+            "supersessionEffectiveDate": "2026-07-20",
+            "reasonCode": "DUPLICATE_REGISTRATION",
+            "survivor": {
+              "registrationIdentifier": "NCT04111222",
+              "recordStatus": "ACTIVE",
+              "supersedesRegistrationIdentifier": "NCT04000165"
+            },
+            "loserRevisionNumber": 12,
+            "survivorRevisionNumber": 4,
+            "recordedAt": "2026-07-20T10:00:00-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUPERSESSION_CYCLE",
+              "message": "The proposed survivor is already superseded by this registration; supersession must be acyclic.",
+              "field": "superseded_by_registration_identifier"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_overall_status",
+      "goal": "Record a change in the study's overall status with its verification month so the librarian can state the status as of the verification instant.",
+      "behavior": "Sets overall_status and status_verified_date, advances revision_number and last_update_posted_date, and appends an OVERALL_STATUS_UPDATED event. When the new status is WITHDRAWN and the registration has no results posting, record_status becomes WITHDRAWN_BEFORE_ENROLLMENT; when a WITHDRAWN record is moved off WITHDRAWN as a recorded-in-error repair, WITHDRAWN_BEFORE_ENROLLMENT is cleared and the record returns to ACTIVE. status_verified_date must be a YYYY-MM month no later than the current month. Refuses a SUPERSEDED or RETIRED registration, an unknown status, a future verification month, and a status equal to the current one.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The registration whose overall status changes.",
+          "name": "registration_identifier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE_NOT_RECRUITING, COMPLETED, ENROLLING_BY_INVITATION, NOT_YET_RECRUITING, RECRUITING, SUSPENDED, TERMINATED, UNKNOWN or WITHDRAWN.",
+          "name": "overall_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM month the sponsor verified the new status; not after this month.",
+          "name": "status_verified_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text explanation retained on the event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registrationIdentifier": "NCT04000165",
+            "overallStatus": "TERMINATED",
+            "statusVerifiedDate": "2026-07",
+            "recordStatus": "ACTIVE",
+            "revisionNumber": 11,
+            "lastUpdatePostedDate": "2026-07-20",
+            "updatedAt": "2026-07-20T10:00:00-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNCHANGED_STATUS",
+              "message": "The registration already carries this overall status.",
+              "field": "overall_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_protocol_version",
+      "goal": "Retire a protocol version that was recorded in error so it is never cited, without deleting the version or leaving the registration without a current protocol.",
+      "behavior": "Marks the named version VOIDED with the reason and note retained, and restores the highest remaining non-voided version to CURRENT (clearing the voided version's successor link); advances revision_number and last_update_posted_date and appends a PROTOCOL_VERSION_VOIDED event. Refuses version 1 (a registration always has at least one protocol version), refuses an already VOIDED version, refuses a SUPERSEDED or RETIRED registration, and refuses an unknown version number or unknown reason code.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Registration owning the version.",
+          "name": "registration_identifier",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number to void, 2 or greater.",
+          "name": "protocol_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RECORDED_IN_ERROR, DUPLICATE_REGISTRATION or TYPO.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text explanation retained on the version and the event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registrationIdentifier": "NCT04000165",
+            "voidedProtocolVersion": 3,
+            "voidedStatus": "VOIDED",
+            "currentProtocolVersion": 2,
+            "currentEffectiveDate": "2020-03-02",
+            "revisionNumber": 7,
+            "lastUpdatePostedDate": "2026-07-20",
+            "voidedAt": "2026-07-20T10:00:00-05:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_VOIDABLE",
+              "message": "Protocol version 1 cannot be voided; a registration always has at least one protocol version.",
+              "field": "protocol_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_results_posting",
+      "goal": "Withdraw a results posting recorded in error — wrong registration, duplicate, or never actually posted — so it is never cited as current results while the posting and its dates stay on the record.",
+      "behavior": "Sets withdrawn_at, withdrawal_reason_code and withdrawal_note on the named posting and clears is_current. The posting is retained and remains readable with its standing. When the withdrawn posting was current and it had a predecessor, that predecessor is restored to CURRENT with its superseded_by_posting_id cleared. has_results is recomputed over the remaining non-withdrawn postings; results_first_posted_date is never erased but its standing is restated, and when it was set by the withdrawn posting and no other non-withdrawn posting exists the standing reads WITHDRAWN. Advances revision_number and last_update_posted_date and appends a RESULTS_POSTING_WITHDRAWN event. Refuses an unknown posting id, a posting belonging to a different registration, an already withdrawn posting, and a SUPERSEDED or RETIRED registration.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Registration owning the posting.",
+          "name": "registration_identifier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The posting to withdraw, e.g. RP-NCT04000165-2, from get_study or get_registration_standing.",
+          "name": "results_posting_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RECORDED_IN_ERROR, DUPLICATE_REGISTRATION or TYPO.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text explanation of why the posting was recorded in error.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registrationIdentifier": "ISRCTN12345678",
+            "resultsPostingId": "RP-ISRCTN12345678-3",
+            "withdrawnAt": "2026-07-20T10:00:00-05:00",
+            "withdrawalReasonCode": "RECORDED_IN_ERROR",
+            "withdrawalNote": "Posting filed against the wrong registration.",
+            "restoredCurrentPostingId": "RP-ISRCTN12345678-2",
+            "hasResults": true,
+            "resultsStanding": "POSTED",
+            "resultsFirstPostedDate": "2022-01-18",
+            "lastUpdatePostedDate": "2026-07-20",
+            "revisionNumber": 9
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "POSTING_ALREADY_WITHDRAWN",
+              "message": "This posting is already withdrawn.",
+              "field": "results_posting_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

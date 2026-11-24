@@ -1,0 +1,155 @@
+## 1. Direction
+
+**TitleIndex** — the cataloguer's bibliographic catalogue of record at Marston Library (Calder University, Ashbury, Wisconsin): works, manifestations/editions and person authority records, resolving the reader's held name forms to person identifiers and issuing the work identifier, edition identifier and resolved person identifiers that the reference librarian carries into an evidence-request case, with shelfmarks and holdings kept internal. It fills the identity gap in the ResearchLibrary ecosystem: nothing else answers "which person is this surname, and which edition does the library hold".
+
+## 2. Overview
+
+One signed-in operator: the **cataloguer**. Two connected workflows. (a) **Held-citation resolution** — the librarian supplies the citation as the reader holds it (author string, title, year, publisher/edition statement); the cataloguer searches works and editions, resolves each name form against authority records to person identifiers, and returns work/edition identifiers plus the edition's own publication facts (publication date, copyright date, date of work, printed author order) so the librarian can see where TitleIndex and ScholarIndex disagree rather than silently picking one. (b) **Catalogue maintenance** — establishing authority records, adding variant access points, merging or splitting wrongly conflated same-surname persons, registering new works and editions, correcting mis-keyed years/ISBNs/creator order and withdrawing duplicate or erroneous editions, each with an append-only revision trail.
+
+Source basis: TitleIndex is a **library's own catalogue**, not a vendor HTTP API. Its record semantics are grounded in the **MARC 21 Format for Bibliographic Data** and **MARC 21 Format for Authority Data** (Library of Congress, Network Development and MARC Standards Office), **RDA: Resource Description and Access** on the **IFLA Library Reference Model** (Work–Expression–Manifestation–Item), **ISO 2108** (ISBN), **ISO 27729** (ISNI), the **ORCID iD** specification, and **Library of Congress name-authority practice** (LC Name Authority File; LC-PCC policy against undifferentiated personal-name headings). No TitleIndex endpoint is a verified vendor operation; local tool names, JSON envelopes and ID allocation are simulator adaptations for Draft.
+
+Scope and exclusions: no article-level published metadata, DOI or venue (ScholarIndex); no study registration identifier, sponsor or protocol version (StudyRegistry); no file versions, locators or checksums (FullTextShelf); no correction notices, retractions or expressions of concern (ErrataDesk); no reader request references, case notes or numbered bibliography versions (RequestDesk); no reader-facing view (ReadingRoom). TitleIndex mints no case key and never returns a DOI or a registry identifier.
+
+## 3. Entities
+
+**AuthorPerson (authority record).** One established person, the unit that resolves a name form to an identifier. Fields: local `person_id` (allocation left to Draft); `authorized_access_point` — the components from which the authorized form is built (surname; forename(s); `fuller_form_of_name` (MARC authority 378, RDA fuller form); `dates_of_birth` / `dates_of_death` (MARC 100 $d, RDA date of birth/death); optional `title_or_other_designation` (e.g. "Sir", "Sister") and `numeral` (e.g. "III")) plus the rendered `authorized_form`; `variant_access_points[]` — each with `variant_form`, `variant_type_code` (closed list, §6), `source_note` (where the form was found, MARC 670 style) and `added_at`; `identifiers[]` — each with `scheme_code` (`lc_control_number`, `isni`, `orcid`, `local`) and `value`; `affiliation_note` and `biographical_note` (short free text); `record_status` (`established` | `provisional` | `deprecated_merged`); `merged_into_person_id` (populated only for `deprecated_merged`); `see_also_person_ids[]` (related identities such as pseudonyms); `source_found[]` (cataloguer's evidence notes that the authorized form occurs in a source); `established_at`, `last_updated_at`, `created_by`. No DOI field exists on this record.
+
+**Work.** The abstract bibliographic work whose identity is stable across editions. Fields: `work_id`; `preferred_title` (RDA preferred title for the work, MARC 130/240 analogue); `form_of_work_code` (closed list, §6); `date_of_work` (original date of the work: year or year range, may differ from every edition's publication date); `original_language_code`; `creator_links[]` — ordered list of `{person_id, role_code, order}` where `order` is 1-based and 1 is the primary creator, every `person_id` pointing at an AuthorPerson (attribution is authority-controlled at work level); `subject_terms[]` (optional free terms, search support only); `status` (`active` | `suppressed` — suppressed means no active edition remains, record still readable); `catalogue_note` (e.g. "same-titled work by a different author exists"); `revision_number`, `revisions[]` (see §5 R9); `last_updated_at`.
+
+**Edition (manifestation).** One published manifestation of a work that the catalogue records, and the record the reader's citation is matched against. Fields: `edition_id`; `work_id`; `title_proper` (title as printed on this edition, MARC 245 $a — may differ from the work's preferred title); `statement_of_responsibility` (as printed, 245 $c); `edition_statement` (as printed, MARC 250 $a, e.g. "2nd ed., revised"); `publisher`; `place_of_publication`; `publication_date` (`YYYY` or `YYYY-MM-DD`) with `publication_date_precision` (`year` | `month` | `day`) and `publication_date_inferred` (boolean — RDA bracketed supplied date); `copyright_date` (year only, from the © statement, MARC 264 _4 $c; nullable); `impression_or_printing_note` (e.g. "Reprinted 2016", "3rd printing" — a new impression of the *same* edition, not a new edition); `isbns[]` — each `{isbn13, isbn10 (nullable), format_code, status: valid | cancelled_invalid}` (MARC 020 $a valid, $z cancelled/invalid); `extent` (MARC 300 $a, e.g. "xii, 412 pages"); `series_statement`; `language_code`; `general_notes[]`; `creators_as_printed[]` — ordered `person_id` list in the order the names appear on this edition's title page (may differ from the work's `creator_links` order); `held_by_library` (boolean — the only holdings fact that leaves the catalogue); `holdings_internal[]` — `{shelfmark, copies, branch_code}`, internal only (§5 R11); `status` (`active` | `withdrawn`), `withdrawal` `{reason_code, note, superseded_by_edition_id, withdrawn_at}`; `revision_number`, `revisions[]`; `last_updated_at`.
+
+**CatalogueDraft.** Unsent cataloguing state for a work, edition or person record, so a mistake is thrown away before any identifier is minted. Fields: `draft_id`; `draft_type` (`work` | `edition` | `person`); the same field set as its target record (partial allowed); `based_on_id` (nullable — the record being revised, when the draft is a proposed correction); `created_at`, `updated_at`, `created_by`. Drafts are invisible to every search, resolution and handoff read.
+
+**CatalogueEvent.** Append-only audit trail: `event_id`, `event_type` (draft saved/discarded, person established, variant added, merge, work registered, edition registered, work corrected, edition corrected, edition withdrawn, edition reinstated), `subject_id`, `actor`, `at` (ISO 8601 with `-05:00`), `reason_code`, `note`, `previous_values`, `current_values`.
+
+## 4. Tools
+
+Discovery and resolution (no writes). *Source basis: MARC 21 indexes (title, personal-name, ISBN, imprint) and authority-controlled headings; local parameter names are adaptations.*
+
+- **`search_catalogue`** — free-text and fielded discovery returning work cards, edition summaries and person candidates in one result, without any holdings data. Filters: `query`, `title`, `author_name` (any string, matched against authorized forms and variants), `isbn`, `year`, `resource_kind`, `include_withdrawn`, `page`/`per_page`. Each work card carries `work_id`, preferred title, ordered creators with `person_id` and authorized form, `edition_count` and active `edition_ids`; each edition summary carries `edition_id`, edition statement, publication date, copyright date, `held_by_library`; each person candidate carries `person_id`, authorized form and the matched name form with its `match_basis`. Refuses an empty query with no filter. Never returns shelfmarks, drafts or withdrawn records unless `include_withdrawn` is set.
+- **`resolve_citation`** — the handoff-quality resolution of a citation *as held*: `author_as_held`, `title_as_held`, `year_as_held`, `publisher_as_held`, `edition_statement_as_held` (at least title or author required). Returns, per candidate edition: `work_id`, `edition_id`, edition statement, publication date + precision + inferred flag, copyright date, `date_of_work`, ISBNs, `held_by_library`, `last_updated_at`; an `author_resolution[]` block giving, for each held name form, the matched `person_id`, authorized form and `match_basis` (`exact_authorized_form` | `variant_form` | `surname_only_ambiguous` | `no_match`), and, when ambiguous, the competing persons with their distinguishing dates/fuller forms and the works each is attached to; a `year_check` block stating which edition dates the held year matches and flagging a mismatch; and an `author_order` block comparing the edition's `creators_as_printed` order with the work's `creator_links` order. Refuses when neither title nor author is supplied; reports "no edition record" as a result, not an error, when nothing matches.
+- **`resolve_author_name`** — name-only resolution for when the librarian has a name without a title: `name_as_held` plus optional `dates_as_held`, `fuller_form_as_held`, `affiliation_as_held`. Returns candidate persons with `match_basis`, all matched variant forms, distinguishing attributes and attached `work_ids`; when several persons share the surname the result is explicitly ambiguous and names what distinguishes them.
+- **`get_work`** — full work record: preferred title, form, date of work, ordered `creator_links` with each creator's authorized form, all editions (id, statement, publication/copyright dates, ISBNs, status, `held_by_library`), status, revision count and `last_updated_at`. No holdings.
+- **`get_edition`** — the cataloguer's full edition record: every field in §3 including the revision list and the internal holdings block, which is labelled internal-only and is not part of any handoff.
+- **`get_author_authority`** — full authority record: authorized form and its components, variants with type and source, identifiers by scheme, see-also identities, merge/status history, revision count.
+- **`get_reference_data`** — every closed catalogue in §6 plus the catalogue currency date (2026-07-17).
+- **`validate_isbn`** — check-digit verification and normalisation of a reader- or librarian-supplied identifier: accepts ISBN-13 or ISBN-10 (hyphens/spaces ignored), returns the normalised ISBN-13, the paired ISBN-10 where one exists (979-prefixed ISBN-13s have none), validity, and whether that ISBN is already registered on an edition here (with `edition_id` and its status). Refuses a non-ISBN input with an explicit `not_an_isbn` result that names the owning desk for a DOI (ScholarIndex) or a study registration identifier (StudyRegistry) — it never converts one into the other.
+
+Core lifecycle writes.
+
+- **`establish_author`** — creates an AuthorPerson from the access-point components, `identifiers[]`, optional `affiliation_note`, `source_found` and optional `reinstates_person_id` (re-establishes a wrongly merged record, §5 R4). Refuses `aap_collision` when the constructed authorized form is identical to an existing established person and no distinguishing element (dates, fuller form, designation) is supplied; refuses `identifier_in_use` when an LC control number, ISNI or ORCID is already attached to another person.
+- **`add_name_variant`** — adds one variant access point to a person with `variant_type_code` and `source_note`. Refuses `variant_conflict` when the same variant form already belongs to a different person, naming that person and requiring the cataloguer to merge or qualify first; refuses a duplicate variant on the same person.
+- **`merge_author_records`** — merges a wrongly separate person into a survivor: `survivor_person_id`, `merged_person_id`, `reason_code`, `evidence_note` (the sources establishing that both forms denote one person). Effects: variants and identifiers move to the survivor (a variant or identifier that would collide with a *third* person is reported, not silently dropped), every work `creator_links` entry and every edition `creators_as_printed` entry repoints to the survivor, and the merged record becomes `deprecated_merged` with `merged_into_person_id`, all its prior content still readable. Refuses `same_person`, `already_merged`, and `merge_date_conflict` when both records carry non-equal birth or death years (the erroneous dates must be corrected first).
+- **`register_work`** — creates a Work from preferred title, form, date of work, original language, ordered `creator_links` (each `person_id` must already exist; otherwise `unresolved_name` naming the form to establish first) and optional note. Accepts `draft_id` of `draft_type=work` in place of inline fields (call fields override the draft, draft consumed on success).
+- **`register_edition`** — creates an Edition under an existing `work_id` with the printed title, statement of responsibility, edition statement, publisher/place, publication and/or copyright date, ISBNs with format, extent, series, language, notes, `creators_as_printed`, and `held_by_library` with holdings detail when true. Validates every ISBN check digit (`isbn_invalid`) and uniqueness against active editions (`isbn_in_use`, naming the holder; a `cancelled_invalid` ISBN is recorded but exempt from the uniqueness check). Accepts `draft_id` of `draft_type=edition`. Refuses `edition_work_missing` and `missing_date` (§5 R7).
+
+Corrections, withdrawal and drafts.
+
+- **`correct_work`** — corrects work-level facts: preferred title, form, `date_of_work`, and the ordered `creator_links` (re-assigning or re-ordering creators). Requires `reason_code` and `note`; writes a revision preserving the previous values. Refuses an unchanged call.
+- **`correct_edition`** — corrects edition facts: title as printed, statement of responsibility, edition statement, publisher/place, publication date and precision and inferred flag, copyright date, ISBNs, extent, series, language, notes, `creators_as_printed`, and `work_id` (only under reason `mislinked_work`). Requires `reason_code` and `note`; writes a revision preserving previous values. Re-validates ISBN check digits and uniqueness. Also carries `reinstate: true` with reason `withdrawn_in_error` to reverse a mistaken withdrawal (§5 R10). Refuses `isbn_in_use`, `isbn_invalid`, `missing_date`.
+- **`withdraw_edition`** — terminally withdraws an edition recorded in error or found to be a duplicate, with `reason_code`, `note` and optional `superseded_by_edition_id`. The record stays readable with its identifiers; it disappears from `resolve_citation` candidates and `search_catalogue` results unless `include_withdrawn` is set; if it was the work's only active edition the work reads `suppressed`.
+- **`save_catalogue_draft`** — upsert of a work, edition or person draft (`draft_type`, optional `draft_id` to revise an existing draft, plus any record fields). Returns the full draft. Mints no identifier and is invisible to every other tool.
+- **`discard_catalogue_draft`** — throws away a draft with a reason, so a mistyped record never enters the catalogue and no identifier is consumed.
+
+## 5. State & Rules
+
+**R1 — Work/edition split (RDA/LRM WEMI).** Preferred title, form, original date of work and authority-controlled creator attribution live on the Work; everything printed on a particular manifestation (title proper, statement of responsibility, edition statement, imprint, ISBN, extent, series, language, `creators_as_printed`) lives on the Edition. Attribution order can legitimately differ between editions — the second edition may print authors alphabetically — so `creators_as_printed` is the only place an edition's printed order is recorded and `creator_links` order is the work's attribution order. Both are reported separately so the librarian can record a disagreement instead of choosing one.
+
+**R2 — Authorized access point and the same-surname guard (LC name-authority practice, RDA chapter 9).** The authorized form is built from surname + forename(s) + fuller form + dates + designation. Two distinct persons with the same surname must be distinguished by dates, fuller form or designation; `establish_author` refuses an identical authorized form and does not fall back to an undifferentiated heading. This is the rule that prevents the catalogue from merging two people the reader's author list may be merging.
+
+**R3 — Variant access points belong to exactly one person.** A variant form (`R. E. Abernathy`, an earlier or married name, a transliteration, a pseudonym) is resolvable to one `person_id`. A form claimed by two persons is refused as `variant_conflict`; resolution is merge (if one person) or qualification (if two). Variant types are a closed list (§6).
+
+**R4 — Merge and its recovery.** A merge requires an evidence note and is refused on conflicting dates. It is never a deletion: the merged record retains its authorized form, variants, identifiers and works list, marked `deprecated_merged` with `merged_into_person_id`. A merge found to be wrong is reversed by (i) `establish_author(reinstates_person_id=…)`, which restores that person as a separate established record with the retained variants and identifiers, and (ii) `correct_work` on each affected work to re-assign the creator. Re-running the merge is not a substitute for the split.
+
+**R5 — Identifier separation.** TitleIndex records and returns only `isbn13`/`isbn10`, `lc_control_number`, `isni` and `orcid`. A DOI belongs to ScholarIndex and a study registration identifier to StudyRegistry; `validate_isbn` refuses either with an explicit not-an-ISBN result naming the owning desk. Person identifiers are never substituted for edition or work identifiers, and the LC control number is not a substitute for an ISBN.
+
+**R6 — ISBN rules (ISO 2108).** ISBN-13 is 13 digits with a weighted mod-10 check digit (weights alternating 1 and 3 over the first twelve digits); ISBN-10 is 10 characters with a mod-11 check where `X` = 10. The ISBN identifies one manifestation and one format, so a hardback and a paperback of the same edition carry different ISBNs; an ISBN-13 beginning 978 pairs with an ISBN-10 of the same publication, while a 979-prefixed ISBN-13 has no ISBN-10 equivalent. A single ISBN may appear on only one active edition record; a cancelled or invalid ISBN (MARC 020 $z) is recorded for the audit trail but never validates and never blocks another edition.
+
+**R7 — Date rules (RDA 2.8 publication and copyright date statements).** `publication_date` may be year-, month- or day-precision and may be flagged inferred (a supplied/bracketed date). `copyright_date` is a © year only and is nullable. At least one of the two is required (`missing_date`). `date_of_work` on the work is the original date of the work and is not a publication date. These three are what make a held year explainable rather than wrong: `resolve_citation` states which date the held year matches and flags a mismatch, and the librarian records the discrepancy against ScholarIndex's publication date rather than silently adopting one.
+
+**R8 — Edition versus impression.** A reprint or impression with unchanged content and the same ISBN is recorded as an `impression_or_printing_note` on the same edition, not as a new edition; a new edition statement or a changed ISBN produces a new edition record. A reader citing the reprint year of the first edition therefore matches the first-edition record with an impression note, not a phantom 2016 edition.
+
+**R9 — Corrections are append-only.** `correct_work` and `correct_edition` never overwrite silently: each writes a numbered revision holding the previous values, the changed fields, the reason code and the note, and increments `revision_number`. Handoff reads return current values plus `revision_count` and `last_updated_at`; `get_edition` exposes the full revision list. Mistaken inputs covered: wrong publication year, wrong copyright year, wrong ISBN, wrong edition statement, wrong publisher, wrong printed author order, mislinked work, mis-keyed title, and a person wrongly established, wrongly merged or wrongly given a variant.
+
+**R10 — Withdrawal, suppression and reinstatement.** Withdrawal is terminal for citation but not destructive: the edition keeps its identifiers, status, reason and `superseded_by_edition_id`, and is excluded from resolution candidates. A work whose last active edition is withdrawn becomes `suppressed` for handoff while remaining readable. A withdrawal recorded in error is reversed by `correct_edition(reinstate: true, reason_code: withdrawn_in_error)`, which restores `active` and writes a revision — the catalogue never forces a known-wrong withdrawal to stand, and never deletes the evidence that it happened.
+
+**R11 — Holdings stay internal.** `shelfmark`, `copies` and `branch_code` are recorded on the edition for the library's own inventory and are returned **only** in `get_edition`'s internal block. No search result, resolution result, work read or authority read returns them. The only holdings fact that leaves the catalogue is `held_by_library` (a boolean), which answers "which edition the library holds" without disclosing where it sits.
+
+**R12 — Currency and time.** Catalogue holdings are current through 2026-07-17 (shared fact), exposed as the catalogue currency date by `get_reference_data`; each record also carries `last_updated_at`. Record timestamps are ISO 8601 with a `-05:00` offset (America/Chicago, CDT) and local date is used for the currency statement. Opening instant 2026-07-20T15:00:00+00:00 is 10:00 local, inside the 09:00–17:00 Monday–Friday desk window; no catalogue record may be stamped later than the operator's own actions. The 16:00 same-day rule is a reference-desk working rule and is not a TitleIndex deadline.
+
+**R13 — Drafts are unsent.** A draft is not a catalogue record: it is invisible to search, resolution, work reads and handoff, mints no identifier, and can be revised or discarded freely. Only `register_work` / `register_edition` / `establish_author` turn a draft into a record, and a draft of the wrong type is refused (`wrong_draft_type`).
+
+**R14 — Refusal vocabulary.** Refusals are named and specific: `aap_collision`, `identifier_in_use`, `variant_conflict`, `merge_date_conflict`, `same_person`, `already_merged`, `isbn_invalid`, `isbn_in_use`, `not_an_isbn`, `missing_date`, `unresolved_name`, `edition_work_missing`, `already_withdrawn`, `wrong_draft_type`, `no_fields_supplied`.
+
+**R15 — No case keys.** TitleIndex neither mints nor stores a reader request reference or a bibliography version number; linkage to the librarian's case is by `work_id`, `edition_id`, `person_id` and ISBN. A caller cannot assert that an edition is held, current or withdrawn — those are TitleIndex's own facts, changed only through the tools above.
+
+*Sourced vs local:* R1–R8, R11 (internal holdings practice) and the MARC/RDA/ISO semantics are sourced from the standards named in §2; the specific status vocabularies, reason codes, refusal names, ID allocation, draft model and revision layout are simulator choices for Draft.
+
+## 6. Reference Data
+
+Closed catalogues returned by `get_reference_data`, each used before a write. Representative entries only; Draft owns the full set.
+
+| Catalogue | Representative entries | Used by |
+|---|---|---|
+| `variant_type_codes` | `fuller_form`, `initials_expansion`, `pseudonym`, `earlier_name`, `later_name`, `married_name`, `transliteration`, `title_of_nobility`, `source_misspelling` | `add_name_variant`, `resolve_author_name` |
+| `creator_role_codes` (MARC relator codes) | `aut` author, `edt` editor, `trl` translator, `ill` illustrator, `com` compiler, `aui` author of introduction | `register_work`, `correct_work` |
+| `identifier_schemes` | `isbn13`, `isbn10`, `lc_control_number`, `isni`, `orcid` (deliberately no `doi`, no registry scheme) | `validate_isbn`, `establish_author` |
+| `resource_kind_codes` | `monograph`, `edited_volume`, `reference_work`, `thesis`, `conference_proceedings`, `serial_volume`, `anthology` | `register_work`, `search_catalogue` |
+| `edition_format_codes` | `print_hardback`, `print_paperback`, `ebook_pdf`, `ebook_epub`, `audiobook_cd` | `register_edition` |
+| `isbn_status_codes` | `valid`, `cancelled_invalid` | `register_edition`, `validate_isbn` |
+| `person_record_statuses` | `established`, `provisional`, `deprecated_merged` | `get_author_authority` |
+| `record_statuses` | work: `active`, `suppressed`; edition: `active`, `withdrawn` | all reads |
+| `correction_reason_codes` | `wrong_publication_year`, `wrong_copyright_year`, `wrong_isbn`, `wrong_edition_statement`, `wrong_publisher`, `wrong_creator_order`, `mislinked_work`, `mis_keyed_title`, `withdrawn_in_error`, `duplicate_record`, `not_held` | `correct_work`, `correct_edition`, `withdraw_edition` |
+| `language_codes` (ISO 639-2/B, MARC 041) | `eng`, `fre`, `ger`, `spa`, `lat`, `ita` | `register_edition`, `register_work` |
+
+**Prerequisite data (illustrative scenario choices for Draft, not fixed opening facts).** The shared facts fix only that the catalogue is current through 2026-07-17; the contents below are representative so a reachable workflow exists. All ISBNs listed have valid check digits; names are fictional.
+
+- AuthorPerson: *Abernathy, Ruth E., 1958-* (variant `R. E. Abernathy`, `Ruth Ellen Abernathy`; ORCID); *Abernathy, Ruth, 1971-* (architectural historian — the same-surname ambiguity); *Okonkwo, Daniel Chukwu, 1966-* (ISNI); *Marchetti, Elena, 1954-* (pseudonym variant `Elena Serra`, see-also link).
+- Work: *Civic Memory and the Post-Industrial City* (`monograph`, date of work 2011, `eng`) with creators 1 = Abernathy, Ruth E. (`aut`), 2 = Okonkwo, Daniel Chukwu (`aut`); *Urban Form and the Archive* (`monograph`, 2016) with creator Abernathy, Ruth, 1971-.
+- Edition of the first work: 1st ed., 2011, ISBN 978-0-300-25123-4 (hardback), extent "xii, 412 pages", impression note "Reprinted 2016", printed order Abernathy → Okonkwo; 2nd ed., revised, publication 2019 with copyright 2018, ISBNs 978-1-108-41234-6 (hardback) and 978-1-108-41235-3 (paperback), printed order Okonkwo → Abernathy.
+- Edition of the second work: 2016, ISBN 978-0-226-81234-2.
+
+This set makes the three resolution outcomes reachable: a held year of 2016 explained by the first edition's impression note, a held year of 2018 explained by the second edition's copyright date, and a held author string `R. Abernathy` that is ambiguous until dates or title disambiguate it.
+
+## 7. Response Examples
+
+**Verified source shapes (standards, not a vendor API).** TitleIndex has no verified vendor HTTP endpoint; the authoritative shapes are the MARC 21 field structures below, and local JSON envelopes, pagination and error bodies are left to Draft. If Draft models a search response, the documented analogue is SRU `searchRetrieve` semantics (OASIS SRU 2.0): `numberOfRecords`, 1-based `startRecord`, `maximumRecords`.
+
+MARC 21 Bibliographic Data — the fields that carry TitleIndex's edition facts (indicators and subfields as documented by the Library of Congress):
+
+```
+100 1_ $a Abernathy, Ruth E., $d 1958- $e author. $4 aut $0 (DLC)n  2010012345
+245 10 $a Civic memory and the post-industrial city / $c Ruth E. Abernathy and Daniel C. Okonkwo.
+250    $a 2nd ed., revised.
+264  _1 $a Cambridge : $b Polity Press, $c 2019.
+264  _4 $c ©2018
+300    $a xii, 412 pages ; $c 24 cm
+490 1_ $a Urban studies series
+020    $a 9781108412346 (hardback)
+020    $a 9781108412353 (paperback)
+020    $z 9780300251234 (invalid)
+700 1_ $a Okonkwo, Daniel Chukwu, $d 1966- $e author. $4 aut
+```
+
+Field semantics relied on: 245 $a/$c is the title and statement of responsibility as printed; 250 $a is the edition statement; 264 with second indicator 1 carries place/publisher/publication date and second indicator 4 carries the copyright date — the documented mechanism by which one edition legitimately shows two different years; 020 $a is a valid ISBN and 020 $z a cancelled or invalid one; the order of the 100 and 700 fields is the recorded responsibility order, which can differ from the order printed on another edition; 100 $d dates and 378 fuller form are the distinguishing elements used to keep same-surname persons apart.
+
+MARC 21 Authority Data — the fields that carry person identity:
+
+```
+001    n  2010012345
+100 1_ $a Abernathy, Ruth E., $d 1958- $q (Ruth Ellen)
+375    $a female
+372    $a Urban history $2 lcsh
+374    $a College teachers $a Historians $2 lcsh
+378    $q Ruth Ellen
+400 1_ $a Abernathy, R. E. $q (Ruth Ellen), $d 1958-
+400 1_ $a Abernathy, Ruth Ellen, $d 1958-
+670    $a Civic memory and the post-industrial city, 2011: $b t.p. (Ruth E. Abernathy)
+024 7_ $a 0000-0002-1825-0097 $2 orcid
+```
+
+The 001 control number, 100 heading with dates and fuller form, 400 see-from tracings (variants) and 670 source-data-found notes are the documented authority-record structure; 024 with $2 isni or $2 orcid carries the standard identifier. Illustrative values above are conforming but invented except the ORCID, which is the example identifier published in the ORCID documentation.
+
+ISBN check digits (ISO 2108): for ISBN-13 978-0-306-40615-7, the weighted sum of the first twelve digits with weights 1,3,1,3,… is 9+21+8+0+3+0+6+12+0+18+1+15 = 93, and the check digit is (10 − 93 mod 10) mod 10 = 7. Its ISBN-10 pair is 0-306-40615-2, where 0×10+3×9+0×8+6×7+4×6+0×5+6×4+1×3+5×2 = 130 and 130 + 2 = 132 ≡ 0 (mod 11). The same ISBN-13 is used here only as the documented worked example, not as catalogue data.
+
+**Unverified / left to Draft.** `resolve_citation`, `search_catalogue`, `get_work`, `get_edition` and `get_author_authority` have no vendor response to reproduce: their record fields, nullability (`copyright_date`, `impression_or_printing_note`, `series_statement`, `withdrawn.superseded_by_edition_id`, `merged_into_person_id` are nullable; `publication_date` may be null only when `copyright_date` is present), pagination, revision lists and refusal bodies are simulator-local shapes for Draft to settle. The handoff facts Draft must not lose are: work identifier, edition identifier, resolved person identifiers with authorized forms and order, edition statement, publication date with precision and inferred flag, copyright date, date of work, ISBNs with format and status, `held_by_library`, revision count, `last_updated_at` — and no shelfmark, copies, branch, draft, DOI or registration identifier anywhere in that payload.

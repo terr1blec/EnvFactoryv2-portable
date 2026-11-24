@@ -1,0 +1,819 @@
+{
+  "name": "HudsonWineMerchants",
+  "description": "Wholesale buyer console for Hudson Wine Merchants account HWM-014. The operator drafts, versions and exports purchase orders for Keuka Crush House Dry Riesling, then imports and reads back CONFIRMED, PARTIAL or CANCELLED order-confirmation versions; registrations and wine custody remain peer-owned.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Account",
+      "role": "Fixed wholesale-buyer account for Hudson Wine Merchants; every local purchase order carries this account and no other account is supported.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and read through list_reference_data; never created or updated by a workflow.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Exact account identifier HWM-014."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Account display name, Hudson Wine Merchants."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Wholesale buyer role; fixed value wholesale_buyer."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Order currency, fixed USD."
+        }
+      ]
+    },
+    {
+      "name": "ProductReference",
+      "role": "Fixed product reference used to validate every purchase-order line; it carries no price, stock, allocation or registration status.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and read through list_reference_data; never created or updated by a workflow.",
+      "fields": [
+        {
+          "name": "product_code",
+          "type": "string",
+          "description": "Exact product code KCH-DRY-RIESLING."
+        },
+        {
+          "name": "brand_name",
+          "type": "string",
+          "description": "Brand name, Keuka Crush House."
+        },
+        {
+          "name": "product_name",
+          "type": "string",
+          "description": "Product name, Dry Riesling."
+        },
+        {
+          "name": "varietal",
+          "type": "string",
+          "description": "Varietal, Riesling."
+        },
+        {
+          "name": "appellation",
+          "type": "string",
+          "description": "Appellation, Finger Lakes."
+        },
+        {
+          "name": "bottle_size_ml",
+          "type": "integer",
+          "description": "Supported bottle size, 750 ml."
+        },
+        {
+          "name": "bottles_per_case",
+          "type": "integer",
+          "description": "Bottles in one case, 12."
+        }
+      ]
+    },
+    {
+      "name": "UnitReference",
+      "role": "Defines the case unit used to interpret purchase-order and confirmation quantities.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and read through list_reference_data; never created or updated by a workflow.",
+      "fields": [
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "Unit code CASE."
+        },
+        {
+          "name": "bottles_per_case",
+          "type": "integer",
+          "description": "One case equals 12 bottles."
+        }
+      ]
+    },
+    {
+      "name": "PurchaseOrderDraft",
+      "role": "Unsent local working copy for a NEW order, a CORRECTION, or a CANCELLATION; it is invisible to Keuka Crush House until exported.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_purchase_order_draft, edited by update_purchase_order_draft, copied by prepare_purchase_order_correction or prepare_purchase_order_cancellation, read by list_purchase_order_drafts, discarded by discard_purchase_order_draft, and consumed by export_purchase_order.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Generated local draft identifier in the form DRF-YYYY-NNNN; unique within the environment."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "NEW, CORRECTION or CANCELLATION."
+        },
+        {
+          "name": "po_id",
+          "type": "string",
+          "description": "Buyer purchase-order number the draft would export; for CORRECTION and CANCELLATION it is the existing order's po_id."
+        },
+        {
+          "name": "base_po_version",
+          "type": "integer",
+          "description": "Null for NEW; otherwise the current po_version copied when the correction or cancellation draft is prepared."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Always HWM-014."
+        },
+        {
+          "name": "items",
+          "type": "array",
+          "description": "Exactly one line in this slice; each item has product_code (string), vintage (four-digit integer), cases (positive integer), bottle_size_ml (integer, 750 for the seeded product), and case_price_usd (USD number with at most two decimals)."
+        },
+        {
+          "name": "requested_ship_date",
+          "type": "string",
+          "description": "America/New_York calendar date in YYYY-MM-DD; a request, not a commitment."
+        }
+      ]
+    },
+    {
+      "name": "PurchaseOrder",
+      "role": "Immutable exported purchase-order version owned by Hudson Wine Merchants and visible to Keuka Crush House through the export_purchase_order handoff.",
+      "visibility": "direct",
+      "lifecycle": "Appended by export_purchase_order; each row is immutable. The highest po_version for a po_id is current. SUBMITTED remains until a CANCELLED version is exported, and CANCELLED is terminal. Versions are read through list_purchase_orders.",
+      "fields": [
+        {
+          "name": "po_id",
+          "type": "string",
+          "description": "Buyer purchase-order business identifier; exact string."
+        },
+        {
+          "name": "po_version",
+          "type": "integer",
+          "description": "Version integer starting at 1 and increasing by one for each export of the same po_id."
+        },
+        {
+          "name": "previous_version",
+          "type": "integer",
+          "description": "Null only on version 1; otherwise the immediately preceding po_version of the same po_id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or CANCELLED; CANCELLED is terminal."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Always HWM-014."
+        },
+        {
+          "name": "items",
+          "type": "array",
+          "description": "Exactly one order line in this slice; each item has product_code, vintage, cases, bottle_size_ml and case_price_usd with the same meanings and units as the draft."
+        },
+        {
+          "name": "requested_ship_date",
+          "type": "string",
+          "description": "America/New_York calendar date requested by the buyer."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant stamped by export_purchase_order at export time; never caller-supplied."
+        }
+      ]
+    },
+    {
+      "name": "OrderConfirmation",
+      "role": "Peer-owned Keuka Crush House confirmation version held verbatim by Hudson Wine Merchants; it allocates cases and sets a ship date but transfers no title, possession, custody or release.",
+      "visibility": "direct",
+      "lifecycle": "Appended by import_order_confirmation; each row is immutable. The highest confirmation_version for a confirmation_id is current. CANCELLED is terminal. Versions are read through list_order_confirmations, which computes is_current and is_effective at read time.",
+      "fields": [
+        {
+          "name": "confirmation_id",
+          "type": "string",
+          "description": "Producer-assigned confirmation business identifier; exact string."
+        },
+        {
+          "name": "confirmation_version",
+          "type": "integer",
+          "description": "Version integer starting at 1 and increasing by one for each confirmation of the same confirmation_id."
+        },
+        {
+          "name": "previous_version",
+          "type": "integer",
+          "description": "Null only on version 1; otherwise the immediately preceding confirmation_version of the same confirmation_id."
+        },
+        {
+          "name": "po_id",
+          "type": "string",
+          "description": "The local purchase-order business identifier cited by the seller; cannot change within a confirmation_id."
+        },
+        {
+          "name": "po_version",
+          "type": "integer",
+          "description": "The exported purchase-order version the seller is acknowledging; must exist locally."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CONFIRMED, PARTIAL or CANCELLED; CANCELLED is terminal."
+        },
+        {
+          "name": "items",
+          "type": "array",
+          "description": "Exactly one line in this slice; each item has product_code (string), vintage (four-digit integer) and cases_confirmed (integer from 0 through the ordered cases, with 0 meaning the line is not confirmed)."
+        },
+        {
+          "name": "ship_date",
+          "type": "string",
+          "description": "America/New_York calendar date committed by the seller; may differ from requested_ship_date."
+        },
+        {
+          "name": "registration_id",
+          "type": "string",
+          "description": "Opaque producer-cited registration ID; non-null for CONFIRMED and PARTIAL; null or non-null for CANCELLED but never half of a pair. Hudson does not resolve it."
+        },
+        {
+          "name": "registration_decision_id",
+          "type": "string",
+          "description": "Opaque producer-cited decision ID with the same nullability and non-resolution rule as registration_id."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of the seller's confirmation event; on or after the cited PO version's submitted_at and no later than current_time at import."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_purchase_order_draft",
+      "goal": "Create an unsent NEW purchase-order draft for HWM-014 so the operator can correct it before export.",
+      "behavior": "Validates that po_id is not used by an exported purchase order or another draft; items must contain exactly one line with product_code KCH-DRY-RIESLING, four-digit vintage, cases at least 1, bottle_size_ml 750, and case_price_usd a non-negative USD number with at most two decimals; requested_ship_date must be an America/New_York calendar date. Stores account_id HWM-014, kind NEW, base_po_version null, and returns the draft with a generated draft_id in the form DRF-YYYY-NNNN. Refuses invalid input or a duplicate po_id without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Buyer purchase-order number; exact string, unique across orders and drafts.",
+          "name": "po_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array holding one order-line object with product_code, vintage, cases, bottle_size_ml and case_price_usd.",
+          "name": "items",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requested ship date as an America/New_York YYYY-MM-DD date.",
+          "format": "date",
+          "name": "requested_ship_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "kind": "NEW",
+            "po_id": "PO-2026-0451",
+            "base_po_version": null,
+            "account_id": "HWM-014",
+            "items": [
+              {
+                "product_code": "KCH-DRY-RIESLING",
+                "vintage": 2025,
+                "cases": 40,
+                "bottle_size_ml": 750,
+                "case_price_usd": 96.0
+              }
+            ],
+            "requested_ship_date": "2026-09-21"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_purchase_order_draft",
+      "goal": "Abandon an unsent draft without creating a peer record or consuming a po_version.",
+      "behavior": "Requires draft_id. Deletes the draft and returns the id. No peer visibility, no version consumption and no other side effect. Refuses an unknown draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier from create_purchase_order_draft or list_purchase_order_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_purchase_order",
+      "goal": "Export a draft as the only Hudson-to-Keuka purchase-order handoff, returning the exact purchase_order wire record.",
+      "behavior": "Requires draft_id. For NEW, refuses if po_id already exists in exported orders; emits po_version 1, previous_version null and status SUBMITTED. For CORRECTION or CANCELLATION, requires the current highest po_version for po_id to be SUBMITTED and equal to draft.base_po_version; emits the next po_version with previous_version equal to that current version, status SUBMITTED for CORRECTION or CANCELLED for CANCELLATION; CANCELLATION repeats the current order's account_id, items and requested_ship_date. Stamps submitted_at with current_time as a timezone-aware ISO 8601 instant. Appends an immutable version, deletes the draft and returns exactly the purchase_order wire object. Refuses stale base, terminal current order, po_id collision or invalid draft without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Unsent draft identifier from create_purchase_order_draft, prepare_purchase_order_correction, prepare_purchase_order_cancellation or list_purchase_order_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "po_id": "PO-2026-0451",
+            "po_version": 1,
+            "previous_version": null,
+            "status": "SUBMITTED",
+            "account_id": "HWM-014",
+            "items": [
+              {
+                "product_code": "KCH-DRY-RIESLING",
+                "vintage": 2025,
+                "cases": 40,
+                "bottle_size_ml": 750,
+                "case_price_usd": 96.0
+              }
+            ],
+            "requested_ship_date": "2026-09-21",
+            "submitted_at": "2026-09-10T13:10:00-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_order_confirmation",
+      "goal": "Receive the only Keuka-to-Hudson confirmation handoff, validate it against local purchase-order history, and append an immutable version.",
+      "behavior": "Accepts exactly the flat confirmation wire keys. The cited po_id must exist and po_version must be an exported version. For a new confirmation_id, confirmation_version must be 1 and previous_version null; for an existing id, the current highest version must not be CANCELLED, confirmation_version must be current+1, previous_version must equal current, and po_id must be unchanged. An already stored confirmation_id plus confirmation_version is an exact duplicate and is refused with no write. Items must contain exactly one line for the current single-line order, matching the cited order line by product_code and vintage, with cases_confirmed an integer 0 through the ordered cases; CONFIRMED requires full cases, PARTIAL requires positive but reduced cases, and CANCELLED requires zero cases. CONFIRMED and PARTIAL require both registration fields non-null; CANCELLED accepts both null or both non-null, but one-null is refused. confirmed_at must be on or after the cited po_version's submitted_at and no later than current_time. Registration ids are opaque and are never resolved locally. Stores the exact wire record, never rewrites the PO status, and returns the stored wire object. A confirmation for a cancelled or superseded PO version is retained as history but is non-effective in list_order_confirmations. Refuses any invalid or duplicate payload without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Producer-assigned exact confirmation ID; an unseen value starts a chain.",
+          "name": "confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version integer at least 1; 1 for a new confirmation_id, otherwise the current highest version plus one.",
+          "name": "confirmation_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null only on version 1; otherwise the immediately preceding confirmation_version of the same confirmation_id.",
+          "nullable": true,
+          "name": "previous_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing local purchase-order business ID cited by the confirmation.",
+          "name": "po_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exported po_version of that purchase order that the seller acknowledges.",
+          "name": "po_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONFIRMED, PARTIAL or CANCELLED; CANCELLED is terminal.",
+          "enum": [
+            "CONFIRMED",
+            "PARTIAL",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array holding one line with product_code, vintage and cases_confirmed.",
+          "name": "items",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Seller-committed America/New_York YYYY-MM-DD ship date.",
+          "format": "date",
+          "name": "ship_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque producer-cited registration ID, or null for a CANCELLED version.",
+          "nullable": true,
+          "name": "registration_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque producer-cited decision ID, or null for a CANCELLED version.",
+          "nullable": true,
+          "name": "registration_decision_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of the seller's confirmation event.",
+          "format": "date-time",
+          "name": "confirmed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "confirmation_id": "OC-2026-0088",
+            "confirmation_version": 1,
+            "previous_version": null,
+            "po_id": "PO-2026-0451",
+            "po_version": 1,
+            "status": "CONFIRMED",
+            "items": [
+              {
+                "product_code": "KCH-DRY-RIESLING",
+                "vintage": 2025,
+                "cases_confirmed": 40
+              }
+            ],
+            "ship_date": "2026-09-21",
+            "registration_id": "REG-2025-0033",
+            "registration_decision_id": "DEC-2025-0190",
+            "confirmed_at": "2026-09-11T09:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_record",
+              "message": "confirmation_id and confirmation_version already exist.",
+              "field": "confirmation_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_order_confirmations",
+      "goal": "Discover and read back every received confirmation version, including stale and corrected versions, with computed current and effective markers.",
+      "behavior": "Pure read. Optional exact confirmation_id, po_id and current_only. current_only true restricts the result to the highest confirmation_version of each confirmation_id, then the exact confirmation_id and po_id filters are applied. Returns matching versions sorted by confirmation_id and confirmation_version; each row contains all order_confirmation wire fields plus is_current and is_effective. is_current is true only for the highest confirmation_version of its confirmation_id. is_effective is computed at read time and is true only when is_current is true, status is CONFIRMED or PARTIAL, po_version equals the current highest po_version for po_id, and that current PO version has status SUBMITTED. No pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact confirmation ID filter.",
+          "nullable": true,
+          "name": "confirmation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact purchase-order business ID filter.",
+          "nullable": true,
+          "name": "po_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest confirmation_version per confirmation_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_confirmations": [
+              {
+                "confirmation_id": "OC-2026-0088",
+                "confirmation_version": 1,
+                "previous_version": null,
+                "po_id": "PO-2026-0451",
+                "po_version": 1,
+                "status": "CONFIRMED",
+                "items": [
+                  {
+                    "product_code": "KCH-DRY-RIESLING",
+                    "vintage": 2025,
+                    "cases_confirmed": 40
+                  }
+                ],
+                "ship_date": "2026-09-21",
+                "registration_id": "REG-2025-0033",
+                "registration_decision_id": "DEC-2025-0190",
+                "confirmed_at": "2026-09-11T09:00:00-04:00",
+                "is_current": true,
+                "is_effective": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_purchase_order_drafts",
+      "goal": "Discover unsent draft IDs and inspect NEW, CORRECTION or CANCELLATION content.",
+      "behavior": "Pure read. Optional exact po_id and kind filters. Returns all matching drafts sorted by draft_id; each row contains draft_id, kind, po_id, base_po_version, account_id, items and requested_ship_date. No pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact draft kind filter: NEW, CORRECTION or CANCELLATION.",
+          "enum": [
+            "NEW",
+            "CORRECTION",
+            "CANCELLATION"
+          ],
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact purchase-order business ID filter.",
+          "nullable": true,
+          "name": "po_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_id": "DRF-2026-0001",
+                "kind": "NEW",
+                "po_id": "PO-2026-0451",
+                "base_po_version": null,
+                "account_id": "HWM-014",
+                "items": [
+                  {
+                    "product_code": "KCH-DRY-RIESLING",
+                    "vintage": 2025,
+                    "cases": 40,
+                    "bottle_size_ml": 750,
+                    "case_price_usd": 96.0
+                  }
+                ],
+                "requested_ship_date": "2026-09-21"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_purchase_orders",
+      "goal": "Discover and read back every exported purchase-order version with all wire values and a computed current marker.",
+      "behavior": "Pure read. Optional exact po_id, status filter and current_only. current_only true restricts the result to the highest po_version of each po_id, then the exact po_id and status filters are applied. Returns matching versions sorted by po_id and po_version; each row contains all purchase_order wire fields plus is_current, which is true only for the highest po_version of that po_id. No pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact purchase-order business ID filter.",
+          "nullable": true,
+          "name": "po_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: SUBMITTED or CANCELLED.",
+          "enum": [
+            "SUBMITTED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest po_version of each po_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "purchase_orders": [
+              {
+                "po_id": "PO-2026-0451",
+                "po_version": 1,
+                "previous_version": null,
+                "status": "SUBMITTED",
+                "account_id": "HWM-014",
+                "items": [
+                  {
+                    "product_code": "KCH-DRY-RIESLING",
+                    "vintage": 2025,
+                    "cases": 40,
+                    "bottle_size_ml": 750,
+                    "case_price_usd": 96.0
+                  }
+                ],
+                "requested_ship_date": "2026-09-21",
+                "submitted_at": "2026-09-10T13:10:00-04:00",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Opening discovery of the fixed account, product and case-unit rows needed before drafting a purchase order.",
+      "behavior": "Pure read. Returns the seeded account HWM-014, product KCH-DRY-RIESLING and unit CASE rows. No filters and no writes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accounts": [
+              {
+                "account_id": "HWM-014",
+                "name": "Hudson Wine Merchants",
+                "role": "wholesale_buyer",
+                "currency": "USD"
+              }
+            ],
+            "products": [
+              {
+                "product_code": "KCH-DRY-RIESLING",
+                "brand_name": "Keuka Crush House",
+                "product_name": "Dry Riesling",
+                "varietal": "Riesling",
+                "appellation": "Finger Lakes",
+                "bottle_size_ml": 750,
+                "bottles_per_case": 12
+              }
+            ],
+            "units": [
+              {
+                "unit_code": "CASE",
+                "bottles_per_case": 12
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_purchase_order_cancellation",
+      "goal": "Start a terminal CANCELLED purchase-order version from the current SUBMITTED order.",
+      "behavior": "Requires po_id. Finds the current highest po_version and refuses if the order is absent or CANCELLED. Copies account_id, items and requested_ship_date into a CANCELLATION draft with base_po_version equal to the current version. Returns the draft. Export is the only point that makes cancellation visible and terminal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing purchase-order business ID with a current SUBMITTED version; discover it through list_purchase_orders.",
+          "name": "po_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0003",
+            "kind": "CANCELLATION",
+            "po_id": "PO-2026-0451",
+            "base_po_version": 1,
+            "account_id": "HWM-014",
+            "items": [
+              {
+                "product_code": "KCH-DRY-RIESLING",
+                "vintage": 2025,
+                "cases": 40,
+                "bottle_size_ml": 750,
+                "case_price_usd": 96.0
+              }
+            ],
+            "requested_ship_date": "2026-09-21"
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_purchase_order_correction",
+      "goal": "Start a higher purchase-order version from the current SUBMITTED order.",
+      "behavior": "Requires po_id. Finds the current highest po_version and refuses if the order is absent or CANCELLED. Copies account_id, items and requested_ship_date into a CORRECTION draft with base_po_version equal to the current version. Returns the draft. The correction is invisible until export; if another export makes its base stale, that draft can be discarded but not exported.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing purchase-order business ID with a current SUBMITTED version; discover it through list_purchase_orders.",
+          "name": "po_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0002",
+            "kind": "CORRECTION",
+            "po_id": "PO-2026-0451",
+            "base_po_version": 1,
+            "account_id": "HWM-014",
+            "items": [
+              {
+                "product_code": "KCH-DRY-RIESLING",
+                "vintage": 2025,
+                "cases": 40,
+                "bottle_size_ml": 750,
+                "case_price_usd": 96.0
+              }
+            ],
+            "requested_ship_date": "2026-09-21"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_purchase_order_draft",
+      "goal": "Edit an unsent draft and revalidate it before export.",
+      "behavior": "Requires draft_id. NEW drafts may change po_id, items or requested_ship_date; CORRECTION drafts may change items or requested_ship_date; CANCELLATION drafts allow no commercial or identity change. Any provided po_id must remain unique. Revalidates the complete resulting draft and returns it. Refuses an unknown draft or an invalid change without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier from create_purchase_order_draft or list_purchase_order_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement po_id for a NEW draft only; must stay unique across orders and drafts.",
+          "nullable": true,
+          "name": "po_id",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Replacement complete one-line items array with product_code, vintage, cases, bottle_size_ml and case_price_usd.",
+          "nullable": true,
+          "name": "items",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement America/New_York YYYY-MM-DD requested ship date.",
+          "nullable": true,
+          "format": "date",
+          "name": "requested_ship_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "kind": "NEW",
+            "po_id": "PO-2026-0451",
+            "base_po_version": null,
+            "account_id": "HWM-014",
+            "items": [
+              {
+                "product_code": "KCH-DRY-RIESLING",
+                "vintage": 2025,
+                "cases": 40,
+                "bottle_size_ml": 750,
+                "case_price_usd": 96.0
+              }
+            ],
+            "requested_ship_date": "2026-09-21"
+          }
+        }
+      ]
+    }
+  ]
+}

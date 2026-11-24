@@ -1,0 +1,1575 @@
+{
+  "name": "MesaGrouting",
+  "description": "MesaGrouting is the pressure-grouting contractor's superintendency console for the Ocotillo Dam repair. The superintendent imports versioned repair work orders, records drilled holes, grout stages, refusal evidence and toe-seepage readings, and exports versioned repair completions to the Cebolla Irrigation District.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ReceivedRepairWorkOrder",
+      "role": "Peer-owned authorization record from CebollaIrrigation; supplies the ordered pressure-grouting scope, planned hole count, target volume, deadline and pool limit, and gates all local work and completion export.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_repair_work_order from CebollaIrrigation's export_repair_work_order; every received version is immutable and readable through list_repair_work_orders; the highest version is current; a VOID version is terminal and stops new local work; record_hole_drilling, record_grout_stage, record_refusal_evidence, record_seepage_measurement and export_repair_completion consume the current non-VOID PRESSURE_GROUT version.",
+      "fields": [
+        {
+          "name": "repair_order_id",
+          "type": "string",
+          "description": "Business identifier supplied by CebollaIrrigation, for example RW-2026-0002; kept verbatim across all versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer >= 1 counting versions of this repair order; the highest received version is current."
+        },
+        {
+          "name": "prior_version",
+          "type": "integer",
+          "description": "Null only on version 1; otherwise the version this record replaces."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL on first issue, CORRECTED on a reissue of the same business ID, VOID on terminal withdrawal."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Null unless status is VOID; non-empty terminal withdrawal reason on a VOID version."
+        },
+        {
+          "name": "dam_id",
+          "type": "string",
+          "description": "Must be NM-DS-0142; a different dam is refused at import."
+        },
+        {
+          "name": "deficiency_id",
+          "type": "string",
+          "description": "Deficiency subject of the ordered repair, for example OD-2026-03; preserved verbatim."
+        },
+        {
+          "name": "determination_id",
+          "type": "string",
+          "description": "State determination identifier cited by the repair order; preserved verbatim."
+        },
+        {
+          "name": "determination_version",
+          "type": "integer",
+          "description": "Version of the cited determination; preserved verbatim."
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "One of PRESSURE_GROUT, FILTER_DIAPHRAGM or SLOPE_REPAIR; only PRESSURE_GROUT authorizes this contractor's local work."
+        },
+        {
+          "name": "planned_grout_holes",
+          "type": "integer",
+          "description": "Planned minimum hole count for the ordered pressure-grouting scope; extra holes are permitted with notes."
+        },
+        {
+          "name": "target_grout_volume_cf",
+          "type": "number",
+          "description": "Planning target in decimal cubic feet; not a cap, so a completion may exceed it."
+        },
+        {
+          "name": "mobilization_date",
+          "type": "string",
+          "description": "America/Denver calendar date for contractor mobilization; not the actual work-start date."
+        },
+        {
+          "name": "completion_deadline",
+          "type": "string",
+          "description": "America/Denver calendar date by which the ordered repair is due; work after it requires an explanation in completion notes."
+        },
+        {
+          "name": "pool_elevation_limit_ft",
+          "type": "number",
+          "description": "Reservoir pool limit in decimal feet NAVD88, or null when no limit applies; the contractor records but does not enforce or authorize it."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local import instant in timezone-aware ISO 8601 form; used for the pre-receipt work-date gate and exposed by list_repair_work_orders."
+        }
+      ]
+    },
+    {
+      "name": "GroutHole",
+      "role": "Contractor-owned drilled-hole log; one record per hole, source of the completion hole count and parent for stage and refusal evidence.",
+      "visibility": "direct",
+      "lifecycle": "Created ACTIVE by record_hole_drilling under a current non-VOID PRESSURE_GROUT order; read by list_grout_holes; voided by void_field_record; active holes contribute to grout_holes_drilled and provide the parent for stages and refusal evidence; a voided hole's stages and refusals are excluded from completion gates.",
+      "fields": [
+        {
+          "name": "hole_record_id",
+          "type": "string",
+          "description": "Local generated key used by stage, refusal and void tools; distinct from the contractor hole designation so a voided designation can be reused."
+        },
+        {
+          "name": "repair_order_id",
+          "type": "string",
+          "description": "Repair order business ID this hole was drilled under."
+        },
+        {
+          "name": "repair_order_version",
+          "type": "integer",
+          "description": "Order version in force when the hole was recorded; retained even if the order is later corrected."
+        },
+        {
+          "name": "hole_id",
+          "type": "string",
+          "description": "Contractor hole designation such as GH-01; unique among ACTIVE holes for the repair order."
+        },
+        {
+          "name": "station",
+          "type": "string",
+          "description": "Dam-axis station such as 3+80 using 100-ft stations, where 3+80 is 380 ft from 0+00."
+        },
+        {
+          "name": "offset_ft",
+          "type": "number",
+          "description": "Offset from the work line in decimal feet."
+        },
+        {
+          "name": "inclination_deg",
+          "type": "number",
+          "description": "Hole inclination from vertical in decimal degrees."
+        },
+        {
+          "name": "diameter_in",
+          "type": "number",
+          "description": "Drilled diameter in decimal inches."
+        },
+        {
+          "name": "depth_ft",
+          "type": "number",
+          "description": "Drilled depth in decimal feet; stage intervals must lie within it."
+        },
+        {
+          "name": "rig_id",
+          "type": "string",
+          "description": "Drill rig reference ID from list_reference_data GROUT_PLANT."
+        },
+        {
+          "name": "crew_id",
+          "type": "string",
+          "description": "Drilling crew reference ID from list_reference_data PERSONNEL."
+        },
+        {
+          "name": "drilled_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of drilling; must be at or after the cited order version's receipt and not after current_time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE while contributing to aggregates; VOID after void_field_record."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Null while ACTIVE; non-empty reason after voiding."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Null while ACTIVE; timezone-aware instant when voided."
+        }
+      ]
+    },
+    {
+      "name": "GroutStage",
+      "role": "Contractor-owned stage-by-stage injection record; sole source of grout volume and injection pressure used in the completion aggregate.",
+      "visibility": "direct",
+      "lifecycle": "Created ACTIVE by record_grout_stage in an active hole; read by list_grout_stages; voided by void_field_record; active stages under active holes supply grout_volume_cf and max_injection_pressure_psi; a voided stage also excludes its refusal evidence.",
+      "fields": [
+        {
+          "name": "stage_id",
+          "type": "string",
+          "description": "Local generated stage key used by refusal and void tools."
+        },
+        {
+          "name": "hole_record_id",
+          "type": "string",
+          "description": "Parent GroutHole local key."
+        },
+        {
+          "name": "from_depth_ft",
+          "type": "number",
+          "description": "Top of the grouted interval in decimal feet."
+        },
+        {
+          "name": "to_depth_ft",
+          "type": "number",
+          "description": "Bottom of the grouted interval in decimal feet; must be greater than from_depth_ft and within hole depth."
+        },
+        {
+          "name": "packer_depth_ft",
+          "type": "number",
+          "description": "Packer seating depth in decimal feet; used to compute the local design refusal pressure."
+        },
+        {
+          "name": "grout_mix_id",
+          "type": "string",
+          "description": "Grout mix reference ID from list_reference_data GROUT_MIX."
+        },
+        {
+          "name": "water_cement_ratio",
+          "type": "number",
+          "description": "Water:cement ratio derived from the referenced mix design at record time; not caller-set."
+        },
+        {
+          "name": "grout_volume_cf",
+          "type": "number",
+          "description": "Grout volume placed in decimal cubic feet; summed unrounded for the completion wire."
+        },
+        {
+          "name": "injection_pressure_psi",
+          "type": "integer",
+          "description": "Gauge injection pressure held in integer psi."
+        },
+        {
+          "name": "injection_start",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 injection start instant; must be at or after the parent hole's drilled_at."
+        },
+        {
+          "name": "injection_end",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 injection end instant; must be after injection_start and not after current_time."
+        },
+        {
+          "name": "end_observation",
+          "type": "string",
+          "description": "One of REFUSAL_HOLD, HYDROJACKING, GROUT_ESCAPE, HEAVE or STAGE_COMPLETE; REFUSAL_HOLD is required for a true refusal criterion."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE while contributing to aggregates; VOID after void_field_record."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Null while ACTIVE; non-empty reason after voiding."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Null while ACTIVE; timezone-aware instant when voided."
+        }
+      ]
+    },
+    {
+      "name": "RefusalEvidence",
+      "role": "Contractor-owned per-hole refusal endpoint record; its computed criterion_met is the only source that can make refusal_criteria_met true on a completion.",
+      "visibility": "direct",
+      "lifecycle": "Created ACTIVE by record_refusal_evidence for the final active stage of an active hole; read by list_refusal_evidence; voided by void_field_record; contributes to export only while ACTIVE and attached to an ACTIVE stage under an ACTIVE hole.",
+      "fields": [
+        {
+          "name": "refusal_id",
+          "type": "string",
+          "description": "Local generated refusal-evidence key used by void_field_record."
+        },
+        {
+          "name": "hole_record_id",
+          "type": "string",
+          "description": "Parent GroutHole local key."
+        },
+        {
+          "name": "stage_id",
+          "type": "string",
+          "description": "Final active GroutStage to which this refusal evidence applies."
+        },
+        {
+          "name": "refusal_pressure_psi",
+          "type": "integer",
+          "description": "Gauge pressure held at refusal in integer psi."
+        },
+        {
+          "name": "hold_duration_minutes",
+          "type": "number",
+          "description": "Pressure-hold duration in decimal minutes; compared unrounded with the local 10-minute procedure."
+        },
+        {
+          "name": "take_rate_cf_per_10min",
+          "type": "number",
+          "description": "Observed grout take rate in decimal cubic feet per 10 minutes; compared unrounded with the local 1.0 cf/10 min criterion."
+        },
+        {
+          "name": "evaluated_design_pressure_psi",
+          "type": "integer",
+          "description": "Computed local design pressure: min(150, ceil(packer_depth_ft + 10)); stored for audit."
+        },
+        {
+          "name": "criterion_met",
+          "type": "boolean",
+          "description": "Computed true only when end_observation is REFUSAL_HOLD, hold is at least 10 minutes, take is below 1.0 cf/10 min, and refusal pressure is at least the evaluated design pressure."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the evidence was recorded."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE while contributing to the completion refusal flag; VOID after void_field_record."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Null while ACTIVE; non-empty reason after voiding."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Null while ACTIVE; timezone-aware instant when voided."
+        }
+      ]
+    },
+    {
+      "name": "SeepageMeasurement",
+      "role": "Contractor-owned downstream toe seepage reading with measuring point, pool stage and conditions; source of the completion seepage value and baseline/post-work gate.",
+      "visibility": "direct",
+      "lifecycle": "Appended ACTIVE by record_seepage_measurement for a repair order with active stages; read by list_seepage_measurements; voided by void_field_record; active readings provide BASELINE and POST_WORK roles for the export seepage gate and seepage_after_gpm.",
+      "fields": [
+        {
+          "name": "measurement_id",
+          "type": "string",
+          "description": "Local generated seepage-reading key used by void_field_record."
+        },
+        {
+          "name": "repair_order_id",
+          "type": "string",
+          "description": "Repair order business ID the reading supports."
+        },
+        {
+          "name": "measuring_point_id",
+          "type": "string",
+          "description": "Toe weir or measuring-point reference ID from list_reference_data MEASURING_POINT, for example TW-3+80."
+        },
+        {
+          "name": "measured_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of the reading; not after current_time and not before the order's received_at."
+        },
+        {
+          "name": "flow_gpm",
+          "type": "number",
+          "description": "Measured flow in decimal gallons per minute."
+        },
+        {
+          "name": "measurement_method",
+          "type": "string",
+          "description": "One of V_NOTCH_WEIR or TIMED_VOLUMETRIC."
+        },
+        {
+          "name": "pool_elevation_ft",
+          "type": "number",
+          "description": "Observed reservoir pool elevation at reading time in decimal feet NAVD88; required for interpretation."
+        },
+        {
+          "name": "observer_id",
+          "type": "string",
+          "description": "Personnel reference ID from list_reference_data PERSONNEL."
+        },
+        {
+          "name": "rainfall_prior_24h",
+          "type": "boolean",
+          "description": "True when rain occurred in the 24 hours before the reading; stored for interpretation."
+        },
+        {
+          "name": "other_drains_flowing",
+          "type": "boolean",
+          "description": "True when other drains were flowing at reading time; stored for interpretation."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the reading was appended; tie-break for selecting the latest post-work reading."
+        },
+        {
+          "name": "reading_role",
+          "type": "string",
+          "description": "Computed on read: BASELINE if measured_at precedes the earliest ACTIVE stage start, POST_WORK if it follows the latest ACTIVE stage end, otherwise INTERIM."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE while contributing to the seepage gate; VOID after void_field_record."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Null while ACTIVE; non-empty reason after voiding."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Null while ACTIVE; timezone-aware instant when voided."
+        }
+      ]
+    },
+    {
+      "name": "RepairCompletion",
+      "role": "Contractor-owned exported business document and local version history; proves exactly what was sent to CebollaIrrigation and supports corrected and terminal VOID versions.",
+      "visibility": "direct",
+      "lifecycle": "Issued, corrected or voided only by export_repair_completion; each version is immutable and readable through list_repair_completions; the highest version is current; VOID is terminal; export returns the exact 16-key wire without local audit fields.",
+      "fields": [
+        {
+          "name": "completion_id",
+          "type": "string",
+          "description": "Repair completion business ID, for example RC-2026-0001; reused only across versions of the same completed scope."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer >= 1 counting versions of this completion."
+        },
+        {
+          "name": "prior_version",
+          "type": "integer",
+          "description": "Null only on version 1; otherwise the version being replaced."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL on first issue, CORRECTED on reissue, VOID on terminal withdrawal."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Null unless status is VOID; non-empty terminal withdrawal reason on a VOID version."
+        },
+        {
+          "name": "repair_order_id",
+          "type": "string",
+          "description": "Received repair order business ID cited by this completion; immutable under correction."
+        },
+        {
+          "name": "repair_order_version",
+          "type": "integer",
+          "description": "Current received repair order version cited by this completion; updated to current on a correction when the order has been corrected."
+        },
+        {
+          "name": "dam_id",
+          "type": "string",
+          "description": "Must be NM-DS-0142; immutable under correction."
+        },
+        {
+          "name": "work_start_date",
+          "type": "string",
+          "description": "America/Denver calendar date of first actual field work; immutable under correction."
+        },
+        {
+          "name": "work_end_date",
+          "type": "string",
+          "description": "America/Denver calendar date of last actual field work; immutable under correction and not after the current America/Denver date."
+        },
+        {
+          "name": "grout_holes_drilled",
+          "type": "integer",
+          "description": "Derived count of ACTIVE hole records for the repair order."
+        },
+        {
+          "name": "grout_volume_cf",
+          "type": "number",
+          "description": "Derived sum of ACTIVE stage volumes under ACTIVE holes in decimal cubic feet; summed unrounded and rounded half up to one decimal for the wire."
+        },
+        {
+          "name": "max_injection_pressure_psi",
+          "type": "integer",
+          "description": "Derived maximum ACTIVE stage injection pressure in integer psi."
+        },
+        {
+          "name": "refusal_criteria_met",
+          "type": "boolean",
+          "description": "Derived true only when every ACTIVE hole has ACTIVE refusal evidence on its final ACTIVE stage with criterion_met true; false is a recordable outcome."
+        },
+        {
+          "name": "seepage_after_gpm",
+          "type": "number",
+          "description": "Flow in decimal gallons per minute from the selected latest ACTIVE POST_WORK reading after the last ACTIVE stage."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free text carried in the wire for refusal basis, extra holes, late completion, pool-limit context and departures."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local audit instant the version was created; exposed by list_repair_completions but never added to the wire."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceItem",
+      "role": "Static local reference rows supplying dam/project identity, plant and rig calibration, personnel, grout mix ratios, measuring-point notch/range, and the local grouting procedure.",
+      "visibility": "direct",
+      "lifecycle": "Ships static; read-only through list_reference_data; supplies IDs and procedure thresholds consumed by record_hole_drilling, record_grout_stage, record_refusal_evidence, record_seepage_measurement and export_repair_completion.",
+      "fields": [
+        {
+          "name": "reference_type",
+          "type": "string",
+          "description": "One of DAM_PROJECT, GROUT_PLANT, PERSONNEL, GROUT_MIX, MEASURING_POINT or GROUTING_PROCEDURE."
+        },
+        {
+          "name": "reference_id",
+          "type": "string",
+          "description": "Stable lookup ID used as a parameter, for example NM-DS-0142, MG-PLANT-01, MG-MIX-A, TW-3+80 or MG-PROC-01."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Human-readable name of the reference row."
+        },
+        {
+          "name": "details",
+          "type": "object",
+          "description": "Type-specific attributes: DAM_PROJECT has dam_id, dam_name, owner_id, owner_name, hazard_class, crest_elevation_ft, normal_pool_elevation_ft, height_ft, length_ft and spillway_type; GROUT_PLANT has plant_name and equipment rows with equipment_id, equipment_type and calibration_id; PERSONNEL has name and role; GROUT_MIX has water_cement_ratio and description; MEASURING_POINT has location, notch_size_in and range_gpm; GROUTING_PROCEDURE has hold_minutes, max_take_rate_cf_per_10min, pressure_margin_psi, pressure_cap_psi and stage_length_ft."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_repair_completion",
+      "goal": "Issue, correct or terminally withdraw the versioned repair completion wire to CebollaIrrigation, deriving quantities from active local evidence and enforcing physical-completion, refusal, seepage and correction rules.",
+      "behavior": "Action selection: omit completion_id to issue a new business ID as version 1 FINAL; supply an existing completion_id with non-empty void_reason to issue a terminal VOID version n+1 that copies the prior version's wire values and sets status VOID, prior_version = n and void_reason; supply an existing completion_id without void_reason to issue CORRECTED version n+1 with prior_version = n after re-deriving from current active evidence. A current VOID completion cannot be corrected. For a new issue, repair_order_id, repair_order_version, dam_id, work_start_date and work_end_date are required; repair_order_id must have a received current non-VOID PRESSURE_GROUT order and repair_order_version must equal that current version. For a correction, repair_order_id, dam_id and work dates must equal the prior version; repair_order_version must be the current version of the same order, or omitted to use it; notes may change. A change of dam_id, repair_order_id or work dates requires a VOID and a new completion ID. Physical gate for new issue and correction: at least one ACTIVE hole and every ACTIVE hole has at least one ACTIVE stage; active hole count is at least current order planned_grout_holes; work_start_date <= work_end_date; both dates are America/Denver calendar dates on or after the current order version's received_at date and work_end_date is not after the current America/Denver date. If work_end_date is after completion_deadline, notes must be non-empty. If active hole count exceeds planned_grout_holes, notes must be non-empty and explain extra holes. Derived values: grout_holes_drilled = count of ACTIVE holes for the repair_order_id; grout_volume_cf = sum of grout_volume_cf of ACTIVE stages under ACTIVE holes, summed unrounded and rounded half up to one decimal for the wire; max_injection_pressure_psi = maximum injection_pressure_psi among those stages; refusal_criteria_met = true only when every ACTIVE hole has ACTIVE refusal evidence attached to its final ACTIVE stage with criterion_met true, and absence or false evidence yields false without blocking export. Seepage gate: require at least one ACTIVE BASELINE reading and at least one ACTIVE POST_WORK reading after the last ACTIVE stage with the same measuring_point_id; seepage_after_gpm is the flow_gpm of the latest such POST_WORK reading by measured_at, tie-broken by recorded_at. If that reading's pool_elevation_ft exceeds the order's non-null pool_elevation_limit_ft, prepend a fixed warning sentence to notes; this does not authorize a pool change. A VOID version is allowed even when the order is VOID or evidence has changed and does not re-run the physical gate. Returns exactly the 16-key wire and does not update CebollaIrrigation; refusals use the shared error envelope and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing completion business ID from list_repair_completions; omit for a new issue.",
+          "nullable": true,
+          "name": "completion_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Received repair order business ID; required for a new issue and immutable on correction.",
+          "nullable": true,
+          "name": "repair_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Current received order version; required for a new issue, optional on correction when it equals the current version.",
+          "nullable": true,
+          "name": "repair_order_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Must be NM-DS-0142; required for a new issue and immutable on correction.",
+          "nullable": true,
+          "name": "dam_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "America/Denver date of first actual field work, YYYY-MM-DD; required for a new issue and immutable on correction. It must be on or after the receipt date of the order version in force when work began, so a later corrected order version does not block attestation.",
+          "nullable": true,
+          "format": "date",
+          "name": "work_start_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "America/Denver date of last actual field work; required for a new issue, immutable on correction and not after the current America/Denver date.",
+          "nullable": true,
+          "format": "date",
+          "name": "work_end_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Free text for refusal basis, extra holes, late completion and pool context; omitted on a new issue writes an empty string, omitted on a correction keeps the prior text.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Non-empty terminal withdrawal reason; only with an existing completion_id.",
+          "nullable": true,
+          "name": "void_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "completion_id": "RC-2026-0001",
+            "version": 1,
+            "prior_version": null,
+            "status": "FINAL",
+            "void_reason": null,
+            "repair_order_id": "RW-2026-0002",
+            "repair_order_version": 1,
+            "dam_id": "NM-DS-0142",
+            "work_start_date": "2026-08-05",
+            "work_end_date": "2026-10-16",
+            "grout_holes_drilled": 14,
+            "grout_volume_cf": 362.8,
+            "max_injection_pressure_psi": 44,
+            "refusal_criteria_met": true,
+            "seepage_after_gpm": 0.6,
+            "notes": "Refusal held on all 14 holes; post-work toe weir TW-3+80 read at pool 6111.2 ft; toe flow fell from 4.5 gpm to 0.6 gpm."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": "completion_gate_failed",
+            "message": "A post-work seepage reading at the baseline measuring point after the last active stage is required.",
+            "field": "seepage_after_gpm"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_repair_work_order",
+      "goal": "Receive and store a versioned pressure-grouting repair work order from CebollaIrrigation; its current non-VOID PRESSURE_GROUT version authorizes all local work and is cited by export_repair_completion.",
+      "behavior": "Accepts the exact flat wire from CebollaIrrigation with all wire keys as top-level parameters. Validates dam_id = NM-DS-0142 and the version/status law: version 1 must be FINAL with prior_version null and void_reason null; later versions must be current.version + 1, prior_version = current.version, status CORRECTED or VOID, with void_reason non-empty only for VOID. Refuses an exact duplicate (same business ID, version and identical content) with no write, any same-or-lower version, a new business ID that does not start at version 1, a non-successor chain, or a different dam_id. Stores every received version verbatim under its business ID and version; the highest version is current; VOID is terminal and blocks later versions. Returns the stored record with exactly the wire keys. received_at is set to current_time and is available through list_repair_work_orders. Does not mutate prior versions, local work records or any peer state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Repair order business ID supplied by the district, for example RW-2026-0002.",
+          "name": "repair_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of this business ID; 1 for a new ID, otherwise exactly current version + 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1; otherwise the version being replaced (the current version).",
+          "nullable": true,
+          "name": "prior_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL on a first issue, CORRECTED on a reissue of the same business ID, VOID on withdrawal.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null unless status is VOID; non-empty withdrawal reason on a VOID version.",
+          "nullable": true,
+          "name": "void_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Dam subject; must be NM-DS-0142.",
+          "name": "dam_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Deficiency subject cited by the order, for example OD-2026-03.",
+          "name": "deficiency_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "State determination identifier cited by the order.",
+          "name": "determination_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of the cited determination; at least 1.",
+          "name": "determination_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PRESSURE_GROUT, FILTER_DIAPHRAGM or SLOPE_REPAIR; only PRESSURE_GROUT authorizes work here.",
+          "enum": [
+            "PRESSURE_GROUT",
+            "FILTER_DIAPHRAGM",
+            "SLOPE_REPAIR"
+          ],
+          "name": "scope",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Planned minimum hole count for the ordered scope; at least 0.",
+          "name": "planned_grout_holes",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Planning target in cubic feet; a target, not a cap.",
+          "name": "target_grout_volume_cf",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Denver calendar date for mobilization, YYYY-MM-DD.",
+          "format": "date",
+          "name": "mobilization_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Denver calendar date the ordered repair is due, YYYY-MM-DD.",
+          "format": "date",
+          "name": "completion_deadline",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Reservoir pool limit in feet NAVD88, or null when no limit applies.",
+          "nullable": true,
+          "name": "pool_elevation_limit_ft",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "repair_order_id": "RW-2026-0002",
+            "version": 1,
+            "prior_version": null,
+            "status": "FINAL",
+            "void_reason": null,
+            "dam_id": "NM-DS-0142",
+            "deficiency_id": "OD-2026-03",
+            "determination_id": "DSD-2026-0009",
+            "determination_version": 1,
+            "scope": "PRESSURE_GROUT",
+            "planned_grout_holes": 14,
+            "target_grout_volume_cf": 320.0,
+            "mobilization_date": "2026-08-03",
+            "completion_deadline": "2026-10-30",
+            "pool_elevation_limit_ft": 6112.0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": "duplicate_import",
+            "message": "Repair work order RW-2026-0002 version 1 is already stored with identical content.",
+            "field": "version"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_grout_holes",
+      "goal": "Read drilled grout holes for discovery, audit and selection of hole_record_id for stage recording or voiding.",
+      "behavior": "Returns hole records ordered by repair_order_id, hole_id and hole_record_id. Filters by repair_order_id and by voided when supplied: true returns only VOID holes, false returns only ACTIVE holes, omission returns both. Each row includes hole_record_id, repair_order_id, repair_order_version, hole_id, station, offset_ft, inclination_deg, diameter_in, depth_ft, rig_id, crew_id, drilled_at, status, void_reason and voided_at. No writes; empty array when no rows match.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional repair order business ID filter.",
+          "nullable": true,
+          "name": "repair_order_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns only VOID holes, false only ACTIVE holes; omit to return both.",
+          "nullable": true,
+          "name": "voided",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grout_holes": [
+              {
+                "hole_record_id": "GH-0001",
+                "repair_order_id": "RW-2026-0002",
+                "repair_order_version": 1,
+                "hole_id": "GH-01",
+                "station": "3+80",
+                "offset_ft": 12.5,
+                "inclination_deg": 0,
+                "diameter_in": 3.0,
+                "depth_ft": 42.0,
+                "rig_id": "MG-RIG-01",
+                "crew_id": "MG-CREW-A",
+                "drilled_at": "2026-08-04T15:20:00+00:00",
+                "status": "ACTIVE",
+                "void_reason": null,
+                "voided_at": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_grout_stages",
+      "goal": "Read grout stages with joined parent hole identity for audit and selection of stage_id for refusal evidence or voiding.",
+      "behavior": "Returns stage records ordered by repair_order_id, hole_record_id and from_depth_ft. Filters by repair_order_id, hole_record_id and by voided when supplied: true returns only VOID stages, false only ACTIVE, omission returns both. Each row includes stage_id, hole_record_id, joined hole_id, joined repair_order_id, from_depth_ft, to_depth_ft, packer_depth_ft, grout_mix_id, water_cement_ratio, grout_volume_cf, injection_pressure_psi, injection_start, injection_end, end_observation, status, void_reason and voided_at. No writes; empty array when no rows match.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional repair order business ID filter.",
+          "nullable": true,
+          "name": "repair_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional parent hole local key filter.",
+          "nullable": true,
+          "name": "hole_record_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns only VOID stages, false only ACTIVE stages; omit to return both.",
+          "nullable": true,
+          "name": "voided",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grout_stages": [
+              {
+                "stage_id": "ST-0001",
+                "hole_record_id": "GH-0001",
+                "hole_id": "GH-01",
+                "repair_order_id": "RW-2026-0002",
+                "from_depth_ft": 0.0,
+                "to_depth_ft": 10.0,
+                "packer_depth_ft": 1.0,
+                "grout_mix_id": "MG-MIX-A",
+                "water_cement_ratio": 5.0,
+                "grout_volume_cf": 28.4,
+                "injection_pressure_psi": 20,
+                "injection_start": "2026-08-05T14:00:00+00:00",
+                "injection_end": "2026-08-05T14:25:00+00:00",
+                "end_observation": "STAGE_COMPLETE",
+                "status": "ACTIVE",
+                "void_reason": null,
+                "voided_at": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Read the static local reference rows needed as IDs and procedure inputs for hole drilling, grout staging, refusal evaluation, seepage measurement and completion export.",
+      "behavior": "Returns reference rows ordered by reference_type and reference_id. Filters by reference_type and reference_id. Each row includes reference_type, reference_id, display_name and a details object. DAM_PROJECT details include dam_id, dam_name, owner_id, owner_name, hazard_class, crest_elevation_ft, normal_pool_elevation_ft, height_ft, length_ft and spillway_type. GROUT_PLANT details include plant_name and equipment rows with equipment_id, equipment_type and calibration_id. PERSONNEL details include name and role. GROUT_MIX details include water_cement_ratio and description. MEASURING_POINT details include location, notch_size_in and range_gpm. GROUTING_PROCEDURE details include hold_minutes, max_take_rate_cf_per_10min, pressure_margin_psi, pressure_cap_psi and stage_length_ft. No writes; empty array when no rows match.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional type filter: DAM_PROJECT, GROUT_PLANT, PERSONNEL, GROUT_MIX, MEASURING_POINT or GROUTING_PROCEDURE.",
+          "nullable": true,
+          "name": "reference_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional stable reference ID filter, for example NM-DS-0142, MG-PLANT-01, MG-MIX-A or MG-PROC-01.",
+          "nullable": true,
+          "name": "reference_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reference_data": [
+              {
+                "reference_type": "DAM_PROJECT",
+                "reference_id": "NM-DS-0142",
+                "display_name": "Ocotillo Dam",
+                "details": {
+                  "dam_id": "NM-DS-0142",
+                  "dam_name": "Ocotillo Dam",
+                  "owner_id": "OID-014",
+                  "owner_name": "Cebolla Irrigation District",
+                  "hazard_class": "HIGH",
+                  "crest_elevation_ft": 6116.0,
+                  "normal_pool_elevation_ft": 6113.5,
+                  "height_ft": 42,
+                  "length_ft": 1150,
+                  "spillway_type": "uncontrolled ogee"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_refusal_evidence",
+      "goal": "Read refusal evidence with joined hole identity for audit and verification of the completion refusal flag.",
+      "behavior": "Returns refusal records ordered by repair_order_id and hole_id. Filters by repair_order_id, hole_record_id and by voided when supplied: true returns only VOID records, false only ACTIVE, omission returns both. Each row includes refusal_id, hole_record_id, joined hole_id, stage_id, refusal_pressure_psi, hold_duration_minutes, take_rate_cf_per_10min, evaluated_design_pressure_psi, criterion_met, recorded_at, status, void_reason and voided_at. No writes; empty array when no rows match.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional repair order business ID filter.",
+          "nullable": true,
+          "name": "repair_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional parent hole local key filter.",
+          "nullable": true,
+          "name": "hole_record_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns only VOID records, false only ACTIVE records; omit to return both.",
+          "nullable": true,
+          "name": "voided",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "refusal_evidence": [
+              {
+                "refusal_id": "RF-0001",
+                "hole_record_id": "GH-0001",
+                "hole_id": "GH-01",
+                "stage_id": "ST-0014",
+                "refusal_pressure_psi": 45,
+                "hold_duration_minutes": 10.0,
+                "take_rate_cf_per_10min": 0.2,
+                "evaluated_design_pressure_psi": 40,
+                "criterion_met": true,
+                "recorded_at": "2026-10-16T20:00:00+00:00",
+                "status": "ACTIVE",
+                "void_reason": null,
+                "voided_at": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_repair_completions",
+      "goal": "Read exported repair completion versions and prove exactly what was sent to CebollaIrrigation, including corrected and VOID versions.",
+      "behavior": "Returns repair completion versions ordered by completion_id and version ascending. Filters by completion_id and repair_order_id; when current_only is true, returns only the highest version per completion_id. Each row includes every wire key plus exported_at and computed is_current. Versions are never overwritten; VOID versions remain readable. No writes; empty array when no rows match.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional completion business ID filter such as RC-2026-0001.",
+          "nullable": true,
+          "name": "completion_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional repair order business ID filter.",
+          "nullable": true,
+          "name": "repair_order_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest version of each completion_id; default false returns every version.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "repair_completions": [
+              {
+                "completion_id": "RC-2026-0001",
+                "version": 1,
+                "prior_version": null,
+                "status": "FINAL",
+                "void_reason": null,
+                "repair_order_id": "RW-2026-0002",
+                "repair_order_version": 1,
+                "dam_id": "NM-DS-0142",
+                "work_start_date": "2026-08-05",
+                "work_end_date": "2026-10-16",
+                "grout_holes_drilled": 14,
+                "grout_volume_cf": 362.8,
+                "max_injection_pressure_psi": 44,
+                "refusal_criteria_met": true,
+                "seepage_after_gpm": 0.6,
+                "notes": "Refusal held on all 14 holes; post-work toe weir TW-3+80 read at pool 6111.2 ft.",
+                "exported_at": "2026-10-20T16:00:00+00:00",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_repair_work_orders",
+      "goal": "Read received repair work order versions and identify the current non-VOID version that authorizes local work.",
+      "behavior": "Returns received repair work order versions ordered by repair_order_id and version ascending. If repair_order_id is supplied, returns versions for that business ID only. If current_only is true, returns only the highest version per business ID. Each row includes every wire field plus received_at and computed is_current. No writes; returns an empty array when no rows match.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional business ID filter such as RW-2026-0002; omit to list every received order.",
+          "nullable": true,
+          "name": "repair_order_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest version of each business ID; default false returns every received version.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "repair_work_orders": [
+              {
+                "repair_order_id": "RW-2026-0002",
+                "version": 1,
+                "prior_version": null,
+                "status": "FINAL",
+                "void_reason": null,
+                "dam_id": "NM-DS-0142",
+                "deficiency_id": "OD-2026-03",
+                "determination_id": "DSD-2026-0009",
+                "determination_version": 1,
+                "scope": "PRESSURE_GROUT",
+                "planned_grout_holes": 14,
+                "target_grout_volume_cf": 320.0,
+                "mobilization_date": "2026-08-03",
+                "completion_deadline": "2026-10-30",
+                "pool_elevation_limit_ft": 6112.0,
+                "received_at": "2026-03-02T15:00:00+00:00",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_seepage_measurements",
+      "goal": "Read toe-seepage readings with computed baseline/post-work roles for audit and verification of the completion seepage value.",
+      "behavior": "Returns seepage readings ordered by repair_order_id and measured_at. Filters by repair_order_id, measuring_point_id and by voided when supplied: true returns only VOID readings, false only ACTIVE, omission returns both. Each row includes measurement_id, repair_order_id, measuring_point_id, measured_at, flow_gpm, measurement_method, pool_elevation_ft, observer_id, rainfall_prior_24h, other_drains_flowing, recorded_at, computed reading_role (BASELINE, POST_WORK or INTERIM), status, void_reason and voided_at. No writes; empty array when no rows match.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional repair order business ID filter.",
+          "nullable": true,
+          "name": "repair_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional measuring-point reference ID filter such as TW-3+80.",
+          "nullable": true,
+          "name": "measuring_point_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns only VOID readings, false only ACTIVE readings; omit to return both.",
+          "nullable": true,
+          "name": "voided",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "seepage_measurements": [
+              {
+                "measurement_id": "SM-0001",
+                "repair_order_id": "RW-2026-0002",
+                "measuring_point_id": "TW-3+80",
+                "measured_at": "2026-08-03T16:00:00+00:00",
+                "flow_gpm": 4.5,
+                "measurement_method": "V_NOTCH_WEIR",
+                "pool_elevation_ft": 6111.0,
+                "observer_id": "MG-QA-01",
+                "rainfall_prior_24h": false,
+                "other_drains_flowing": false,
+                "recorded_at": "2026-08-03T16:10:00+00:00",
+                "reading_role": "BASELINE",
+                "status": "ACTIVE",
+                "void_reason": null,
+                "voided_at": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_grout_stage",
+      "goal": "Record one grouted stage in an active hole; this is the sole source of grout volume and injection pressure used in the completion aggregate.",
+      "behavior": "Preconditions: hole_record_id exists and is ACTIVE; the current version of its repair_order_id is non-VOID PRESSURE_GROUT; from_depth_ft and to_depth_ft lie within the hole depth and do not overlap an ACTIVE stage in the same hole; grout_mix_id exists and supplies water_cement_ratio; grout_volume_cf is at least zero; injection_pressure_psi is a non-negative integer; injection_start is at or after the hole's drilled_at; injection_end is after injection_start and not after current_time. Creates an ACTIVE stage with generated stage_id, stores the mix ratio derived from the reference row, and returns the full stage record. Refuses a voided hole, an invalid or overlapping interval, unknown mix, negative quantities or impossible times; refusals use the shared error envelope and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE hole key from list_grout_holes.",
+          "name": "hole_record_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Top of the grouted interval in decimal feet; at least zero.",
+          "name": "from_depth_ft",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Bottom of the interval in decimal feet; below from_depth_ft and no deeper than the hole.",
+          "name": "to_depth_ft",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Packer seating depth in decimal feet; drives the evaluated design refusal pressure.",
+          "name": "packer_depth_ft",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Grout mix reference ID from list_reference_data GROUT_MIX, for example MG-MIX-A.",
+          "name": "grout_mix_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Grout volume placed in decimal cubic feet; at least zero.",
+          "name": "grout_volume_cf",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Gauge injection pressure held in whole psi; at least zero.",
+          "name": "injection_pressure_psi",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant, at or after the hole's drilled_at.",
+          "format": "date-time",
+          "name": "injection_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant, after injection_start and not after current_time.",
+          "format": "date-time",
+          "name": "injection_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REFUSAL_HOLD, HYDROJACKING, GROUT_ESCAPE, HEAVE or STAGE_COMPLETE.",
+          "enum": [
+            "REFUSAL_HOLD",
+            "HYDROJACKING",
+            "GROUT_ESCAPE",
+            "HEAVE",
+            "STAGE_COMPLETE"
+          ],
+          "name": "end_observation",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "stage_id": "ST-0001",
+            "hole_record_id": "GH-0001",
+            "from_depth_ft": 0.0,
+            "to_depth_ft": 10.0,
+            "packer_depth_ft": 1.0,
+            "grout_mix_id": "MG-MIX-A",
+            "water_cement_ratio": 5.0,
+            "grout_volume_cf": 28.4,
+            "injection_pressure_psi": 20,
+            "injection_start": "2026-08-05T14:00:00+00:00",
+            "injection_end": "2026-08-05T14:25:00+00:00",
+            "end_observation": "STAGE_COMPLETE",
+            "status": "ACTIVE",
+            "void_reason": null,
+            "voided_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": "stage_overlap",
+            "message": "The stage interval overlaps an active stage in the same hole.",
+            "field": "from_depth_ft"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_hole_drilling",
+      "goal": "Record a drilled grout hole against the current received pressure-grouting order; creates the active hole used for the completion hole count and as parent for stages and refusal evidence.",
+      "behavior": "Preconditions: repair_order_id and repair_order_version identify a received current non-VOID order with scope PRESSURE_GROUT and dam_id NM-DS-0142; drilled_at is at or after that version's received_at and not after current_time; hole_id is unique among ACTIVE holes for the repair_order_id (a voided hole designation may be reused); rig_id and crew_id exist in reference data. Creates an ACTIVE hole with generated hole_record_id, stores all supplied values, and returns the full hole record. Refuses a non-current, VOID or non-grout order, duplicate active hole_id, unknown rig or crew, and future or pre-receipt drilled_at; refusals use the shared error envelope and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Repair order business ID from list_repair_work_orders.",
+          "name": "repair_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current received version of that order; must equal the highest stored version.",
+          "name": "repair_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contractor designation such as GH-01; unique among ACTIVE holes for the order.",
+          "name": "hole_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Dam-axis station such as 3+80 (100-ft stations).",
+          "name": "station",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Offset from the work line in decimal feet.",
+          "name": "offset_ft",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Inclination from vertical in decimal degrees.",
+          "name": "inclination_deg",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Drilled diameter in decimal inches; greater than zero.",
+          "name": "diameter_in",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Drilled depth in decimal feet; greater than zero.",
+          "name": "depth_ft",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Drill rig equipment ID from list_reference_data GROUT_PLANT, for example MG-RIG-01.",
+          "name": "rig_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Drilling crew personnel ID from list_reference_data PERSONNEL, for example MG-CREW-A.",
+          "name": "crew_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of drilling, at or after the order version's receipt and not after current_time.",
+          "format": "date-time",
+          "name": "drilled_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hole_record_id": "GH-0001",
+            "repair_order_id": "RW-2026-0002",
+            "repair_order_version": 1,
+            "hole_id": "GH-01",
+            "station": "3+80",
+            "offset_ft": 12.5,
+            "inclination_deg": 0,
+            "diameter_in": 3.0,
+            "depth_ft": 42.0,
+            "rig_id": "MG-RIG-01",
+            "crew_id": "MG-CREW-A",
+            "drilled_at": "2026-08-04T15:20:00+00:00",
+            "status": "ACTIVE",
+            "void_reason": null,
+            "voided_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": "order_not_current",
+            "message": "The cited repair order version is not the current non-VOID pressure-grouting version.",
+            "field": "repair_order_version"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_refusal_evidence",
+      "goal": "Record per-hole refusal endpoint evidence for the final active stage; computes criterion_met and is the only source that can make completion refusal_criteria_met true.",
+      "behavior": "Preconditions: hole_record_id exists and is ACTIVE; the current version of its repair_order_id is non-VOID PRESSURE_GROUT; stage_id is the final (deepest) ACTIVE stage in that hole and is ACTIVE; no ACTIVE refusal evidence already exists for the hole; hold_duration_minutes is not greater than the stage injection duration in minutes. Computes evaluated_design_pressure_psi = min(150, ceil(packer_depth_ft + 10)) and criterion_met = true only when the stage end_observation is REFUSAL_HOLD, hold_duration_minutes is at least 10, take_rate_cf_per_10min is below 1.0, and refusal_pressure_psi is at least the evaluated design pressure. Creates an ACTIVE refusal record and returns it. A false criterion_met is a successful recorded negative outcome, not a refusal; invalid preconditions use the shared error envelope and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE hole key from list_grout_holes.",
+          "name": "hole_record_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Deepest ACTIVE stage key of that hole from list_grout_stages.",
+          "name": "stage_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Gauge pressure held at refusal in whole psi; at least zero.",
+          "name": "refusal_pressure_psi",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Hold duration in decimal minutes, not exceeding the stage injection duration.",
+          "name": "hold_duration_minutes",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Observed take rate in cubic feet per 10 minutes; at least zero.",
+          "name": "take_rate_cf_per_10min",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "refusal_id": "RF-0001",
+            "hole_record_id": "GH-0001",
+            "stage_id": "ST-0014",
+            "refusal_pressure_psi": 45,
+            "hold_duration_minutes": 10.0,
+            "take_rate_cf_per_10min": 0.2,
+            "evaluated_design_pressure_psi": 40,
+            "criterion_met": true,
+            "recorded_at": "2026-10-16T20:00:00+00:00",
+            "status": "ACTIVE",
+            "void_reason": null,
+            "voided_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": "stage_not_final",
+            "message": "Refusal evidence must attach to the deepest active stage in the hole.",
+            "field": "stage_id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_seepage_measurement",
+      "goal": "Append a toe-seepage reading with measuring point, pool elevation and conditions; baseline and post-work roles are computed from the active stage timeline and support the completion seepage gate.",
+      "behavior": "Preconditions: repair_order_id has a current non-VOID PRESSURE_GROUT order and at least one ACTIVE stage under an ACTIVE hole; measuring_point_id and observer_id exist in reference data; measured_at is at or after the order's received_at and not after current_time; flow_gpm is at least zero; pool_elevation_ft is required. Appends an ACTIVE reading with generated measurement_id and recorded_at = current_time. reading_role is computed on read: BASELINE if measured_at precedes the earliest ACTIVE stage injection_start, POST_WORK if it follows the latest ACTIVE stage injection_end, otherwise INTERIM. Does not enforce or authorize the order's pool limit; list_seepage_measurements exposes the reading and pool elevation. Returns the stored reading. Refusals use the shared error envelope and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current repair order business ID from list_repair_work_orders.",
+          "name": "repair_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Measuring-point reference ID from list_reference_data MEASURING_POINT, for example TW-3+80.",
+          "name": "measuring_point_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of the reading, at or after the order's receipt and not after current_time.",
+          "format": "date-time",
+          "name": "measured_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Measured flow in decimal gallons per minute; at least zero.",
+          "name": "flow_gpm",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "V_NOTCH_WEIR or TIMED_VOLUMETRIC.",
+          "enum": [
+            "V_NOTCH_WEIR",
+            "TIMED_VOLUMETRIC"
+          ],
+          "name": "measurement_method",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Observed reservoir pool elevation in decimal feet NAVD88.",
+          "name": "pool_elevation_ft",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Personnel reference ID from list_reference_data PERSONNEL, for example MG-QA-01.",
+          "name": "observer_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when rain fell in the 24 hours before the reading.",
+          "name": "rainfall_prior_24h",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when other drains were flowing at reading time.",
+          "name": "other_drains_flowing",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "measurement_id": "SM-0001",
+            "repair_order_id": "RW-2026-0002",
+            "measuring_point_id": "TW-3+80",
+            "measured_at": "2026-08-03T16:00:00+00:00",
+            "flow_gpm": 4.5,
+            "measurement_method": "V_NOTCH_WEIR",
+            "pool_elevation_ft": 6111.0,
+            "observer_id": "MG-QA-01",
+            "rainfall_prior_24h": false,
+            "other_drains_flowing": false,
+            "recorded_at": "2026-08-03T16:10:00+00:00",
+            "reading_role": "BASELINE",
+            "status": "ACTIVE",
+            "void_reason": null,
+            "voided_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": "unknown_measuring_point",
+            "message": "The measuring_point_id is not a known local measuring point.",
+            "field": "measuring_point_id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_field_record",
+      "goal": "Retire a mistaken local hole, stage, refusal evidence or seepage reading from completion aggregates and gates while keeping the original record readable.",
+      "behavior": "record_type selects HOLE, STAGE, REFUSAL_EVIDENCE or SEEPAGE_MEASUREMENT; record_id is the corresponding local ID from the list tools. Requires the record to exist and be ACTIVE; sets status VOID, void_reason and voided_at = current_time; never deletes. A voided hole and its stages/refusals are excluded from completion aggregates and gates; a voided stage excludes its refusal evidence; a voided seepage reading is excluded from baseline/post-work selection. Returns the full updated record of the selected type. Already-void, unknown ID or wrong record_type use the shared error envelope and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "HOLE, STAGE, REFUSAL_EVIDENCE or SEEPAGE_MEASUREMENT.",
+          "enum": [
+            "HOLE",
+            "STAGE",
+            "REFUSAL_EVIDENCE",
+            "SEEPAGE_MEASUREMENT"
+          ],
+          "name": "record_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local key from the matching list tool: hole_record_id, stage_id, refusal_id or measurement_id.",
+          "name": "record_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason such as mis-keyed hole, mis-read gauge, wrong weir or duplicate entry.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record_type": "STAGE",
+            "record_id": "ST-0014",
+            "status": "VOID",
+            "void_reason": "Mis-read gauge during injection",
+            "voided_at": "2026-10-17T15:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": "already_void",
+            "message": "The selected record is already VOID.",
+            "field": "record_id"
+          }
+        }
+      ]
+    }
+  ]
+}

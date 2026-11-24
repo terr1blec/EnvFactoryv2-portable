@@ -1,0 +1,1032 @@
+{
+  "name": "PinecrestChildSubsidy",
+  "description": "PinecrestChildSubsidy is the child care subsidy claims adjudicator's console for the 2026-27 Colorado program year. The claims specialist imports Maple Grove Early Learning's versioned attendance claims, checks them against the CCDF-CO-2026 rate schedule and authorized hours, and exports versioned PAID, DENIED, or VOID remittance advices naming the exact claim version.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "AttendanceClaim",
+      "role": "Received peer-owned evidence of monthly attendance from MapleGroveEarlyLearning; the adjudication subject and source of claim identity, hours, rate, and amount.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_attendance_claim from the declared MapleGroveEarlyLearning handoff. Each successful import stores the wire verbatim with local receipt metadata; the highest received claim_version per claim_id is current, lower versions remain readable and superseded, and stored wire values are never edited. preview_attendance_claim_adjudication and export_remittance_advice consume the current version; get_attendance_claim and list_attendance_claims read all versions.",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Peer-owned attendance claim business ID; stable across corrections and used as the claim identity."
+        },
+        {
+          "name": "claim_version",
+          "type": "integer",
+          "description": "Peer version integer starting at 1; the highest held version for claim_id is current."
+        },
+        {
+          "name": "claim_type",
+          "type": "string",
+          "description": "ORIGINAL or ADJUSTMENT; ADJUSTMENT must carry prior_claim_id."
+        },
+        {
+          "name": "prior_claim_id",
+          "type": "string",
+          "description": "Null for ORIGINAL; for ADJUSTMENT, names an earlier claim whose current remittance must be PAID."
+        },
+        {
+          "name": "provider_site_id",
+          "type": "string",
+          "description": "Provider site ID from the claim wire; MGEL-0142 is the seeded in-network Juniper County site."
+        },
+        {
+          "name": "child_id",
+          "type": "string",
+          "description": "Peer child ID; used with child rate basis, rate lookup, and duplicate coverage."
+        },
+        {
+          "name": "billing_month",
+          "type": "string",
+          "description": "America/Denver billing month in YYYY-MM; import requires a strictly completed Denver month."
+        },
+        {
+          "name": "authorized_hours",
+          "type": "number",
+          "description": "Decimal hours in 0.25 increments, nonnegative; caps payable hours."
+        },
+        {
+          "name": "attended_hours",
+          "type": "number",
+          "description": "Decimal hours in 0.25 increments, nonnegative; used for arithmetic checks and allowed hours."
+        },
+        {
+          "name": "hourly_rate",
+          "type": "number",
+          "description": "USD per hour, nonnegative and at most 2 decimal places; compared with the care-level maximum."
+        },
+        {
+          "name": "claimed_amount",
+          "type": "number",
+          "description": "USD, nonnegative and at most 2 decimal places; must equal round(attended_hours times hourly_rate, 2)."
+        },
+        {
+          "name": "claim_status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN; a current WITHDRAWN claim blocks PAID and DENIED export."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC source submission timestamp; import requires it at or before current_time."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local receipt timestamp set to current_time at import; read-only and outside the wire."
+        },
+        {
+          "name": "import_sequence",
+          "type": "integer",
+          "description": "Local monotonic receipt sequence; orders same-time imports and is read-only."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived true when this claim_version is the highest held version for claim_id."
+        },
+        {
+          "name": "latest_remittance",
+          "type": "object",
+          "description": "Derived current remittance reference for this exact claim_id and claim_version, or null; contains remittance_id, remittance_version, decision, and is_current."
+        }
+      ]
+    },
+    {
+      "name": "RemittanceAdvice",
+      "role": "Pinecrest-owned versioned payment decision and the only outbound wire to MapleGroveEarlyLearning; authorizes only the named claim_id and claim_version.",
+      "visibility": "direct",
+      "lifecycle": "Created or versioned only by export_remittance_advice for a held current attendance claim. The highest remittance_version per remittance_id is current; prior versions remain readable, a new version may correct decision, amount, paid_date, or cited claim_version while claim_id stays fixed, and VOID is terminal. Decision derives from current stored evidence in this order: a current WITHDRAWN claim permits only a VOID of an existing current PAID remittance; an ORIGINAL claim is DENIED with DUPLICATE when another ORIGINAL claim for the same child_id, provider_site_id, and billing_month has a current PAID remittance; missing or inactive child rate basis, non-network or non-Juniper provider, or no applicable CCDF-CO-2026 rate entry is DENIED with NOT_ELIGIBLE; hourly_rate above the care-level maximum or claimed_amount not equal to round(attended_hours times hourly_rate, 2) is DENIED with RATE_MISMATCH; otherwise PAID for round(min(attended_hours, authorized_hours) times hourly_rate, 2). An ADJUSTMENT requires prior_claim_id to name a current PAID claim for the same child, provider site, and billing_month, is treated as an additional payable amount and never netted against that prior payment, and otherwise is DENIED with NOT_ELIGIBLE. get_remittance_advice and list_remittance_advices read all versions and compute currentness and staleness.",
+      "fields": [
+        {
+          "name": "remittance_id",
+          "type": "string",
+          "description": "Pinecrest business ID generated on first version as REM-YYYY-MM-NNN; stable across corrections and terminal after VOID."
+        },
+        {
+          "name": "remittance_version",
+          "type": "integer",
+          "description": "Integer starting at 1; the highest held version for remittance_id is current."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Exact attendance claim ID authorized; immutable for this remittance_id."
+        },
+        {
+          "name": "claim_version",
+          "type": "integer",
+          "description": "Exact attendance claim version authorized; may change to a newer current claim version in a correction."
+        },
+        {
+          "name": "provider_site_id",
+          "type": "string",
+          "description": "Copied from the attendance claim; MGEL-0142 in the seeded network."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "PAID, DENIED, or VOID."
+        },
+        {
+          "name": "paid_amount",
+          "type": "number",
+          "description": "USD with two decimals; computed for PAID and 0.00 for DENIED or VOID."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Null for PAID; NOT_ELIGIBLE, RATE_MISMATCH, or DUPLICATE for DENIED; VOIDED for VOID."
+        },
+        {
+          "name": "paid_date",
+          "type": "string",
+          "description": "America/Denver calendar date of the payment or decision, computed at export from current_time."
+        },
+        {
+          "name": "remittance_at",
+          "type": "string",
+          "description": "ISO 8601 UTC export timestamp, computed from current_time."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived true when this remittance_version is the highest held version for remittance_id."
+        },
+        {
+          "name": "stale",
+          "type": "boolean",
+          "description": "Derived for a current non-VOID advice: true when its claim version is superseded or current evidence would change decision, reason, or amount."
+        },
+        {
+          "name": "stale_reason",
+          "type": "string",
+          "description": "CLAIM_VERSION_SUPERSEDED or EVIDENCE_CHANGED when stale; otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "ChildRateBasis",
+      "role": "Operator-maintained administrative mapping from a child to county and care level, used only to select the rate schedule and decide whether a rate basis exists.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced by set_child_rate_basis, with child_id as the key. Only an ACTIVE basis effective on the first day of the billing_month in America/Denver supports eligibility. Changing a basis never rewrites or voids claims or remittances, but can make current remittances stale on read. list_child_rate_bases reads it.",
+      "fields": [
+        {
+          "name": "child_id",
+          "type": "string",
+          "description": "The child whose rate basis is administered; unique key for the local record."
+        },
+        {
+          "name": "county_code",
+          "type": "string",
+          "description": "JUNIPER-CO for this office; used for schedule lookup."
+        },
+        {
+          "name": "care_level",
+          "type": "string",
+          "description": "INFANT, TODDLER, or PRESCHOOL; selects the CCDF-CO-2026 rate row."
+        },
+        {
+          "name": "effective_start_date",
+          "type": "string",
+          "description": "First covered America/Denver date; null means open start."
+        },
+        {
+          "name": "effective_end_date",
+          "type": "string",
+          "description": "Last covered America/Denver date; null means open end."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or INACTIVE; only ACTIVE can support eligibility."
+        }
+      ]
+    },
+    {
+      "name": "RateScheduleEntry",
+      "role": "Seeded CCDF-CO-2026 reference maximum hourly rate for a county and care level; supplies the rate check and payment math.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only reference. list_rate_schedule reads it. An entry covers a billing_month when it is effective on the first day of that America/Denver month. Seeded Juniper County rows are PRESCHOOL 12.50, TODDLER 13.75, and INFANT 15.00, effective 2026-07-01 through 2027-06-30.",
+      "fields": [
+        {
+          "name": "schedule_code",
+          "type": "string",
+          "description": "CCDF-CO-2026, the shared subsidy rate schedule code."
+        },
+        {
+          "name": "county_code",
+          "type": "string",
+          "description": "JUNIPER-CO for the seeded Juniper County rows."
+        },
+        {
+          "name": "care_level",
+          "type": "string",
+          "description": "INFANT, TODDLER, or PRESCHOOL."
+        },
+        {
+          "name": "effective_start_date",
+          "type": "string",
+          "description": "First covered America/Denver date."
+        },
+        {
+          "name": "effective_end_date",
+          "type": "string",
+          "description": "Last covered America/Denver date."
+        },
+        {
+          "name": "max_hourly_rate",
+          "type": "number",
+          "description": "USD maximum hourly rate with two decimals."
+        }
+      ]
+    },
+    {
+      "name": "ProviderSite",
+      "role": "Seeded provider-network reference used to verify that the claim's provider site is an in-network Juniper County site.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only reference. list_provider_sites reads it. MGEL-0142 is seeded as Maple Grove Early Learning, JUNIPER-CO, in-network, effective 2026-07-01 through 2027-06-30. It is not a mirror of licensing decisions.",
+      "fields": [
+        {
+          "name": "provider_site_id",
+          "type": "string",
+          "description": "Provider site business ID; MGEL-0142 is the seeded site."
+        },
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Maple Grove Early Learning for MGEL-0142."
+        },
+        {
+          "name": "county_code",
+          "type": "string",
+          "description": "JUNIPER-CO."
+        },
+        {
+          "name": "in_network",
+          "type": "boolean",
+          "description": "True when the site is in the Pinecrest network for this office."
+        },
+        {
+          "name": "effective_start_date",
+          "type": "string",
+          "description": "First covered America/Denver date."
+        },
+        {
+          "name": "effective_end_date",
+          "type": "string",
+          "description": "Last covered America/Denver date."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_remittance_advice",
+      "goal": "Produce the declared remittance-advice handoff to MapleGroveEarlyLearning: create a new remittance or a new version of an existing remittance_id for a held current claim version, emitting exactly the agreed wire keys.",
+      "behavior": "Preconditions: claim_id and claim_version are held and claim_version is the current highest received version; otherwise refuse CLAIM_NOT_FOUND or CLAIM_VERSION_NOT_CURRENT. If remittance_id is provided, it must exist and its claim_id must equal claim_id; otherwise refuse REMITTANCE_NOT_FOUND or CLAIM_ID_MISMATCH. A remittance whose current decision is VOID is terminal and cannot receive another version. If remittance_id is omitted, generate the next REM-{billing_month}-{sequence} ID and version 1; this is refused when the exact claim_id and claim_version already has any current remittance, or when the claim_id already has a current non-VOID remittance for any version, because a new version of that remittance_id must be used. decision VOID is allowed only for an existing remittance_id whose current decision is PAID, requires reason_code VOIDED, sets paid_amount 0.00, and makes that remittance_id terminal; it is the only allowed decision when the current claim is WITHDRAWN. PAID and DENIED are refused when the current claim is WITHDRAWN. For PAID or DENIED, the requested decision and reason_code must exactly match the adjudication order in RemittanceAdvice lifecycle; otherwise refuse DECISION_CONFLICT or REASON_CONFLICT. PAID requires reason_code null or omitted; DENIED requires NOT_ELIGIBLE, RATE_MISMATCH, or DUPLICATE; VOID requires VOIDED. On success, store the next integer remittance version with provider_site_id copied from the claim, paid_amount computed as round half-up to 2 decimals of min(attended_hours, authorized_hours) times hourly_rate for PAID or 0.00 for DENIED or VOID, paid_date equal to the current America/Denver date, and remittance_at equal to current_time UTC. Return exactly the 10 wire keys with no extra fields. Refusals use the shared success-false error envelope and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Held attendance claim business ID being adjudicated.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact held claim version; must be the current highest version.",
+          "name": "claim_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PAID, DENIED, or VOID.",
+          "enum": [
+            "PAID",
+            "DENIED",
+            "VOID"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Omit or null for PAID; NOT_ELIGIBLE, RATE_MISMATCH or DUPLICATE for DENIED; VOIDED for VOID.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing remittance to version; omit to create a new one.",
+          "nullable": true,
+          "name": "remittance_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_paid",
+          "return": {
+            "remittance_id": "REM-2026-08-021",
+            "remittance_version": 1,
+            "claim_id": "ATT-2026-08-021",
+            "claim_version": 2,
+            "provider_site_id": "MGEL-0142",
+            "decision": "PAID",
+            "paid_amount": 412.5,
+            "reason_code": null,
+            "paid_date": "2026-09-15",
+            "remittance_at": "2026-09-15T16:30:00Z"
+          }
+        },
+        {
+          "label": "success_void",
+          "return": {
+            "remittance_id": "REM-2026-08-021",
+            "remittance_version": 2,
+            "claim_id": "ATT-2026-08-021",
+            "claim_version": 3,
+            "provider_site_id": "MGEL-0142",
+            "decision": "VOID",
+            "paid_amount": 0.0,
+            "reason_code": "VOIDED",
+            "paid_date": "2026-09-18",
+            "remittance_at": "2026-09-18T17:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_attendance_claim",
+      "goal": "Read one stored attendance claim by claim_id and exact or current claim_version, retaining every wire field plus local receipt metadata and the latest remittance reference.",
+      "behavior": "Requires claim_id. If claim_version is omitted, returns the highest held version for that claim_id; if provided, returns that exact version. Refuses CLAIM_NOT_FOUND if not held. Reads never write. Returns every wire field plus received_at, import_sequence, is_current, and latest_remittance, where latest_remittance is null or the most recent remittance advice naming this exact claim_id and claim_version, with fields remittance_id, remittance_version, decision, and is_current.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Attendance claim business ID whose stored version is read.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact peer version; omit for the highest held version for claim_id.",
+          "nullable": true,
+          "name": "claim_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "ATT-2026-07-021",
+            "claim_version": 1,
+            "claim_type": "ORIGINAL",
+            "prior_claim_id": null,
+            "provider_site_id": "MGEL-0142",
+            "child_id": "CHD-2026-3352",
+            "billing_month": "2026-07",
+            "authorized_hours": 40.0,
+            "attended_hours": 36.0,
+            "hourly_rate": 12.5,
+            "claimed_amount": 450.0,
+            "claim_status": "SUBMITTED",
+            "submitted_at": "2026-08-03T15:00:00Z",
+            "received_at": "2026-08-03T15:05:00Z",
+            "import_sequence": 1,
+            "is_current": true,
+            "latest_remittance": {
+              "remittance_id": "REM-2026-07-021",
+              "remittance_version": 1,
+              "decision": "PAID",
+              "is_current": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_remittance_advice",
+      "goal": "Read one produced remittance advice by remittance_id and exact or current remittance_version, retaining every wire field plus currentness and staleness.",
+      "behavior": "Requires remittance_id. If remittance_version is omitted, returns the highest held version for that remittance_id; if provided, returns that exact version. Refuses REMITTANCE_NOT_FOUND if not held. Reads never write. Returns every wire field plus is_current, stale, and stale_reason. stale is computed for a current non-VOID advice: true when its claim_id has a higher current claim_version with stale_reason CLAIM_VERSION_SUPERSEDED, or when re-adjudicating its exact claim_id and claim_version with current basis and reference would change decision, reason_code, or paid_amount with stale_reason EVIDENCE_CHANGED; otherwise stale is false and stale_reason is null. Non-current and VOID advices have stale false.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Remittance advice business ID to read.",
+          "name": "remittance_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact version; omit for the highest held version.",
+          "nullable": true,
+          "name": "remittance_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "remittance_id": "REM-2026-08-021",
+            "remittance_version": 1,
+            "claim_id": "ATT-2026-08-021",
+            "claim_version": 2,
+            "provider_site_id": "MGEL-0142",
+            "decision": "PAID",
+            "paid_amount": 412.5,
+            "reason_code": null,
+            "paid_date": "2026-09-15",
+            "remittance_at": "2026-09-15T16:30:00Z",
+            "is_current": true,
+            "stale": false,
+            "stale_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_attendance_claim",
+      "goal": "Receive and store MapleGroveEarlyLearning's versioned attendance claim wire exactly as sent; it is the only inbound claim path and its stored records feed preview and export.",
+      "behavior": "Preconditions: the caller supplies the 13 flat wire keys, no payload wrapper and no extra fields. Validates claim_id and provider_site_id nonempty, claim_version at least 1, claim_type ORIGINAL or ADJUSTMENT, prior_claim_id null for ORIGINAL and non-null for ADJUSTMENT, billing_month YYYY-MM, authorized_hours and attended_hours nonnegative multiples of 0.25, hourly_rate and claimed_amount nonnegative with at most 2 decimals, claim_status SUBMITTED or WITHDRAWN, submitted_at ISO 8601 UTC at or before current_time, and billing_month strictly before the current America/Denver month. Refuses an exact duplicate of an already held claim_id and claim_version, the same claim_id and claim_version with any different wire value, and a new version of an existing claim_id that changes child_id, provider_site_id, or billing_month. A valid version not already held is stored verbatim with received_at equal to current_time, the next import_sequence, and is_current true only when it is the highest held version for claim_id; lower versions are stored as superseded; a well-formed claim that will later be DENIED is accepted. Returns the stored AttendanceClaim record. Refusals use the shared success-false error envelope and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Peer-owned claim business ID, stable across versions.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Peer integer version, at least 1; highest held version is current.",
+          "name": "claim_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ORIGINAL or ADJUSTMENT.",
+          "enum": [
+            "ORIGINAL",
+            "ADJUSTMENT"
+          ],
+          "name": "claim_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for ORIGINAL; the earlier claim ID for ADJUSTMENT.",
+          "nullable": true,
+          "name": "prior_claim_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provider site from the wire; MGEL-0142 is the in-network site.",
+          "name": "provider_site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer child ID used for rate basis and duplicate coverage.",
+          "name": "child_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Denver billing month, YYYY-MM, strictly before the current month.",
+          "name": "billing_month",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Authorized decimal hours in 0.25 increments; caps payable hours.",
+          "name": "authorized_hours",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Attended decimal hours in 0.25 increments.",
+          "name": "attended_hours",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Claimed USD hourly rate, at most two decimals.",
+          "name": "hourly_rate",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Claimed USD amount, at most two decimals; must equal round(attended x rate, 2).",
+          "name": "claimed_amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "name": "claim_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source submission timestamp, ISO 8601 UTC with Z or +00:00.",
+          "name": "submitted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "ATT-2026-07-021",
+            "claim_version": 1,
+            "claim_type": "ORIGINAL",
+            "prior_claim_id": null,
+            "provider_site_id": "MGEL-0142",
+            "child_id": "CHD-2026-3352",
+            "billing_month": "2026-07",
+            "authorized_hours": 40.0,
+            "attended_hours": 36.0,
+            "hourly_rate": 12.5,
+            "claimed_amount": 450.0,
+            "claim_status": "SUBMITTED",
+            "submitted_at": "2026-08-03T15:00:00Z",
+            "received_at": "2026-08-03T15:05:00Z",
+            "import_sequence": 1,
+            "is_current": true,
+            "latest_remittance": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Attendance claim ATT-2026-07-021 version 1 is already held with identical wire values.",
+              "field": "claim_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_attendance_claims",
+      "goal": "List and page through stored attendance claims with filters for child, provider, billing month, claim status, currentness, and current remittance decision.",
+      "behavior": "Returns a paginated list of stored claim versions. Filters are combined with AND; current_only defaults true and returns only the highest version per claim_id. decision matches the current remittance decision for the exact claim version. Sort is received_at descending, then import_sequence descending. Each item has the get_attendance_claim shape. Refuses page below 1 or page_size below 1 or above 100 with the shared error envelope. Reads never write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional child ID filter.",
+          "nullable": true,
+          "name": "child_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional provider site ID filter.",
+          "nullable": true,
+          "name": "provider_site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional America/Denver YYYY-MM filter.",
+          "nullable": true,
+          "name": "billing_month",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional SUBMITTED or WITHDRAWN filter.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "claim_status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional PAID, DENIED or VOID filter on the current remittance.",
+          "enum": [
+            "PAID",
+            "DENIED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true (default) return only the highest version per claim_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 through 100, default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "claim_id": "ATT-2026-07-021",
+                "claim_version": 1,
+                "claim_type": "ORIGINAL",
+                "prior_claim_id": null,
+                "provider_site_id": "MGEL-0142",
+                "child_id": "CHD-2026-3352",
+                "billing_month": "2026-07",
+                "authorized_hours": 40.0,
+                "attended_hours": 36.0,
+                "hourly_rate": 12.5,
+                "claimed_amount": 450.0,
+                "claim_status": "SUBMITTED",
+                "submitted_at": "2026-08-03T15:00:00Z",
+                "received_at": "2026-08-03T15:05:00Z",
+                "import_sequence": 1,
+                "is_current": true,
+                "latest_remittance": {
+                  "remittance_id": "REM-2026-07-021",
+                  "remittance_version": 1,
+                  "decision": "PAID",
+                  "is_current": true
+                }
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_child_rate_bases",
+      "goal": "List and page through child rate bases for audit and discovery, filtered by child or status.",
+      "behavior": "Returns a paginated list of child rate bases. Optional child_id and status filters are combined with AND. Sort is child_id ascending. Each item has child_id, county_code, care_level, effective_start_date, effective_end_date, and status. Refuses page below 1 or page_size below 1 or above 100 with the shared error envelope. Reads never write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional child ID filter.",
+          "nullable": true,
+          "name": "child_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional ACTIVE or INACTIVE filter.",
+          "enum": [
+            "ACTIVE",
+            "INACTIVE"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 through 100, default 50.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "child_id": "CHD-2026-3352",
+                "county_code": "JUNIPER-CO",
+                "care_level": "PRESCHOOL",
+                "effective_start_date": "2026-07-01",
+                "effective_end_date": "2027-06-30",
+                "status": "ACTIVE"
+              }
+            ],
+            "page": 1,
+            "page_size": 50,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_provider_sites",
+      "goal": "Read the seeded provider site reference, especially MGEL-0142's Juniper County in-network status and effective window.",
+      "behavior": "Optional provider_site_id filter. Returns items with provider_site_id, legal_name, county_code, in_network, effective_start_date, and effective_end_date. Refuses invalid filters with the shared error envelope. Reads never write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional provider site ID filter; MGEL-0142 is the seeded site.",
+          "nullable": true,
+          "name": "provider_site_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "provider_site_id": "MGEL-0142",
+                "legal_name": "Maple Grove Early Learning",
+                "county_code": "JUNIPER-CO",
+                "in_network": true,
+                "effective_start_date": "2026-07-01",
+                "effective_end_date": "2027-06-30"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_rate_schedule",
+      "goal": "Read the seeded CCDF-CO-2026 rate schedule entries used for rate checks and payment math, optionally filtered by care level and billing month.",
+      "behavior": "Requires county_code JUNIPER-CO. Optional care_level and billing_month filters are combined with AND; billing_month selects entries whose effective window covers the first day of that America/Denver month. Returns items with schedule_code, county_code, care_level, effective_start_date, effective_end_date, and max_hourly_rate. Refuses invalid filters with the shared error envelope. Reads never write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "JUNIPER-CO, the only county served by this office.",
+          "enum": [
+            "JUNIPER-CO"
+          ],
+          "name": "county_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional INFANT, TODDLER or PRESCHOOL filter.",
+          "enum": [
+            "INFANT",
+            "TODDLER",
+            "PRESCHOOL"
+          ],
+          "nullable": true,
+          "name": "care_level",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional YYYY-MM month; selects rows effective on its first day.",
+          "nullable": true,
+          "name": "billing_month",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "schedule_code": "CCDF-CO-2026",
+                "county_code": "JUNIPER-CO",
+                "care_level": "PRESCHOOL",
+                "effective_start_date": "2026-07-01",
+                "effective_end_date": "2027-06-30",
+                "max_hourly_rate": 12.5
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_remittance_advices",
+      "goal": "List and page through produced remittance advices with filters for claim, provider site, decision, and currentness, retaining every wire field.",
+      "behavior": "Returns a paginated list of remittance versions. Filters are combined with AND; current_only defaults true and returns only the highest version per remittance_id. Sort is remittance_at descending, then remittance_id ascending, then remittance_version descending. Each item has the get_remittance_advice shape. Refuses page below 1 or page_size below 1 or above 100 with the shared error envelope. Reads never write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional attendance claim ID filter.",
+          "nullable": true,
+          "name": "claim_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional provider site ID filter.",
+          "nullable": true,
+          "name": "provider_site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional PAID, DENIED or VOID filter.",
+          "enum": [
+            "PAID",
+            "DENIED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true (default) return only the highest version per remittance_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 through 100, default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "remittance_id": "REM-2026-08-021",
+                "remittance_version": 1,
+                "claim_id": "ATT-2026-08-021",
+                "claim_version": 2,
+                "provider_site_id": "MGEL-0142",
+                "decision": "PAID",
+                "paid_amount": 412.5,
+                "reason_code": null,
+                "paid_date": "2026-09-15",
+                "remittance_at": "2026-09-15T16:30:00Z",
+                "is_current": true,
+                "stale": false,
+                "stale_reason": null
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_attendance_claim_adjudication",
+      "goal": "Preview, without writing, the applicable rate, allowed hours, amount, and decision or reason that export would use for a held claim version.",
+      "behavior": "Requires claim_id; claim_version omitted means current. Refuses CLAIM_NOT_FOUND. Computes using current stored claim, child rate basis, provider site, and rate schedule. Returns claim_id, claim_version, is_current, exportable, proposed_decision, reason_code, applicable_rate, allowed_hours, calculated_paid_amount, voidable_remittance, and block_reason. proposed_decision is PAID or DENIED for a current SUBMITTED claim, VOID when a current WITHDRAWN claim has an earlier current PAID remittance to void, and null when no remittance action is available. applicable_rate is the matching CCDF-CO-2026 row or null; allowed_hours is min(attended_hours, authorized_hours) when a rate exists, else null; calculated_paid_amount is the rounded PAID amount or 0.00. exportable is false for a superseded claim version with block_reason SUPERSEDED_CLAIM_VERSION, a WITHDRAWN claim with no voidable payment with block_reason CLAIM_WITHDRAWN, or an exact claim version with a current VOID remittance with block_reason REMITTANCE_VOID_TERMINAL; otherwise true. voidable_remittance is the current PAID remittance to void, or null. Reads never write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Attendance claim business ID to preview.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact held peer version; omit for the highest held version.",
+          "nullable": true,
+          "name": "claim_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "ATT-2026-07-021",
+            "claim_version": 1,
+            "is_current": true,
+            "exportable": true,
+            "proposed_decision": "PAID",
+            "reason_code": null,
+            "applicable_rate": {
+              "schedule_code": "CCDF-CO-2026",
+              "county_code": "JUNIPER-CO",
+              "care_level": "PRESCHOOL",
+              "effective_start_date": "2026-07-01",
+              "effective_end_date": "2027-06-30",
+              "max_hourly_rate": 12.5
+            },
+            "allowed_hours": 36.0,
+            "calculated_paid_amount": 450.0,
+            "voidable_remittance": null,
+            "block_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_child_rate_basis",
+      "goal": "Create or replace the operator-maintained child rate basis for a child_id, supplying the county and care-level mapping plus effective window used by eligibility and rate lookup.",
+      "behavior": "Upserts the single rate basis keyed by child_id. Validates county_code JUNIPER-CO, care_level INFANT, TODDLER, or PRESCHOOL, status ACTIVE or INACTIVE, and effective_start_date not after effective_end_date when both are supplied; omitted dates are stored null as open ends. On success, replaces the existing basis for child_id and returns the stored record. This does not alter claims, remittances, provider sites, or rate entries; a change can make current remittances stale on read. Refuses invalid values with the shared error envelope and leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Child whose rate basis is created or replaced; unique local key.",
+          "name": "child_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "JUNIPER-CO, the only county served by this office.",
+          "enum": [
+            "JUNIPER-CO"
+          ],
+          "name": "county_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INFANT, TODDLER or PRESCHOOL; selects the CCDF-CO-2026 rate row.",
+          "enum": [
+            "INFANT",
+            "TODDLER",
+            "PRESCHOOL"
+          ],
+          "name": "care_level",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE or INACTIVE; only ACTIVE supports eligibility.",
+          "enum": [
+            "ACTIVE",
+            "INACTIVE"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First covered Denver date YYYY-MM-DD; omit for open start.",
+          "nullable": true,
+          "name": "effective_start_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Last covered Denver date YYYY-MM-DD; omit for open end.",
+          "nullable": true,
+          "name": "effective_end_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "child_id": "CHD-2026-3352",
+            "county_code": "JUNIPER-CO",
+            "care_level": "PRESCHOOL",
+            "effective_start_date": "2026-07-01",
+            "effective_end_date": "2027-06-30",
+            "status": "ACTIVE"
+          }
+        }
+      ]
+    }
+  ]
+}

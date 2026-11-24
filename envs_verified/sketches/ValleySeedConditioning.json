@@ -1,0 +1,2913 @@
+{
+  "name": "ValleySeedConditioning",
+  "description": "Conditioning plant supervisor's console for the 2026 SkagitSeed spinach-seed certification program. It imports grower lot deliveries, lab reports, certification decisions and dealer orders; records conditioning and sample draws; exports sample orders, stock availability and tag-and-ship shipment confirmations against current certification.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "ReferenceData",
+      "role": "Member-local static lookups for program, field, crop, variety, class, test, facility, packaging and counterparty validation and discovery.",
+      "visibility": "direct",
+      "lifecycle": "Read by get_reference_data; consulted by every import and local write. Never mutated by any tool.",
+      "fields": [
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Always SKAGIT-SEED-2026."
+        },
+        {
+          "name": "fields",
+          "type": "array",
+          "description": "Field objects with field_id, field_name, acreage and grower; includes FLD-SK-0142 Riverbend Spinach Block 7, 12.5 acres, Skagit Growers Cooperative."
+        },
+        {
+          "name": "crop_codes",
+          "type": "array",
+          "description": "SPINACH, BEET and CABBAGE; SPINACH is the 2026 crop."
+        },
+        {
+          "name": "varieties",
+          "type": "array",
+          "description": "Olympia for the 2026 crop."
+        },
+        {
+          "name": "certification_classes",
+          "type": "array",
+          "description": "CERTIFIED, BREEDER, FOUNDATION and REGISTERED."
+        },
+        {
+          "name": "lab_methods",
+          "type": "array",
+          "description": "AOSA-2026."
+        },
+        {
+          "name": "seed_tests",
+          "type": "array",
+          "description": "PURITY, GERMINATION and NOXIOUS_WEED."
+        },
+        {
+          "name": "approved_facility",
+          "type": "object",
+          "description": "Valley Seed Conditioning, Mount Vernon, WA; permit_status ACTIVE."
+        },
+        {
+          "name": "package_size_lb",
+          "type": "number",
+          "description": "Illustrative 50 lb package unit used for package math."
+        },
+        {
+          "name": "counterparties",
+          "type": "array",
+          "description": "Role/name/city/state rows for SkagitGrowersCoop, PugetSeedLab, WashingtonSeedCertification and CascadeSeedTrade."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/Los_Angeles for all calendar-date evaluations."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        }
+      ]
+    },
+    {
+      "name": "LotDelivery",
+      "role": "The imported grower lot delivery is the only authority by which seed enters the plant and the source of the lot_id used downstream.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_lot_delivery; every version is retained and read by list_lot_deliveries. The current non-WITHDRAWN version gates conditioning, sampling and availability.",
+      "fields": [
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Producer business ID."
+        },
+        {
+          "name": "delivery_version",
+          "type": "integer",
+          "description": "Higher is newer; currentness is the highest non-WITHDRAWN version."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "SKAGIT-SEED-2026."
+        },
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field reference, e.g. FLD-SK-0142."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Grower lot business ID carried by all downstream records."
+        },
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "SPINACH for the 2026 crop."
+        },
+        {
+          "name": "variety",
+          "type": "string",
+          "description": "Olympia for the 2026 crop."
+        },
+        {
+          "name": "gross_weight_lb",
+          "type": "number",
+          "description": "Gross delivered weight in pounds; positive."
+        },
+        {
+          "name": "moisture_percent",
+          "type": "number",
+          "description": "Moisture percentage as JSON number 0-100."
+        },
+        {
+          "name": "field_inspection_result_id",
+          "type": "string",
+          "description": "Cited grower evidence; not independently verified by this console."
+        },
+        {
+          "name": "field_inspection_result_version",
+          "type": "integer",
+          "description": "Cited field-inspection result version."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 physical delivery event; corrections of a wrong event time require a new delivery_id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED or WITHDRAWN."
+        },
+        {
+          "name": "supersedes_delivery_version",
+          "type": "integer",
+          "description": "Null only on a first version; otherwise names the exact predecessor."
+        }
+      ]
+    },
+    {
+      "name": "ConditioningRun",
+      "role": "The plant's local record that a delivered lot was conditioned and its saleable and screening quantities were defined.",
+      "visibility": "direct",
+      "lifecycle": "record_conditioning_run creates v1 or a corrected RECORDED version; void_conditioning_run creates a VOID version; list_conditioning_runs reads all versions. Only a current non-VOID run contributes conditioned on-hand.",
+      "fields": [
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "Auto-allocated RUN-2026-series business ID, or caller-supplied unique ID on first creation."
+        },
+        {
+          "name": "run_version",
+          "type": "integer",
+          "description": "Higher is newer; currentness is the highest non-VOID version."
+        },
+        {
+          "name": "supersedes_run_version",
+          "type": "integer",
+          "description": "Null only on a first version; otherwise names the exact predecessor."
+        },
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Source lot delivery business ID."
+        },
+        {
+          "name": "delivery_version",
+          "type": "integer",
+          "description": "Exact source delivery version."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Derived from the source delivery."
+        },
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Derived from the source delivery."
+        },
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "Derived from the source delivery."
+        },
+        {
+          "name": "variety",
+          "type": "string",
+          "description": "Derived from the source delivery."
+        },
+        {
+          "name": "conditioned_quantity_lb",
+          "type": "number",
+          "description": "Saleable conditioned quantity in pounds; positive."
+        },
+        {
+          "name": "screenings_lb",
+          "type": "number",
+          "description": "Removed screenings/disposition quantity in pounds; non-negative."
+        },
+        {
+          "name": "conditioned_at",
+          "type": "string",
+          "description": "Timezone-aware physical conditioning event; corrections preserve it; wrong event time requires new run_id."
+        },
+        {
+          "name": "operator_id",
+          "type": "string",
+          "description": "Signed-in Valley Seed Conditioning supervisor; constant for the console."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RECORDED or VOID."
+        }
+      ]
+    },
+    {
+      "name": "SampleOrder",
+      "role": "The versioned request to PugetSeedLab for official, check or retest analysis of a conditioned lot.",
+      "visibility": "direct",
+      "lifecycle": "export_sample_order creates, corrects and withdraws flat wire versions; list_sample_orders reads all versions. Currentness is the highest non-WITHDRAWN version; the local conditioning link guards void_conditioning_run.",
+      "fields": [
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Auto-allocated SMP-2026-series business ID or caller-supplied unique ID."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Higher is newer."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "SKAGIT-SEED-2026."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Conditioned lot being sampled."
+        },
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Source delivery business ID."
+        },
+        {
+          "name": "delivery_version",
+          "type": "integer",
+          "description": "Exact source delivery version."
+        },
+        {
+          "name": "sample_type",
+          "type": "string",
+          "description": "OFFICIAL, CHECK or RETEST."
+        },
+        {
+          "name": "tests",
+          "type": "array",
+          "description": "Unordered set of PURITY, GERMINATION and NOXIOUS_WEED; no duplicates."
+        },
+        {
+          "name": "sample_weight_g",
+          "type": "number",
+          "description": "Sample weight in grams; positive."
+        },
+        {
+          "name": "sampled_at",
+          "type": "string",
+          "description": "Timezone-aware physical draw event; corrections preserve it; wrong event time requires new sample_order_id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN."
+        },
+        {
+          "name": "supersedes_sample_order_version",
+          "type": "integer",
+          "description": "Null only on a first version; otherwise names the exact predecessor."
+        },
+        {
+          "name": "local_conditioning_run_id",
+          "type": "string",
+          "description": "Local-only link to the active run used at creation; not part of the exported wire."
+        },
+        {
+          "name": "local_conditioning_run_version",
+          "type": "integer",
+          "description": "Local-only link version; not part of the exported wire."
+        }
+      ]
+    },
+    {
+      "name": "AnalysisReport",
+      "role": "Imported lot-level laboratory evidence from PugetSeedLab; evidence only, never certification authority.",
+      "visibility": "direct",
+      "lifecycle": "import_analysis_report creates FINAL first versions and later CORRECTED/VOID versions; list_analysis_reports reads all versions. Currentness is the highest non-VOID version.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Lab business ID."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Higher is newer."
+        },
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Cited sample-order business ID."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Exact cited sample-order version."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "SKAGIT-SEED-2026."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Must match the cited sample order's lot."
+        },
+        {
+          "name": "purity_percent",
+          "type": "number",
+          "description": "Purity percentage 0-100; null when not ordered or not resulted."
+        },
+        {
+          "name": "germination_percent",
+          "type": "number",
+          "description": "Germination percentage 0-100; null when not ordered or not resulted."
+        },
+        {
+          "name": "noxious_weed_seeds_per_lb",
+          "type": "number",
+          "description": "Noxious-weed seeds per pound; null when not ordered or not resulted."
+        },
+        {
+          "name": "method_code",
+          "type": "string",
+          "description": "AOSA-2026."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware issuance timestamp; must be after the cited sample draw and not future."
+        },
+        {
+          "name": "supersedes_report_version",
+          "type": "integer",
+          "description": "Null only on a first version; otherwise names the exact predecessor."
+        }
+      ]
+    },
+    {
+      "name": "CertificationDecision",
+      "role": "Imported WashingtonSeedCertification decision; the sole authority for CERTIFIED status and the named tag range.",
+      "visibility": "direct",
+      "lifecycle": "import_certification_decision creates FINAL first versions and later CORRECTED/VOID versions; list_certification_decisions reads all versions. Currentness is the highest non-VOID version.",
+      "fields": [
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Certification business ID."
+        },
+        {
+          "name": "decision_version",
+          "type": "integer",
+          "description": "Higher is newer."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "SKAGIT-SEED-2026."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot being certified."
+        },
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Field reference."
+        },
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "SPINACH for the 2026 crop."
+        },
+        {
+          "name": "variety",
+          "type": "string",
+          "description": "Olympia for the 2026 crop."
+        },
+        {
+          "name": "certification_class",
+          "type": "string",
+          "description": "CERTIFIED, BREEDER, FOUNDATION or REGISTERED."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "CERTIFIED, CONDITIONAL, REJECTED or WITHDRAWN."
+        },
+        {
+          "name": "analysis_report_id",
+          "type": "string",
+          "description": "Cited lab report ID; stored as cited reference without re-verification."
+        },
+        {
+          "name": "analysis_report_version",
+          "type": "integer",
+          "description": "Cited lab report version."
+        },
+        {
+          "name": "field_inspection_result_id",
+          "type": "string",
+          "description": "Cited field-inspection result ID; stored as cited reference without re-verification."
+        },
+        {
+          "name": "field_inspection_result_version",
+          "type": "integer",
+          "description": "Cited field-inspection result version."
+        },
+        {
+          "name": "tag_prefix",
+          "type": "string",
+          "description": "Tag prefix allocated by the certifying agency."
+        },
+        {
+          "name": "tag_start_number",
+          "type": "integer",
+          "description": "First tag number in the allocated range."
+        },
+        {
+          "name": "tag_end_number",
+          "type": "integer",
+          "description": "Last tag number in the allocated range."
+        },
+        {
+          "name": "tag_count",
+          "type": "integer",
+          "description": "Integer count; when positive equals end-start+1."
+        },
+        {
+          "name": "valid_through",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD, inclusive, evaluated in America/Los_Angeles."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Null when no conditions apply; otherwise the certifier's condition text. This console only supports shipping CONDITIONAL decisions when conditions is null."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Timezone-aware decision timestamp; not future."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID."
+        },
+        {
+          "name": "supersedes_decision_version",
+          "type": "integer",
+          "description": "Null only on a first version; otherwise names the exact predecessor."
+        }
+      ]
+    },
+    {
+      "name": "SeedAvailability",
+      "role": "The conditioning plant's local stock statement to CascadeSeedTrade; not certification and not a reservation.",
+      "visibility": "direct",
+      "lifecycle": "export_seed_availability creates new versions with AVAILABLE, HOLD, EXHAUSTED or WITHDRAWN status; list_seed_availabilities reads all versions. WITHDRAWN is terminal for the availability_id; only AVAILABLE can back a confirmation.",
+      "fields": [
+        {
+          "name": "availability_id",
+          "type": "string",
+          "description": "Auto-allocated AVAIL-2026-series business ID or caller-supplied unique ID."
+        },
+        {
+          "name": "availability_version",
+          "type": "integer",
+          "description": "Higher is newer; currentness is the highest non-WITHDRAWN version."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "SKAGIT-SEED-2026."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot being offered."
+        },
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "Must match the lot delivery."
+        },
+        {
+          "name": "variety",
+          "type": "string",
+          "description": "Must match the lot delivery."
+        },
+        {
+          "name": "quantity_lb",
+          "type": "number",
+          "description": "Available quantity in pounds; zero for EXHAUSTED."
+        },
+        {
+          "name": "package_size_lb",
+          "type": "number",
+          "description": "Package unit size in pounds; positive."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Available package count; zero for EXHAUSTED."
+        },
+        {
+          "name": "certification_decision_id",
+          "type": "string",
+          "description": "Cited certification decision ID."
+        },
+        {
+          "name": "certification_decision_version",
+          "type": "integer",
+          "description": "Cited decision version; must be current for AVAILABLE/HOLD/EXHAUSTED versions."
+        },
+        {
+          "name": "certification_class",
+          "type": "string",
+          "description": "Derived from the cited decision."
+        },
+        {
+          "name": "tag_prefix",
+          "type": "string",
+          "description": "Derived from the cited decision."
+        },
+        {
+          "name": "tag_start_number",
+          "type": "integer",
+          "description": "Derived from the cited decision."
+        },
+        {
+          "name": "tag_end_number",
+          "type": "integer",
+          "description": "Derived from the cited decision."
+        },
+        {
+          "name": "tag_count",
+          "type": "integer",
+          "description": "Derived from the cited decision."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "AVAILABLE, HOLD, EXHAUSTED or WITHDRAWN."
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "Timezone-aware timestamp set to current_time at issuance."
+        },
+        {
+          "name": "supersedes_availability_version",
+          "type": "integer",
+          "description": "Null only on a first version; otherwise names the exact predecessor."
+        }
+      ]
+    },
+    {
+      "name": "SeedOrder",
+      "role": "Imported dealer order and its local confirmation/reservation state; it reserves no custody until shipment confirmation.",
+      "visibility": "direct",
+      "lifecycle": "import_seed_order stores dealer versions; confirm_seed_order changes the current version's local confirmation_status to CONFIRMED; export_shipment_confirmation changes it to SHIPPED; a shipment VOID returns it to CONFIRMED when the order is still SUBMITTED; list_seed_orders reads wire and local fields.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Dealer business ID."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Higher is newer."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "SKAGIT-SEED-2026."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Ordered lot."
+        },
+        {
+          "name": "availability_id",
+          "type": "string",
+          "description": "Cited availability business ID."
+        },
+        {
+          "name": "availability_version",
+          "type": "integer",
+          "description": "Exact cited availability version."
+        },
+        {
+          "name": "quantity_lb",
+          "type": "number",
+          "description": "Ordered quantity in pounds; positive."
+        },
+        {
+          "name": "package_size_lb",
+          "type": "number",
+          "description": "Package unit size in pounds; positive."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Ordered package count; positive."
+        },
+        {
+          "name": "requested_ship_date",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Los_Angeles."
+        },
+        {
+          "name": "ship_to_name",
+          "type": "string",
+          "description": "Ship-to name."
+        },
+        {
+          "name": "ship_to_city",
+          "type": "string",
+          "description": "Ship-to city."
+        },
+        {
+          "name": "ship_to_state",
+          "type": "string",
+          "description": "Ship-to state."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED, CONFIRMED or CANCELLED in the dealer wire."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Timezone-aware dealer submission timestamp; not future."
+        },
+        {
+          "name": "supersedes_order_version",
+          "type": "integer",
+          "description": "Null only on a first version; otherwise names the exact predecessor."
+        },
+        {
+          "name": "confirmation_status",
+          "type": "string",
+          "description": "Local-only UNCONFIRMED, CONFIRMED, SHIPPED or CANCELLED; only the current order version counts for reservations."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "Local-only timestamp set by confirm_seed_order; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "ShipmentConfirmation",
+      "role": "The custody-transferring outbound wire recording carrier acceptance, exact certification decision and exact tags affixed.",
+      "visibility": "direct",
+      "lifecycle": "export_shipment_confirmation creates SHIPPED, CORRECTED and VOID versions; list_shipments reads all versions. VOID is terminal; tags are never reused.",
+      "fields": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Auto-allocated SHP-2026-series business ID or caller-supplied unique ID."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Higher is newer."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Source confirmed seed-order business ID."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact source order version."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "SKAGIT-SEED-2026."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Shipped lot."
+        },
+        {
+          "name": "crop_code",
+          "type": "string",
+          "description": "SPINACH for the 2026 crop."
+        },
+        {
+          "name": "variety",
+          "type": "string",
+          "description": "Olympia for the 2026 crop."
+        },
+        {
+          "name": "certification_decision_id",
+          "type": "string",
+          "description": "Exact decision authorising the tags."
+        },
+        {
+          "name": "certification_decision_version",
+          "type": "integer",
+          "description": "Exact decision version."
+        },
+        {
+          "name": "quantity_lb",
+          "type": "number",
+          "description": "Shipped quantity in pounds; positive."
+        },
+        {
+          "name": "package_size_lb",
+          "type": "number",
+          "description": "Package unit size in pounds."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Packages shipped; equals tag_count."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Carrier name."
+        },
+        {
+          "name": "tracking_number",
+          "type": "string",
+          "description": "Carrier tracking number."
+        },
+        {
+          "name": "tag_prefix",
+          "type": "string",
+          "description": "Inherited from the decision."
+        },
+        {
+          "name": "tag_start_number",
+          "type": "integer",
+          "description": "First tag number physically affixed."
+        },
+        {
+          "name": "tag_end_number",
+          "type": "integer",
+          "description": "Last tag number physically affixed."
+        },
+        {
+          "name": "tag_count",
+          "type": "integer",
+          "description": "Integer tag count; equals package_count."
+        },
+        {
+          "name": "shipped_at",
+          "type": "string",
+          "description": "Timezone-aware physical carrier-acceptance event; corrections preserve it; wrong event time requires VOID and new shipment_id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SHIPPED, CORRECTED or VOID."
+        },
+        {
+          "name": "supersedes_shipment_version",
+          "type": "integer",
+          "description": "Null only on a first version; otherwise names the exact predecessor."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "confirm_seed_order",
+      "goal": "Locally confirm a current dealer order and reserve its quantity, packages and tag capacity for a later shipment.",
+      "behavior": "Locally confirms the exact current order_id/order_version, which must have wire status SUBMITTED and local confirmation_status UNCONFIRMED. The order must name the current non-WITHDRAWN availability version with status AVAILABLE; that availability must cite the current non-VOID decision for the lot, decision CERTIFIED or CONDITIONAL with conditions null, valid_through>=requested_ship_date in America/Los_Angeles. Requires a current DELIVERED delivery and non-VOID conditioning run; remaining lot stock after non-VOID shipments and other CONFIRMED orders must cover quantity_lb, and remaining decision tag capacity after all used tags and other confirmed package reservations must cover package_count. On success sets confirmation_status=CONFIRMED and confirmed_at=current_time; it sends no wire. Returns the seed order with wire fields plus local confirmation fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dealer order business ID.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current order version to confirm.",
+          "name": "order_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "SO-2026-1120",
+            "order_version": 1,
+            "program_id": "SKAGIT-SEED-2026",
+            "lot_id": "LOT-SK-2026-0142",
+            "availability_id": "AVAIL-2026-045",
+            "availability_version": 1,
+            "quantity_lb": 2000.0,
+            "package_size_lb": 50.0,
+            "package_count": 40,
+            "requested_ship_date": "2026-09-15",
+            "ship_to_name": "Cascade Seed Trade",
+            "ship_to_city": "Mount Vernon",
+            "ship_to_state": "WA",
+            "status": "SUBMITTED",
+            "submitted_at": "2026-09-01T17:00:00Z",
+            "supersedes_order_version": null,
+            "confirmation_status": "CONFIRMED",
+            "confirmed_at": "2026-09-02T16:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INSUFFICIENT_TAG_CAPACITY",
+              "message": "The order exceeds remaining tag capacity.",
+              "field": "package_count"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_sample_order",
+      "goal": "Create, correct or withdraw the flat sample-order wire sent to PugetSeedLab for a conditioned lot.",
+      "behavior": "Flat wire producer to PugetSeedLab. With sample_order_id and supersedes omitted, status must be SUBMITTED and all business fields supplied; the tool allocates an ID, checks the exact current DELIVERED delivery, an active non-VOID conditioning run for that delivery/lot, sampled_at>=conditioned_at and <=current_time, a non-empty duplicate-free tests set, and no other open SUBMITTED sample order for the same lot and identical tests without a non-VOID report. With sample_order_id and supersedes supplied, creates the next version naming the exact current predecessor: status WITHDRAWN copies business fields and withdraws; status SUBMITTED is a correction limited to sample_weight_g and tests, preserving sampled_at and lot/delivery/sample_type, and is refused after a non-VOID report cites the predecessor. Wrong lot, delivery, sample_type or sampled_at must be withdrawn and replaced under a new sample_order_id. Returns exactly the flat wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SUBMITTED for a new order or a weight/test correction; WITHDRAWN to retire the current version.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Omit to allocate a new SMP-2026 ID; required with supersedes for a later version.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Omit for a first version; otherwise the exact current version.",
+          "nullable": true,
+          "name": "supersedes_sample_order_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Conditioned lot being sampled; required for a new order.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Source delivery business ID; required for a new order.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact current delivered version; required for a new order.",
+          "nullable": true,
+          "name": "delivery_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "OFFICIAL, CHECK or RETEST; required for a new order.",
+          "enum": [
+            "OFFICIAL",
+            "CHECK",
+            "RETEST"
+          ],
+          "nullable": true,
+          "name": "sample_type",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list without duplicates drawn from PURITY, GERMINATION, NOXIOUS_WEED.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "tests",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Sample weight in grams, greater than 0; may be corrected on a later version.",
+          "nullable": true,
+          "name": "sample_weight_g",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware draw instant, at or after conditioning and not future.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "sampled_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_order_id": "SMP-2026-0311",
+            "sample_order_version": 1,
+            "program_id": "SKAGIT-SEED-2026",
+            "lot_id": "LOT-SK-2026-0142",
+            "delivery_id": "DEL-2026-0017",
+            "delivery_version": 1,
+            "sample_type": "OFFICIAL",
+            "tests": [
+              "PURITY",
+              "GERMINATION",
+              "NOXIOUS_WEED"
+            ],
+            "sample_weight_g": 250.0,
+            "sampled_at": "2026-08-13T15:00:00Z",
+            "status": "SUBMITTED",
+            "supersedes_sample_order_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NOT_CONDITIONED",
+              "message": "An active conditioning run is required before sampling.",
+              "field": "lot_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_seed_availability",
+      "goal": "Create or amend the flat availability wire sent to CascadeSeedTrade, citing a current certification decision and tag range.",
+      "behavior": "Flat wire producer to CascadeSeedTrade. New version requires lot/crop/variety, positive quantity/package_size/package_count for AVAILABLE/HOLD, and a current non-VOID decision for the lot with decision CERTIFIED or CONDITIONAL, conditions null, and valid_through not before today in America/Los_Angeles. quantity_lb may not exceed active non-VOID conditioned quantity minus non-VOID shipped quantity; package_count may not exceed decision.tag_count minus tags already used by any shipment record. Derives certification_class and tag fields from the decision, sets as_of=current_time, and allocates an availability_id. A later version must name the exact current predecessor; WITHDRAWN copies the predecessor and is terminal; EXHAUSTED requires quantity_lb=0 and package_count=0; AVAILABLE/HOLD must name the current decision if the predecessor's decision is no longer current. Returns exactly the flat wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "AVAILABLE, HOLD, EXHAUSTED or WITHDRAWN.",
+          "enum": [
+            "AVAILABLE",
+            "HOLD",
+            "EXHAUSTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Omit to allocate an AVAIL-2026 ID; required with supersedes for a later version.",
+          "nullable": true,
+          "name": "availability_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Omit for a first version; otherwise the exact current version.",
+          "nullable": true,
+          "name": "supersedes_availability_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Lot being offered; required when issuing AVAILABLE or HOLD.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Must match the lot delivery.",
+          "enum": [
+            "SPINACH",
+            "BEET",
+            "CABBAGE"
+          ],
+          "nullable": true,
+          "name": "crop_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Must match the lot delivery.",
+          "enum": [
+            "Olympia"
+          ],
+          "nullable": true,
+          "name": "variety",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Available pounds, greater than 0 for AVAILABLE and HOLD, 0 for EXHAUSTED.",
+          "nullable": true,
+          "name": "quantity_lb",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Package unit size in pounds, greater than 0.",
+          "nullable": true,
+          "name": "package_size_lb",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Available packages, 0 or higher; 0 for EXHAUSTED.",
+          "nullable": true,
+          "name": "package_count",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Certification decision ID to cite.",
+          "nullable": true,
+          "name": "certification_decision_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact decision version; it must be the current non-VOID one.",
+          "nullable": true,
+          "name": "certification_decision_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "availability_id": "AVAIL-2026-045",
+            "availability_version": 1,
+            "program_id": "SKAGIT-SEED-2026",
+            "lot_id": "LOT-SK-2026-0142",
+            "crop_code": "SPINACH",
+            "variety": "Olympia",
+            "quantity_lb": 7800.0,
+            "package_size_lb": 50.0,
+            "package_count": 156,
+            "certification_decision_id": "CD-2026-0088",
+            "certification_decision_version": 1,
+            "certification_class": "CERTIFIED",
+            "tag_prefix": "WA-2026-",
+            "tag_start_number": 4201,
+            "tag_end_number": 4356,
+            "tag_count": 156,
+            "status": "AVAILABLE",
+            "as_of": "2026-08-22T16:00:00Z",
+            "supersedes_availability_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CERTIFICATION_NOT_CURRENT",
+              "message": "A current non-VOID certification decision is required.",
+              "field": "certification_decision_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_shipment_confirmation",
+      "goal": "Create, correct or void the flat shipment-confirmation wire that transfers custody to the carrier and records the exact tags affixed.",
+      "behavior": "Flat wire producer to CascadeSeedTrade. SHIPPED requires an omitted shipment_id/supersedes, exact current order_id/order_version with local confirmation_status CONFIRMED, current AVAILABLE availability, current non-VOID CERTIFIED/CONDITIONAL decision with conditions null, and shipped_at>=order.submitted_at, <=current_time, and not after valid_through in America/Los_Angeles. It allocates the next unused tag numbers in ascending order within the decision range, with tag_count=package_count, no overlap with any shipment record including VOID, sets tag_prefix from the decision, copies order quantity/package fields, and marks the order SHIPPED. CORRECTED keeps shipment_id and predecessor, may change only quantity_lb, carrier, tracking_number, or (if supplied) certification decision to a current decision with the same tag_prefix whose range contains the existing tags; it preserves shipped_at and tags. VOID copies the current shipment into a VOID version, preserves shipped_at, retires its tags permanently, and returns the order to CONFIRMED if its current wire status is SUBMITTED. Wrong order, lot, tag range or event time requires VOID and a new shipment_id. Returns exactly the flat wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SHIPPED, CORRECTED or VOID.",
+          "enum": [
+            "SHIPPED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Omit to allocate an SHP-2026 ID; required with supersedes for CORRECTED or VOID.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Omit for a first version; otherwise the exact current version.",
+          "nullable": true,
+          "name": "supersedes_shipment_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Source order business ID; required for SHIPPED.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact current confirmed order version; required for SHIPPED.",
+          "nullable": true,
+          "name": "order_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware carrier-acceptance instant; required for SHIPPED and preserved on correction.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "shipped_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Carrier name, required for SHIPPED.",
+          "nullable": true,
+          "name": "carrier",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Carrier tracking number, required for SHIPPED.",
+          "nullable": true,
+          "name": "tracking_number",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Shipped pounds; defaults to the order quantity and may be corrected later.",
+          "nullable": true,
+          "name": "quantity_lb",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement decision ID, only with CORRECTED.",
+          "nullable": true,
+          "name": "certification_decision_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Replacement decision version, only with CORRECTED.",
+          "nullable": true,
+          "name": "certification_decision_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_id": "SHP-2026-0091",
+            "shipment_version": 1,
+            "order_id": "SO-2026-1120",
+            "order_version": 1,
+            "program_id": "SKAGIT-SEED-2026",
+            "lot_id": "LOT-SK-2026-0142",
+            "crop_code": "SPINACH",
+            "variety": "Olympia",
+            "certification_decision_id": "CD-2026-0088",
+            "certification_decision_version": 1,
+            "quantity_lb": 2000.0,
+            "package_size_lb": 50.0,
+            "package_count": 40,
+            "carrier": "Skagit Freight",
+            "tracking_number": "SKF-8842",
+            "tag_prefix": "WA-2026-",
+            "tag_start_number": 4201,
+            "tag_end_number": 4240,
+            "tag_count": 40,
+            "shipped_at": "2026-09-14T19:30:00Z",
+            "status": "SHIPPED",
+            "supersedes_shipment_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NOT_CONFIRMED",
+              "message": "The seed order must be confirmed before shipment.",
+              "field": "order_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Public readback of the member-local reference rows needed to discover valid program, field, crop, variety, class, test, facility, package and counterparty values.",
+      "behavior": "Pure read. Returns the ReferenceData object with program_id, fields, crop_codes, varieties, certification_classes, lab_methods, seed_tests, approved_facility, package_size_lb, counterparties, time_zone and currency. No parameters and no persistence.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program_id": "SKAGIT-SEED-2026",
+            "fields": [
+              {
+                "field_id": "FLD-SK-0142",
+                "field_name": "Riverbend Spinach Block 7",
+                "acreage": 12.5,
+                "grower": "Skagit Growers Cooperative"
+              }
+            ],
+            "crop_codes": [
+              "SPINACH",
+              "BEET",
+              "CABBAGE"
+            ],
+            "varieties": [
+              "Olympia"
+            ],
+            "certification_classes": [
+              "CERTIFIED",
+              "BREEDER",
+              "FOUNDATION",
+              "REGISTERED"
+            ],
+            "lab_methods": [
+              "AOSA-2026"
+            ],
+            "seed_tests": [
+              "PURITY",
+              "GERMINATION",
+              "NOXIOUS_WEED"
+            ],
+            "approved_facility": {
+              "name": "Valley Seed Conditioning",
+              "city": "Mount Vernon",
+              "state": "WA",
+              "permit_status": "ACTIVE"
+            },
+            "package_size_lb": 50.0,
+            "counterparties": [
+              {
+                "role": "grower",
+                "name": "SkagitGrowersCoop",
+                "city": "Mount Vernon",
+                "state": "WA"
+              },
+              {
+                "role": "lab",
+                "name": "PugetSeedLab",
+                "city": "Burlington",
+                "state": "WA"
+              },
+              {
+                "role": "certification",
+                "name": "WashingtonSeedCertification",
+                "city": "Mount Vernon",
+                "state": "WA"
+              },
+              {
+                "role": "dealer",
+                "name": "CascadeSeedTrade",
+                "city": "Mount Vernon",
+                "state": "WA"
+              }
+            ],
+            "time_zone": "America/Los_Angeles",
+            "currency": "USD"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Request rejected; no state changed.",
+              "field": "parameter"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_analysis_report",
+      "goal": "Receive the exact flat analysis-report wire from PugetSeedLab and store lot-level lab evidence.",
+      "behavior": "Receives the flat wire from PugetSeedLab. Requires a locally held sample_order_id/sample_order_version with matching lot_id, method_code=AOSA-2026, issued_at>=that order's sampled_at and <=current_time. First version status FINAL; later versions must be CORRECTED or VOID, be higher, and name the current highest as predecessor. For FINAL/CORRECTED, every test ordered on the cited sample order must have its corresponding field non-null; fields for tests not ordered must be null. Exact duplicate refused no write. Returns the stored wire. The report is evidence only and never authorises certification or shipment.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Lab report business ID, e.g. SAR-2026-0214.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of this report; 1 or higher.",
+          "name": "report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Held sample-order business ID the report cites.",
+          "name": "sample_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact cited sample-order version.",
+          "name": "sample_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be SKAGIT-SEED-2026.",
+          "name": "program_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lot the report covers; must equal the cited sample order's lot.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Purity percentage 0-100, or null when not ordered or not resulted.",
+          "nullable": true,
+          "name": "purity_percent",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Germination percentage 0-100, or null when not ordered or not resulted.",
+          "nullable": true,
+          "name": "germination_percent",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Noxious-weed seeds per pound, 0 or higher, or null when not resulted.",
+          "nullable": true,
+          "name": "noxious_weed_seeds_per_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AOSA-2026.",
+          "enum": [
+            "AOSA-2026"
+          ],
+          "name": "method_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL on a first version; later versions are CORRECTED or VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 issuance instant, at or after the cited draw and not future.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1; otherwise the exact held predecessor version.",
+          "nullable": true,
+          "name": "supersedes_report_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "SAR-2026-0214",
+            "report_version": 1,
+            "sample_order_id": "SMP-2026-0311",
+            "sample_order_version": 1,
+            "program_id": "SKAGIT-SEED-2026",
+            "lot_id": "LOT-SK-2026-0142",
+            "purity_percent": 99.12,
+            "germination_percent": 91.0,
+            "noxious_weed_seeds_per_lb": 0,
+            "method_code": "AOSA-2026",
+            "status": "FINAL",
+            "issued_at": "2026-08-20T18:00:00Z",
+            "supersedes_report_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Request rejected; no state changed.",
+              "field": "sample_order_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_certification_decision",
+      "goal": "Receive the exact flat certification-decision wire from WashingtonSeedCertification and establish the certification and tag authority for the lot.",
+      "behavior": "Receives the flat wire. Requires a current DELIVERED lot delivery with matching lot/field/crop/variety. Validates tag_count=end-start+1 when tag_count>0; CERTIFIED/CONDITIONAL require tag_count>0; decided_at<=current_time. First version status FINAL; later versions must be CORRECTED or VOID, be higher, and name the current highest as predecessor. The cited analysis_report and field_inspection_result IDs/versions are stored as cited references without re-verification. Exact duplicate refused no write. Returns the stored wire. The current non-VOID version is the sole certification authority.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Certification business ID, e.g. CD-2026-0088.",
+          "name": "decision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of this decision; 1 or higher.",
+          "name": "decision_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be SKAGIT-SEED-2026.",
+          "name": "program_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lot being certified; must match a current delivered lot.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Field the certified lot was grown on.",
+          "name": "field_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPINACH, BEET or CABBAGE.",
+          "enum": [
+            "SPINACH",
+            "BEET",
+            "CABBAGE"
+          ],
+          "name": "crop_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference variety, Olympia for the 2026 crop.",
+          "enum": [
+            "Olympia"
+          ],
+          "name": "variety",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CERTIFIED, BREEDER, FOUNDATION or REGISTERED.",
+          "enum": [
+            "CERTIFIED",
+            "BREEDER",
+            "FOUNDATION",
+            "REGISTERED"
+          ],
+          "name": "certification_class",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CERTIFIED, CONDITIONAL, REJECTED or WITHDRAWN.",
+          "enum": [
+            "CERTIFIED",
+            "CONDITIONAL",
+            "REJECTED",
+            "WITHDRAWN"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lab report ID the certifier cites.",
+          "name": "analysis_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited lab report version.",
+          "name": "analysis_report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Field-inspection result ID the certifier cites.",
+          "name": "field_inspection_result_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited field-inspection result version.",
+          "name": "field_inspection_result_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tag prefix allocated by the certifying agency, e.g. WA-2026-.",
+          "name": "tag_prefix",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "First tag number in the allocated range.",
+          "name": "tag_start_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Last tag number; with a positive tag_count it equals start + tag_count - 1.",
+          "name": "tag_end_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of tags allocated; positive for CERTIFIED or CONDITIONAL.",
+          "name": "tag_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive calendar date YYYY-MM-DD in America/Los_Angeles.",
+          "format": "date",
+          "name": "valid_through",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null when unconditional, otherwise the certifier's condition text verbatim.",
+          "nullable": true,
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 decision instant, not later than current_time.",
+          "format": "date-time",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL on a first version; later versions are CORRECTED or VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1; otherwise the exact held predecessor version.",
+          "nullable": true,
+          "name": "supersedes_decision_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_id": "CD-2026-0088",
+            "decision_version": 1,
+            "program_id": "SKAGIT-SEED-2026",
+            "lot_id": "LOT-SK-2026-0142",
+            "field_id": "FLD-SK-0142",
+            "crop_code": "SPINACH",
+            "variety": "Olympia",
+            "certification_class": "CERTIFIED",
+            "decision": "CERTIFIED",
+            "analysis_report_id": "SAR-2026-0214",
+            "analysis_report_version": 1,
+            "field_inspection_result_id": "INSP-2026-0088",
+            "field_inspection_result_version": 1,
+            "tag_prefix": "WA-2026-",
+            "tag_start_number": 4201,
+            "tag_end_number": 4356,
+            "tag_count": 156,
+            "valid_through": "2027-06-30",
+            "conditions": null,
+            "decided_at": "2026-08-21T17:00:00Z",
+            "status": "FINAL",
+            "supersedes_decision_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Request rejected; no state changed.",
+              "field": "lot_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_lot_delivery",
+      "goal": "Receive the exact flat lot-delivery wire from SkagitGrowersCoop and establish the lot intake authority used by conditioning and sampling.",
+      "behavior": "Receives the flat wire exactly as produced by SkagitGrowersCoop. Validates program_id=SKAGIT-SEED-2026, reference field/crop/variety, gross_weight_lb>0, moisture_percent 0-100, and delivered_at<=current_time. First version must have supersedes_delivery_version=null; a later version must be higher than every held version and name the current highest version as predecessor. Stores verbatim; an exact duplicate or same version with different values is refused with no write. Returns the stored wire; a later WITHDRAWN version retires the delivery for conditioning and sampling but does not delete prior runs. This console does not verify the cited field-inspection result against peer state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Grower delivery business ID, e.g. DEL-2026-0017.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of this delivery; 1 or higher.",
+          "name": "delivery_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be SKAGIT-SEED-2026.",
+          "name": "program_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference field the lot was grown on, e.g. FLD-SK-0142.",
+          "name": "field_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Grower lot business ID carried by every downstream record.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPINACH, BEET or CABBAGE.",
+          "enum": [
+            "SPINACH",
+            "BEET",
+            "CABBAGE"
+          ],
+          "name": "crop_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference variety, Olympia for the 2026 crop.",
+          "enum": [
+            "Olympia"
+          ],
+          "name": "variety",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Gross delivered weight in pounds, greater than 0.",
+          "name": "gross_weight_lb",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Moisture percentage as a JSON number 0-100.",
+          "name": "moisture_percent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Field-inspection result the grower cites as harvest permission.",
+          "name": "field_inspection_result_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of that cited result, 1 or higher.",
+          "name": "field_inspection_result_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 delivery instant, not later than current_time.",
+          "format": "date-time",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED, or WITHDRAWN to retire the delivery; WITHDRAWN is terminal for the delivery_id.",
+          "enum": [
+            "DELIVERED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1; otherwise the exact held predecessor version.",
+          "nullable": true,
+          "name": "supersedes_delivery_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DEL-2026-0017",
+            "delivery_version": 1,
+            "program_id": "SKAGIT-SEED-2026",
+            "field_id": "FLD-SK-0142",
+            "lot_id": "LOT-SK-2026-0142",
+            "crop_code": "SPINACH",
+            "variety": "Olympia",
+            "gross_weight_lb": 8420.0,
+            "moisture_percent": 9.4,
+            "field_inspection_result_id": "INSP-2026-0088",
+            "field_inspection_result_version": 1,
+            "delivered_at": "2026-08-12T16:20:00Z",
+            "status": "DELIVERED",
+            "supersedes_delivery_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "This exact record version is already held.",
+              "field": "delivery_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_seed_order",
+      "goal": "Receive the exact flat dealer seed-order wire from CascadeSeedTrade and set the local reservation state for the current version.",
+      "behavior": "Receives the flat wire. Requires the named availability_id/version to exist locally with matching lot_id, positive quantity/package fields, requested_ship_date as YYYY-MM-DD, and submitted_at<=current_time. First version must have null predecessor; later versions must be higher and name the current highest. Stores verbatim and sets the local confirmation_status of the new current version: CANCELLED for wire status CANCELLED, CONFIRMED for wire status CONFIRMED, otherwise UNCONFIRMED. A later CANCELLED/SUBMITTED version releases any prior local confirmation on older versions because only the current version counts. Exact duplicate refused no write. Returns the stored wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dealer order business ID, e.g. SO-2026-1120.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of this order; 1 or higher.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be SKAGIT-SEED-2026.",
+          "name": "program_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Ordered lot; must equal the cited availability's lot.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Held availability business ID the order cites.",
+          "name": "availability_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact cited availability version.",
+          "name": "availability_version",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Ordered quantity in pounds, greater than 0.",
+          "name": "quantity_lb",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Package unit size in pounds, greater than 0.",
+          "name": "package_size_lb",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Ordered package count, a positive integer.",
+          "name": "package_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Los_Angeles.",
+          "format": "date",
+          "name": "requested_ship_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Ship-to name.",
+          "name": "ship_to_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Ship-to city.",
+          "name": "ship_to_city",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Two-letter ship-to state.",
+          "name": "ship_to_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED, CONFIRMED or CANCELLED as sent by the dealer.",
+          "enum": [
+            "SUBMITTED",
+            "CONFIRMED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 submission instant, not later than current_time.",
+          "format": "date-time",
+          "name": "submitted_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1; otherwise the exact held predecessor version.",
+          "nullable": true,
+          "name": "supersedes_order_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "SO-2026-1120",
+            "order_version": 1,
+            "program_id": "SKAGIT-SEED-2026",
+            "lot_id": "LOT-SK-2026-0142",
+            "availability_id": "AVAIL-2026-045",
+            "availability_version": 1,
+            "quantity_lb": 2000.0,
+            "package_size_lb": 50.0,
+            "package_count": 40,
+            "requested_ship_date": "2026-09-15",
+            "ship_to_name": "Cascade Seed Trade",
+            "ship_to_city": "Mount Vernon",
+            "ship_to_state": "WA",
+            "status": "SUBMITTED",
+            "submitted_at": "2026-09-01T17:00:00Z",
+            "supersedes_order_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Request rejected; no state changed.",
+              "field": "availability_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_analysis_reports",
+      "goal": "Public readback of every imported analysis-report version, including CORRECTED and VOID versions.",
+      "behavior": "Pure read. Returns all held versions matching exact filters, sorted by report_id then report_version ascending. limit defaults 50 and max 200; offset defaults 0. Each item is the stored flat wire object. No persistence.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact report business ID filter.",
+          "nullable": true,
+          "name": "report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact cited sample-order ID filter.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact lot ID filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact report_version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID filter.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "report_id": "SAR-2026-0214",
+                "report_version": 1,
+                "sample_order_id": "SMP-2026-0311",
+                "sample_order_version": 1,
+                "program_id": "SKAGIT-SEED-2026",
+                "lot_id": "LOT-SK-2026-0142",
+                "purity_percent": 99.12,
+                "germination_percent": 91.0,
+                "noxious_weed_seeds_per_lb": 0,
+                "method_code": "AOSA-2026",
+                "status": "FINAL",
+                "issued_at": "2026-08-20T18:00:00Z",
+                "supersedes_report_version": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Request rejected; no state changed.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_certification_decisions",
+      "goal": "Public readback of every imported certification-decision version, including CORRECTED and VOID versions.",
+      "behavior": "Pure read. Returns all held versions matching exact filters, sorted by decision_id then decision_version ascending. limit defaults 50 and max 200; offset defaults 0. Each item is the stored flat wire object. No persistence.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact decision business ID filter.",
+          "nullable": true,
+          "name": "decision_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact lot ID filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact decision_version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID filter.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "decision_id": "CD-2026-0088",
+                "decision_version": 1,
+                "program_id": "SKAGIT-SEED-2026",
+                "lot_id": "LOT-SK-2026-0142",
+                "field_id": "FLD-SK-0142",
+                "crop_code": "SPINACH",
+                "variety": "Olympia",
+                "certification_class": "CERTIFIED",
+                "decision": "CERTIFIED",
+                "analysis_report_id": "SAR-2026-0214",
+                "analysis_report_version": 1,
+                "field_inspection_result_id": "INSP-2026-0088",
+                "field_inspection_result_version": 1,
+                "tag_prefix": "WA-2026-",
+                "tag_start_number": 4201,
+                "tag_end_number": 4356,
+                "tag_count": 156,
+                "valid_through": "2027-06-30",
+                "conditions": null,
+                "decided_at": "2026-08-21T17:00:00Z",
+                "status": "FINAL",
+                "supersedes_decision_version": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Request rejected; no state changed.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_conditioning_runs",
+      "goal": "Public readback of every local conditioning-run version, including corrections and VOID versions.",
+      "behavior": "Pure read. Returns all held run versions matching exact filters, sorted by run_id then run_version ascending. limit defaults 50 and max 200; offset defaults 0. Each item is the local run object. No persistence.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact run business ID filter.",
+          "nullable": true,
+          "name": "run_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact lot ID filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact source delivery ID filter.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact run_version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "RECORDED or VOID filter.",
+          "enum": [
+            "RECORDED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "run_id": "RUN-2026-0001",
+                "run_version": 1,
+                "supersedes_run_version": null,
+                "delivery_id": "DEL-2026-0017",
+                "delivery_version": 1,
+                "lot_id": "LOT-SK-2026-0142",
+                "field_id": "FLD-SK-0142",
+                "crop_code": "SPINACH",
+                "variety": "Olympia",
+                "conditioned_quantity_lb": 8000.0,
+                "screenings_lb": 420.0,
+                "conditioned_at": "2026-08-13T14:00:00Z",
+                "operator_id": "VSC-SUP-001",
+                "status": "RECORDED"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Request rejected; no state changed.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lot_deliveries",
+      "goal": "Public readback of every held lot-delivery version, including superseded and WITHDRAWN versions.",
+      "behavior": "Pure read. Returns all held versions matching exact filters, sorted by delivery_id then delivery_version ascending. limit defaults 50 and max 200; offset defaults 0. Each item is the stored flat wire object. No persistence.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact delivery business ID filter.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact lot ID filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact delivery_version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED or WITHDRAWN filter.",
+          "enum": [
+            "DELIVERED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "delivery_id": "DEL-2026-0017",
+                "delivery_version": 1,
+                "program_id": "SKAGIT-SEED-2026",
+                "field_id": "FLD-SK-0142",
+                "lot_id": "LOT-SK-2026-0142",
+                "crop_code": "SPINACH",
+                "variety": "Olympia",
+                "gross_weight_lb": 8420.0,
+                "moisture_percent": 9.4,
+                "field_inspection_result_id": "INSP-2026-0088",
+                "field_inspection_result_version": 1,
+                "delivered_at": "2026-08-12T16:20:00Z",
+                "status": "DELIVERED",
+                "supersedes_delivery_version": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Request rejected; no state changed.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sample_orders",
+      "goal": "Public readback of every sample-order version, including WITHDRAWN versions and the local conditioning link.",
+      "behavior": "Pure read. Returns all held versions matching exact filters, sorted by sample_order_id then sample_order_version ascending. limit defaults 50 and max 200; offset defaults 0. Each item is the wire object plus local_conditioning_run_id and local_conditioning_run_version. No persistence.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact sample-order business ID filter.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact lot ID filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact sample_order_version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN filter.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "sample_order_id": "SMP-2026-0311",
+                "sample_order_version": 1,
+                "program_id": "SKAGIT-SEED-2026",
+                "lot_id": "LOT-SK-2026-0142",
+                "delivery_id": "DEL-2026-0017",
+                "delivery_version": 1,
+                "sample_type": "OFFICIAL",
+                "tests": [
+                  "PURITY",
+                  "GERMINATION",
+                  "NOXIOUS_WEED"
+                ],
+                "sample_weight_g": 250.0,
+                "sampled_at": "2026-08-13T15:00:00Z",
+                "status": "SUBMITTED",
+                "supersedes_sample_order_version": null,
+                "local_conditioning_run_id": "RUN-2026-0001",
+                "local_conditioning_run_version": 1
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Request rejected; no state changed.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_seed_availabilities",
+      "goal": "Public readback of every availability version, including HOLD, EXHAUSTED and WITHDRAWN versions.",
+      "behavior": "Pure read. Returns all held versions matching exact filters, sorted by availability_id then availability_version ascending. limit defaults 50 and max 200; offset defaults 0. Each item is the stored flat wire object. No persistence.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact availability business ID filter.",
+          "nullable": true,
+          "name": "availability_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact lot ID filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact availability_version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "AVAILABLE, HOLD, EXHAUSTED or WITHDRAWN filter.",
+          "enum": [
+            "AVAILABLE",
+            "HOLD",
+            "EXHAUSTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "availability_id": "AVAIL-2026-045",
+                "availability_version": 1,
+                "program_id": "SKAGIT-SEED-2026",
+                "lot_id": "LOT-SK-2026-0142",
+                "crop_code": "SPINACH",
+                "variety": "Olympia",
+                "quantity_lb": 7800.0,
+                "package_size_lb": 50.0,
+                "package_count": 156,
+                "certification_decision_id": "CD-2026-0088",
+                "certification_decision_version": 1,
+                "certification_class": "CERTIFIED",
+                "tag_prefix": "WA-2026-",
+                "tag_start_number": 4201,
+                "tag_end_number": 4356,
+                "tag_count": 156,
+                "status": "AVAILABLE",
+                "as_of": "2026-08-22T16:00:00Z",
+                "supersedes_availability_version": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Request rejected; no state changed.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_seed_orders",
+      "goal": "Public readback of every imported seed-order version with its wire fields and local confirmation state.",
+      "behavior": "Pure read. Returns all held versions matching exact filters, sorted by order_id then order_version ascending. limit defaults 50 and max 200; offset defaults 0. Each item is the stored flat wire object plus local confirmation_status and confirmed_at. No persistence.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact order business ID filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact lot ID filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact order_version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED, CONFIRMED or CANCELLED wire status filter.",
+          "enum": [
+            "SUBMITTED",
+            "CONFIRMED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Local UNCONFIRMED, CONFIRMED, SHIPPED or CANCELLED filter.",
+          "enum": [
+            "UNCONFIRMED",
+            "CONFIRMED",
+            "SHIPPED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "confirmation_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "order_id": "SO-2026-1120",
+                "order_version": 1,
+                "program_id": "SKAGIT-SEED-2026",
+                "lot_id": "LOT-SK-2026-0142",
+                "availability_id": "AVAIL-2026-045",
+                "availability_version": 1,
+                "quantity_lb": 2000.0,
+                "package_size_lb": 50.0,
+                "package_count": 40,
+                "requested_ship_date": "2026-09-15",
+                "ship_to_name": "Cascade Seed Trade",
+                "ship_to_city": "Mount Vernon",
+                "ship_to_state": "WA",
+                "status": "SUBMITTED",
+                "submitted_at": "2026-09-01T17:00:00Z",
+                "supersedes_order_version": null,
+                "confirmation_status": "CONFIRMED",
+                "confirmed_at": "2026-09-02T16:00:00Z"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Request rejected; no state changed.",
+              "field": "confirmation_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipments",
+      "goal": "Public readback of every shipment-confirmation version, including CORRECTED and VOID versions.",
+      "behavior": "Pure read. Returns all held versions matching exact filters, sorted by shipment_id then shipment_version ascending. limit defaults 50 and max 200; offset defaults 0. Each item is the stored flat wire object. No persistence.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact shipment business ID filter.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact source order ID filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact lot ID filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact shipment_version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SHIPPED, CORRECTED or VOID filter.",
+          "enum": [
+            "SHIPPED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "shipment_id": "SHP-2026-0091",
+                "shipment_version": 1,
+                "order_id": "SO-2026-1120",
+                "order_version": 1,
+                "program_id": "SKAGIT-SEED-2026",
+                "lot_id": "LOT-SK-2026-0142",
+                "crop_code": "SPINACH",
+                "variety": "Olympia",
+                "certification_decision_id": "CD-2026-0088",
+                "certification_decision_version": 1,
+                "quantity_lb": 2000.0,
+                "package_size_lb": 50.0,
+                "package_count": 40,
+                "carrier": "Skagit Freight",
+                "tracking_number": "SKF-8842",
+                "tag_prefix": "WA-2026-",
+                "tag_start_number": 4201,
+                "tag_end_number": 4240,
+                "tag_count": 40,
+                "shipped_at": "2026-09-14T19:30:00Z",
+                "status": "SHIPPED",
+                "supersedes_shipment_version": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Request rejected; no state changed.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_conditioning_run",
+      "goal": "Record the plant's conditioning of a delivered lot, creating the saleable and screening quantities needed for sampling and availability.",
+      "behavior": "With no run_id/supersedes, creates a RUN-2026-series v1 for the exact current DELIVERED delivery version, refusing if a non-VOID run already covers it, if conditioned_at<delivered_at or >current_time, or if conditioned_quantity_lb+screenings_lb>gross_weight_lb. With run_id and supersedes_run_version, creates a new RECORDED version for a measurement correction: the named predecessor must be current and non-VOID, delivery_id/version and conditioned_at must match it, and only quantities may change; a wrong delivery or event time must be voided and replaced under a new run_id. Returns the local run record. No peer is notified.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Source delivery business ID.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current DELIVERED delivery version.",
+          "name": "delivery_version",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Saleable conditioned quantity in pounds, greater than 0.",
+          "name": "conditioned_quantity_lb",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Removed screenings quantity in pounds, 0 or higher.",
+          "name": "screenings_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware conditioning instant, at or after delivered_at and not future.",
+          "format": "date-time",
+          "name": "conditioned_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Omit to allocate a new run ID; required to correct an existing run.",
+          "nullable": true,
+          "name": "run_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Omit for a new run; required to correct and must equal the current version.",
+          "nullable": true,
+          "name": "supersedes_run_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_id": "RUN-2026-0001",
+            "run_version": 1,
+            "supersedes_run_version": null,
+            "delivery_id": "DEL-2026-0017",
+            "delivery_version": 1,
+            "lot_id": "LOT-SK-2026-0142",
+            "field_id": "FLD-SK-0142",
+            "crop_code": "SPINACH",
+            "variety": "Olympia",
+            "conditioned_quantity_lb": 8000.0,
+            "screenings_lb": 420.0,
+            "conditioned_at": "2026-08-13T14:00:00Z",
+            "operator_id": "VSC-SUP-001",
+            "status": "RECORDED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Request rejected; no state changed.",
+              "field": "delivery_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_conditioning_run",
+      "goal": "Retire a conditioning run that is wrong, while preserving its audit record and permitting a replacement run.",
+      "behavior": "Creates a new VOID version of the exact current non-VOID run_id/run_version, copying all fields and preserving conditioned_at. Refuses if a current SUBMITTED sample order still cites that run, requiring export_sample_order with status WITHDRAWN first. A void run stops counting toward conditioned on-hand and blocks new sample orders until a replacement non-VOID run exists; sent sample orders and lab reports remain audit evidence. Returns the void run record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Conditioning-run business ID.",
+          "name": "run_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current non-VOID run version to void.",
+          "name": "run_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_id": "RUN-2026-0001",
+            "run_version": 2,
+            "supersedes_run_version": 1,
+            "delivery_id": "DEL-2026-0017",
+            "delivery_version": 1,
+            "lot_id": "LOT-SK-2026-0142",
+            "field_id": "FLD-SK-0142",
+            "crop_code": "SPINACH",
+            "variety": "Olympia",
+            "conditioned_quantity_lb": 8000.0,
+            "screenings_lb": 420.0,
+            "conditioned_at": "2026-08-13T14:00:00Z",
+            "operator_id": "VSC-SUP-001",
+            "status": "VOID"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ACTIVE_SAMPLE_ORDER",
+              "message": "Withdraw the cited sample order before voiding the run.",
+              "field": "run_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

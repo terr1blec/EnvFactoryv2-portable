@@ -1,0 +1,2539 @@
+{
+  "name": "CampaignDesk",
+  "description": "Email campaign desk for The Wickham Theater's marketing coordinator: versioned audience snapshots resting on named PatronBook consent and restriction versions, one scheduled campaign per performance reference with its attribution source code, a per-recipient send report that accounts for opt-out, do-not-contact, missing-consent and missing-destination suppression, and versioned reconciliations of attributed ticket orders and gross USD.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Campaign",
+      "role": "The marketing coordinator's unit of work and the origin of the attribution key: one campaign targets one performance reference, issues one campaign source code at scheduling, and is the subject every other record hangs from.",
+      "visibility": "direct",
+      "lifecycle": "create_campaign_draft makes a draft (no source code); update_campaign_draft edits it while draft; schedule_campaign moves draft -> scheduled and issues the campaign_source_code; revise_scheduled_campaign keeps scheduled -> scheduled and appends the prior window/target to superseded_schedules; cancel_campaign moves draft|scheduled -> cancelled, retires the code and refuses all later reconciliation; send_campaign moves scheduled -> sent. sent and cancelled are terminal - a replacement is a new campaign with a new reference and a new code. Read by list_campaigns, get_campaign, and by every downstream tool as the entry point.",
+      "fields": [
+        {
+          "name": "campaign_reference",
+          "type": "string",
+          "description": "Desk identifier CMP-#### issued at draft creation, stable for life; the identifier every other tool takes."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Internal campaign title used in listing and reconciliation labels."
+        },
+        {
+          "name": "objective",
+          "type": "string",
+          "description": "Closed set: OPENING_NIGHT_FILL, PREVIEW_FILL, GENERAL_AWARENESS."
+        },
+        {
+          "name": "channel_codes",
+          "type": "array",
+          "description": "Marketing channels for the campaign; closed set with only EMAIL offered this season."
+        },
+        {
+          "name": "subject_line",
+          "type": "string",
+          "description": "Email subject; required and non-empty before scheduling, editable while draft or scheduled."
+        },
+        {
+          "name": "from_name",
+          "type": "string",
+          "description": "Sender display name; required before scheduling."
+        },
+        {
+          "name": "reply_to",
+          "type": "string",
+          "description": "Reply-to email address; must contain @."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Local lifecycle: draft, scheduled, sent, cancelled."
+        },
+        {
+          "name": "performance_reference",
+          "type": "string",
+          "description": "The single Playbill/StageCalendar performance reference the campaign targets, set at scheduling; null in draft. A performance move never changes it."
+        },
+        {
+          "name": "campaign_source_code",
+          "type": "string",
+          "description": "Attribution key WK26-<tag>-#### issued exactly once at schedule_campaign; immutable, never reused, null before scheduling, retired by cancel_campaign. This is the value the box office stores on orders."
+        },
+        {
+          "name": "source_code_issued_at",
+          "type": "string",
+          "description": "Instant the source code was issued (scheduling time); the earliest instant an attributed order can have been placed."
+        },
+        {
+          "name": "send_window_start",
+          "type": "string",
+          "description": "Start of the half-open send window [start, end), America/New_York instant with offset; null before scheduling."
+        },
+        {
+          "name": "send_window_end",
+          "type": "string",
+          "description": "Exclusive end of the send window; must be after the start and inside the season window."
+        },
+        {
+          "name": "scheduled_snapshot_version",
+          "type": "integer",
+          "description": "Audience snapshot version present when the campaign was scheduled; the send itself binds the campaign's latest version."
+        },
+        {
+          "name": "superseded_schedules",
+          "type": "array",
+          "description": "Append-only history of pre-send revisions: {superseded_at, reason, previous_send_window_start, previous_send_window_end, previous_performance_reference, previous_subject_line}."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "Instant cancel_campaign ran; null otherwise."
+        },
+        {
+          "name": "cancel_reason",
+          "type": "string",
+          "description": "Stated reason recorded by cancel_campaign."
+        },
+        {
+          "name": "record_version",
+          "type": "integer",
+          "description": "Optimistic guard starting at 1, incremented by every accepted edit, schedule, revision or cancellation."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the draft was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the last accepted change."
+        }
+      ]
+    },
+    {
+      "name": "ListingReference",
+      "role": "The coordinator's transcription of a Playbill public listing read, proving a campaign targets a real, currently on-sale performance instead of a typed title or date; one current row per performance reference with the superseded rows kept readable.",
+      "visibility": "direct",
+      "lifecycle": "record_listing_reference stores a read and, for the same performance_reference, marks the previous current row is_current=false with superseded_by_listing_reference; rows are never edited or deleted. Read by list_listing_references, get_campaign, and schedule_campaign/revise_scheduled_campaign as the on-sale prerequisite. A move or cancellation arrives only as a new row with a higher listing_version.",
+      "fields": [
+        {
+          "name": "listing_reference",
+          "type": "string",
+          "description": "Desk identifier LST-#### for this stored read."
+        },
+        {
+          "name": "performance_reference",
+          "type": "string",
+          "description": "The performance reference copied from Playbill; the join key for supersession and for campaigns."
+        },
+        {
+          "name": "public_title",
+          "type": "string",
+          "description": "Listing title as published (copied verbatim)."
+        },
+        {
+          "name": "production_title",
+          "type": "string",
+          "description": "Production title as published (copied verbatim)."
+        },
+        {
+          "name": "space_code",
+          "type": "string",
+          "description": "MAINSTAGE or STUDIO."
+        },
+        {
+          "name": "local_date",
+          "type": "string",
+          "description": "Performance local date YYYY-MM-DD, America/New_York; must fall inside the season 2026-07-24..2026-11-15."
+        },
+        {
+          "name": "local_time",
+          "type": "string",
+          "description": "Performance local start time HH:MM, 24-hour, America/New_York."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Always America/New_York; the desk never computes or converts a date."
+        },
+        {
+          "name": "on_sale_state",
+          "type": "string",
+          "description": "Closed set ON_SALE, OFF_SALE, CANCELLED; scheduling requires ON_SALE on the current row."
+        },
+        {
+          "name": "event_status",
+          "type": "string",
+          "description": "Closed set SCHEDULED, MOVED, CANCELLED; a moved performance keeps its performance_reference."
+        },
+        {
+          "name": "listing_version",
+          "type": "integer",
+          "description": "The Playbill listing version this read came from; must strictly increase per performance reference."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "Instant the coordinator read the listing; not after the current clock and not before the row it supersedes."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the newest row of a performance reference."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "Instant this row stopped being current; null while current."
+        },
+        {
+          "name": "superseded_by_listing_reference",
+          "type": "string",
+          "description": "listing_reference of the row that replaced this one; null while current."
+        }
+      ]
+    },
+    {
+      "name": "AudienceSnapshot",
+      "role": "An immutable, versioned copy of the PatronBook contactability read, naming the PatronBook version identifiers it rests on, so a send can be judged against a fixed audience and a re-read can supersede it.",
+      "visibility": "direct",
+      "lifecycle": "record_audience_snapshot creates version 1 and every later version of the same snapshot_reference (version+1, supersedes_version set); versions are never edited. get_audience_snapshot reads a version with its rows; get_campaign lists the chain with counts. send_campaign binds the latest version at send time, so a re-read recorded after scheduling governs who is mailed.",
+      "fields": [
+        {
+          "name": "snapshot_reference",
+          "type": "string",
+          "description": "Desk identifier SNP-#### for the snapshot chain; stable across versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "1..n within the chain; the value schedule_campaign and send_campaign refer to."
+        },
+        {
+          "name": "campaign_reference",
+          "type": "string",
+          "description": "Owning campaign."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "The PatronBook as-of instant of the read; not after the current clock."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "MARKETING for every snapshot this season."
+        },
+        {
+          "name": "channel_codes",
+          "type": "array",
+          "description": "Channels covered by the read; closed set, EMAIL only this season."
+        },
+        {
+          "name": "criteria",
+          "type": "object",
+          "description": "The PatronBook filter the read used: optional standing_in (array of standings) and tier_codes_in (array of tier codes); every recipient row must satisfy whichever are supplied."
+        },
+        {
+          "name": "household_count",
+          "type": "integer",
+          "description": "Number of recipient rows; the send's total_recipients must equal it."
+        },
+        {
+          "name": "contactable_count",
+          "type": "integer",
+          "description": "Rows with contactable true."
+        },
+        {
+          "name": "suppressed_count",
+          "type": "integer",
+          "description": "Rows with contactable false."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Version this one replaces; null for version 1."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the version was recorded."
+        }
+      ]
+    },
+    {
+      "name": "SnapshotRecipient",
+      "role": "One household row of an audience snapshot version, carrying the PatronBook consent, subscription and restriction version identifiers the contactability read rested on; the authoritative input for whether that household is mailed.",
+      "visibility": "direct",
+      "lifecycle": "Written only as part of record_audience_snapshot and never changed afterwards; read with its snapshot version by get_audience_snapshot and consumed by send_campaign to derive exactly one SendResult per row. The desk copies contactability and never recomputes consent.",
+      "fields": [
+        {
+          "name": "household_reference",
+          "type": "string",
+          "description": "PatronBook household identifier; unique within a snapshot version."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Household display name as read from PatronBook."
+        },
+        {
+          "name": "channel_code",
+          "type": "string",
+          "description": "Channel of this row; must be one of the snapshot's channel_codes (EMAIL)."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Email address the read supplied; may be null."
+        },
+        {
+          "name": "destination_present",
+          "type": "boolean",
+          "description": "Whether PatronBook holds a usable destination for the channel."
+        },
+        {
+          "name": "consent_version_id",
+          "type": "string",
+          "description": "PatronBook consent record version the read relied on; required on every row."
+        },
+        {
+          "name": "consent_status",
+          "type": "string",
+          "description": "GRANTED, DECLINED or NONE as PatronBook reports it for the channel."
+        },
+        {
+          "name": "subscription_version_id",
+          "type": "string",
+          "description": "PatronBook subscription version the standing and tier were read from."
+        },
+        {
+          "name": "tier_code",
+          "type": "string",
+          "description": "Subscription tier code, carried for segment reporting only."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "Subscription standing as read (for example ACTIVE, LAPSED); carried for reporting and criteria checks only."
+        },
+        {
+          "name": "restriction_ids",
+          "type": "array",
+          "description": "PatronBook restriction record identifiers the read relied on."
+        },
+        {
+          "name": "restriction_types",
+          "type": "array",
+          "description": "Parallel to restriction_ids; closed set PATRON_OPT_OUT, STAFF_DO_NOT_CONTACT, LEGAL_HOLD."
+        },
+        {
+          "name": "contactable",
+          "type": "boolean",
+          "description": "Copied contactability; must be consistent with the row's own facts (true only with GRANTED consent, a present destination and no restrictions)."
+        },
+        {
+          "name": "suppression_reasons",
+          "type": "array",
+          "description": "Copied reasons drawn from PATRON_OPT_OUT, STAFF_DO_NOT_CONTACT, LEGAL_HOLD, CONSENT_DECLINED, CONSENT_ABSENT, NO_DESTINATION; required and non-empty when contactable is false."
+        }
+      ]
+    },
+    {
+      "name": "SendRun",
+      "role": "The single send of a campaign: the immutable header that binds the audience version actually used and accounts for every recipient, and the object the send report and the box office handoff hang from.",
+      "visibility": "direct",
+      "lifecycle": "Created only by send_campaign for a scheduled campaign whose send window contains the current instant; at most one per campaign and never edited afterwards. Its per-outcome counts are recomputed from the current SendResult set whenever record_send_result supersedes a result. Read by get_send_report and summarised in get_campaign.",
+      "fields": [
+        {
+          "name": "send_reference",
+          "type": "string",
+          "description": "Desk identifier SND-#### for the send run."
+        },
+        {
+          "name": "campaign_reference",
+          "type": "string",
+          "description": "Owning campaign; a campaign has at most one send run."
+        },
+        {
+          "name": "campaign_source_code",
+          "type": "string",
+          "description": "The campaign's attribution key at send time, copied for the report."
+        },
+        {
+          "name": "bound_snapshot_version",
+          "type": "integer",
+          "description": "Audience snapshot version the send actually used: the campaign's latest version at send time, which may be newer than the one named at scheduling."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "Start of the window the send happened in (America/New_York instant with offset)."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "Exclusive end of that window."
+        },
+        {
+          "name": "started_at",
+          "type": "string",
+          "description": "Instant the send ran; the earliest instant an attributed order can have been placed."
+        },
+        {
+          "name": "total_recipients",
+          "type": "integer",
+          "description": "Number of send results, always equal to the bound snapshot version's household_count."
+        },
+        {
+          "name": "counts",
+          "type": "object",
+          "description": "Current-result counts keyed by the six outcome codes, recomputed after any result correction."
+        },
+        {
+          "name": "sent_count",
+          "type": "integer",
+          "description": "Number of current results with outcome SENT."
+        },
+        {
+          "name": "suppressed_count",
+          "type": "integer",
+          "description": "Number of current results whose outcome starts with SUPPRESSED_."
+        },
+        {
+          "name": "bounced_count",
+          "type": "integer",
+          "description": "Number of current results with outcome BOUNCED."
+        },
+        {
+          "name": "correction_count",
+          "type": "integer",
+          "description": "How many results have been superseded by record_send_result."
+        }
+      ]
+    },
+    {
+      "name": "SendResult",
+      "role": "One outcome per snapshot recipient per send, so opt-outs, do-not-contact flags, missing consent and missing destinations are accounted for rather than silently dropped; the current result is what the report reads and older results stay readable.",
+      "visibility": "direct",
+      "lifecycle": "Created one per SnapshotRecipient row by send_campaign, all with is_current true. record_send_result supersedes the current result for one household (is_current=false on the old row, a new row with supersedes_result_reference) and recomputes SendRun counts; exactly one current result per household per send. Read by get_send_report and get_campaign.",
+      "fields": [
+        {
+          "name": "result_reference",
+          "type": "string",
+          "description": "Desk identifier SRT-####, unique per row including superseded rows."
+        },
+        {
+          "name": "send_reference",
+          "type": "string",
+          "description": "Owning send run."
+        },
+        {
+          "name": "campaign_reference",
+          "type": "string",
+          "description": "Owning campaign, copied for direct reads."
+        },
+        {
+          "name": "household_reference",
+          "type": "string",
+          "description": "Snapshot recipient this result is about; must exist in the send's bound snapshot version."
+        },
+        {
+          "name": "channel_code",
+          "type": "string",
+          "description": "Channel of the result, copied from the snapshot row (EMAIL)."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Destination the send attempted, copied from the snapshot row; null when absent."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "Closed set: SENT, SUPPRESSED_OPT_OUT, SUPPRESSED_DO_NOT_CONTACT, SUPPRESSED_NO_CONSENT, SUPPRESSED_MISSING_DESTINATION, BOUNCED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Null for SENT; PATRON_OPT_OUT for SUPPRESSED_OPT_OUT; STAFF_DO_NOT_CONTACT or LEGAL_HOLD for SUPPRESSED_DO_NOT_CONTACT; CONSENT_DECLINED or CONSENT_ABSENT for SUPPRESSED_NO_CONSENT; NO_DESTINATION for SUPPRESSED_MISSING_DESTINATION; HARD_BOUNCE, ADDRESS_REJECTED or MAILBOX_FULL for BOUNCED."
+        },
+        {
+          "name": "responsible_restriction_ids",
+          "type": "array",
+          "description": "PatronBook restriction ids that caused a suppression; empty for SENT and for non-restriction suppressions."
+        },
+        {
+          "name": "consent_version_id",
+          "type": "string",
+          "description": "PatronBook consent version the outcome relied on: the snapshot row's value, or the fresh version cited in a correction to SENT."
+        },
+        {
+          "name": "evidence_reference",
+          "type": "string",
+          "description": "Caller-cited evidence for a corrected result (for example the bounce report id); null for send-time results."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant this result row was created."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the one live result per household per send; false once superseded."
+        },
+        {
+          "name": "supersedes_result_reference",
+          "type": "string",
+          "description": "The result row this one replaced; null for send-time results."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Stated reason for a correction; null for send-time results."
+        }
+      ]
+    },
+    {
+      "name": "CampaignReconciliation",
+      "role": "The stored TicketWindow attribution read for one campaign source code, versioned and immutable, so the campaign's effect - and its later turn to exchanges and refunds after a performance move - stays visible without CampaignDesk owning orders or money.",
+      "visibility": "direct",
+      "lifecycle": "record_reconciliation creates version 1 and each later version of the same chain (version+1, supersedes_version set, correction_reason required); a later version must keep every earlier order reference with its unchanged total_usd and may only move an order's state forward. Refused unless the campaign has been sent. Read by get_reconciliation and summarised in get_campaign.",
+      "fields": [
+        {
+          "name": "reconciliation_reference",
+          "type": "string",
+          "description": "Desk identifier REC-#### for the chain."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "1..n within the chain."
+        },
+        {
+          "name": "campaign_reference",
+          "type": "string",
+          "description": "Owning campaign."
+        },
+        {
+          "name": "campaign_source_code",
+          "type": "string",
+          "description": "The source code the read was taken for, copied from the campaign."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "The TicketWindow as-of instant of the read; not after the current clock and not before the send ran."
+        },
+        {
+          "name": "order_rows",
+          "type": "array",
+          "description": "Transcribed attributed orders, each {order_reference, performance_reference, total_usd (2-dp USD number), order_state (open|paid|exchanged|refunded|void), placed_at (instant)}; no seats or patron data."
+        },
+        {
+          "name": "attributed_order_count",
+          "type": "integer",
+          "description": "Number of order rows in this version."
+        },
+        {
+          "name": "gross_attributed_usd",
+          "type": "number",
+          "description": "Sum of total_usd across all rows at read time - gross sales, not net of refunds."
+        },
+        {
+          "name": "refunded_order_count",
+          "type": "integer",
+          "description": "Rows with order_state refunded."
+        },
+        {
+          "name": "refunded_usd",
+          "type": "number",
+          "description": "Sum of total_usd for refunded rows."
+        },
+        {
+          "name": "exchanged_order_count",
+          "type": "integer",
+          "description": "Rows with order_state exchanged."
+        },
+        {
+          "name": "open_order_count",
+          "type": "integer",
+          "description": "Rows still open or paid - orders not yet dispositioned."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Version this one replaces; null for version 1."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Stated reason for a superseding version; null for version 1."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the version was recorded."
+        }
+      ]
+    },
+    {
+      "name": "CampaignEvent",
+      "role": "Append-only per-campaign trail that makes every lifecycle step, revision, cancellation, correction and reconciliation readable after the fact.",
+      "visibility": "internal",
+      "lifecycle": "Appended by create_campaign_draft, update_campaign_draft, record_audience_snapshot, schedule_campaign, revise_scheduled_campaign, cancel_campaign, send_campaign, record_send_result and record_reconciliation; never edited. Read through list_campaign_events.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Desk identifier EVT-#### in append order."
+        },
+        {
+          "name": "campaign_reference",
+          "type": "string",
+          "description": "Owning campaign."
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "DRAFT_CREATED, DRAFT_UPDATED, SNAPSHOT_RECORDED, SCHEDULED, REVISED, CANCELLED, SENT, RESULT_CORRECTED or RECONCILED."
+        },
+        {
+          "name": "detail",
+          "type": "object",
+          "description": "Action-specific facts: reason, previous and new window or target, snapshot version, send reference and counts, result references, reconciliation version and totals."
+        },
+        {
+          "name": "from_status",
+          "type": "string",
+          "description": "Campaign status before the action."
+        },
+        {
+          "name": "to_status",
+          "type": "string",
+          "description": "Campaign status after the action."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "Instant the action was recorded."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_campaign",
+      "goal": "Call off a draft or scheduled campaign that will not be sent, retiring its source code so no order can be attributed to it and no reconciliation can be recorded against it.",
+      "behavior": "Precondition: campaign is in status draft or scheduled, expected_record_version matches, and a reason is supplied. Sets status cancelled, cancelled_at and cancel_reason; a previously issued campaign_source_code stays readable on the record but is retired and is never reissued to another campaign; increments record_version and appends a CANCELLED event. Refused for an already sent or cancelled campaign. Cancellation never deletes the campaign, its snapshot or its listing reads - a replacement is a new campaign with a new reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft or scheduled campaign to cancel.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The record_version the caller read; a stale value is refused.",
+          "name": "expected_record_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stated reason for cancelling; stored on the record and in the event trail.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_reference": "CMP-1003",
+            "status": "cancelled",
+            "performance_reference": "PERF-2026-0808-MAIN-1930",
+            "campaign_source_code": "WK26-4821",
+            "source_code_retired": true,
+            "cancelled_at": "2026-07-21T18:00:00+00:00",
+            "cancel_reason": "performance cancelled in StageCalendar; no follow-up send needed",
+            "record_version": 5,
+            "send": null,
+            "reconciliation_allowed": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "campaign_already_sent",
+            "message": "campaign CMP-1003 was sent; a sent campaign is terminal and cannot be cancelled",
+            "field": "campaign_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_campaign_draft",
+      "goal": "Open a new campaign as a draft so the coordinator can prepare label, objective, channel, subject and sender before any audience or performance is bound; issues the campaign_reference every later tool uses.",
+      "behavior": "Creates a Campaign in status draft with record_version 1, no campaign_source_code, no performance_reference and no send window. objective must be a catalogue value; every channel_code must be EMAIL; label, subject_line, from_name must be non-empty and reply_to must contain @. Appends a DRAFT_CREATED event. Returns the campaign record. Refusals: unknown objective or channel, empty label or subject, malformed reply_to.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Internal campaign title, non-empty.",
+          "name": "label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OPENING_NIGHT_FILL, PREVIEW_FILL or GENERAL_AWARENESS.",
+          "enum": [
+            "OPENING_NIGHT_FILL",
+            "PREVIEW_FILL",
+            "GENERAL_AWARENESS"
+          ],
+          "name": "objective",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Channels for the campaign; only EMAIL is offered this season.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "EMAIL"
+            ]
+          },
+          "name": "channel_codes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Email subject line, non-empty.",
+          "name": "subject_line",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sender display name, non-empty.",
+          "name": "from_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reply-to email address; must contain @.",
+          "name": "reply_to",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_reference": "CMP-1003",
+            "label": "Opening night fill",
+            "objective": "OPENING_NIGHT_FILL",
+            "channel_codes": [
+              "EMAIL"
+            ],
+            "subject_line": "Opening night: August 8",
+            "from_name": "The Wickham Theater",
+            "reply_to": "boxoffice@wickham.example",
+            "status": "draft",
+            "performance_reference": null,
+            "campaign_source_code": null,
+            "source_code_issued_at": null,
+            "send_window_start": null,
+            "send_window_end": null,
+            "scheduled_snapshot_version": null,
+            "superseded_schedules": [],
+            "cancelled_at": null,
+            "cancel_reason": null,
+            "record_version": 1,
+            "created_at": "2026-07-20T14:05:00+00:00",
+            "updated_at": "2026-07-20T14:05:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_channel_code",
+            "message": "channel_codes accepts only EMAIL this season",
+            "field": "channel_codes"
+          }
+        }
+      ]
+    },
+    {
+      "goal": "Discard an unsent draft campaign that was never scheduled or sent.",
+      "name": "discard_campaign_draft",
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft campaign to discard.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The record_version the caller read; a stale value is refused.",
+          "name": "expected_record_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stated reason for discarding the draft.",
+          "name": "reason",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "get_audience_snapshot",
+      "goal": "Read one audience snapshot version with its rows, counts and suppression breakdown, so the coordinator can show exactly which households the send will account for and on which PatronBook versions.",
+      "behavior": "Pure read by snapshot_reference; version defaults to the chain's latest. Returns the snapshot header, its recipient rows, and a suppression_breakdown counting current contactability reasons across the rows. Refused for an unknown snapshot_reference or a version that does not exist in the chain.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Snapshot chain identifier SNP-####.",
+          "name": "snapshot_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version to read; omit for the latest version of the chain.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "snapshot_reference": "SNP-7001",
+            "version": 1,
+            "campaign_reference": "CMP-1003",
+            "read_at": "2026-07-20T15:00:00+00:00",
+            "purpose": "MARKETING",
+            "channel_codes": [
+              "EMAIL"
+            ],
+            "criteria": {
+              "standing_in": [
+                "ACTIVE"
+              ],
+              "tier_codes_in": []
+            },
+            "household_count": 42,
+            "contactable_count": 35,
+            "suppressed_count": 7,
+            "supersedes_version": null,
+            "created_at": "2026-07-20T15:01:00+00:00",
+            "suppression_breakdown": {
+              "PATRON_OPT_OUT": 4,
+              "STAFF_DO_NOT_CONTACT": 1,
+              "CONSENT_DECLINED": 1,
+              "NO_DESTINATION": 1
+            },
+            "recipients": [
+              {
+                "household_reference": "HH-1042",
+                "display_name": "Alvarez household",
+                "channel_code": "EMAIL",
+                "destination": "alvarez@example.com",
+                "destination_present": true,
+                "consent_version_id": "PB-CNS-1042-3",
+                "consent_status": "GRANTED",
+                "subscription_version_id": "PB-SUB-1042-2",
+                "tier_code": "FULL_SEASON",
+                "standing": "ACTIVE",
+                "restriction_ids": [],
+                "restriction_types": [],
+                "contactable": true,
+                "suppression_reasons": []
+              }
+            ],
+            "is_latest": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "snapshot_version_not_found",
+            "message": "snapshot SNP-7001 has no version 4",
+            "field": "version"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_campaign",
+      "goal": "Full readback of one campaign: identity, issued source code, targeted performance, the listing read it rests on, its snapshot versions, its send summary, its latest reconciliation, and the exact handoff values the box office needs.",
+      "behavior": "Pure read by campaign_reference. Returns the campaign record, the current ListingReference for its performance_reference (or null), every audience snapshot version header for the campaign with counts, the send summary with per-outcome counts (or null), the latest reconciliation version with totals (or null), and a handoff block giving campaign_source_code, performance_reference, send_window_start, send_window_end and campaign_label with nulls where not yet issued. Refused for an unknown campaign_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Desk campaign identifier CMP-####.",
+          "name": "campaign_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign": {
+              "campaign_reference": "CMP-1002",
+              "label": "Opening night fill",
+              "objective": "OPENING_NIGHT_FILL",
+              "channel_codes": [
+                "EMAIL"
+              ],
+              "subject_line": "Opening night: August 8",
+              "from_name": "The Wickham Theater",
+              "reply_to": "boxoffice@wickham.example",
+              "status": "scheduled",
+              "performance_reference": "PERF-2026-0808-MAIN-1930",
+              "campaign_source_code": "WK26-4821",
+              "source_code_issued_at": "2026-07-20T15:10:00+00:00",
+              "send_window_start": "2026-07-21T13:00:00-04:00",
+              "send_window_end": "2026-07-21T17:00:00-04:00",
+              "scheduled_snapshot_version": 1,
+              "superseded_schedules": [],
+              "cancelled_at": null,
+              "cancel_reason": null,
+              "record_version": 2,
+              "created_at": "2026-07-20T14:05:00+00:00",
+              "updated_at": "2026-07-20T15:10:00+00:00"
+            },
+            "listing_reference": {
+              "listing_reference": "LST-3001",
+              "performance_reference": "PERF-2026-0808-MAIN-1930",
+              "public_title": "Opening Night",
+              "production_title": "The Wickham Summer Mainstage",
+              "space_code": "MAINSTAGE",
+              "local_date": "2026-08-08",
+              "local_time": "19:30",
+              "time_zone": "America/New_York",
+              "on_sale_state": "ON_SALE",
+              "event_status": "SCHEDULED",
+              "listing_version": 1,
+              "read_at": "2026-07-20T13:45:00+00:00",
+              "is_current": true
+            },
+            "audience_snapshots": [
+              {
+                "snapshot_reference": "SNP-7001",
+                "version": 1,
+                "read_at": "2026-07-20T15:00:00+00:00",
+                "household_count": 42,
+                "contactable_count": 35,
+                "suppressed_count": 7
+              }
+            ],
+            "send": null,
+            "latest_reconciliation": null,
+            "handoff": {
+              "campaign_source_code": "WK26-4821",
+              "performance_reference": "PERF-2026-0808-MAIN-1930",
+              "send_window_start": "2026-07-21T13:00:00-04:00",
+              "send_window_end": "2026-07-21T17:00:00-04:00",
+              "campaign_label": "Opening night fill"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "campaign_not_found",
+            "message": "no campaign with reference CMP-9999",
+            "field": "campaign_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reconciliation",
+      "goal": "Read one stored reconciliation version with its order rows, totals and supersession chain, so the coordinator can show the campaign's attributed orders and see them read back as exchanged or refunded after a performance move.",
+      "behavior": "Pure read by campaign_reference; reconciliation_reference and version select a specific chain version and default to the campaign's latest. Returns the version with order_rows, all totals, supersedes_version, correction_reason, plus the chain summary (all versions with read_at, attributed_order_count, gross_attributed_usd and a per-state count). Refused for a campaign with no reconciliation or an unknown version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sent campaign whose reconciliation is read.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Specific chain REC-####; omit for the campaign's chain.",
+          "nullable": true,
+          "name": "reconciliation_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version to read; omit for the latest version of that chain.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciliation_reference": "REC-6100",
+            "version": 2,
+            "campaign_reference": "CMP-1003",
+            "campaign_source_code": "WK26-4821",
+            "read_at": "2026-08-03T14:00:00+00:00",
+            "order_rows": [
+              {
+                "order_reference": "ORD-24118",
+                "performance_reference": "PERF-2026-0808-MAIN-1930",
+                "total_usd": 96.0,
+                "order_state": "refunded",
+                "placed_at": "2026-07-22T19:41:00+00:00"
+              }
+            ],
+            "attributed_order_count": 1,
+            "gross_attributed_usd": 96.0,
+            "refunded_order_count": 1,
+            "refunded_usd": 96.0,
+            "exchanged_order_count": 0,
+            "open_order_count": 0,
+            "state_counts": {
+              "open": 0,
+              "paid": 0,
+              "exchanged": 0,
+              "refunded": 1,
+              "void": 0
+            },
+            "supersedes_version": 1,
+            "correction_reason": "performance moved to 2026-09-12; TicketWindow read back the refund",
+            "created_at": "2026-08-03T14:02:00+00:00",
+            "is_latest": true,
+            "versions": [
+              {
+                "version": 1,
+                "read_at": "2026-07-24T14:00:00+00:00",
+                "attributed_order_count": 1,
+                "gross_attributed_usd": 96.0,
+                "open_order_count": 1
+              },
+              {
+                "version": 2,
+                "read_at": "2026-08-03T14:00:00+00:00",
+                "attributed_order_count": 1,
+                "gross_attributed_usd": 96.0,
+                "open_order_count": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "reconciliation_not_found",
+            "message": "campaign CMP-1003 has no reconciliation",
+            "field": "campaign_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give the coordinator every closed catalogue and constant a write needs (statuses, channels, outcomes, reason codes, order states, listing states, season window, current instant) so codes are never guessed; call it before any other write.",
+      "behavior": "Pure read, no state change. Returns the campaign status set, channel codes (EMAIL only this season), objectives, send outcome codes, the outcome-to-reason-code map, suppression reason codes, bounce reason codes, order states as TicketWindow reports them, listing on-sale and event status sets, restriction types, currency USD, time zone America/New_York, the season window 2026-07-24..2026-11-15 with both spaces, and the current instant with its America/New_York rendering. Never fails.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_time": "2026-07-20T14:00:00+00:00",
+            "current_local_time": "2026-07-20T10:00:00-04:00",
+            "time_zone": "America/New_York",
+            "currency": "USD",
+            "season": {
+              "start_local_date": "2026-07-24",
+              "end_local_date": "2026-11-15",
+              "spaces": [
+                "MAINSTAGE",
+                "STUDIO"
+              ],
+              "seat_count": 640
+            },
+            "campaign_statuses": [
+              "draft",
+              "scheduled",
+              "sent",
+              "cancelled"
+            ],
+            "channel_codes": [
+              "EMAIL"
+            ],
+            "objectives": [
+              "OPENING_NIGHT_FILL",
+              "PREVIEW_FILL",
+              "GENERAL_AWARENESS"
+            ],
+            "send_outcomes": [
+              "SENT",
+              "SUPPRESSED_OPT_OUT",
+              "SUPPRESSED_DO_NOT_CONTACT",
+              "SUPPRESSED_NO_CONSENT",
+              "SUPPRESSED_MISSING_DESTINATION",
+              "BOUNCED"
+            ],
+            "outcome_reason_codes": {
+              "SENT": [],
+              "SUPPRESSED_OPT_OUT": [
+                "PATRON_OPT_OUT"
+              ],
+              "SUPPRESSED_DO_NOT_CONTACT": [
+                "STAFF_DO_NOT_CONTACT",
+                "LEGAL_HOLD"
+              ],
+              "SUPPRESSED_NO_CONSENT": [
+                "CONSENT_DECLINED",
+                "CONSENT_ABSENT"
+              ],
+              "SUPPRESSED_MISSING_DESTINATION": [
+                "NO_DESTINATION"
+              ],
+              "BOUNCED": [
+                "HARD_BOUNCE",
+                "ADDRESS_REJECTED",
+                "MAILBOX_FULL"
+              ]
+            },
+            "suppression_reason_codes": [
+              "PATRON_OPT_OUT",
+              "STAFF_DO_NOT_CONTACT",
+              "LEGAL_HOLD",
+              "CONSENT_DECLINED",
+              "CONSENT_ABSENT",
+              "NO_DESTINATION"
+            ],
+            "bounce_reason_codes": [
+              "HARD_BOUNCE",
+              "ADDRESS_REJECTED",
+              "MAILBOX_FULL"
+            ],
+            "order_states": [
+              "open",
+              "paid",
+              "exchanged",
+              "refunded",
+              "void"
+            ],
+            "listing_on_sale_states": [
+              "ON_SALE",
+              "OFF_SALE",
+              "CANCELLED"
+            ],
+            "listing_event_statuses": [
+              "SCHEDULED",
+              "MOVED",
+              "CANCELLED"
+            ],
+            "restriction_types": [
+              "PATRON_OPT_OUT",
+              "STAFF_DO_NOT_CONTACT",
+              "LEGAL_HOLD"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_send_report",
+      "goal": "The evidence that every snapshot recipient is accounted for: per-outcome counts, the per-recipient results with destination and reason, suppression totals by reason, and the snapshot version the send actually used.",
+      "behavior": "Pure read by campaign_reference, which must have a send run. Returns the SendRun header with counts and correction count, the bound snapshot reference and version, suppression_totals keyed by reason_code over current results, and a paginated list of current results (include_superseded true adds replaced rows, marked is_current false); results can be filtered by outcome. Refused for a campaign with no send run.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sent campaign to report on.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional outcome filter from the send outcome catalogue.",
+          "enum": [
+            "SENT",
+            "SUPPRESSED_OPT_OUT",
+            "SUPPRESSED_DO_NOT_CONTACT",
+            "SUPPRESSED_NO_CONSENT",
+            "SUPPRESSED_MISSING_DESTINATION",
+            "BOUNCED",
+            null
+          ],
+          "nullable": true,
+          "name": "outcome",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True also returns replaced result rows marked is_current false; default false returns only the current result per recipient.",
+          "name": "include_superseded",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200, default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "send_reference": "SND-5001",
+            "campaign_reference": "CMP-1003",
+            "campaign_source_code": "WK26-4821",
+            "bound_snapshot_reference": "SNP-7001",
+            "bound_snapshot_version": 2,
+            "started_at": "2026-07-22T09:15:00-04:00",
+            "total_recipients": 42,
+            "counts": {
+              "SENT": 33,
+              "SUPPRESSED_OPT_OUT": 4,
+              "SUPPRESSED_DO_NOT_CONTACT": 1,
+              "SUPPRESSED_NO_CONSENT": 1,
+              "SUPPRESSED_MISSING_DESTINATION": 2,
+              "BOUNCED": 1
+            },
+            "sent_count": 33,
+            "suppressed_count": 8,
+            "bounced_count": 1,
+            "correction_count": 1,
+            "suppression_totals": {
+              "PATRON_OPT_OUT": 4,
+              "STAFF_DO_NOT_CONTACT": 1,
+              "CONSENT_ABSENT": 1,
+              "NO_DESTINATION": 2
+            },
+            "results": [
+              {
+                "result_reference": "SRT-90018",
+                "household_reference": "HH-2011",
+                "channel_code": "EMAIL",
+                "destination": "brennan@example.com",
+                "outcome": "SUPPRESSED_OPT_OUT",
+                "reason_code": "PATRON_OPT_OUT",
+                "responsible_restriction_ids": [
+                  "PB-RST-2011-1"
+                ],
+                "recorded_at": "2026-07-22T09:15:00-04:00",
+                "is_current": true,
+                "supersedes_result_reference": null
+              }
+            ],
+            "total_items": 42,
+            "count": 1,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "campaign_not_sent",
+            "message": "campaign CMP-1003 has no send run; there is no report",
+            "field": "campaign_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_campaign_events",
+      "goal": "Read the append-only trail for one campaign so the coordinator can show how it was drafted, snapshotted, scheduled, revised, cancelled, sent, corrected or reconciled, and when.",
+      "behavior": "Pure read by campaign_reference, oldest first, paginated by limit (1-200, default 50) and offset; optional action filter from DRAFT_CREATED, DRAFT_UPDATED, SNAPSHOT_RECORDED, SCHEDULED, REVISED, CANCELLED, SENT, RESULT_CORRECTED, RECONCILED. Returns events with from_status, to_status, detail and at. Refused for an unknown campaign.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign whose trail is read.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional action filter from the event action catalogue.",
+          "enum": [
+            "DRAFT_CREATED",
+            "DRAFT_UPDATED",
+            "SNAPSHOT_RECORDED",
+            "SCHEDULED",
+            "REVISED",
+            "CANCELLED",
+            "SENT",
+            "RESULT_CORRECTED",
+            "RECONCILED",
+            null
+          ],
+          "nullable": true,
+          "name": "action",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200, default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_reference": "EVT-8001",
+                "campaign_reference": "CMP-1003",
+                "action": "DRAFT_CREATED",
+                "detail": {
+                  "label": "Opening night fill"
+                },
+                "from_status": null,
+                "to_status": "draft",
+                "at": "2026-07-20T14:05:00+00:00"
+              },
+              {
+                "event_reference": "EVT-8002",
+                "campaign_reference": "CMP-1003",
+                "action": "SCHEDULED",
+                "detail": {
+                  "performance_reference": "PERF-2026-0808-MAIN-1930",
+                  "campaign_source_code": "WK26-4821",
+                  "snapshot_version": 1,
+                  "send_window_start": "2026-07-21T09:00:00-04:00",
+                  "send_window_end": "2026-07-21T13:00:00-04:00"
+                },
+                "from_status": "draft",
+                "to_status": "scheduled",
+                "at": "2026-07-20T15:10:00+00:00"
+              }
+            ],
+            "total_items": 2,
+            "count": 2,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "campaign_not_found",
+            "message": "no campaign with reference CMP-9999",
+            "field": "campaign_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_campaigns",
+      "goal": "Let the coordinator find campaigns by status, targeted performance, issued source code or label so a draft, a scheduled campaign or the one sent campaign can be located without a known reference.",
+      "behavior": "Pure read. Returns campaigns matching all supplied filters, newest first by created_at, paginated with limit (1-100, default 25) and offset (default 0). status must be a catalogue value; campaign_source_code matches exactly; performance_reference matches exactly; label_contains is a case-insensitive substring; send_window_from/send_window_to select campaigns whose [send_window_start, send_window_end) overlaps that instant range (scheduled and sent campaigns only). An out-of-catalogue status or limit is refused. Each row carries the campaign summary fields; get_campaign reads the detail.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional campaign status filter.",
+          "enum": [
+            "draft",
+            "scheduled",
+            "sent",
+            "cancelled",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact targeted performance reference.",
+          "nullable": true,
+          "name": "performance_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact issued source code.",
+          "nullable": true,
+          "name": "campaign_source_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case-insensitive substring of the campaign label.",
+          "nullable": true,
+          "name": "label_contains",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional instant; keeps campaigns whose send window overlaps the range starting here.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "send_window_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exclusive end of that overlap range.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "send_window_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 100, default 25.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaigns": [
+              {
+                "campaign_reference": "CMP-1001",
+                "label": "August Mainstage opening - patron households",
+                "objective": "OPENING_NIGHT_FILL",
+                "status": "draft",
+                "channel_codes": [
+                  "EMAIL"
+                ],
+                "subject_line": "Opening night: August 8",
+                "performance_reference": null,
+                "campaign_source_code": null,
+                "send_window_start": null,
+                "send_window_end": null,
+                "record_version": 1,
+                "created_at": "2026-07-20T13:52:00+00:00",
+                "updated_at": "2026-07-20T13:52:00+00:00"
+              }
+            ],
+            "total_items": 1,
+            "count": 1,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_status_filter",
+            "message": "status must be one of draft, scheduled, sent, cancelled",
+            "field": "status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_listing_references",
+      "goal": "Show the stored Playbill reads, current and superseded, so the coordinator can prove which listing version a campaign rests on and see a performance's moved date alongside the original.",
+      "behavior": "Pure read. Filters by performance_reference and by current_only (default true, newest row per performance reference only); pass current_only false to include superseded rows. Results ordered by performance_reference then listing_version descending; paginated by limit (1-100, default 25) and offset. Returns rows with every ListingReference field and the supersession links.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact performance reference filter.",
+          "nullable": true,
+          "name": "performance_reference",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True (default) returns only the newest read per performance reference; false also returns the superseded rows.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 100, default 25.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "listing_references": [
+              {
+                "listing_reference": "LST-3001",
+                "performance_reference": "PERF-2026-0808-MAIN-1930",
+                "public_title": "Opening Night",
+                "production_title": "The Wickham Summer Mainstage",
+                "space_code": "MAINSTAGE",
+                "local_date": "2026-08-08",
+                "local_time": "19:30",
+                "time_zone": "America/New_York",
+                "on_sale_state": "ON_SALE",
+                "event_status": "SCHEDULED",
+                "listing_version": 1,
+                "read_at": "2026-07-20T13:45:00+00:00",
+                "is_current": false,
+                "superseded_at": "2026-07-29T13:20:00+00:00",
+                "superseded_by_listing_reference": "LST-3002"
+              }
+            ],
+            "total_items": 1,
+            "count": 1,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_audience_snapshot",
+      "goal": "Store the coordinator's PatronBook contactability read as an immutable, versioned audience snapshot naming the consent, subscription and restriction versions it rests on, so the send can be judged against a fixed audience and a later re-read can supersede it.",
+      "behavior": "Creates a snapshot version for the campaign (status draft or scheduled, not sent or cancelled) from the rows the coordinator read from PatronBook. Omit snapshot_reference to start a new chain at version 1; supply an existing chain reference of the same campaign to append the next version, which then requires correction_reason and records supersedes_version automatically. Every row needs consent_version_id and, when contactable is false, at least one catalogue suppression reason; contactable true is refused unless consent_status is GRANTED, destination_present is true and restriction_types is empty; restriction_types and suppression_reasons must be catalogue values; channel_code must be in the supplied channel_codes; household_reference may appear only once per channel. criteria standing_in and tier_codes_in must be satisfied by every row. read_at must not be after the current instant, and for a new version not before the previous version's read_at. Counts are derived from the rows. Appends a SNAPSHOT_RECORDED event. Returns the snapshot version header with its rows.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign the read belongs to; must not be sent or cancelled.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PatronBook as-of instant of the read; not after the current instant.",
+          "format": "date-time",
+          "name": "read_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Channels the read covered; only EMAIL is offered this season.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "EMAIL"
+            ]
+          },
+          "name": "channel_codes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MARKETING for every snapshot this season.",
+          "enum": [
+            "MARKETING"
+          ],
+          "name": "purpose",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One object per household with household_reference, display_name, channel_code, destination (nullable), destination_present, consent_version_id, consent_status (GRANTED|DECLINED|NONE), subscription_version_id, tier_code, standing, restriction_ids, restriction_types, contactable and suppression_reasons.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "recipients",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional PatronBook filter with standing_in and tier_codes_in; every row must satisfy whichever lists are supplied.",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "criteria",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing chain SNP-#### of this campaign to append a version to.",
+          "nullable": true,
+          "name": "snapshot_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why this version supersedes the previous one; required when snapshot_reference is supplied.",
+          "nullable": true,
+          "name": "correction_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "snapshot_reference": "SNP-7001",
+            "version": 2,
+            "campaign_reference": "CMP-1003",
+            "read_at": "2026-07-20T15:40:00+00:00",
+            "purpose": "MARKETING",
+            "channel_codes": [
+              "EMAIL"
+            ],
+            "criteria": {
+              "standing_in": [
+                "ACTIVE"
+              ],
+              "tier_codes_in": []
+            },
+            "household_count": 3,
+            "contactable_count": 1,
+            "suppressed_count": 2,
+            "supersedes_version": 1,
+            "created_at": "2026-07-20T15:41:00+00:00",
+            "recipients": [
+              {
+                "household_reference": "HH-1042",
+                "display_name": "Alvarez household",
+                "channel_code": "EMAIL",
+                "destination": "alvarez@example.com",
+                "destination_present": true,
+                "consent_version_id": "PB-CNS-1042-3",
+                "consent_status": "GRANTED",
+                "subscription_version_id": "PB-SUB-1042-2",
+                "tier_code": "FULL_SEASON",
+                "standing": "ACTIVE",
+                "restriction_ids": [],
+                "restriction_types": [],
+                "contactable": true,
+                "suppression_reasons": []
+              },
+              {
+                "household_reference": "HH-2011",
+                "display_name": "Brennan household",
+                "channel_code": "EMAIL",
+                "destination": "brennan@example.com",
+                "destination_present": true,
+                "consent_version_id": "PB-CNS-2011-4",
+                "consent_status": "DECLINED",
+                "subscription_version_id": "PB-SUB-2011-1",
+                "tier_code": "FULL_SEASON",
+                "standing": "ACTIVE",
+                "restriction_ids": [
+                  "PB-RST-2011-1"
+                ],
+                "restriction_types": [
+                  "PATRON_OPT_OUT"
+                ],
+                "contactable": false,
+                "suppression_reasons": [
+                  "PATRON_OPT_OUT"
+                ]
+              },
+              {
+                "household_reference": "HH-3388",
+                "display_name": "Okafor household",
+                "channel_code": "EMAIL",
+                "destination": null,
+                "destination_present": false,
+                "consent_version_id": "PB-CNS-3388-1",
+                "consent_status": "GRANTED",
+                "subscription_version_id": "PB-SUB-3388-2",
+                "tier_code": "PREVIEW_CLUB",
+                "standing": "ACTIVE",
+                "restriction_ids": [],
+                "restriction_types": [],
+                "contactable": false,
+                "suppression_reasons": [
+                  "NO_DESTINATION"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "missing_consent_provenance",
+            "message": "recipient HH-3388 has no consent_version_id; the desk may not invent consent",
+            "field": "recipients"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_listing_reference",
+      "goal": "Store the coordinator's transcription of a Playbill public listing read for one performance reference, which proves the campaign targets a real, currently on-sale performance and later carries the moved date; read back by list_listing_references, get_campaign and required by schedule_campaign.",
+      "behavior": "Preconditions: performance_reference, public_title, space_code, local_date, local_time, on_sale_state, event_status, listing_version and read_at are supplied verbatim from the Playbill listing; local_date must fall inside the season window; space_code must be MAINSTAGE or STUDIO; on_sale_state and event_status must be catalogue values; read_at must not be after the current instant. If a current row exists for the same performance_reference, its listing_version must be strictly lower than the supplied one and its read_at not after the supplied read_at; that row becomes is_current false with superseded_at and superseded_by_listing_reference, otherwise the new row is current. Rows are never edited or deleted. Returns the stored row and the superseded row reference. Refusals: unknown space or state, date outside the season, read_at in the future, listing_version not greater than the current row's, read_at earlier than the row it would supersede.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Performance reference exactly as the listing prints it.",
+          "name": "performance_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Listing title as published.",
+          "name": "public_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Production title as published.",
+          "name": "production_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MAINSTAGE or STUDIO.",
+          "enum": [
+            "MAINSTAGE",
+            "STUDIO"
+          ],
+          "name": "space_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Performance local date YYYY-MM-DD inside 2026-07-24..2026-11-15.",
+          "name": "local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Performance local start time HH:MM, 24-hour, America/New_York.",
+          "name": "local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ON_SALE, OFF_SALE or CANCELLED as the listing shows it.",
+          "enum": [
+            "ON_SALE",
+            "OFF_SALE",
+            "CANCELLED"
+          ],
+          "name": "on_sale_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SCHEDULED, MOVED or CANCELLED as the listing shows it.",
+          "enum": [
+            "SCHEDULED",
+            "MOVED",
+            "CANCELLED"
+          ],
+          "name": "event_status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The Playbill listing version read; must exceed the recorded one.",
+          "name": "listing_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the listing was read; not after the current instant.",
+          "format": "date-time",
+          "name": "read_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "listing_reference": "LST-3002",
+            "performance_reference": "PERF-2026-0808-MAIN-1930",
+            "public_title": "Opening Night",
+            "production_title": "The Wickham Summer Mainstage",
+            "space_code": "MAINSTAGE",
+            "local_date": "2026-09-12",
+            "local_time": "19:30",
+            "time_zone": "America/New_York",
+            "on_sale_state": "ON_SALE",
+            "event_status": "MOVED",
+            "listing_version": 2,
+            "read_at": "2026-07-29T13:20:00+00:00",
+            "is_current": true,
+            "superseded_at": null,
+            "superseded_by_listing_reference": null,
+            "supersedes_listing_reference": "LST-3001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "stale_listing_version",
+            "message": "listing_version 1 is not greater than the recorded version 2 for PERF-2026-0808-MAIN-1930",
+            "field": "listing_version"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_reconciliation",
+      "goal": "Store the TicketWindow attribution read for one campaign source code as an immutable, versioned reconciliation, so attributed orders and gross USD - and their later turn to exchanged or refunded after a performance move - stay visible.",
+      "behavior": "Precondition: campaign is in status sent, read_at is not before the send run's started_at nor after the current instant, and at least one order row or an explicitly empty read is supplied. order_rows entries need order_reference (unique within the read), total_usd as a non-negative number with at most two decimals, order_state from open|paid|exchanged|refunded|void, and placed_at not before the source code was issued nor after read_at; currency is USD. Omit reconciliation_reference to start a chain at version 1; supply the campaign's existing chain to append version+1, which requires correction_reason, must contain every order_reference from the previous version with an unchanged total_usd, and may only move an order's state from open/paid to exchanged, refunded or void. Totals attributed_order_count, gross_attributed_usd (gross, not net of refunds), refunded_order_count, refunded_usd, exchanged_order_count and open_order_count are computed from the rows. Appends a RECONCILED event. Returns the stored version. Refusals: campaign not sent (draft, scheduled or cancelled-before-send has no attributable sales), read_at out of order, bad amount or state, duplicate order reference, dropped or re-totalled order, state moved backwards.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sent campaign whose source code was read at TicketWindow.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TicketWindow as-of instant of the read; not before the send ran and not after the current instant.",
+          "format": "date-time",
+          "name": "read_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Attributed orders as TicketWindow reported them, each with order_reference, performance_reference, total_usd, order_state (open, paid, exchanged, refunded or void) and placed_at. Pass an empty array for no orders.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "order_rows",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing chain REC-#### of this campaign to append to; omit to start the chain at version 1.",
+          "nullable": true,
+          "name": "reconciliation_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why this read supersedes the previous version; required when reconciliation_reference is supplied.",
+          "nullable": true,
+          "name": "correction_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciliation_reference": "REC-6100",
+            "version": 2,
+            "campaign_reference": "CMP-1003",
+            "campaign_source_code": "WK26-4821",
+            "read_at": "2026-08-03T14:00:00+00:00",
+            "order_rows": [
+              {
+                "order_reference": "ORD-24118",
+                "performance_reference": "PERF-2026-0808-MAIN-1930",
+                "total_usd": 96.0,
+                "order_state": "refunded",
+                "placed_at": "2026-07-22T19:41:00+00:00"
+              },
+              {
+                "order_reference": "ORD-24119",
+                "performance_reference": "PERF-2026-0808-MAIN-1930",
+                "total_usd": 144.0,
+                "order_state": "exchanged",
+                "placed_at": "2026-07-22T20:12:00+00:00"
+              }
+            ],
+            "attributed_order_count": 2,
+            "gross_attributed_usd": 240.0,
+            "refunded_order_count": 1,
+            "refunded_usd": 96.0,
+            "exchanged_order_count": 1,
+            "open_order_count": 0,
+            "supersedes_version": 1,
+            "correction_reason": "performance moved to 2026-09-12; TicketWindow read back one refund and one exchange",
+            "created_at": "2026-08-03T14:02:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "campaign_not_sent",
+            "message": "campaign CMP-1003 is cancelled and was never sent; there are no attributable orders",
+            "field": "campaign_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_send_result",
+      "goal": "Record a bounce or correct a mis-recorded outcome on a sent campaign, keeping exactly one current result per recipient while the superseded row stays readable and the send counts stay true.",
+      "behavior": "Precondition: campaign has a send run and household_reference exists in that run's bound snapshot version; correction_reason is supplied. The current result for that household becomes is_current false and a new row is created with supersedes_result_reference, correction_reason, evidence_reference and is_current true. outcome must be a catalogue value and reason_code must belong to that outcome's reason list. Turning a suppression into SENT is refused unless a fresh_consent_version_id is supplied and recorded as the new row's consent_version_id; a result can never be created for a household outside the bound snapshot. SendRun counts, sent_count, suppressed_count, bounced_count, correction_count and the campaign's updated_at are recomputed. Appends a RESULT_CORRECTED event. Returns the new current result and the updated counts. Refusals: no send run, household not in the bound snapshot, outcome/reason mismatch, suppression-to-SENT without a fresh consent version, unknown household.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sent campaign whose result is being corrected.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Household whose current result is replaced; it must be in the send's bound snapshot version.",
+          "name": "household_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New outcome code from the send outcome catalogue.",
+          "enum": [
+            "SENT",
+            "SUPPRESSED_OPT_OUT",
+            "SUPPRESSED_DO_NOT_CONTACT",
+            "SUPPRESSED_NO_CONSENT",
+            "SUPPRESSED_MISSING_DESTINATION",
+            "BOUNCED"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the previous result was wrong or superseded.",
+          "name": "correction_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reason for the outcome; omit for SENT. Must belong to that outcome.",
+          "enum": [
+            "PATRON_OPT_OUT",
+            "STAFF_DO_NOT_CONTACT",
+            "LEGAL_HOLD",
+            "CONSENT_DECLINED",
+            "CONSENT_ABSENT",
+            "NO_DESTINATION",
+            "HARD_BOUNCE",
+            "ADDRESS_REJECTED",
+            "MAILBOX_FULL",
+            null
+          ],
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Identifier of the evidence relied on, e.g. a bounce report.",
+          "nullable": true,
+          "name": "evidence_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PatronBook consent version required when a suppression is corrected to SENT.",
+          "nullable": true,
+          "name": "fresh_consent_version_id",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "PatronBook restriction ids behind a suppression; empty for SENT and BOUNCED.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "responsible_restriction_ids",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": {
+              "result_reference": "SRT-90312",
+              "send_reference": "SND-5001",
+              "campaign_reference": "CMP-1003",
+              "household_reference": "HH-1042",
+              "channel_code": "EMAIL",
+              "destination": "alvarez@example.com",
+              "outcome": "BOUNCED",
+              "reason_code": "HARD_BOUNCE",
+              "responsible_restriction_ids": [],
+              "consent_version_id": "PB-CNS-1042-3",
+              "evidence_reference": "ESP-BOUNCE-88121",
+              "recorded_at": "2026-07-22T14:05:00+00:00",
+              "is_current": true,
+              "supersedes_result_reference": "SRT-90018",
+              "correction_reason": "hard bounce reported by the sending provider"
+            },
+            "send_counts": {
+              "total_recipients": 42,
+              "counts": {
+                "SENT": 33,
+                "SUPPRESSED_OPT_OUT": 4,
+                "SUPPRESSED_DO_NOT_CONTACT": 1,
+                "SUPPRESSED_NO_CONSENT": 1,
+                "SUPPRESSED_MISSING_DESTINATION": 2,
+                "BOUNCED": 1
+              },
+              "sent_count": 33,
+              "suppressed_count": 8,
+              "bounced_count": 1,
+              "correction_count": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "household_not_in_snapshot",
+            "message": "HH-9999 is not in snapshot version 2 bound by send SND-5001",
+            "field": "household_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_scheduled_campaign",
+      "goal": "Change a scheduled campaign's send window, targeted performance, subject or sender before the send runs - the recovery for a send attempted outside its window or a window planned against a moved or cancelled performance - while keeping the source code and the prior schedule readable.",
+      "behavior": "Precondition: campaign is in status scheduled (never sent, not cancelled), expected_record_version matches, and a stated reason is supplied. Applies only the supplied fields; a new performance_reference requires a current listing read with on_sale_state ON_SALE and keeps the source code unchanged; a new window must start after the current instant, end after the start and sit inside the season window. Appends {superseded_at, reason, previous_send_window_start, previous_send_window_end, previous_performance_reference, previous_subject_line} to superseded_schedules, increments record_version and appends a REVISED event. Refused once the send has run, for a cancelled campaign, for an off-sale or unrecorded performance reference, and for an invalid window.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Scheduled, unsent campaign to revise.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The record_version the caller read; a stale value is refused.",
+          "name": "expected_record_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stated reason for the change; stored with the superseded schedule.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New window start instant with offset, after the current instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "send_window_start",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New exclusive window end, after the start and inside the season.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "send_window_end",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New performance reference with an on-sale listing read.",
+          "nullable": true,
+          "name": "performance_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New non-empty subject line.",
+          "nullable": true,
+          "name": "subject_line",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New non-empty sender display name.",
+          "nullable": true,
+          "name": "from_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New reply-to address containing @.",
+          "nullable": true,
+          "name": "reply_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_reference": "CMP-1003",
+            "status": "scheduled",
+            "performance_reference": "PERF-2026-0808-MAIN-1930",
+            "campaign_source_code": "WK26-4821",
+            "send_window_start": "2026-07-22T09:00:00-04:00",
+            "send_window_end": "2026-07-22T13:00:00-04:00",
+            "subject_line": "Opening night: August 8",
+            "record_version": 4,
+            "superseded_schedules": [
+              {
+                "superseded_at": "2026-07-20T16:20:00+00:00",
+                "reason": "first window closed before the coordinator could run the send",
+                "previous_send_window_start": "2026-07-21T09:00:00-04:00",
+                "previous_send_window_end": "2026-07-21T13:00:00-04:00",
+                "previous_performance_reference": "PERF-2026-0808-MAIN-1930",
+                "previous_subject_line": "Opening night: August 8"
+              }
+            ],
+            "handoff": {
+              "campaign_source_code": "WK26-4821",
+              "performance_reference": "PERF-2026-0808-MAIN-1930",
+              "send_window_start": "2026-07-22T09:00:00-04:00",
+              "send_window_end": "2026-07-22T13:00:00-04:00",
+              "campaign_label": "Opening night fill"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "campaign_already_sent",
+            "message": "campaign CMP-1003 was sent at 2026-07-22T09:15:00+00:00 and can no longer be revised",
+            "field": "campaign_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_campaign",
+      "goal": "Bind one audience snapshot version, one Playbill performance reference and a send window to the campaign and issue the campaign_source_code the box office stamps on attributed orders.",
+      "behavior": "Preconditions: campaign is in status draft; the current ListingReference for performance_reference exists with on_sale_state ON_SALE; snapshot_reference/version belongs to this campaign and its read_at is not after the current instant; send_window_start is after the current instant; send_window_end is after the start; both ends fall inside the season window 2026-07-24..2026-11-15 in America/New_York; subject_line, from_name and reply_to are still valid. Sets status scheduled, stores the window, performance_reference, scheduled_snapshot_version, issues campaign_source_code WK26-#### (once, never reused, never issued to a cancelled campaign) with source_code_issued_at, increments record_version and appends a SCHEDULED event. Returns the scheduled campaign with its handoff block. Refusals: campaign not draft, no or off-sale listing read, unknown snapshot version, past or inverted or out-of-season window.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft campaign to schedule.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The record_version the caller read; a stale value is refused.",
+          "name": "expected_record_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Performance reference from the recorded listing read.",
+          "name": "performance_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Audience snapshot chain SNP-#### of this campaign.",
+          "name": "snapshot_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Snapshot version present at scheduling; the send later binds the campaign's latest version.",
+          "name": "snapshot_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window start as an America/New_York instant with offset, after the current instant, e.g. 2026-07-21T09:00:00-04:00.",
+          "format": "date-time",
+          "name": "send_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exclusive window end, after the start and inside the season.",
+          "format": "date-time",
+          "name": "send_window_end",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional subject override stored with the campaign.",
+          "nullable": true,
+          "name": "subject_line",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional sender display-name override.",
+          "nullable": true,
+          "name": "from_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional reply-to address override containing @.",
+          "nullable": true,
+          "name": "reply_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_reference": "CMP-1003",
+            "label": "Opening night fill",
+            "status": "scheduled",
+            "performance_reference": "PERF-2026-0808-MAIN-1930",
+            "campaign_source_code": "WK26-4821",
+            "source_code_issued_at": "2026-07-20T15:10:00+00:00",
+            "send_window_start": "2026-07-21T09:00:00-04:00",
+            "send_window_end": "2026-07-21T13:00:00-04:00",
+            "scheduled_snapshot_version": 1,
+            "subject_line": "Opening night: August 8",
+            "from_name": "The Wickham Theater",
+            "reply_to": "boxoffice@wickham.example",
+            "record_version": 3,
+            "handoff": {
+              "campaign_source_code": "WK26-4821",
+              "performance_reference": "PERF-2026-0808-MAIN-1930",
+              "send_window_start": "2026-07-21T09:00:00-04:00",
+              "send_window_end": "2026-07-21T13:00:00-04:00",
+              "campaign_label": "Opening night fill"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "listing_not_on_sale",
+            "message": "the current listing read for PERF-2026-0808-MAIN-1930 is CANCELLED; a campaign cannot be scheduled against it",
+            "field": "performance_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_campaign",
+      "goal": "Run the campaign's one send inside its window, binding the campaign's latest audience snapshot version and producing exactly one outcome per recipient so opt-outs, do-not-contact flags, missing consent and missing destinations are accounted for rather than dropped.",
+      "behavior": "Preconditions: campaign is in status scheduled, has no prior send run, the campaign has at least one audience snapshot version, and the current instant falls inside [send_window_start, send_window_end) with no early tolerance. Binds the campaign's latest snapshot version (a re-read recorded after scheduling governs the send) and creates one SendResult per SnapshotRecipient row of that version: SENT only when contactable is true, destination_present is true, consent_status is GRANTED and no restriction applies; otherwise SUPPRESSED_DO_NOT_CONTACT when a restriction of type STAFF_DO_NOT_CONTACT or LEGAL_HOLD is present, else SUPPRESSED_OPT_OUT when PATRON_OPT_OUT is present, else SUPPRESSED_NO_CONSENT when consent is DECLINED or NONE, else SUPPRESSED_MISSING_DESTINATION, with the responsible restriction ids and matching reason code. Creates the SendRun with total_recipients equal to that version's household_count and per-outcome counts, sets status sent, increments record_version and appends a SENT event. Returns the send run with counts and the handoff block. Refusals: not scheduled, already sent, outside the window, no snapshot recorded.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Scheduled campaign to send; the current instant must be inside its half-open send window.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The record_version the caller read; a stale value is refused.",
+          "name": "expected_record_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "send_reference": "SND-5001",
+            "campaign_reference": "CMP-1003",
+            "campaign_source_code": "WK26-4821",
+            "bound_snapshot_reference": "SNP-7001",
+            "bound_snapshot_version": 2,
+            "window_start": "2026-07-22T09:00:00-04:00",
+            "window_end": "2026-07-22T13:00:00-04:00",
+            "started_at": "2026-07-22T09:15:00-04:00",
+            "total_recipients": 42,
+            "counts": {
+              "SENT": 34,
+              "SUPPRESSED_OPT_OUT": 4,
+              "SUPPRESSED_DO_NOT_CONTACT": 1,
+              "SUPPRESSED_NO_CONSENT": 1,
+              "SUPPRESSED_MISSING_DESTINATION": 2,
+              "BOUNCED": 0
+            },
+            "sent_count": 34,
+            "suppressed_count": 8,
+            "bounced_count": 0,
+            "campaign_status": "sent",
+            "record_version": 6,
+            "handoff": {
+              "campaign_source_code": "WK26-4821",
+              "performance_reference": "PERF-2026-0808-MAIN-1930",
+              "send_window_start": "2026-07-22T09:00:00-04:00",
+              "send_window_end": "2026-07-22T13:00:00-04:00",
+              "campaign_label": "Opening night fill"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "outside_send_window",
+            "message": "the current instant 2026-07-22T13:05:00-04:00 is not inside [2026-07-22T09:00:00-04:00, 2026-07-22T13:00:00-04:00); revise_scheduled_campaign to a future window",
+            "field": "send_window_end"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_campaign_draft",
+      "goal": "Correct a draft's label, objective, subject, sender or reply-to before anything is bound, so a mistaken draft is fixed in place rather than scheduled wrong.",
+      "behavior": "Precondition: campaign_reference is in status draft and expected_record_version equals the stored record_version. Applies only the supplied fields, validates them as create_campaign_draft does, increments record_version and updated_at, and appends a DRAFT_UPDATED event listing the changed fields. Refused for a scheduled, sent or cancelled campaign (use revise_scheduled_campaign before a send), for an unknown campaign, and for a stale record_version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign to edit; must still be in status draft.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The record_version the caller read; a stale value is refused.",
+          "name": "expected_record_version",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New internal title, non-empty.",
+          "nullable": true,
+          "name": "label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New objective from the catalogue.",
+          "enum": [
+            "OPENING_NIGHT_FILL",
+            "PREVIEW_FILL",
+            "GENERAL_AWARENESS",
+            null
+          ],
+          "nullable": true,
+          "name": "objective",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New non-empty subject line.",
+          "nullable": true,
+          "name": "subject_line",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New non-empty sender display name.",
+          "nullable": true,
+          "name": "from_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New reply-to address containing @.",
+          "nullable": true,
+          "name": "reply_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_reference": "CMP-1003",
+            "label": "Opening night fill - households",
+            "objective": "OPENING_NIGHT_FILL",
+            "channel_codes": [
+              "EMAIL"
+            ],
+            "subject_line": "Opening night: August 8",
+            "from_name": "The Wickham Theater",
+            "reply_to": "boxoffice@wickham.example",
+            "status": "draft",
+            "performance_reference": null,
+            "campaign_source_code": null,
+            "send_window_start": null,
+            "send_window_end": null,
+            "record_version": 2,
+            "created_at": "2026-07-20T14:05:00+00:00",
+            "updated_at": "2026-07-20T14:12:00+00:00",
+            "changed_fields": [
+              "label"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "campaign_not_draft",
+            "message": "campaign CMP-1002 is scheduled; use revise_scheduled_campaign before the send",
+            "field": "campaign_reference"
+          }
+        }
+      ]
+    }
+  ]
+}

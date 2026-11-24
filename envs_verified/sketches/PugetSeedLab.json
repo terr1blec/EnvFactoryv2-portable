@@ -1,0 +1,1331 @@
+{
+  "name": "PugetSeedLab",
+  "description": "PugetSeedLab is the AOSA-2026 seed laboratory console for the 2026 Skagit Valley spinach-seed program in Burlington, Washington. The manager imports official sample orders from ValleySeedConditioning, accessions physical samples, records purity, germination and noxious-weed evidence, and issues versioned analysis reports as evidence only. At opening on 2026-07-01T15:00:00Z the lab holds no sample orders, accessions, evidence or reports; analyst reference rows are available.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "SampleOrder",
+      "role": "Peer-owned official sample order received from ValleySeedConditioning; supplies the exact order version, lot identity, ordered tests and sampling facts that authorize accession and reporting.",
+      "visibility": "direct",
+      "lifecycle": "Imported only by import_sample_order. The highest stored version is the only candidate current version and is usable only when its status is SUBMITTED. A higher WITHDRAWN version suspends use, and a still higher SUBMITTED version may supersede it. A superseded or withdrawn version remains readable and can never seed a new accession or FINAL/CORRECTED report. The lab never rewrites sampled_at or any producer value; a wrong producer fact is retired by the producer under a new business ID.",
+      "fields": [
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Exact producer business ID; later versions keep this ID and increment sample_order_version."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Version number starting at 1; higher versions are newer, and only the highest stored version can be current."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program identifier; the only accepted value is SKAGIT-SEED-2026."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Exact lot identifier copied from the producer; the lab owns no lot master and never reassigns it."
+        },
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Exact conditioning-plant delivery identifier copied from the wire."
+        },
+        {
+          "name": "delivery_version",
+          "type": "integer",
+          "description": "Version of the named delivery, at least 1."
+        },
+        {
+          "name": "sample_type",
+          "type": "string",
+          "description": "OFFICIAL, CHECK or RETEST; preserved exactly and never upgraded by the lab."
+        },
+        {
+          "name": "tests",
+          "type": "array",
+          "description": "Unordered set of distinct test codes from PURITY, GERMINATION and NOXIOUS_WEED; determines which report measurements may be non-null. Presentation order is not semantic."
+        },
+        {
+          "name": "sample_weight_g",
+          "type": "number",
+          "description": "Declared sample mass in grams, greater than 0."
+        },
+        {
+          "name": "sampled_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of the physical sampling event; producer-owned and never rewritten by the lab."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN; only a highest SUBMITTED version can be used for accession or new reporting."
+        },
+        {
+          "name": "supersedes_sample_order_version",
+          "type": "integer",
+          "description": "Null only on version 1; on later versions it is the exact immediately preceding version."
+        }
+      ]
+    },
+    {
+      "name": "SampleAccession",
+      "role": "The lab's custody-free receipt record of one physical sample against one received sample-order version; it links bench evidence to the exact order tested without owning the lot.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_sample_accession only for the highest SUBMITTED sample-order version with no live accession and no existing report for that exact order version. Retired by void_sample_accession; voiding leaves the order and any issued report unchanged. A voided accession is never live for new evidence or export, but a fresh accession for the same current order version may be created if no report exists. The lab holds the physical sample, never the lot; lot_id is copied and not reassigned.",
+      "fields": [
+        {
+          "name": "accession_id",
+          "type": "string",
+          "description": "Local unique identifier formatted ACC-2026-NNNN."
+        },
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Copied from the received sample order."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Exact received sample-order version accessioned."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot identifier copied from the sample order at accession time and never reassigned locally."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the physical sample was received; not before sampled_at and not after current_time."
+        },
+        {
+          "name": "sample_weight_g",
+          "type": "number",
+          "description": "Observed sample mass in grams, greater than 0; no adequacy threshold is applied."
+        },
+        {
+          "name": "container_condition",
+          "type": "string",
+          "description": "SEALED, OPENED or DAMAGED; records observed condition without automatically blocking evidence."
+        },
+        {
+          "name": "analyst_id",
+          "type": "string",
+          "description": "Laboratory analyst who received the sample, selected from list_analysts."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACCESSIONED or VOIDED; only an ACCESSIONED accession can receive new evidence or support a FINAL/CORRECTED report."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Timezone-aware instant set by void_sample_accession; null while ACCESSIONED."
+        }
+      ]
+    },
+    {
+      "name": "TestEvidence",
+      "role": "Lab-owned bench observation for one ordered test on one live accession; supplies the exact measurement copied into an analysis report without any pass/fail or tolerance verdict.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_test_evidence only for an ACCESSIONED accession whose order version is still the highest SUBMITTED version, and only for a test in that order's ordered set, with no other RECORDED evidence for that accession and test. Retired by void_test_evidence. Evidence tied to a voided accession or a superseded order version remains readable but is not used for any new report. Zero noxious count is a recorded observation; null is not zero.",
+      "fields": [
+        {
+          "name": "evidence_id",
+          "type": "string",
+          "description": "Local unique identifier formatted EV-2026-NNNN."
+        },
+        {
+          "name": "accession_id",
+          "type": "string",
+          "description": "Accession this bench observation belongs to."
+        },
+        {
+          "name": "test_code",
+          "type": "string",
+          "description": "PURITY, GERMINATION or NOXIOUS_WEED; determines which measurement field is non-null."
+        },
+        {
+          "name": "purity_percent",
+          "type": "number",
+          "description": "Purity percentage by weight, JSON number from 0 to 100 inclusive; non-null only for PURITY and stored without rounding."
+        },
+        {
+          "name": "germination_percent",
+          "type": "number",
+          "description": "Germination percentage of normal seedlings, JSON number from 0 to 100 inclusive; non-null only for GERMINATION and stored without rounding."
+        },
+        {
+          "name": "noxious_weed_seeds_per_lb",
+          "type": "integer",
+          "description": "Integer noxious-weed seeds per pound, at least 0; non-null only for NOXIOUS_WEED; 0 means the exam was conducted and none were found."
+        },
+        {
+          "name": "exam_scope",
+          "type": "string",
+          "description": "WA_STATE or ALL_STATES for a NOXIOUS_WEED exam; null for other tests. Local audit field, never added to the shared report wire."
+        },
+        {
+          "name": "method_code",
+          "type": "string",
+          "description": "Fixed AOSA-2026 method edition for all lab evidence."
+        },
+        {
+          "name": "analyst_id",
+          "type": "string",
+          "description": "Laboratory analyst who made the observation, selected from list_analysts."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "Timezone-aware instant of the bench observation; not before the accession received_at and not after current_time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RECORDED or VOIDED; only RECORDED evidence on a live accession contributes to a new report."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Timezone-aware instant set by void_test_evidence; null while RECORDED."
+        }
+      ]
+    },
+    {
+      "name": "AnalysisReport",
+      "role": "The lab's versioned analysis-report wire emitted identically to WashingtonSeedCertification and ValleySeedConditioning as evidence only; it never certifies seed, assigns a class, issues tags or grants shipment authority.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_analysis_report from a DRAFT report draft and emitted identically to both recipients. Each report_id is versioned: FINAL, then CORRECTED or VOID. The latest version overall is the only version that can be corrected or voided, and a VOID version is terminal. Superseded and VOID versions remain readable. The lab never translates measurements into pass/fail, certification class, tag range or validity.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Generated lab business ID formatted SAR-2026-NNNN; corrections and voids keep the same ID."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Version number starting at 1; corrections and voids increment it."
+        },
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Exact received sample-order ID named by the report."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Exact sample-order version tested; copied from the live accession or the predecessor report."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "Program identifier copied from the sample order, SKAGIT-SEED-2026."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot identifier copied from the sample order, never re-pointed."
+        },
+        {
+          "name": "purity_percent",
+          "type": "number",
+          "description": "Purity percentage copied without rounding from live PURITY evidence for FINAL or CORRECTED; null when not ordered or on VOID."
+        },
+        {
+          "name": "germination_percent",
+          "type": "number",
+          "description": "Germination percentage copied without rounding from live GERMINATION evidence for FINAL or CORRECTED; null when not ordered or on VOID."
+        },
+        {
+          "name": "noxious_weed_seeds_per_lb",
+          "type": "integer",
+          "description": "Integer noxious-weed count per pound copied from live NOXIOUS_WEED evidence for FINAL or CORRECTED; 0 is preserved; null when not ordered or on VOID."
+        },
+        {
+          "name": "method_code",
+          "type": "string",
+          "description": "Fixed AOSA-2026 method edition."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID; VOID is terminal."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the version was issued, computed from current_time."
+        },
+        {
+          "name": "supersedes_report_version",
+          "type": "integer",
+          "description": "Null only on version 1; on CORRECTED and VOID versions it is the exact immediate predecessor version."
+        },
+        {
+          "name": "accession_id",
+          "type": "string",
+          "description": "Local link to the accession used; not part of the shared wire, used for correction routing and stale-basis checks."
+        }
+      ]
+    },
+    {
+      "name": "ReportDraft",
+      "role": "Unsent local preparation that selects a new, corrected or void report action and its exact accession or predecessor; peers never see drafts and no report_id is consumed until export.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_report_draft as an unsent local action; edited by update_report_draft while DRAFT; discarded by discard_report_draft; or consumed by export_analysis_report, which sets EXPORTED and creates the immutable report version. DRAFT can be edited or exported; DISCARDED and EXPORTED are terminal. Measurements are derived from live evidence at export rather than stored on the draft.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local unique identifier formatted DRF-2026-NNNN."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "NEW, CORRECT or VOID; determines the report status and versioning path at export."
+        },
+        {
+          "name": "accession_id",
+          "type": "string",
+          "description": "Live accession for NEW and CORRECT; predecessor accession for VOID. Null only if a VOID predecessor has no stored accession link."
+        },
+        {
+          "name": "predecessor_report_id",
+          "type": "string",
+          "description": "Required for CORRECT and VOID; names the report business ID being corrected or voided."
+        },
+        {
+          "name": "predecessor_report_version",
+          "type": "integer",
+          "description": "Required for CORRECT and VOID; exact version being corrected or voided."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT, DISCARDED or EXPORTED; only DRAFT can be edited, discarded or exported."
+        }
+      ]
+    },
+    {
+      "name": "Analyst",
+      "role": "Local reference list of laboratory analysts and technologists whose IDs attribute accessions and bench evidence; analysts are data attribution, not permission roles.",
+      "visibility": "direct",
+      "lifecycle": "Reference rows available from list_analysts for selection as analyst_id in create_sample_accession and record_test_evidence. No create, update or delete tool is exposed.",
+      "fields": [
+        {
+          "name": "analyst_id",
+          "type": "string",
+          "description": "Stable local analyst identifier such as PSL-AN-001."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Human-readable analyst name for selection and readback."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_report_draft",
+      "goal": "Prepare an unsent report action for a new, corrected or void report tied to the exact accession or predecessor; no report_id is consumed until export.",
+      "behavior": "NEW requires accession_id for a live ACCESSIONED accession whose order version is the highest stored SUBMITTED version and has no existing analysis report; stores that accession and no predecessor. CORRECT requires both predecessor_report_id and predecessor_report_version naming the latest version overall with status FINAL or CORRECTED, whose accession is live and whose order version is the highest stored SUBMITTED version; stores the predecessor and its accession. VOID requires the same predecessor pair but does not require a live accession or current order; stores the predecessor and its accession. Creates a DRAFT, allocates no report_id and does not require evidence completeness. Returns the draft. Refuses missing or mismatched purpose parameters, unknown or non-live accessions, stale predecessors, already VOID predecessors, existing reports for NEW and current-order failures without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "NEW for a first report, CORRECT for a replacement measurement report, VOID for terminal retirement.",
+          "enum": [
+            "NEW",
+            "CORRECT",
+            "VOID"
+          ],
+          "name": "purpose",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for NEW: live ACCESSIONED accession on the highest SUBMITTED order version with no report yet.",
+          "nullable": true,
+          "name": "accession_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required for CORRECT and VOID: report_id from list_analysis_reports.",
+          "nullable": true,
+          "name": "predecessor_report_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Required with predecessor_report_id: the exact latest FINAL or CORRECTED version.",
+          "nullable": true,
+          "name": "predecessor_report_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "DRF-2026-0001",
+              "purpose": "NEW",
+              "accession_id": "ACC-2026-0001",
+              "predecessor_report_id": null,
+              "predecessor_report_version": null,
+              "status": "DRAFT"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DRAFT_PREDECESSOR_STALE",
+              "message": "The named predecessor is not the latest version overall or is already VOID.",
+              "field": "predecessor_report_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_sample_accession",
+      "goal": "Record the lab's receipt of a physical sample against the exact current sample-order version so ordered bench evidence can be recorded.",
+      "behavior": "Preconditions: sample_order_id and sample_order_version exist; that version is the highest stored version and its status is SUBMITTED; no ACCESSIONED accession exists for that exact version; no analysis report exists for that exact order version; analyst_id exists in list_analysts; received_at is timezone-aware, not before the order sampled_at and not after current_time; sample_weight_g is greater than 0; container_condition is SEALED, OPENED or DAMAGED. On success generates accession_id formatted ACC-2026-NNNN, copies lot_id from the order, sets status ACCESSIONED and voided_at null, and returns the accession. Refuses unknown, withdrawn or non-current order versions, duplicate live accession, existing report for the order version, unknown analyst, invalid weight, invalid condition and causal-time violations without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received sample-order business ID from list_sample_orders.",
+          "name": "sample_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact version to accession; it must be the highest stored version and SUBMITTED.",
+          "name": "sample_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant of receipt, not before the order's sampled_at and not after current_time.",
+          "format": "date-time",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Observed sample mass in grams, greater than 0; no adequacy threshold is applied.",
+          "name": "sample_weight_g",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SEALED, OPENED or DAMAGED.",
+          "enum": [
+            "SEALED",
+            "OPENED",
+            "DAMAGED"
+          ],
+          "name": "container_condition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receiving analyst from list_analysts.",
+          "name": "analyst_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accession": {
+              "accession_id": "ACC-2026-0001",
+              "sample_order_id": "SMP-2026-0311",
+              "sample_order_version": 1,
+              "lot_id": "LOT-SK-2026-0142",
+              "received_at": "2026-08-13T16:00:00Z",
+              "sample_weight_g": 250.0,
+              "container_condition": "SEALED",
+              "analyst_id": "PSL-AN-001",
+              "status": "ACCESSIONED",
+              "voided_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ORDER_VERSION_NOT_CURRENT",
+              "message": "The sample order version is not the highest stored SUBMITTED version.",
+              "field": "sample_order_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_report_draft",
+      "goal": "Discard an unsent draft so no report version is created and no report_id is consumed.",
+      "behavior": "Requires an existing DRAFT. Sets status DISCARDED. No report_id is allocated and no peer effect occurs. Returns the discarded draft. Refuses unknown, already DISCARDED or EXPORTED drafts without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DRAFT record from list_report_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "DRF-2026-0001",
+              "purpose": "NEW",
+              "accession_id": "ACC-2026-0001",
+              "predecessor_report_id": null,
+              "predecessor_report_version": null,
+              "status": "DISCARDED"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DRAFT_NOT_DISCARDABLE",
+              "message": "Only a DRAFT can be discarded.",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_analysis_report",
+      "goal": "Issue one analysis-report version from an unsent draft and emit the identical flat wire to WashingtonSeedCertification and ValleySeedConditioning; the report is evidence only and never certifies seed.",
+      "behavior": "The handoff payload_path is empty, so the response is the flat shared analysis_report wire. Requires a DRAFT draft. NEW: the draft accession must be live, its order version must be the highest stored SUBMITTED version, and no report may exist for that exact order version; allocates a new report_id formatted SAR-2026-NNNN, sets report_version 1, status FINAL and supersedes_report_version null. CORRECT: the named predecessor must be the latest version overall with status FINAL or CORRECTED, on a live accession whose order version is the highest stored SUBMITTED version; keeps report_id, sets report_version predecessor plus 1, status CORRECTED and supersedes_report_version to the predecessor version. VOID: the named predecessor must be the latest version overall with status FINAL or CORRECTED; keeps report_id, sets report_version predecessor plus 1, status VOID and supersedes_report_version to the predecessor version, and does not require a live accession or current order. issued_at is current_time; method_code is AOSA-2026; program_id, lot_id, sample_order_id and sample_order_version come from the order, accession or predecessor. For FINAL or CORRECTED, require at least one ordered test and exactly one RECORDED evidence record for every ordered test on the live accession; copy its value without rounding, preserve integer zero for noxious-weed scans, and set every non-ordered measurement to null. For VOID, all three measurements are null. On success create an immutable report version, set the draft EXPORTED and dispatch the identical flat wire to both recipients. Refuse unknown, discarded or exported drafts, missing live accession, non-current order, existing report for NEW, missing or extra evidence, empty ordered set, stale or VOID predecessor, void of VOID and invalid values; no report_id is allocated and no state changes on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DRAFT record from list_report_drafts; its purpose selects FINAL, CORRECTED or VOID.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "SAR-2026-0214",
+            "report_version": 1,
+            "sample_order_id": "SMP-2026-0311",
+            "sample_order_version": 1,
+            "program_id": "SKAGIT-SEED-2026",
+            "lot_id": "LOT-SK-2026-0142",
+            "purity_percent": 99.12,
+            "germination_percent": 91.0,
+            "noxious_weed_seeds_per_lb": 0,
+            "method_code": "AOSA-2026",
+            "status": "FINAL",
+            "issued_at": "2026-08-20T18:00:00Z",
+            "supersedes_report_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "MISSING_ORDERED_TEST",
+              "message": "A FINAL or CORRECTED report requires live evidence for every ordered test.",
+              "field": "germination_percent"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_sample_order",
+      "goal": "Receive one official sample-order wire from ValleySeedConditioning, preserving every wire value for accession and reporting, and refusing exact duplicates or illegal version chains without writing.",
+      "behavior": "This is the flat receiving edge: all twelve wire keys are top-level parameters and no other fields are accepted. program_id must be SKAGIT-SEED-2026; sample_type must be OFFICIAL, CHECK or RETEST; tests must be a non-empty distinct subset of PURITY, GERMINATION and NOXIOUS_WEED; sample_weight_g must be greater than 0; sampled_at must be timezone-aware and not after current_time; versions and delivery_version must be at least 1. Version 1 requires supersedes_sample_order_version null. A later version must be exactly the highest existing version plus 1 and must name that highest version as its immediate predecessor; missing or skipped predecessors are refused. A later version may be SUBMITTED or WITHDRAWN, and current usability is decided by the highest stored version. If the same sample_order_id and sample_order_version already exist, an identical payload returns DUPLICATE_IMPORT with no write and a differing payload returns VERSION_CONFLICT with no write. On success stores the wire verbatim and returns the sample_order object with all twelve wire fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact producer business ID; later versions reuse it.",
+          "name": "sample_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version at least 1; a later version must be the highest stored version plus 1.",
+          "name": "sample_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be SKAGIT-SEED-2026.",
+          "name": "program_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact lot identifier from the wire; the lab keeps no lot master.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact conditioning-plant delivery identifier.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Named delivery version, at least 1.",
+          "name": "delivery_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OFFICIAL, CHECK or RETEST; preserved exactly and never upgraded.",
+          "name": "sample_type",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty distinct subset of PURITY, GERMINATION, NOXIOUS_WEED.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "PURITY",
+              "GERMINATION",
+              "NOXIOUS_WEED"
+            ]
+          },
+          "name": "tests",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Declared sample mass in grams, greater than 0.",
+          "name": "sample_weight_g",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of physical sampling, not after current_time.",
+          "format": "date-time",
+          "name": "sampled_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN; a later version may carry either.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately preceding version.",
+          "nullable": true,
+          "name": "supersedes_sample_order_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_order": {
+              "sample_order_id": "SMP-2026-0311",
+              "sample_order_version": 1,
+              "program_id": "SKAGIT-SEED-2026",
+              "lot_id": "LOT-SK-2026-0142",
+              "delivery_id": "DEL-2026-0017",
+              "delivery_version": 1,
+              "sample_type": "OFFICIAL",
+              "tests": [
+                "PURITY",
+                "GERMINATION",
+                "NOXIOUS_WEED"
+              ],
+              "sample_weight_g": 250.0,
+              "sampled_at": "2026-08-13T15:00:00Z",
+              "status": "SUBMITTED",
+              "supersedes_sample_order_version": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "This sample order version is already stored with identical values.",
+              "field": "sample_order_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_analysis_reports",
+      "goal": "Read every issued report version, including superseded and VOID versions, by report ID, lot, sample order or status; the exact shared wire remains available.",
+      "behavior": "Pure read. Optional filters are combined with AND; omitted filters do not restrict. Returns all matching versions sorted by report_id and then report_version. Each item has report, the exact shared wire object with all thirteen wire fields, plus accession_id and is_current. is_current is true only for the highest version overall when its status is FINAL or CORRECTED; a VOID version is terminal and leaves no current report version. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Return all versions of this exact report ID; omit for all reports.",
+          "nullable": true,
+          "name": "report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return reports for this exact lot; omit for all lots.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return reports naming this exact sample-order ID; omit for all orders.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID; omit for all statuses.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reports": [
+              {
+                "report": {
+                  "report_id": "SAR-2026-0214",
+                  "report_version": 1,
+                  "sample_order_id": "SMP-2026-0311",
+                  "sample_order_version": 1,
+                  "program_id": "SKAGIT-SEED-2026",
+                  "lot_id": "LOT-SK-2026-0142",
+                  "purity_percent": 99.12,
+                  "germination_percent": 91.0,
+                  "noxious_weed_seeds_per_lb": 0,
+                  "method_code": "AOSA-2026",
+                  "status": "FINAL",
+                  "issued_at": "2026-08-20T18:00:00Z",
+                  "supersedes_report_version": null
+                },
+                "accession_id": "ACC-2026-0001",
+                "is_current": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "The status filter must be FINAL, CORRECTED or VOID.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_analysts",
+      "goal": "Discover the local analyst IDs and names used to attribute sample receipt and bench evidence.",
+      "behavior": "Pure read. Returns all local analyst reference rows sorted by analyst_id. No create, update or delete operation is exposed.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "analysts": [
+              {
+                "analyst_id": "PSL-AN-001",
+                "display_name": "Avery Morgan"
+              },
+              {
+                "analyst_id": "PSL-AN-002",
+                "display_name": "Jordan Lee"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_report_drafts",
+      "goal": "Read local drafts, including discarded and exported ones, to see the selected report action, accession and predecessor; peers cannot see drafts.",
+      "behavior": "Pure read. Optional filters are combined with AND; omitted filters do not restrict. Returns all matching drafts sorted by draft_id. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Return this exact draft; omit for all drafts.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "DRAFT, DISCARDED or EXPORTED; omit for all statuses.",
+          "enum": [
+            "DRAFT",
+            "DISCARDED",
+            "EXPORTED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_id": "DRF-2026-0001",
+                "purpose": "NEW",
+                "accession_id": "ACC-2026-0001",
+                "predecessor_report_id": null,
+                "predecessor_report_version": null,
+                "status": "DRAFT"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "The status filter must be DRAFT, DISCARDED or EXPORTED.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sample_accessions",
+      "goal": "Read live and voided accession records for evidence entry, reporting and audit, filtered by accession, order version or status.",
+      "behavior": "Pure read. Optional filters are combined with AND; omitted filters do not restrict. Returns all matching accessions sorted by accession_id, including voided records. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Return this exact accession; omit for all.",
+          "nullable": true,
+          "name": "accession_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return accessions for this exact sample-order ID; omit for all orders.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Return accessions for this exact order version; omit for all versions.",
+          "nullable": true,
+          "name": "sample_order_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ACCESSIONED or VOIDED; omit for both.",
+          "enum": [
+            "ACCESSIONED",
+            "VOIDED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accessions": [
+              {
+                "accession_id": "ACC-2026-0001",
+                "sample_order_id": "SMP-2026-0311",
+                "sample_order_version": 1,
+                "lot_id": "LOT-SK-2026-0142",
+                "received_at": "2026-08-13T16:00:00Z",
+                "sample_weight_g": 250.0,
+                "container_condition": "SEALED",
+                "analyst_id": "PSL-AN-001",
+                "status": "ACCESSIONED",
+                "voided_at": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "The status filter must be ACCESSIONED or VOIDED.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sample_orders",
+      "goal": "Read every received sample-order version for accession decisions and audit, filtered by business ID, lot or status; the exact received wire remains available.",
+      "behavior": "Pure read. Optional filters are combined with AND; omitted filters do not restrict. Returns all matching versions, including WITHDRAWN and superseded versions, sorted by sample_order_id and then sample_order_version. Each item has sample_order, the exact twelve-field received wire object, plus is_current, which is true only for the highest stored version when its status is SUBMITTED. tests remains an unordered set and readback order is presentation only. Returns an empty sample_orders array when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Return all versions of this exact business ID; omit for every ID.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return sample orders carrying this exact lot ID; omit for every lot.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN; omit for both.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_orders": [
+              {
+                "sample_order": {
+                  "sample_order_id": "SMP-2026-0311",
+                  "sample_order_version": 1,
+                  "program_id": "SKAGIT-SEED-2026",
+                  "lot_id": "LOT-SK-2026-0142",
+                  "delivery_id": "DEL-2026-0017",
+                  "delivery_version": 1,
+                  "sample_type": "OFFICIAL",
+                  "tests": [
+                    "PURITY",
+                    "GERMINATION",
+                    "NOXIOUS_WEED"
+                  ],
+                  "sample_weight_g": 250.0,
+                  "sampled_at": "2026-08-13T15:00:00Z",
+                  "status": "SUBMITTED",
+                  "supersedes_sample_order_version": null
+                },
+                "is_current": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "The status filter must be SUBMITTED or WITHDRAWN.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_test_evidence",
+      "goal": "Read live and voided bench evidence for report preparation and audit, filtered by evidence, accession, test or status.",
+      "behavior": "Pure read. Optional filters are combined with AND; omitted filters do not restrict. Returns all matching evidence records sorted by evidence_id, including voided records. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Return this exact evidence record; omit for all.",
+          "nullable": true,
+          "name": "evidence_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return evidence for this exact accession; omit for all accessions.",
+          "nullable": true,
+          "name": "accession_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "PURITY, GERMINATION or NOXIOUS_WEED; omit for all tests.",
+          "enum": [
+            "PURITY",
+            "GERMINATION",
+            "NOXIOUS_WEED"
+          ],
+          "nullable": true,
+          "name": "test_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "RECORDED or VOIDED; omit for both.",
+          "enum": [
+            "RECORDED",
+            "VOIDED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evidence": [
+              {
+                "evidence_id": "EV-2026-0001",
+                "accession_id": "ACC-2026-0001",
+                "test_code": "PURITY",
+                "purity_percent": 99.12,
+                "germination_percent": null,
+                "noxious_weed_seeds_per_lb": null,
+                "exam_scope": null,
+                "method_code": "AOSA-2026",
+                "analyst_id": "PSL-AN-001",
+                "observed_at": "2026-08-18T17:00:00Z",
+                "status": "RECORDED",
+                "voided_at": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "The test filter must be PURITY, GERMINATION or NOXIOUS_WEED.",
+              "field": "test_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_test_evidence",
+      "goal": "Record one bench observation for an ordered test on a live accession; it becomes the only live evidence for that test and the exact value used by a later report.",
+      "behavior": "Preconditions: accession exists with status ACCESSIONED; its sample-order version is the highest stored version and SUBMITTED; test_code is in that order's ordered tests; no other RECORDED evidence exists for the same accession and test; analyst_id exists; observed_at is timezone-aware, not before accession received_at and not after current_time. For PURITY supply only purity_percent as a JSON number from 0 to 100 inclusive. For GERMINATION supply only germination_percent as a JSON number from 0 to 100 inclusive. For NOXIOUS_WEED supply only noxious_weed_seeds_per_lb as an integer at least 0 and exam_scope as WA_STATE or ALL_STATES. Omit every other measurement field; supplying zero, extra or out-of-range values is refused. On success generates evidence_id formatted EV-2026-NNNN, sets method_code AOSA-2026 and status RECORDED, and returns the evidence. No adequacy threshold, tolerance verdict or pass/fail is computed. Refuses un-ordered tests, voided accessions, non-current order versions, duplicate live evidence, unknown analysts and causal-time violations without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACCESSIONED accession from list_sample_accessions.",
+          "name": "accession_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PURITY, GERMINATION or NOXIOUS_WEED; it must be in the accessioned order's tests.",
+          "enum": [
+            "PURITY",
+            "GERMINATION",
+            "NOXIOUS_WEED"
+          ],
+          "name": "test_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Analyst making the observation, from list_analysts.",
+          "name": "analyst_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant of the observation, not before the accession received_at and not after current_time.",
+          "format": "date-time",
+          "name": "observed_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "For PURITY only: JSON number 0-100, percent pure seed by weight.",
+          "nullable": true,
+          "name": "purity_percent",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "For GERMINATION only: JSON number 0-100, percent normal seedlings.",
+          "nullable": true,
+          "name": "germination_percent",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "For NOXIOUS_WEED only: integer seeds per pound, at least 0; 0 means none found.",
+          "nullable": true,
+          "name": "noxious_weed_seeds_per_lb",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "For NOXIOUS_WEED only: WA_STATE or ALL_STATES; local audit only, never on the report wire.",
+          "enum": [
+            "WA_STATE",
+            "ALL_STATES"
+          ],
+          "nullable": true,
+          "name": "exam_scope",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evidence": {
+              "evidence_id": "EV-2026-0001",
+              "accession_id": "ACC-2026-0001",
+              "test_code": "PURITY",
+              "purity_percent": 99.12,
+              "germination_percent": null,
+              "noxious_weed_seeds_per_lb": null,
+              "exam_scope": null,
+              "method_code": "AOSA-2026",
+              "analyst_id": "PSL-AN-001",
+              "observed_at": "2026-08-18T17:00:00Z",
+              "status": "RECORDED",
+              "voided_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "TEST_NOT_ORDERED",
+              "message": "The test code is not in this sample order's ordered set.",
+              "field": "test_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_report_draft",
+      "goal": "Edit an unsent draft's accession or predecessor so wrong unsent data can be fixed without sending it or consuming a report ID.",
+      "behavior": "Requires an existing DRAFT. For NEW, only accession_id may be supplied; it must be a live accession on the highest stored SUBMITTED order version with no existing report; replaces the draft accession. For CORRECT, only predecessor_report_id and predecessor_report_version together may be supplied; they must name the latest version overall with status FINAL or CORRECTED, with a live accession and current SUBMITTED order; replaces the predecessor and derived accession. For VOID, only the predecessor pair may be supplied; it must name the latest version overall with status FINAL or CORRECTED; its accession may be voided; replaces the predecessor and accession. Supplying the wrong parameter set, only one of the pair, no optional parameter, or a stale or invalid target is refused without writing. No report_id is allocated and evidence completeness is not checked. Returns the updated draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DRAFT record from list_report_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "For a NEW draft only: replacement live accession on the current SUBMITTED order version.",
+          "nullable": true,
+          "name": "accession_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "For CORRECT or VOID drafts: replacement report_id; supply with its version.",
+          "nullable": true,
+          "name": "predecessor_report_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "For CORRECT or VOID drafts: replacement exact latest FINAL or CORRECTED version.",
+          "nullable": true,
+          "name": "predecessor_report_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "DRF-2026-0001",
+              "purpose": "CORRECT",
+              "accession_id": "ACC-2026-0001",
+              "predecessor_report_id": "SAR-2026-0214",
+              "predecessor_report_version": 1,
+              "status": "DRAFT"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DRAFT_NOT_EDITABLE",
+              "message": "Only a DRAFT can be updated.",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_sample_accession",
+      "goal": "Retire a wrong or unusable accession while preserving its record; a fresh accession for the same current order version may be created only when no report exists.",
+      "behavior": "Requires an existing accession with status ACCESSIONED. Sets status VOIDED and voided_at to current_time. Does not alter the sample order, its evidence records or any issued analysis report; evidence tied to this accession remains readable but is ineligible for new exports. Returns the updated accession. Refuses unknown or already VOIDED accessions without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACC-2026-NNNN accession from list_sample_accessions with status ACCESSIONED.",
+          "name": "accession_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accession": {
+              "accession_id": "ACC-2026-0001",
+              "sample_order_id": "SMP-2026-0311",
+              "sample_order_version": 1,
+              "lot_id": "LOT-SK-2026-0142",
+              "received_at": "2026-08-13T16:00:00Z",
+              "sample_weight_g": 250.0,
+              "container_condition": "SEALED",
+              "analyst_id": "PSL-AN-001",
+              "status": "VOIDED",
+              "voided_at": "2026-08-14T16:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ACCESSION_ALREADY_VOIDED",
+              "message": "The accession is already voided.",
+              "field": "accession_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_test_evidence",
+      "goal": "Retire a live bench observation so a corrected observation can be recorded; the issued report is not silently changed and must be corrected or voided through the report edge.",
+      "behavior": "Requires existing evidence with status RECORDED. Sets status VOIDED and voided_at to current_time. Does not alter the accession, sample order or any issued analysis report. After voiding, a new RECORDED observation for the same accession and test may be created. Returns the updated evidence. Refuses unknown or already VOIDED evidence without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "EV-2026-NNNN record from list_test_evidence with status RECORDED.",
+          "name": "evidence_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evidence": {
+              "evidence_id": "EV-2026-0001",
+              "accession_id": "ACC-2026-0001",
+              "test_code": "PURITY",
+              "purity_percent": 99.12,
+              "germination_percent": null,
+              "noxious_weed_seeds_per_lb": null,
+              "exam_scope": null,
+              "method_code": "AOSA-2026",
+              "analyst_id": "PSL-AN-001",
+              "observed_at": "2026-08-18T17:00:00Z",
+              "status": "VOIDED",
+              "voided_at": "2026-08-19T17:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "EVIDENCE_ALREADY_VOIDED",
+              "message": "The evidence record is already voided.",
+              "field": "evidence_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

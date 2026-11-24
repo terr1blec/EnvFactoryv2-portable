@@ -1,0 +1,2099 @@
+{
+  "name": "AirOffers",
+  "description": "Air consolidator desk for the TravelClub Buffalo-Toronto market: publishes fare-rule versions, dated flight schedules and per-cabin availability, issues time-limited CAD-priced flight offers, and answers offer readback, pre-purchase revalidation, withdrawal and availability corrections for the club coordinator and booking agent.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "Airport",
+      "role": "Operator reference record for airports used in search, connections and arrival-deadline arithmetic.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with the fixture airports; read by list_airports, list_flights, search_flight_offers and check_flight_availability; never created or edited by a public tool.",
+      "fields": [
+        {
+          "name": "airport_code",
+          "type": "string",
+          "description": "IATA three-letter airport code, uppercase, e.g. BUF or YYZ."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Airport display name."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City served by the airport."
+        },
+        {
+          "name": "country_code",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 country code."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "IANA time zone used to interpret local schedule times and derive UTC instants."
+        }
+      ]
+    },
+    {
+      "name": "Carrier",
+      "role": "Operator reference record mapping IATA carrier codes to names and operating status.",
+      "visibility": "direct",
+      "lifecycle": "Seeded; read by list_carriers, list_flights, search_flight_offers and offer readback; no public create or edit.",
+      "fields": [
+        {
+          "name": "carrier_code",
+          "type": "string",
+          "description": "IATA two-character carrier code, e.g. DL or 9E."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Carrier display name."
+        },
+        {
+          "name": "operating",
+          "type": "boolean",
+          "description": "True when the carrier operates flights for a marketing carrier (regional operator); false for a mainline marketing carrier."
+        }
+      ]
+    },
+    {
+      "name": "Flight",
+      "role": "Dated scheduled leg fixture that supplies segment times, aircraft, operating carrier, cabin fares and availability linkage for offer construction.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for 18 and 20 September 2026; read by list_flights and get_flight, consumed by search_flight_offers to build itineraries, and referenced by availability rows; no create tool.",
+      "fields": [
+        {
+          "name": "flight_id",
+          "type": "string",
+          "description": "Stable simulator key for the dated leg: carrier, flight number and service date joined by hyphens, e.g. DL-5120-20260918."
+        },
+        {
+          "name": "carrier_code",
+          "type": "string",
+          "description": "Marketing carrier IATA code."
+        },
+        {
+          "name": "flight_number",
+          "type": "string",
+          "description": "Marketing flight number without the carrier prefix."
+        },
+        {
+          "name": "origin_airport_code",
+          "type": "string",
+          "description": "IATA departure airport code."
+        },
+        {
+          "name": "destination_airport_code",
+          "type": "string",
+          "description": "IATA arrival airport code."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Local service date in YYYY-MM-DD form on which this fixture leg operates."
+        },
+        {
+          "name": "departure_local",
+          "type": "string",
+          "description": "Local wall-clock departure datetime without offset, interpreted in the origin airport zone."
+        },
+        {
+          "name": "arrival_local",
+          "type": "string",
+          "description": "Local wall-clock arrival datetime without offset, interpreted in the destination airport zone."
+        },
+        {
+          "name": "duration",
+          "type": "string",
+          "description": "ISO 8601 leg duration, e.g. PT1H26M."
+        },
+        {
+          "name": "aircraft_code",
+          "type": "string",
+          "description": "IATA three-character aircraft equipment code."
+        },
+        {
+          "name": "operating_carrier_code",
+          "type": "string",
+          "description": "IATA code of the operating carrier, which may differ from the marketing carrier."
+        },
+        {
+          "name": "stops",
+          "type": "integer",
+          "description": "Number of intermediate stops in the leg; always 0 for a scheduled leg."
+        },
+        {
+          "name": "valid_from",
+          "type": "string",
+          "description": "First date of the fixture schedule validity window."
+        },
+        {
+          "name": "valid_to",
+          "type": "string",
+          "description": "Last date of the fixture schedule validity window."
+        },
+        {
+          "name": "days_of_operation",
+          "type": "array",
+          "description": "Weekday names on which the leg operates, e.g. [\"FRIDAY\"]."
+        },
+        {
+          "name": "fares",
+          "type": "array",
+          "description": "Cabin fare entries, each with cabin, fare_basis, fare_rule_code, booking_class, adult_total_cad and adult_fees_cad decimal strings; only cabins present here can be quoted."
+        }
+      ]
+    },
+    {
+      "name": "FareRule",
+      "role": "Published change, refund and bag terms that every offer names by code and immutable version.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with five rules; publish_fare_rule creates a new code at version 1; revise_fare_rule creates a new version and marks the prior version SUPERSEDED; list_fare_rules reads any version; search and revalidation consume the current ACTIVE version for new quotes and checks, while issued offers retain their quoted version.",
+      "fields": [
+        {
+          "name": "fare_rule_code",
+          "type": "string",
+          "description": "Published rule code, e.g. FR-LIGHT-NR."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Immutable version number starting at 1."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human-readable rule name."
+        },
+        {
+          "name": "refundable",
+          "type": "boolean",
+          "description": "Whether the fare can be refunded."
+        },
+        {
+          "name": "changeable",
+          "type": "boolean",
+          "description": "Whether the fare can be changed."
+        },
+        {
+          "name": "refund_penalty_amount",
+          "type": "string",
+          "description": "Refund penalty in CAD as a decimal string, or null when not refundable."
+        },
+        {
+          "name": "change_penalty_amount",
+          "type": "string",
+          "description": "Change penalty in CAD as a decimal string, or null when not changeable."
+        },
+        {
+          "name": "free_cancellation_hours_before_departure",
+          "type": "integer",
+          "description": "Hours before departure during which cancellation is free, or null when no free window applies."
+        },
+        {
+          "name": "penalty_applies_inside_hours",
+          "type": "integer",
+          "description": "Hours before departure inside which the refund penalty applies, or null when not applicable."
+        },
+        {
+          "name": "checked_bags",
+          "type": "object",
+          "description": "Included checked baggage with quantity, weight and weight_unit (KG)."
+        },
+        {
+          "name": "advance_purchase_days",
+          "type": "integer",
+          "description": "Minimum days between search date and departure for this fare to be quoted."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or SUPERSEDED. Exactly one version of a code is ACTIVE after a revision."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Version that replaced this one, or null while active."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Date-time at which this version was published."
+        }
+      ]
+    },
+    {
+      "name": "FareOffer",
+      "role": "Immutable, time-limited priced quote for one itinerary, cabin, party and currency; the reference TripDesk registers and BookingDesk revalidates before purchase.",
+      "visibility": "direct",
+      "lifecycle": "Created only by search_flight_offers; read by get_flight_offer and list_flight_offers; effective status is ACTIVE until expires_at (30 minutes after issued_at) or until withdraw_flight_offer sets WITHDRAWN; never mutated, corrected by withdrawal plus a fresh search.",
+      "fields": [
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Opaque stable identifier such as OFF-7F3A21B4, unique across searches and readable by peers."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC date-time the quote was issued."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "UTC date-time 30 minutes after issued_at; after this instant the offer reads EXPIRED."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, EXPIRED or WITHDRAWN; EXPIRED is computed from the clock and WITHDRAWN is stored."
+        },
+        {
+          "name": "origin_airport_code",
+          "type": "string",
+          "description": "Searched origin IATA code."
+        },
+        {
+          "name": "destination_airport_code",
+          "type": "string",
+          "description": "Searched destination IATA code."
+        },
+        {
+          "name": "departure_date",
+          "type": "string",
+          "description": "Searched outbound date, YYYY-MM-DD."
+        },
+        {
+          "name": "return_date",
+          "type": "string",
+          "description": "Searched return date, or null for a one-way search."
+        },
+        {
+          "name": "cabin",
+          "type": "string",
+          "description": "Quoted cabin: ECONOMY, PREMIUM_ECONOMY, BUSINESS or FIRST."
+        },
+        {
+          "name": "party",
+          "type": "object",
+          "description": "Priced party composition with adults, children and infants integers; the offer total covers the whole party across all itineraries."
+        },
+        {
+          "name": "itineraries",
+          "type": "array",
+          "description": "One itinerary for a one-way search, two for a round trip (outbound first); each has duration and segments with segment_id, carrier_code, flight_number, operating_carrier_code, aircraft_code, origin/destination (iataCode, at local, timezone, utc_at), duration and number_of_stops."
+        },
+        {
+          "name": "fare_basis",
+          "type": "string",
+          "description": "Fare basis code quoted for the itinerary, e.g. TLX0S0N1."
+        },
+        {
+          "name": "fare_rule_code",
+          "type": "string",
+          "description": "Fare rule code the offer was quoted against."
+        },
+        {
+          "name": "fare_rule_version",
+          "type": "integer",
+          "description": "Fare rule version in force at issuance; retained even after a revision supersedes it."
+        },
+        {
+          "name": "price",
+          "type": "object",
+          "description": "Quoted price with currency (ISO 4217, CAD by default), base, fees array of {amount, type}, total and grand_total as decimal strings."
+        },
+        {
+          "name": "number_of_bookable_seats",
+          "type": "integer",
+          "description": "Minimum places remaining across the offer's segments at issuance; zero-place itineraries are never issued."
+        },
+        {
+          "name": "availability_status",
+          "type": "string",
+          "description": "AVAILABLE (>=4 places), LIMITED (1-3) or SOLD_OUT (0) at issuance."
+        },
+        {
+          "name": "validating_airline_codes",
+          "type": "array",
+          "description": "IATA marketing carrier codes validating the itinerary."
+        },
+        {
+          "name": "last_ticketing_date",
+          "type": "string",
+          "description": "Ticketing deadline date carried from the source, seven days before outbound departure."
+        },
+        {
+          "name": "instant_ticketing_required",
+          "type": "boolean",
+          "description": "Whether ticketing must be immediate; false for all issued offers in this scope."
+        },
+        {
+          "name": "travellers",
+          "type": "array",
+          "description": "Per-traveller pricing rows with traveller_id, traveller_type (ADULT/CHILD/INFANT), price, and per-segment fare_details (cabin, fare_basis, booking_class, included_checked_bags)."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Reason recorded by withdraw_flight_offer, otherwise null."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC date-time of withdrawal, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "AvailabilityRow",
+      "role": "Per flight, service date and cabin inventory observation that decides whether a quote reads available and whether revalidation can still confirm seats.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for the fixture flights; replaced by update_flight_availability which stamps as_of and recomputes availability_status; read by check_flight_availability, get_flight and consumed by search_flight_offers and revalidate_flight_offer.",
+      "fields": [
+        {
+          "name": "flight_id",
+          "type": "string",
+          "description": "Flight fixture key the row belongs to."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Local service date, YYYY-MM-DD."
+        },
+        {
+          "name": "cabin",
+          "type": "string",
+          "description": "Cabin the row covers."
+        },
+        {
+          "name": "places_remaining",
+          "type": "integer",
+          "description": "Seats still sellable, 0 or more."
+        },
+        {
+          "name": "availability_status",
+          "type": "string",
+          "description": "Derived: AVAILABLE when places_remaining >= 4, LIMITED when 1-3, SOLD_OUT when 0."
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "UTC date-time of the latest observation."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason supplied with the latest update, or the seed note."
+        }
+      ]
+    },
+    {
+      "name": "RevalidationCheck",
+      "role": "Stored audit of a pre-purchase check against an offer, including the caller's expected amount and the outcome BookingDesk may act on.",
+      "visibility": "indirect",
+      "lifecycle": "Created by revalidate_flight_offer on every accepted check, including PRICE_CHANGED, SEATS_INSUFFICIENT, EXPIRED and WITHDRAWN results; readable through get_flight_offer's latest_revalidation and get_revalidation_check; a later check for the same offer supersedes the earlier one as the purchase gate.",
+      "fields": [
+        {
+          "name": "check_id",
+          "type": "string",
+          "description": "Identifier such as RVK-3C9D10AA."
+        },
+        {
+          "name": "offer_id",
+          "type": "string",
+          "description": "Offer that was checked."
+        },
+        {
+          "name": "checked_at",
+          "type": "string",
+          "description": "UTC date-time of the check."
+        },
+        {
+          "name": "party",
+          "type": "object",
+          "description": "Party composition supplied by the caller: adults, children, infants."
+        },
+        {
+          "name": "expected_total",
+          "type": "string",
+          "description": "Caller-supplied expected total as a decimal string."
+        },
+        {
+          "name": "expected_currency",
+          "type": "string",
+          "description": "Caller-supplied expected currency, ISO 4217."
+        },
+        {
+          "name": "confirmed_total",
+          "type": "string",
+          "description": "Total AirOffers confirms under current availability and fare rule version, or null when the offer cannot be confirmed."
+        },
+        {
+          "name": "confirmed_currency",
+          "type": "string",
+          "description": "Currency of the confirmed total, or null."
+        },
+        {
+          "name": "fare_rule_version_checked",
+          "type": "integer",
+          "description": "Current ACTIVE fare rule version used for the check."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "CONFIRMED, PRICE_CHANGED, EXPIRED, WITHDRAWN or SEATS_INSUFFICIENT."
+        },
+        {
+          "name": "reasons",
+          "type": "array",
+          "description": "Machine-readable reason codes explaining the result, e.g. [\"FARE_RULE_VERSION_SUPERSEDED\",\"PRICE_DIFFERS\"]."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_flight_availability",
+      "goal": "Tell a full flight from an available one before quoting, by reading the current places remaining for a flight, date and cabin and testing whether the requested party could be seated.",
+      "behavior": "Pure read. Requires a flight_id from list_flights and a cabin present in that flight's fare table. Reads the current availability row, derives availability_status (AVAILABLE >= 4 places, LIMITED 1-3, SOLD_OUT 0) and compares places_remaining with party_size. Returns the row plus sufficient_for_party. Never changes or expires anything. Refuses FLIGHT_NOT_FOUND, and CABIN_NOT_OFFERED when the cabin is absent from that flight's fares.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dated leg key from list_flights, e.g. DL-5120-20260918.",
+          "name": "flight_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ECONOMY, PREMIUM_ECONOMY, BUSINESS or FIRST; must be in that flight's fare table.",
+          "name": "cabin",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Travellers to seat, 1-9; only used to compute sufficient_for_party.",
+          "name": "party_size",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "flight_id": "DL-5120-20260918",
+            "cabin": "ECONOMY",
+            "places_remaining": 3,
+            "availability_status": "LIMITED",
+            "as_of": "2026-07-20T14:00:00Z",
+            "reason": "seed inventory",
+            "party_size": 4,
+            "sufficient_for_party": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CABIN_NOT_OFFERED",
+              "message": "Flight DL-5120-20260918 has no BUSINESS fare",
+              "field": "cabin"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_flight",
+      "goal": "Read one dated scheduled leg by flight_id, including every cabin fare and its availability row, so a specific segment seen in an offer can be explained and availability corrected against the right record.",
+      "behavior": "Pure read. Requires the flight_id returned by list_flights. Returns the same flight object shape as list_flights. Refuses FLIGHT_NOT_FOUND when the id is unknown.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dated leg key such as DL-5120-20260918, from list_flights.",
+          "name": "flight_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "flight_id": "AC-8941-20260918",
+            "carrier_code": "AC",
+            "flight_number": "8941",
+            "origin_airport_code": "YUL",
+            "destination_airport_code": "YYZ",
+            "service_date": "2026-09-18",
+            "departure_local": "2026-09-18T13:20:00",
+            "departure_timezone": "America/Toronto",
+            "departure_utc": "2026-09-18T17:20:00Z",
+            "arrival_local": "2026-09-18T14:50:00",
+            "arrival_timezone": "America/Toronto",
+            "arrival_utc": "2026-09-18T18:50:00Z",
+            "duration": "PT1H30M",
+            "aircraft_code": "DH4",
+            "operating_carrier_code": "QK",
+            "stops": 0,
+            "valid_from": "2026-06-01",
+            "valid_to": "2026-10-24",
+            "days_of_operation": [
+              "FRIDAY"
+            ],
+            "fares": [
+              {
+                "cabin": "ECONOMY",
+                "fare_basis": "VLX0S0N1",
+                "fare_rule_code": "FR-LIGHT-NR",
+                "booking_class": "V",
+                "adult_total_cad": "468.00",
+                "adult_fees": [
+                  {
+                    "amount": "52.00",
+                    "type": "SUPPLIER"
+                  },
+                  {
+                    "amount": "26.00",
+                    "type": "TICKETING"
+                  }
+                ]
+              }
+            ],
+            "availability": [
+              {
+                "cabin": "ECONOMY",
+                "places_remaining": 1,
+                "availability_status": "LIMITED",
+                "as_of": "2026-07-20T14:00:00Z",
+                "reason": "seed inventory"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FLIGHT_NOT_FOUND",
+              "message": "No flight DL-9999-20260918",
+              "field": "flight_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_flight_offer",
+      "goal": "Read back one issued offer by offer_id with its full terms, quoted fare-rule version, availability at issuance, expiry and current status, so TripDesk's registered reference and BookingDesk's revalidation resolve the same record without re-searching.",
+      "behavior": "Pure read. Resolves the offer_id returned by search_flight_offers or list_flight_offers. Status is computed at read time: WITHDRAWN if withdraw_flight_offer stored it, otherwise EXPIRED once current_time is at or past expires_at, otherwise ACTIVE. Also returns latest_revalidation, the most recent RevalidationCheck for this offer, or null if it has never been checked. Refuses OFFER_NOT_FOUND for an unknown or malformed id.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque identifier from search_flight_offers or list_flight_offers, e.g. OFF-00000001.",
+          "name": "offer_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_id": "OFF-7F3A21B4",
+            "status": "ACTIVE",
+            "issued_at": "2026-07-20T14:00:00Z",
+            "expires_at": "2026-07-20T14:30:00Z",
+            "origin_airport_code": "BUF",
+            "destination_airport_code": "YYZ",
+            "departure_date": "2026-09-18",
+            "return_date": null,
+            "cabin": "ECONOMY",
+            "party": {
+              "adults": 1,
+              "children": 0,
+              "infants": 0
+            },
+            "fare_rule_code": "FR-LIGHT-NR",
+            "fare_rule_version": 1,
+            "fare_rule": {
+              "fare_rule_code": "FR-LIGHT-NR",
+              "version": 1,
+              "refundable": false,
+              "changeable": true,
+              "change_penalty_amount": "125.00",
+              "status": "ACTIVE"
+            },
+            "price": {
+              "currency": "CAD",
+              "base": "402.00",
+              "fees": [
+                {
+                  "amount": "56.00",
+                  "type": "SUPPLIER"
+                },
+                {
+                  "amount": "28.00",
+                  "type": "TICKETING"
+                }
+              ],
+              "total": "486.00",
+              "grand_total": "486.00"
+            },
+            "party_unit_totals": {
+              "ADULT": "486.00",
+              "CHILD": "364.50",
+              "INFANT": "48.60"
+            },
+            "numberOfBookableSeats": 9,
+            "availability_status": "AVAILABLE",
+            "validatingAirlineCodes": [
+              "DL"
+            ],
+            "lastTicketingDate": "2026-09-11",
+            "instantTicketingRequired": false,
+            "itineraries": [
+              {
+                "duration": "PT4H32M",
+                "segments": [
+                  {
+                    "segment_id": "1",
+                    "carrier_code": "DL",
+                    "flight_number": "2043",
+                    "operating_carrier_code": "9E",
+                    "aircraft_code": "CR9",
+                    "number_of_stops": 0,
+                    "duration": "PT1H26M",
+                    "origin": {
+                      "iataCode": "BUF",
+                      "at": "2026-09-18T06:15:00",
+                      "timezone": "America/New_York",
+                      "utc_at": "2026-09-18T10:15:00Z"
+                    },
+                    "destination": {
+                      "iataCode": "DTW",
+                      "at": "2026-09-18T07:41:00",
+                      "timezone": "America/Detroit",
+                      "utc_at": "2026-09-18T11:41:00Z"
+                    }
+                  }
+                ]
+              }
+            ],
+            "travellers": [
+              {
+                "traveller_id": "1",
+                "traveller_type": "ADULT",
+                "price": {
+                  "currency": "CAD",
+                  "total": "486.00",
+                  "base": "402.00"
+                },
+                "fare_details": [
+                  {
+                    "segment_id": "1",
+                    "cabin": "ECONOMY",
+                    "fare_basis": "TLX0S0N1",
+                    "booking_class": "T",
+                    "included_checked_bags": {
+                      "quantity": 0
+                    }
+                  }
+                ]
+              }
+            ],
+            "withdrawal_reason": null,
+            "withdrawn_at": null,
+            "latest_revalidation": {
+              "check_id": "RVK-3C9D10AA",
+              "result": "CONFIRMED",
+              "checked_at": "2026-07-20T14:05:00Z",
+              "expected_total": "486.00",
+              "expected_currency": "CAD",
+              "confirmed_total": "486.00",
+              "confirmed_currency": "CAD",
+              "fare_rule_version_checked": 1,
+              "reasons": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OFFER_NOT_FOUND",
+              "message": "No flight offer OFF-00000000",
+              "field": "offer_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_airports",
+      "goal": "Resolve IATA airport codes, names, countries and IANA zones so a coordinator or booking agent can build search inputs and interpret arrival times for the Buffalo-Toronto market.",
+      "behavior": "Pure read over the seeded airport reference set. Filters: airport_code exact (case-insensitive), city substring (case-insensitive), country_code exact (US or CA). Returns every match; no pagination. An unknown airport_code filter yields an empty list rather than a refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "IATA three-letter code to resolve, e.g. BUF or YYZ. Case-insensitive; an unknown code returns an empty list.",
+          "nullable": true,
+          "name": "airport_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive city name substring filter, e.g. Toronto.",
+          "nullable": true,
+          "name": "city",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 3166-1 alpha-2 filter, US or CA.",
+          "nullable": true,
+          "name": "country_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "airports": [
+              {
+                "airport_code": "YYZ",
+                "name": "Toronto Pearson International",
+                "city": "Toronto",
+                "country_code": "CA",
+                "timezone": "America/Toronto"
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "country_code must be one of US, CA",
+              "field": "country_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_carriers",
+      "goal": "Map IATA carrier codes to names and operating status so an operator can interpret validating_airline_codes, operating carriers and airline filters returned on offers and flights.",
+      "behavior": "Pure read over the seeded carrier set. Optional exact carrier_code filter and optional operating boolean filter. Returns all matches; no pagination; unknown code yields an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "IATA two-character carrier code, e.g. DL, 9E, AC or QK. Case-insensitive; an unknown code returns an empty list.",
+          "nullable": true,
+          "name": "carrier_code",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true for regional operating carriers only, false for mainline marketing carriers only; omit for both.",
+          "nullable": true,
+          "name": "operating",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "carriers": [
+              {
+                "carrier_code": "9E",
+                "name": "Endeavor Air",
+                "operating": true
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "carrier_code must be a two-character IATA code",
+              "field": "carrier_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_fare_rules",
+      "goal": "Expose the published change/refund/bag catalogue so a coordinator can compare fare terms and a downstream party holding a reservation's fare_rule_code and version can resolve exactly the quoted version and see whether it has since been superseded.",
+      "behavior": "Pure read. With fare_rule_code alone, returns every version of that code ordered by version ascending; with fare_rule_code and version, returns that single immutable version including its status and superseded_by_version. status filter (ACTIVE or SUPERSEDED) applies to the version set. limit defaults to 20, offset to 0; response carries meta with total and returned counts. Unknown code yields an empty data array, not a refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Rule code filter, e.g. FR-LIGHT-NR. Case-insensitive; an unknown code returns an empty list.",
+          "nullable": true,
+          "name": "fare_rule_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Exact immutable version to resolve; only meaningful together with fare_rule_code.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE or SUPERSEDED filter on the version set.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum rules to return, 1-100. Default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rules to skip. Default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meta": {
+              "total": 1,
+              "count": 1,
+              "offset": 0
+            },
+            "data": [
+              {
+                "fare_rule_code": "FR-FLEX-REF",
+                "version": 1,
+                "label": "Full flex",
+                "refundable": true,
+                "changeable": true,
+                "refund_penalty_amount": "0.00",
+                "change_penalty_amount": "0.00",
+                "free_cancellation_hours_before_departure": 24,
+                "penalty_applies_inside_hours": null,
+                "checked_bags": {
+                  "quantity": 1,
+                  "weight": 23,
+                  "weight_unit": "KG"
+                },
+                "advance_purchase_days": 0,
+                "status": "ACTIVE",
+                "superseded_by_version": null,
+                "published_at": "2026-01-05T09:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "version must be a positive integer",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_flight_offers",
+      "goal": "Find offers issued earlier so an operator can recover an offer reference taken in a previous session and see which of them are still active, expired or withdrawn.",
+      "behavior": "Pure read over issued offers, newest issued_at first. Filters: origin_airport_code, destination_airport_code, departure_date, cabin, status (ACTIVE, EXPIRED or WITHDRAWN; computed at read time as in get_flight_offer), issued_from and issued_to (UTC date-times on issued_at). limit defaults to 20 and offset to 0; meta carries total and count. Empty match returns an empty data array. Each row is a summary: offer_id, status, issued_at, expires_at, route, departure_date, return_date, cabin, party, fare_rule_code, fare_rule_version, price currency/grand_total, number_of_bookable_seats, validating_airline_codes, withdrawal_reason.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "IATA origin filter, e.g. BUF.",
+          "nullable": true,
+          "name": "origin_airport_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "IATA destination filter, e.g. YYZ.",
+          "nullable": true,
+          "name": "destination_airport_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Outbound date filter YYYY-MM-DD.",
+          "nullable": true,
+          "name": "departure_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ECONOMY, PREMIUM_ECONOMY, BUSINESS or FIRST filter.",
+          "nullable": true,
+          "name": "cabin",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE, EXPIRED or WITHDRAWN, evaluated at read time.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest issued_at to include, ISO 8601 UTC date-time, e.g. 2026-07-20T14:00:00Z.",
+          "nullable": true,
+          "name": "issued_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest issued_at to include, ISO 8601 UTC date-time.",
+          "nullable": true,
+          "name": "issued_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum offers to return, 1-100. Default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Offers to skip. Default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meta": {
+              "total": 1,
+              "count": 1,
+              "offset": 0
+            },
+            "data": [
+              {
+                "offer_id": "OFF-7F3A21B4",
+                "status": "ACTIVE",
+                "issued_at": "2026-07-20T14:00:00Z",
+                "expires_at": "2026-07-20T14:30:00Z",
+                "origin_airport_code": "BUF",
+                "destination_airport_code": "YYZ",
+                "departure_date": "2026-09-18",
+                "return_date": null,
+                "cabin": "ECONOMY",
+                "party": {
+                  "adults": 1,
+                  "children": 0,
+                  "infants": 0
+                },
+                "fare_rule_code": "FR-LIGHT-NR",
+                "fare_rule_version": 1,
+                "price": {
+                  "currency": "CAD",
+                  "grand_total": "486.00"
+                },
+                "number_of_bookable_seats": 9,
+                "validating_airline_codes": [
+                  "DL"
+                ],
+                "withdrawal_reason": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "status must be ACTIVE, EXPIRED or WITHDRAWN",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_flights",
+      "goal": "Show which scheduled legs operate on a route and date with local times, zones, aircraft, operating carrier, cabin fares and current availability, so an operator can see the market and explain a search that returns nothing.",
+      "behavior": "Pure read over the seeded dated flight fixtures. Filters: origin_airport_code and/or destination_airport_code (exact IATA, case-insensitive), service_date (YYYY-MM-DD), carrier_code exact, cabin (only flights whose fare table includes that cabin). Ordered by departure UTC ascending. limit defaults to 50, offset to 0, meta carries total and count. Empty match returns an empty data array, never a refusal. Each flight carries its fares and one availability row per cabin present in its fare table.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "IATA departure code filter, e.g. BUF.",
+          "nullable": true,
+          "name": "origin_airport_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "IATA arrival code filter, e.g. YYZ.",
+          "nullable": true,
+          "name": "destination_airport_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local service date YYYY-MM-DD; fixture dates are 2026-09-18 and 2026-09-20.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Marketing carrier code filter, e.g. DL.",
+          "nullable": true,
+          "name": "carrier_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ECONOMY, PREMIUM_ECONOMY, BUSINESS or FIRST; keeps only flights whose fare table includes it.",
+          "nullable": true,
+          "name": "cabin",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum flights to return, 1-200. Default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Flights to skip. Default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meta": {
+              "total": 1,
+              "count": 1,
+              "offset": 0
+            },
+            "data": [
+              {
+                "flight_id": "DL-5120-20260918",
+                "carrier_code": "DL",
+                "flight_number": "5120",
+                "origin_airport_code": "DTW",
+                "destination_airport_code": "YYZ",
+                "service_date": "2026-09-18",
+                "departure_local": "2026-09-18T09:20:00",
+                "departure_timezone": "America/Detroit",
+                "departure_utc": "2026-09-18T13:20:00Z",
+                "arrival_local": "2026-09-18T10:47:00",
+                "arrival_timezone": "America/Toronto",
+                "arrival_utc": "2026-09-18T14:47:00Z",
+                "duration": "PT1H27M",
+                "aircraft_code": "CR9",
+                "operating_carrier_code": "9E",
+                "stops": 0,
+                "valid_from": "2026-06-01",
+                "valid_to": "2026-10-24",
+                "days_of_operation": [
+                  "FRIDAY"
+                ],
+                "fares": [
+                  {
+                    "cabin": "ECONOMY",
+                    "fare_basis": "TLX0S0N1",
+                    "fare_rule_code": "FR-LIGHT-NR",
+                    "booking_class": "T",
+                    "adult_total_cad": "486.00",
+                    "adult_fees": [
+                      {
+                        "amount": "56.00",
+                        "type": "SUPPLIER"
+                      },
+                      {
+                        "amount": "28.00",
+                        "type": "TICKETING"
+                      }
+                    ]
+                  }
+                ],
+                "availability": [
+                  {
+                    "cabin": "ECONOMY",
+                    "places_remaining": 3,
+                    "availability_status": "LIMITED",
+                    "as_of": "2026-07-20T14:00:00Z",
+                    "reason": "seed inventory"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "service_date must be YYYY-MM-DD",
+              "field": "service_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_revalidation_checks",
+      "goal": "List the stored revalidation history for an offer so BookingDesk can show which check gated a purchase, what total was expected then, and how an earlier failing result was resolved.",
+      "behavior": "Pure read over stored RevalidationChecks for one offer, newest checked_at first. Requires offer_id from search_flight_offers. Optional result filter (CONFIRMED, PRICE_CHANGED, EXPIRED, WITHDRAWN, SEATS_INSUFFICIENT). limit defaults to 20, offset to 0; meta carries total and count. An offer with no checks returns an empty data array; an unknown offer_id is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Offer whose check history to read, from search_flight_offers.",
+          "name": "offer_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CONFIRMED, PRICE_CHANGED, SEATS_INSUFFICIENT, EXPIRED or WITHDRAWN filter.",
+          "nullable": true,
+          "name": "result",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum checks to return, 1-100. Default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Checks to skip. Default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meta": {
+              "total": 1,
+              "count": 1,
+              "offset": 0
+            },
+            "data": [
+              {
+                "check_id": "RVK-3C9D10AA",
+                "offer_id": "OFF-7F3A21B4",
+                "checked_at": "2026-07-20T14:05:00Z",
+                "party": {
+                  "adults": 1,
+                  "children": 0,
+                  "infants": 0
+                },
+                "expected_total": "486.00",
+                "expected_currency": "CAD",
+                "confirmed_total": "486.00",
+                "confirmed_currency": "CAD",
+                "fare_rule_version_checked": 1,
+                "result": "CONFIRMED",
+                "reasons": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OFFER_NOT_FOUND",
+              "message": "No flight offer OFF-00000000",
+              "field": "offer_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_fare_rule",
+      "goal": "Create a new fare-rule code at version 1 so newly issued offers can name it, when the consolidator introduces terms not covered by the existing catalogue.",
+      "behavior": "Precondition: fare_rule_code must not already exist in any version. Creates the rule at version 1 with status ACTIVE, superseded_by_version null and published_at set to the current clock; no offer is repriced. Returns the created rule. Refuses DUPLICATE_FARE_RULE_CODE when the code exists (revision is revise_fare_rule's job) and INVALID_ARGUMENT for a missing label, non-positive penalties, or a checked_bags weight_unit other than KG.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New code, uppercase letters/digits/hyphens, e.g. FR-WEEKEND. Must not already exist in any version.",
+          "name": "fare_rule_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human-readable rule name, e.g. Weekend saver.",
+          "name": "label",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the fare can be refunded.",
+          "name": "refundable",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the fare can be changed.",
+          "name": "changeable",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with quantity (integer >= 0), weight (number) and weight_unit (KG only).",
+          "name": "checked_bags",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Minimum days between search and departure; 0 means no restriction.",
+          "name": "advance_purchase_days",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CAD decimal string, e.g. \"150.00\"; required when refundable is true, null otherwise.",
+          "nullable": true,
+          "name": "refund_penalty_amount",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CAD decimal string; required when changeable is true, null otherwise.",
+          "nullable": true,
+          "name": "change_penalty_amount",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Free cancellation window in hours, or null.",
+          "nullable": true,
+          "name": "free_cancellation_hours_before_departure",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Hours before departure inside which the penalty applies, or null.",
+          "nullable": true,
+          "name": "penalty_applies_inside_hours",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fare_rule_code": "FR-WEEKEND",
+            "version": 1,
+            "label": "Weekend saver",
+            "refundable": true,
+            "changeable": true,
+            "refund_penalty_amount": "90.00",
+            "change_penalty_amount": "45.00",
+            "free_cancellation_hours_before_departure": null,
+            "penalty_applies_inside_hours": 72,
+            "checked_bags": {
+              "quantity": 1,
+              "weight": 23,
+              "weight_unit": "KG"
+            },
+            "advance_purchase_days": 7,
+            "status": "ACTIVE",
+            "superseded_by_version": null,
+            "published_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_FARE_RULE_CODE",
+              "message": "FR-SEMI-FLEX already exists; use revise_fare_rule to publish a new version",
+              "field": "fare_rule_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revalidate_flight_offer",
+      "goal": "Act as the pre-purchase gate for BookingDesk: re-check an issued offer against the clock, withdrawal, current seat inventory and the fare-rule version now in force, store the outcome, and report whether the caller's expected total can still be confirmed.",
+      "behavior": "Preconditions: offer_id exists; expected_total is a positive decimal string; expected_currency equals the offer's quoted currency (no conversion is performed). Checks in this precedence and stores exactly one result: WITHDRAWN if the offer was withdrawn; EXPIRED if current_time is at or past expires_at; SEATS_INSUFFICIENT if any segment's current places_remaining is below seats required (adults + children; infants occupy no seat); PRICE_CHANGED if the re-priced total differs from expected_total, including when the supplied party differs from the quoted party; otherwise CONFIRMED. The re-priced total is recomputed from the current fare table for the supplied party (adult scheduled total, child 75%, infant 10%) and the current ACTIVE fare rule version is recorded in fare_rule_version_checked, with reason FARE_RULE_VERSION_SUPERSEDED added when it differs from the quoted version. Each accepted call stores a RevalidationCheck (including the failing outcomes) with check_id, checked_at, party, expected_total, expected_currency, confirmed_total and confirmed_currency (null when not confirmable), fare_rule_version_checked, result and reasons; the newest check is the purchase gate. The offer record is never mutated or re-quoted. Returns the stored check plus the offer's current status. Refuses OFFER_NOT_FOUND, CURRENCY_MISMATCH, INVALID_PARTY (adults 1-9, children 0-8, infants not more than adults) and INVALID_ARGUMENT for a non-positive expected_total.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Offer to check, from search_flight_offers or get_flight_offer.",
+          "name": "offer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Total the caller believes it is buying, as a decimal string in the offer currency, e.g. \"486.00\".",
+          "name": "expected_total",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 4217 currency of expected_total; must equal the offer currency CAD, since no conversion is performed.",
+          "name": "expected_currency",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Adults the reservation would cover, 1-9; must match the quoted party to confirm the quoted price.",
+          "name": "adults",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Children the reservation would cover, 0-8. Default 0.",
+          "nullable": true,
+          "name": "children",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Infants the reservation would cover, 0-9 and not more than adults. Default 0.",
+          "nullable": true,
+          "name": "infants",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "check_id": "RVK-3C9D10AA",
+            "offer_id": "OFF-7F3A21B4",
+            "checked_at": "2026-07-20T14:05:00Z",
+            "party": {
+              "adults": 1,
+              "children": 0,
+              "infants": 0
+            },
+            "expected_total": "486.00",
+            "expected_currency": "CAD",
+            "confirmed_total": "486.00",
+            "confirmed_currency": "CAD",
+            "fare_rule_version_checked": 1,
+            "result": "CONFIRMED",
+            "reasons": [],
+            "offer_status": "ACTIVE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CURRENCY_MISMATCH",
+              "message": "expected_currency must equal the offer currency CAD; AirOffers performs no conversion",
+              "field": "expected_currency"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_fare_rule",
+      "goal": "Publish a new immutable version of an existing fare rule when a penalty, bag allowance or refundability is corrected, superseding the prior version while leaving it readable for offers and reservations that named it.",
+      "behavior": "Precondition: fare_rule_code exists in at least one version. Creates version = highest existing version + 1 with status ACTIVE and published_at = current clock; sets the immediately prior version's status to SUPERSEDED and its superseded_by_version to the new version. All earlier versions keep their own status and superseded_by_version. The full term set is supplied again (a new version is complete, not a patch). Already-issued offers keep their quoted fare_rule_version and are not repriced; later searches and revalidations use the new ACTIVE version. Returns the new version. Refuses FARE_RULE_NOT_FOUND for an unknown code, and INVALID_ARGUMENT for missing label, non-positive penalties, null penalty while refundable/changeable is true, or a checked_bags weight_unit other than KG.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing code to revise, e.g. FR-SEMI-FLEX.",
+          "name": "fare_rule_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human-readable rule name for the new version.",
+          "name": "label",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the fare can be refunded under the new version.",
+          "name": "refundable",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the fare can be changed under the new version.",
+          "name": "changeable",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with quantity (integer >= 0), weight (number) and weight_unit (KG only).",
+          "name": "checked_bags",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Minimum days between search and departure.",
+          "name": "advance_purchase_days",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CAD decimal string; required when refundable is true, null otherwise.",
+          "nullable": true,
+          "name": "refund_penalty_amount",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CAD decimal string; required when changeable is true, null otherwise.",
+          "nullable": true,
+          "name": "change_penalty_amount",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Free cancellation window in hours, or null.",
+          "nullable": true,
+          "name": "free_cancellation_hours_before_departure",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Hours before departure inside which the penalty applies, or null.",
+          "nullable": true,
+          "name": "penalty_applies_inside_hours",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fare_rule_code": "FR-SEMI-FLEX",
+            "version": 2,
+            "label": "Semi-flex",
+            "refundable": true,
+            "changeable": true,
+            "refund_penalty_amount": "120.00",
+            "change_penalty_amount": "0.00",
+            "free_cancellation_hours_before_departure": null,
+            "penalty_applies_inside_hours": 168,
+            "checked_bags": {
+              "quantity": 1,
+              "weight": 23,
+              "weight_unit": "KG"
+            },
+            "advance_purchase_days": 0,
+            "status": "ACTIVE",
+            "superseded_by_version": null,
+            "published_at": "2026-07-20T14:00:00Z",
+            "superseded": {
+              "version": 1,
+              "status": "SUPERSEDED",
+              "superseded_by_version": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FARE_RULE_NOT_FOUND",
+              "message": "No fare rule FR-UNKNOWN exists; use publish_fare_rule to create it",
+              "field": "fare_rule_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_flight_offers",
+      "goal": "Issue priced, time-limited flight offers for a requested origin/destination/date (and optional return), cabin, party and currency so the club coordinator can compare the Buffalo-Toronto market and hand one offer_id to TripDesk and BookingDesk.",
+      "behavior": "Preconditions: both airport codes exist in the reference set; departure_date is not before the current date in the origin airport zone; departure_date must be a date on which fixture legs operate (18 or 20 September 2026); adults 1-9, children 0-8, infants 0-adults, total party 1-9; travel_class must be offered by at least one candidate itinerary. Builds itineraries from the seeded legs of that date, connecting at most once through a hub, outbound first when return_date is given; each feasible itinerary/cabin issues one immutable offer with issued_at = current clock, expires_at = issued_at + 30 minutes, number_of_bookable_seats = minimum places across its segments, and availability_status from those places. Itineraries with zero places are not issued. Offers are quoted in CAD only: currency_code other than CAD is refused because AirOffers performs no conversion; MemberWallet owns the CAD->USD rate. Fare rule used is the current ACTIVE version of each leg's fare_rule_code; party unit totals are adult as scheduled, child 75% and infant 10% of the adult total, each rounded to 2 decimals; the offer grand_total is the sum over the supplied party and covers every itinerary. max_price filters on grand_total in the quoted currency; max caps the number of offers returned (default 250). A search that matches nothing returns an empty data array, not a refusal. Return includes the issued offers and dictionaries for carriers, locations, aircraft and currencies.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "IATA origin code, e.g. BUF; resolve with list_airports.",
+          "name": "origin_airport_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IATA destination code, e.g. YYZ.",
+          "name": "destination_airport_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Outbound local service date YYYY-MM-DD; fixture dates are 2026-09-18 and 2026-09-20 and it must not be before today in the origin zone.",
+          "name": "departure_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Adults 1-9; required for pricing.",
+          "name": "adults",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional return local service date YYYY-MM-DD; adds a second itinerary and the total covers both.",
+          "nullable": true,
+          "name": "return_date",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Children 0-8. Default 0.",
+          "nullable": true,
+          "name": "children",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Infants 0-9 and not more than adults. Default 0.",
+          "nullable": true,
+          "name": "infants",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ECONOMY, PREMIUM_ECONOMY, BUSINESS or FIRST. Default ECONOMY.",
+          "nullable": true,
+          "name": "travel_class",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Keep only offers validating on one of these marketing carrier codes, e.g. [\"DL\",\"AC\"].",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "included_airline_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Drop offers validating on any of these marketing carrier codes.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "excluded_airline_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true keeps only nonstop itineraries; no nonstop BUF-YYZ leg exists, so it returns an empty data array. Default false.",
+          "nullable": true,
+          "name": "non_stop",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only CAD is accepted; AirOffers performs no conversion. Default CAD.",
+          "nullable": true,
+          "name": "currency_code",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Maximum grand_total in CAD; higher offers are omitted.",
+          "nullable": true,
+          "name": "max_price",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum offers returned, 1-250. Default 250.",
+          "nullable": true,
+          "name": "max",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true keeps only offers whose fare rule includes at least one checked bag. Default false.",
+          "nullable": true,
+          "name": "included_checked_bags_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meta": {
+              "count": 1,
+              "currency": "CAD"
+            },
+            "data": [
+              {
+                "type": "flight-offer",
+                "offer_id": "OFF-7F3A21B4",
+                "issued_at": "2026-07-20T14:00:00Z",
+                "expires_at": "2026-07-20T14:30:00Z",
+                "status": "ACTIVE",
+                "cabin": "ECONOMY",
+                "party": {
+                  "adults": 1,
+                  "children": 0,
+                  "infants": 0
+                },
+                "numberOfBookableSeats": 9,
+                "availability_status": "AVAILABLE",
+                "validatingAirlineCodes": [
+                  "DL"
+                ],
+                "lastTicketingDate": "2026-09-11",
+                "instantTicketingRequired": false,
+                "fare_basis": "TLX0S0N1",
+                "fare_rule_code": "FR-LIGHT-NR",
+                "fare_rule_version": 1,
+                "itineraries": [
+                  {
+                    "duration": "PT4H32M",
+                    "segments": [
+                      {
+                        "segment_id": "1",
+                        "carrier_code": "DL",
+                        "flight_number": "2043",
+                        "operating_carrier_code": "9E",
+                        "aircraft_code": "CR9",
+                        "number_of_stops": 0,
+                        "duration": "PT1H26M",
+                        "origin": {
+                          "iataCode": "BUF",
+                          "at": "2026-09-18T06:15:00",
+                          "timezone": "America/New_York",
+                          "utc_at": "2026-09-18T10:15:00Z"
+                        },
+                        "destination": {
+                          "iataCode": "DTW",
+                          "at": "2026-09-18T07:41:00",
+                          "timezone": "America/Detroit",
+                          "utc_at": "2026-09-18T11:41:00Z"
+                        }
+                      },
+                      {
+                        "segment_id": "2",
+                        "carrier_code": "DL",
+                        "flight_number": "5120",
+                        "operating_carrier_code": "9E",
+                        "aircraft_code": "CR9",
+                        "number_of_stops": 0,
+                        "duration": "PT1H27M",
+                        "origin": {
+                          "iataCode": "DTW",
+                          "at": "2026-09-18T09:20:00",
+                          "timezone": "America/Detroit",
+                          "utc_at": "2026-09-18T13:20:00Z"
+                        },
+                        "destination": {
+                          "iataCode": "YYZ",
+                          "at": "2026-09-18T10:47:00",
+                          "timezone": "America/Toronto",
+                          "utc_at": "2026-09-18T14:47:00Z"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "price": {
+                  "currency": "CAD",
+                  "base": "402.00",
+                  "fees": [
+                    {
+                      "amount": "56.00",
+                      "type": "SUPPLIER"
+                    },
+                    {
+                      "amount": "28.00",
+                      "type": "TICKETING"
+                    }
+                  ],
+                  "total": "486.00",
+                  "grand_total": "486.00"
+                },
+                "party_unit_totals": {
+                  "ADULT": "486.00",
+                  "CHILD": "364.50",
+                  "INFANT": "48.60"
+                },
+                "travellers": [
+                  {
+                    "traveller_id": "1",
+                    "traveller_type": "ADULT",
+                    "price": {
+                      "currency": "CAD",
+                      "total": "486.00",
+                      "base": "402.00"
+                    },
+                    "fare_details": [
+                      {
+                        "segment_id": "1",
+                        "cabin": "ECONOMY",
+                        "fare_basis": "TLX0S0N1",
+                        "booking_class": "T",
+                        "included_checked_bags": {
+                          "quantity": 0
+                        }
+                      },
+                      {
+                        "segment_id": "2",
+                        "cabin": "ECONOMY",
+                        "fare_basis": "TLX0S0N1",
+                        "booking_class": "T",
+                        "included_checked_bags": {
+                          "quantity": 0
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "dictionaries": {
+              "carriers": {
+                "DL": "Delta Air Lines",
+                "9E": "Endeavor Air"
+              },
+              "locations": {
+                "BUF": {
+                  "city": "Buffalo",
+                  "country_code": "US",
+                  "timezone": "America/New_York"
+                },
+                "DTW": {
+                  "city": "Detroit",
+                  "country_code": "US",
+                  "timezone": "America/Detroit"
+                },
+                "YYZ": {
+                  "city": "Toronto",
+                  "country_code": "CA",
+                  "timezone": "America/Toronto"
+                }
+              },
+              "aircraft": {
+                "CR9": "Bombardier CRJ-900"
+              },
+              "currencies": {
+                "CAD": "Canadian Dollar"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNSUPPORTED_CURRENCY",
+              "message": "AirOffers quotes in CAD only and performs no currency conversion",
+              "field": "currency_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_flight_availability",
+      "goal": "Record a new seat-inventory observation for a flight, service date and cabin so quoting and revalidation reflect moved inventory, and a mistaken observation can be corrected by a later one.",
+      "behavior": "Precondition: flight_id exists and the cabin is present in that flight's fare table. Replaces the row's places_remaining with the supplied value, sets as_of = current clock and reason, and recomputes availability_status (AVAILABLE >= 4, LIMITED 1-3, SOLD_OUT 0). Offers already issued are not changed; their next revalidation reads this row and may return SEATS_INSUFFICIENT. Returns the updated row. Refuses FLIGHT_NOT_FOUND, CABIN_NOT_OFFERED, and INVALID_ARGUMENT for a negative places_remaining.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dated leg key from list_flights, e.g. DL-5120-20260918.",
+          "name": "flight_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ECONOMY, PREMIUM_ECONOMY, BUSINESS or FIRST; must be in that flight's fare table.",
+          "name": "cabin",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Seats now sellable, integer 0 or more; the status becomes AVAILABLE at 4+, LIMITED at 1-3 and SOLD_OUT at 0.",
+          "name": "places_remaining",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source of the observation, e.g. \"airline availability feed\" or \"correcting prior count\".",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "flight_id": "DL-5120-20260918",
+            "cabin": "ECONOMY",
+            "places_remaining": 0,
+            "availability_status": "SOLD_OUT",
+            "as_of": "2026-07-20T14:20:00Z",
+            "reason": "airline availability feed"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CABIN_NOT_OFFERED",
+              "message": "Flight DL-5120-20260918 has no BUSINESS fare",
+              "field": "cabin"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_flight_offer",
+      "goal": "Withdraw an issued quote when the airline pulls the fare or inventory, or when the quote itself was wrong, so peers holding the reference cannot book it and the original stays readable as evidence.",
+      "behavior": "Precondition: offer_id exists and its stored status is not already WITHDRAWN. Stores status WITHDRAWN with withdrawal_reason and withdrawn_at = current clock; the offer remains readable through get_flight_offer and list_flight_offers with its original price, terms and quoted fare-rule version. Any later revalidate_flight_offer for it stores a WITHDRAWN result. A corrected quote is obtained by a fresh search_flight_offers, never by editing the withdrawn record. Refuses OFFER_NOT_FOUND, and OFFER_ALREADY_WITHDRAWN (state unchanged) when the offer is already withdrawn; withdrawing an expired offer is allowed and does not restore it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Offer to withdraw, from search_flight_offers or list_flight_offers.",
+          "name": "offer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the quote is withdrawn, e.g. \"airline pulled the fare\" or \"wrong departure date quoted\".",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_id": "OFF-7F3A21B4",
+            "status": "WITHDRAWN",
+            "withdrawal_reason": "airline pulled the fare",
+            "withdrawn_at": "2026-07-20T14:12:00Z",
+            "expires_at": "2026-07-20T14:30:00Z",
+            "price": {
+              "currency": "CAD",
+              "grand_total": "486.00"
+            },
+            "fare_rule_code": "FR-LIGHT-NR",
+            "fare_rule_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OFFER_ALREADY_WITHDRAWN",
+              "message": "Offer OFF-7F3A21B4 is already withdrawn",
+              "field": "offer_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1624 @@
+{
+  "name": "PrairieYouthLivestock",
+  "description": "Eligibility desk for the Cedar County 4-H/FFA youth livestock coordinator at the 2026 Cedar County Fair. Maintains exhibitor membership, animal ownership and official weigh-in evidence; drafts, corrects, withdraws and exports versioned eligibility rosters to the fair board; peer fair entries, health clearances and sale results are outside this system.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "Exhibitor",
+      "role": "The youth member whose membership, identity and age eligibility the coordinator verifies before ownership and roster work.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_exhibitor, fully replaced by update_exhibitor, read by list_exhibitors, and consumed by every eligibility evaluation and roster draft. The opening seed includes EXH-1042 Jordan Hale, verified at 2026-07-20T12:40:00Z, and distinct additional exhibitors in verified and unverified membership states so the PENDING-membership branch is reachable without fabricating peer data.",
+      "fields": [
+        {
+          "name": "exhibitor_id",
+          "type": "string",
+          "description": "Exact case-sensitive youth exhibitor identifier, such as EXH-1042; immutable after creation."
+        },
+        {
+          "name": "exhibitor_display_name",
+          "type": "string",
+          "description": "Display name carried into every roster wire version prepared from this exhibitor."
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "format": "date",
+          "description": "Birth date as a YYYY-MM-DD calendar date, used to compute age as of 2026-01-01 in America/Chicago; the resulting age must be 8 through 18 inclusive."
+        },
+        {
+          "name": "member_organization",
+          "type": "string",
+          "description": "4-H club or FFA chapter name, stored exactly as supplied."
+        },
+        {
+          "name": "membership_program",
+          "type": "string",
+          "description": "Membership program: 4H, FFA or DUAL."
+        },
+        {
+          "name": "program_year",
+          "type": "integer",
+          "description": "Fixed at 2026 for this environment."
+        },
+        {
+          "name": "membership_verified",
+          "type": "boolean",
+          "description": "Whether the coordinator has verified youth membership and the program-specific project/SAE basis for 2026."
+        },
+        {
+          "name": "membership_verified_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware instant when membership was verified; null exactly when membership_verified is false."
+        },
+        {
+          "name": "member_age_as_of_jan_1",
+          "type": "integer",
+          "description": "Derived age in whole years on 2026-01-01 using America/Chicago dates; read-only."
+        }
+      ]
+    },
+    {
+      "name": "Animal",
+      "role": "The individual market animal whose identity evidence, species and breed feed ownership, weigh-in and roster workflows.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_animal, fully replaced by update_animal, read by list_animals and get_animal_evidence, and consumed by evaluate_eligibility, create_roster_draft, refresh_roster_draft and prepare_roster_correction. Species maps deterministically to one market division; breed is informational and never gates eligibility. The opening seed includes ANI-2087 as BEEF ANGUS_CROSS and distinct additional animals for missing-weigh-in, out-of-band-weight and late-possession evidence branches.",
+      "fields": [
+        {
+          "name": "animal_id",
+          "type": "string",
+          "description": "Exact case-sensitive animal identifier, such as ANI-2087; immutable after creation."
+        },
+        {
+          "name": "species",
+          "type": "string",
+          "description": "Closed catalog: BEEF, SWINE, SHEEP or GOAT. BEEF maps to MARKET_STEER, SWINE to MARKET_HOG, SHEEP to MARKET_LAMB, and GOAT to MARKET_GOAT."
+        },
+        {
+          "name": "breed",
+          "type": "string",
+          "description": "Uppercase breed code such as ANGUS_CROSS; carried verbatim to the roster wire and not used for eligibility."
+        },
+        {
+          "name": "primary_id_type",
+          "type": "string",
+          "description": "Closed identification type catalog: EAR_TAG, RFID, TATTOO or SCRAPIE_TAG."
+        },
+        {
+          "name": "primary_id_value",
+          "type": "string",
+          "description": "Primary official identification value; must be unique across animals in this environment."
+        },
+        {
+          "name": "secondary_id_value",
+          "type": "string",
+          "description": "Optional secondary identification value; null when none is recorded."
+        }
+      ]
+    },
+    {
+      "name": "OwnershipRecord",
+      "role": "Evidence that one exhibitor owned or possessed one animal from a stated date, which eligibility consumes as current ownership evidence.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_ownership, retired only by void_ownership_record, and read through get_animal_evidence. Exactly one non-voided ownership record may exist per animal; correction is void the wrong record and then record its replacement. A late possession date is stored as history but cannot support ELIGIBLE.",
+      "fields": [
+        {
+          "name": "ownership_record_id",
+          "type": "string",
+          "description": "Server-created exact identifier for this evidence record."
+        },
+        {
+          "name": "animal_id",
+          "type": "string",
+          "description": "Animal whose ownership is evidenced."
+        },
+        {
+          "name": "exhibitor_id",
+          "type": "string",
+          "description": "Exhibitor who owned or possessed the animal."
+        },
+        {
+          "name": "ownership_type",
+          "type": "string",
+          "description": "Closed set: OWNED, FAMILY_OWNED or LEASED; stored and read but not independently gating."
+        },
+        {
+          "name": "possession_start_date",
+          "type": "string",
+          "format": "date",
+          "description": "America/Chicago calendar date (YYYY-MM-DD) on which continuous ownership or possession began; possession on the division ownership deadline is timely."
+        },
+        {
+          "name": "verified_by",
+          "type": "string",
+          "description": "Name or office of the person who verified the ownership evidence."
+        },
+        {
+          "name": "verified_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware verification instant; must be on or after the possession start date and not after current_time."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Instant the record was retired; null while the record is non-voided."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason supplied when voiding; null while non-voided."
+        }
+      ]
+    },
+    {
+      "name": "WeighInRecord",
+      "role": "Official scale-weight evidence supplying the current weigh_in_weight_lb and the weight-band decision input.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_weigh_in, replaced by a new superseding weigh-in or retired by void_weigh_in, and read through get_animal_evidence. Current means non-voided and non-superseded; a post-deadline weigh-in remains historical evidence and makes evaluation INELIGIBLE rather than ELIGIBLE.",
+      "fields": [
+        {
+          "name": "weigh_in_record_id",
+          "type": "string",
+          "description": "Server-created exact identifier for this weigh-in record."
+        },
+        {
+          "name": "animal_id",
+          "type": "string",
+          "description": "Animal whose official weight is recorded."
+        },
+        {
+          "name": "weighed_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware instant of weighing; not after current_time and not before a superseded predecessor's weighed_at."
+        },
+        {
+          "name": "weight_lb",
+          "type": "number",
+          "description": "Decimal pounds greater than zero and expressible to one decimal place, with no nonzero second decimal; compared to the inclusive division band as stored."
+        },
+        {
+          "name": "weight_unit",
+          "type": "string",
+          "description": "Always exactly lb."
+        },
+        {
+          "name": "supersedes_weigh_in_record_id",
+          "type": "string",
+          "description": "Prior current weigh-in record this record supersedes; null for an initial weigh-in."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Instant a later weigh-in superseded this record; null while not superseded."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Instant this record was voided as wrong; null while non-voided."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason supplied when voiding; null while non-voided."
+        }
+      ]
+    },
+    {
+      "name": "DivisionRequirement",
+      "role": "Static 2026 fair-book configuration for market weight bands, member age, ownership and weigh-in deadlines, and the per-exhibitor sale-eligible head cap.",
+      "visibility": "indirect",
+      "lifecycle": "Static reference, never created or edited by public tools; read through evaluate_eligibility and used by draft, correction and export calculations. All values are simulator-local fair-book configuration, not published Nebraska 4-H/FFA facts. Rows for program_year 2026: MARKET_STEER/BEEF 1000.0-1400.0 lb, MARKET_HOG/SWINE 220.0-290.0 lb, MARKET_LAMB/SHEEP 100.0-140.0 lb, MARKET_GOAT/GOAT 60.0-110.0 lb; all use ages 8-18, max_sale_eligible_head_per_exhibitor 1, weigh_in_deadline 2026-07-21T22:00:00Z, BEEF ownership_deadline 2026-02-15, and SWINE/SHEEP/GOAT ownership_deadline 2026-05-15.",
+      "fields": [
+        {
+          "name": "division_code",
+          "type": "string",
+          "description": "Closed set: MARKET_STEER, MARKET_HOG, MARKET_LAMB or MARKET_GOAT."
+        },
+        {
+          "name": "species",
+          "type": "string",
+          "description": "Species mapped to the division: BEEF, SWINE, SHEEP or GOAT."
+        },
+        {
+          "name": "program_year",
+          "type": "integer",
+          "description": "2026 for all shipped rows."
+        },
+        {
+          "name": "weight_min_lb",
+          "type": "number",
+          "description": "Inclusive lower weight bound in pounds."
+        },
+        {
+          "name": "weight_max_lb",
+          "type": "number",
+          "description": "Inclusive upper weight bound in pounds."
+        },
+        {
+          "name": "member_age_min",
+          "type": "integer",
+          "description": "Minimum age as of 2026-01-01; 8 for all rows."
+        },
+        {
+          "name": "member_age_max",
+          "type": "integer",
+          "description": "Maximum age as of 2026-01-01; 18 for all rows."
+        },
+        {
+          "name": "max_sale_eligible_head_per_exhibitor",
+          "type": "integer",
+          "description": "Maximum current exported ELIGIBLE rosters for one exhibitor in this division and program year; 1 for all rows."
+        },
+        {
+          "name": "ownership_deadline",
+          "type": "string",
+          "format": "date",
+          "description": "America/Chicago calendar date (YYYY-MM-DD) by which possession must have begun; possession on this date is timely."
+        },
+        {
+          "name": "weigh_in_deadline",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware deadline for an eligibility-supporting weigh-in; a weigh-in exactly at the deadline is timely."
+        }
+      ]
+    },
+    {
+      "name": "EligibilityRosterVersion",
+      "role": "The versioned business object that authorizes or disqualifies one animal's 2026 fair entry and sale eligibility for a named exhibitor, and the only artifact this desk exports.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 is created as an unsent draft by create_roster_draft; refresh_roster_draft recomputes an unsent SUBMITTED draft; prepare_roster_correction and prepare_roster_withdrawal create the next draft version; discard_roster_draft deletes only an unsent draft; export_eligibility_roster is the only producer of the bare wire and marks the version EXPORTED. Highest local version is current locally; highest exported version is what CedarCountyFairBoard holds. A highest exported WITHDRAWN version is terminal and re-entry requires a new roster_id. An exported ELIGIBLE version may only be followed by another ELIGIBLE SUBMITTED version or a WITHDRAWN version; a downgrade to PENDING or INELIGIBLE must be delivered as WITHDRAWN. Withdrawal versions preserve the prior eligibility_status and verified_at, so a PENDING withdrawal retains null verified_at. The shared opening instant is 2026-07-20T13:00:00Z; ROST-2026-0014 version 1 is already exported with the exact shared wire values, and current ownership and weigh-in evidence for EXH-1042/ANI-2087 supports it. Wire timestamps are ISO 8601 timezone-aware instants; readback may normalize offset spelling while preserving the instant.",
+      "fields": [
+        {
+          "name": "roster_id",
+          "type": "string",
+          "description": "Exact case-sensitive roster business object identifier, such as ROST-2026-0014; all versions of one object share it."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive contiguous version number; version 1 is the initial roster object version."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediate predecessor version; null only on version 1."
+        },
+        {
+          "name": "fair_id",
+          "type": "string",
+          "description": "Always exactly FAIR-2026-CEDAR."
+        },
+        {
+          "name": "exhibitor_id",
+          "type": "string",
+          "description": "Exhibitor subject of the roster; fixed for the roster object after version 1."
+        },
+        {
+          "name": "exhibitor_display_name",
+          "type": "string",
+          "description": "Current exhibitor display name snapshot used when a draft is prepared, refreshed or corrected."
+        },
+        {
+          "name": "animal_id",
+          "type": "string",
+          "description": "Animal subject of the roster; fixed for the roster object after version 1."
+        },
+        {
+          "name": "species",
+          "type": "string",
+          "description": "Animal species snapshot: BEEF, SWINE, SHEEP or GOAT."
+        },
+        {
+          "name": "breed",
+          "type": "string",
+          "description": "Animal breed snapshot, carried verbatim and never gating."
+        },
+        {
+          "name": "division_code",
+          "type": "string",
+          "description": "Derived from species: MARKET_STEER, MARKET_HOG, MARKET_LAMB or MARKET_GOAT."
+        },
+        {
+          "name": "weigh_in_weight_lb",
+          "type": "number",
+          "description": "Current official weight in decimal pounds rounded to 0.1; no null is supported on the wire."
+        },
+        {
+          "name": "weight_unit",
+          "type": "string",
+          "description": "Always exactly lb."
+        },
+        {
+          "name": "eligibility_status",
+          "type": "string",
+          "description": "ELIGIBLE, INELIGIBLE, PENDING or WITHDRAWN; withdrawal versions preserve the prior determination, so WITHDRAWN is not used here."
+        },
+        {
+          "name": "roster_status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN; a WITHDRAWN highest exported version makes the roster terminal."
+        },
+        {
+          "name": "verified_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Evaluation completion instant for ELIGIBLE or INELIGIBLE; null exactly when eligibility_status is PENDING. Withdrawal preserves the prior value."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Non-null exactly when roster_status is WITHDRAWN; otherwise null."
+        },
+        {
+          "name": "draft_state",
+          "type": "string",
+          "description": "Local-only DRAFT or EXPORTED state; never part of the wire."
+        },
+        {
+          "name": "drafted_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Local-only instant the version was first drafted."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Local-only instant the version was successfully exported; null for unsent drafts."
+        },
+        {
+          "name": "eligibility_reasons",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Local-only reason codes; values are MEMBERSHIP_UNVERIFIED, NO_CURRENT_OWNERSHIP, NO_CURRENT_WEIGH_IN, OWNERSHIP_MISMATCH, LATE_POSSESSION, LATE_WEIGH_IN, WEIGHT_OUT_OF_BAND or HEAD_CAP_REACHED."
+        },
+        {
+          "name": "supporting_ownership_record_ids",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Local-only ownership record IDs used for the current determination; empty when none."
+        },
+        {
+          "name": "supporting_weigh_in_record_ids",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Local-only current weigh-in record IDs used for the current determination; one when a current weigh-in exists."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_animal",
+      "goal": "Register a market animal and its identification evidence before ownership, weigh-in and roster work.",
+      "behavior": "Writes a new Animal. animal_id must be unique and case-sensitive; species must be BEEF, SWINE, SHEEP or GOAT; primary_id_type must be EAR_TAG, RFID, TATTOO or SCRAPIE_TAG; primary_id_value must be unique across animals; secondary_id_value is stored as supplied or null. Breed is stored verbatim and never gates eligibility. Returns the full Animal. Invalid or duplicate identification returns the shared error with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact case-sensitive identifier such as ANI-2099; must be unused.",
+          "name": "animal_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BEEF, SWINE, SHEEP or GOAT; maps to MARKET_STEER, MARKET_HOG, MARKET_LAMB or MARKET_GOAT.",
+          "enum": [
+            "BEEF",
+            "SWINE",
+            "SHEEP",
+            "GOAT"
+          ],
+          "name": "species",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Uppercase breed code such as CROSSBRED, stored verbatim and never gating eligibility.",
+          "name": "breed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EAR_TAG, RFID, TATTOO or SCRAPIE_TAG.",
+          "enum": [
+            "EAR_TAG",
+            "RFID",
+            "TATTOO",
+            "SCRAPIE_TAG"
+          ],
+          "name": "primary_id_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Primary official identification value; unique across all animals.",
+          "name": "primary_id_value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional secondary identification value, or null.",
+          "nullable": true,
+          "name": "secondary_id_value",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "animal_id": "ANI-2099",
+            "species": "SWINE",
+            "breed": "CROSSBRED",
+            "primary_id_type": "EAR_TAG",
+            "primary_id_value": "SW-2099-01",
+            "secondary_id_value": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_exhibitor",
+      "goal": "Register a new 2026 youth exhibitor before ownership and roster work; the returned exhibitor_id is used by record_ownership and create_roster_draft.",
+      "behavior": "Writes a new Exhibitor. exhibitor_id must be unique and case-sensitive; date_of_birth must yield age 8 through 18 inclusive on 2026-01-01 in America/Chicago. membership_verified true requires membership_verified_at non-null and not after current_time; false requires membership_verified_at null. On success stores the record, derives member_age_as_of_jan_1, and returns the full Exhibitor. Invalid values or a duplicate ID return the shared error and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact case-sensitive identifier such as EXH-2001; must be unused.",
+          "name": "exhibitor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name carried into roster versions prepared from this exhibitor.",
+          "name": "exhibitor_display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Birth date as YYYY-MM-DD; age on 2026-01-01 must be 8 through 18.",
+          "format": "date",
+          "name": "date_of_birth",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "4-H club or FFA chapter name, stored exactly.",
+          "name": "member_organization",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "4H, FFA or DUAL.",
+          "enum": [
+            "4H",
+            "FFA",
+            "DUAL"
+          ],
+          "name": "membership_program",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether 2026 youth membership and project/SAE basis is verified.",
+          "name": "membership_verified",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 timezone-aware verification instant; required when membership_verified is true and null when false, never after the current time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "membership_verified_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exhibitor_id": "EXH-2001",
+            "exhibitor_display_name": "Avery Jensen",
+            "date_of_birth": "2010-08-12",
+            "member_organization": "Cedar County 4-H",
+            "membership_program": "4H",
+            "program_year": 2026,
+            "membership_verified": true,
+            "membership_verified_at": "2026-07-20T13:01:00Z",
+            "member_age_as_of_jan_1": 15
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_roster_draft",
+      "goal": "Create version 1 of a new roster object as an unsent draft from current evidence, for later export to CedarCountyFairBoard.",
+      "behavior": "Writes a new roster version 1. roster_id must be unused; exhibitor and animal must exist. If a current ownership record exists it must name the supplied exhibitor. A current weigh-in is required because the shared wire has no null weight; the missing-weigh-in PENDING path becomes draftable only after record_weigh_in supplies an official weight. The animal must have no other roster object whose highest local version is non-WITHDRAWN or whose latest exported version is non-WITHDRAWN. Derives supersedes_version=null, fair_id, species, breed, division, current weight, status, reasons and support IDs using the evaluate_eligibility rules with this new object excluded. roster_status is SUBMITTED, withdrawal_reason null, draft_state DRAFT, drafted_at=current_time. Returns the wire and local metadata. Duplicate roster_id, active-roster conflict, ownership mismatch, missing current weigh-in or other invalid input returns the shared error with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New exact roster object identifier such as ROST-2026-0100; must be unused.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing exhibitor subject of the roster.",
+          "name": "exhibitor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing animal subject of the roster.",
+          "name": "animal_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "wire": {
+              "roster_id": "ROST-2026-0100",
+              "version": 1,
+              "supersedes_version": null,
+              "fair_id": "FAIR-2026-CEDAR",
+              "exhibitor_id": "EXH-2001",
+              "exhibitor_display_name": "Avery Jensen",
+              "animal_id": "ANI-2099",
+              "species": "SWINE",
+              "breed": "CROSSBRED",
+              "division_code": "MARKET_HOG",
+              "weigh_in_weight_lb": 255.0,
+              "weight_unit": "lb",
+              "eligibility_status": "ELIGIBLE",
+              "roster_status": "SUBMITTED",
+              "verified_at": "2026-07-20T13:05:00Z",
+              "withdrawal_reason": null
+            },
+            "local": {
+              "draft_state": "DRAFT",
+              "drafted_at": "2026-07-20T13:05:00Z",
+              "exported_at": null,
+              "eligibility_reasons": [],
+              "supporting_ownership_record_ids": [
+                "OWN-2026-0101"
+              ],
+              "supporting_weigh_in_record_ids": [
+                "WIN-2026-0101"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_roster_draft",
+      "goal": "Delete an unsent roster draft so it leaves no wire trace and its version number or roster_id can be reused.",
+      "behavior": "Writes by hard-deleting one version record. Requires roster_id and version to exist, the version to have draft_state DRAFT, and the version to be the highest local version for that roster_id. Exported versions are never discarded; they are superseded or withdrawn through later exported versions. Deleting a version 1 draft makes the roster_id reusable; deleting a later draft leaves the prior version current and allows the same next version number to be prepared again. Returns a confirmation. Unknown, exported or non-highest versions return the shared error with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster object owning the unsent draft.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Existing unsent draft version; must be the highest local version.",
+          "name": "version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_id": "ROST-2026-0101",
+            "version": 1,
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "evaluate_eligibility",
+      "goal": "Preview the eligibility status, reasons and division configuration for an intended roster before drafting; it is the discovery route for weight bands and deadlines.",
+      "behavior": "Pure read. Requires an existing exhibitor and animal. exclude_roster_id is null for a new roster or names an existing roster object to exclude from the active-roster and head-cap checks. Species maps deterministically to division. The evaluation uses the current non-voided ownership record, current non-voided non-superseded weigh-in, membership_verified, age as of 2026-01-01, inclusive weight band, ownership and weigh-in deadlines in America/Chicago, and head-cap count. Status precedence: any known disqualifier gives INELIGIBLE; otherwise any missing required evidence gives PENDING; otherwise ELIGIBLE. Current ownership naming a different exhibitor gives OWNERSHIP_MISMATCH and INELIGIBLE. The head-cap count is the number of other roster objects whose latest exported version is SUBMITTED and ELIGIBLE for the same exhibitor, division and program year. blocking_roster_id is the active roster object for the animal, if any, excluded only when it equals exclude_roster_id. Returns computed verified_at null for PENDING and current_time otherwise; official_weight_lb and IDs are null when absent. Nothing is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing exhibitor to evaluate.",
+          "name": "exhibitor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing animal to evaluate.",
+          "name": "animal_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing roster object to exclude from the active-roster and head-cap checks, or null for a new roster.",
+          "nullable": true,
+          "name": "exclude_roster_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exhibitor_id": "EXH-2001",
+            "animal_id": "ANI-2099",
+            "species": "SWINE",
+            "division_code": "MARKET_HOG",
+            "official_weight_lb": 255.0,
+            "weight_unit": "lb",
+            "current_ownership_record_id": "OWN-2026-0101",
+            "current_weigh_in_record_id": "WIN-2026-0101",
+            "eligibility_status": "ELIGIBLE",
+            "verified_at": "2026-07-20T13:05:00Z",
+            "eligibility_reasons": [],
+            "head_cap_count": 0,
+            "max_sale_eligible_head_per_exhibitor": 1,
+            "blocking_roster_id": null,
+            "division_requirement": {
+              "division_code": "MARKET_HOG",
+              "species": "SWINE",
+              "program_year": 2026,
+              "weight_min_lb": 220.0,
+              "weight_max_lb": 290.0,
+              "member_age_min": 8,
+              "member_age_max": 18,
+              "max_sale_eligible_head_per_exhibitor": 1,
+              "ownership_deadline": "2026-05-15",
+              "weigh_in_deadline": "2026-07-21T22:00:00Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_eligibility_roster",
+      "goal": "Emit one unsent roster version as the bare eligibility-roster wire to CedarCountyFairBoard, fixing the peer's current roster version and handling corrections and withdrawals through the same edge.",
+      "behavior": "Writes by marking the selected draft EXPORTED with exported_at=current_time after all checks pass. Requires the version to exist, be the highest local version for roster_id, have draft_state DRAFT, and have supersedes_version null only for version 1 or equal to the immediate predecessor otherwise. For roster_status WITHDRAWN, withdrawal_reason must be non-empty and the version exports without a current-evidence recheck, even if evidence has changed. For roster_status SUBMITTED, a current weigh-in is required and the current evaluation excluding this roster object must match the stored display name, species, breed, division, weight, eligibility_status and eligibility_reasons; ELIGIBLE additionally requires current ownership, timely in-band weigh-in, verified membership and head-cap compliance, while PENDING requires a current PENDING evaluation with verified_at null. If the immediate predecessor exported version is SUBMITTED and ELIGIBLE, the selected SUBMITTED version must also be ELIGIBLE; otherwise prepare a WITHDRAWN version. Withdrawal_reason must be null for SUBMITTED versions. On success returns exactly the shared 16-key bare wire, with all values exactly as stored; local draft state and exported_at are readable through get_eligibility_roster. Re-export, stale drafts, downgrade attempts, duplicate roster objects, missing current weigh-in, unsupported ELIGIBLE/PENDING versions and structural version errors return the shared error with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing roster object identifier.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Highest local unsent draft version to export.",
+          "name": "version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_id": "ROST-2026-0100",
+            "version": 1,
+            "supersedes_version": null,
+            "fair_id": "FAIR-2026-CEDAR",
+            "exhibitor_id": "EXH-2001",
+            "exhibitor_display_name": "Avery Jensen",
+            "animal_id": "ANI-2099",
+            "species": "SWINE",
+            "breed": "CROSSBRED",
+            "division_code": "MARKET_HOG",
+            "weigh_in_weight_lb": 255.0,
+            "weight_unit": "lb",
+            "eligibility_status": "ELIGIBLE",
+            "roster_status": "SUBMITTED",
+            "verified_at": "2026-07-20T13:05:00Z",
+            "withdrawal_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALREADY_EXPORTED",
+              "message": "Roster ROST-2026-0014 version 1 has already been exported",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_animal_evidence",
+      "goal": "Read all ownership and weigh-in evidence for one animal, including voided and superseded historical records, so corrections and roster support can be verified.",
+      "behavior": "Pure read. Requires animal_id to exist. Returns the Animal, all ownership_records for that animal sorted by verified_at ascending then ownership_record_id, and all weigh_in_records sorted by weighed_at ascending then weigh_in_record_id. Voided and superseded records remain present. Current ownership is the record with voided_at null; current weigh-in is the record with both voided_at null and superseded_at null. Never alters state. Unknown animal returns the shared error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing animal identifier whose evidence is read.",
+          "name": "animal_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "animal": {
+              "animal_id": "ANI-2099",
+              "species": "SWINE",
+              "breed": "CROSSBRED",
+              "primary_id_type": "EAR_TAG",
+              "primary_id_value": "SW-2099-02",
+              "secondary_id_value": null
+            },
+            "ownership_records": [
+              {
+                "ownership_record_id": "OWN-2026-0101",
+                "animal_id": "ANI-2099",
+                "exhibitor_id": "EXH-2001",
+                "ownership_type": "OWNED",
+                "possession_start_date": "2026-05-01",
+                "verified_by": "Cedar County 4-H/FFA Coordinator",
+                "verified_at": "2026-07-20T13:02:00Z",
+                "voided_at": null,
+                "void_reason": null
+              }
+            ],
+            "weigh_in_records": [
+              {
+                "weigh_in_record_id": "WIN-2026-0101",
+                "animal_id": "ANI-2099",
+                "weighed_at": "2026-07-20T13:03:00Z",
+                "weight_lb": 255.0,
+                "weight_unit": "lb",
+                "supersedes_weigh_in_record_id": null,
+                "superseded_at": null,
+                "voided_at": null,
+                "void_reason": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_eligibility_roster",
+      "goal": "Read back one roster version exactly as exported plus its local draft, reason and support metadata, including superseded, withdrawn and unsent versions.",
+      "behavior": "Pure read. Requires roster_id and version to exist. Returns an object with wire containing exactly the 16 shared wire keys and their stored values, and local containing draft_state, drafted_at, exported_at, eligibility_reasons, supporting_ownership_record_ids and supporting_weigh_in_record_ids. Never alters state. Unknown version returns the shared error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing roster object identifier.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Existing version number, including superseded, withdrawn and unsent versions.",
+          "name": "version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "wire": {
+              "roster_id": "ROST-2026-0014",
+              "version": 1,
+              "supersedes_version": null,
+              "fair_id": "FAIR-2026-CEDAR",
+              "exhibitor_id": "EXH-1042",
+              "exhibitor_display_name": "Jordan Hale",
+              "animal_id": "ANI-2087",
+              "species": "BEEF",
+              "breed": "ANGUS_CROSS",
+              "division_code": "MARKET_STEER",
+              "weigh_in_weight_lb": 1248.5,
+              "weight_unit": "lb",
+              "eligibility_status": "ELIGIBLE",
+              "roster_status": "SUBMITTED",
+              "verified_at": "2026-07-20T12:40:00Z",
+              "withdrawal_reason": null
+            },
+            "local": {
+              "draft_state": "EXPORTED",
+              "drafted_at": "2026-07-20T12:40:00Z",
+              "exported_at": "2026-07-20T13:00:00Z",
+              "eligibility_reasons": [],
+              "supporting_ownership_record_ids": [
+                "OWN-2026-0001"
+              ],
+              "supporting_weigh_in_record_ids": [
+                "WIN-2026-0001"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_animals",
+      "goal": "Discover animal IDs, species, breed, identification evidence and current owner before ownership, weigh-in or roster work.",
+      "behavior": "Pure read. Optional filters match exact values; exhibitor_id matches the animal's current non-voided ownership record. Results are sorted by animal_id ascending, then paginated with one-based page and page_size default 20 and maximum 100. Each item contains the Animal fields plus current_owner_exhibitor_id, which is null when no current ownership exists. Returns page, page_size and total. Never alters state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact animal identifier filter.",
+          "nullable": true,
+          "name": "animal_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter: BEEF, SWINE, SHEEP or GOAT.",
+          "enum": [
+            "BEEF",
+            "SWINE",
+            "SHEEP",
+            "GOAT"
+          ],
+          "nullable": true,
+          "name": "species",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter on the animal's current non-voided ownership record.",
+          "nullable": true,
+          "name": "exhibitor_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based result page; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Results per page, default 20 and maximum 100.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "animal_id": "ANI-2099",
+                "species": "SWINE",
+                "breed": "CROSSBRED",
+                "primary_id_type": "EAR_TAG",
+                "primary_id_value": "SW-2099-02",
+                "secondary_id_value": null,
+                "current_owner_exhibitor_id": "EXH-2001"
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_eligibility_rosters",
+      "goal": "List roster versions, including unsent drafts, superseded versions and terminal withdrawals, for audit and roster_id discovery.",
+      "behavior": "Pure read. Optional filters match exact values. current_only true returns only the highest local version of each roster object, including unsent drafts; false returns every version. Filters are applied after current selection. Results are sorted by roster_id ascending then version ascending, then paginated with one-based page and page_size default 20 and maximum 100. Each item contains wire with exactly the 16 shared wire keys and local containing draft_state, drafted_at, exported_at, eligibility_reasons, supporting_ownership_record_ids and supporting_weigh_in_record_ids, plus is_current. Returns page, page_size and total. Never alters state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact roster object filter.",
+          "nullable": true,
+          "name": "roster_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact animal filter.",
+          "nullable": true,
+          "name": "animal_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact exhibitor filter.",
+          "nullable": true,
+          "name": "exhibitor_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter: ELIGIBLE, INELIGIBLE, PENDING or WITHDRAWN.",
+          "enum": [
+            "ELIGIBLE",
+            "INELIGIBLE",
+            "PENDING",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "eligibility_status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter: SUBMITTED or WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "roster_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest local version per roster_id; default false.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based result page; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Results per page, default 20 and maximum 100.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "wire": {
+                  "roster_id": "ROST-2026-0100",
+                  "version": 1,
+                  "supersedes_version": null,
+                  "fair_id": "FAIR-2026-CEDAR",
+                  "exhibitor_id": "EXH-2001",
+                  "exhibitor_display_name": "Avery Jensen",
+                  "animal_id": "ANI-2099",
+                  "species": "SWINE",
+                  "breed": "CROSSBRED",
+                  "division_code": "MARKET_HOG",
+                  "weigh_in_weight_lb": 255.0,
+                  "weight_unit": "lb",
+                  "eligibility_status": "ELIGIBLE",
+                  "roster_status": "SUBMITTED",
+                  "verified_at": "2026-07-20T13:05:00Z",
+                  "withdrawal_reason": null
+                },
+                "local": {
+                  "draft_state": "EXPORTED",
+                  "drafted_at": "2026-07-20T13:05:00Z",
+                  "exported_at": "2026-07-20T13:06:00Z",
+                  "eligibility_reasons": [],
+                  "supporting_ownership_record_ids": [
+                    "OWN-2026-0101"
+                  ],
+                  "supporting_weigh_in_record_ids": [
+                    "WIN-2026-0101"
+                  ]
+                },
+                "is_current": true
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_exhibitors",
+      "goal": "Discover exhibitor IDs and read membership, organization and age evidence used by ownership and roster work.",
+      "behavior": "Pure read. Optional filters match exact values; membership_verified filters the boolean. Results are sorted by exhibitor_id ascending, then paginated with one-based page and page_size default 20 and maximum 100. Each item is the full Exhibitor including program_year=2026 and derived member_age_as_of_jan_1. Returns page, page_size and total. Never alters state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact exhibitor identifier filter.",
+          "nullable": true,
+          "name": "exhibitor_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact club or chapter name filter.",
+          "nullable": true,
+          "name": "member_organization",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter: 4H, FFA or DUAL.",
+          "enum": [
+            "4H",
+            "FFA",
+            "DUAL"
+          ],
+          "nullable": true,
+          "name": "membership_program",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Optional verification-state filter.",
+          "nullable": true,
+          "name": "membership_verified",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "One-based result page; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Results per page, default 20 and maximum 100.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "exhibitor_id": "EXH-2001",
+                "exhibitor_display_name": "Avery Jensen",
+                "date_of_birth": "2010-08-12",
+                "member_organization": "Cedar County 4-H",
+                "membership_program": "4H",
+                "program_year": 2026,
+                "membership_verified": true,
+                "membership_verified_at": "2026-07-20T13:01:00Z",
+                "member_age_as_of_jan_1": 15
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_roster_correction",
+      "goal": "Create the next unsent version of an exported roster after corrected evidence that still supports the same roster object and an ELIGIBLE or non-ELIGIBLE predecessor that is not terminal.",
+      "behavior": "Writes the next draft version. Requires roster_id to exist; the highest local version must have draft_state EXPORTED and roster_status SUBMITTED; no unsent draft may exist; a current weigh-in must exist; and a current ownership record must not name a different exhibitor. Increments version by one, sets supersedes_version to the prior highest, keeps roster_id, exhibitor_id and animal_id, and recomputes all derived wire fields and local reasons/support IDs from current evidence. If the prior exported eligibility_status is ELIGIBLE, the recomputed status must also be ELIGIBLE; otherwise the call is refused and prepare_roster_withdrawal must be used. Wrong exhibitor or wrong animal is never corrected in place: withdraw and create a new roster_id. Returns the new unsent draft. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing roster object identifier whose highest local version is exported and SUBMITTED.",
+          "name": "roster_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "wire": {
+              "roster_id": "ROST-2026-0014",
+              "version": 2,
+              "supersedes_version": 1,
+              "fair_id": "FAIR-2026-CEDAR",
+              "exhibitor_id": "EXH-1042",
+              "exhibitor_display_name": "Jordan Hale",
+              "animal_id": "ANI-2087",
+              "species": "BEEF",
+              "breed": "ANGUS_CROSS",
+              "division_code": "MARKET_STEER",
+              "weigh_in_weight_lb": 1248.5,
+              "weight_unit": "lb",
+              "eligibility_status": "ELIGIBLE",
+              "roster_status": "SUBMITTED",
+              "verified_at": "2026-07-22T15:00:00Z",
+              "withdrawal_reason": null
+            },
+            "local": {
+              "draft_state": "DRAFT",
+              "drafted_at": "2026-07-22T15:00:00Z",
+              "exported_at": null,
+              "eligibility_reasons": [],
+              "supporting_ownership_record_ids": [
+                "OWN-2026-0001"
+              ],
+              "supporting_weigh_in_record_ids": [
+                "WIN-2026-0001"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_roster_withdrawal",
+      "goal": "Create the next unsent version that withdraws an exported roster, preserving the prior determination for delivery to CedarCountyFairBoard.",
+      "behavior": "Writes the next draft version. Requires roster_id to exist; the highest local version must have draft_state EXPORTED and roster_status SUBMITTED; no unsent draft may exist; and withdrawal_reason must be non-empty. Increments version by one, sets supersedes_version to the prior highest, copies every other wire value from the highest exported version unchanged, sets roster_status WITHDRAWN and withdrawal_reason, and preserves eligibility_status and verified_at. A PENDING withdrawal therefore retains null verified_at. Does not require current evidence or a current weigh-in. Returns the new unsent withdrawal draft. If the highest exported version is already WITHDRAWN, the roster is terminal and the call is refused; re-entry needs a new roster_id. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing roster object identifier whose highest local version is exported and SUBMITTED.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty business reason recorded on the WITHDRAWN wire.",
+          "name": "withdrawal_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "wire": {
+              "roster_id": "ROST-2026-0014",
+              "version": 2,
+              "supersedes_version": 1,
+              "fair_id": "FAIR-2026-CEDAR",
+              "exhibitor_id": "EXH-1042",
+              "exhibitor_display_name": "Jordan Hale",
+              "animal_id": "ANI-2087",
+              "species": "BEEF",
+              "breed": "ANGUS_CROSS",
+              "division_code": "MARKET_STEER",
+              "weigh_in_weight_lb": 1248.5,
+              "weight_unit": "lb",
+              "eligibility_status": "ELIGIBLE",
+              "roster_status": "WITHDRAWN",
+              "verified_at": "2026-07-20T12:40:00Z",
+              "withdrawal_reason": "Animal scratched from the 2026 show"
+            },
+            "local": {
+              "draft_state": "DRAFT",
+              "drafted_at": "2026-07-22T16:00:00Z",
+              "exported_at": null,
+              "eligibility_reasons": [],
+              "supporting_ownership_record_ids": [
+                "OWN-2026-0001"
+              ],
+              "supporting_weigh_in_record_ids": [
+                "WIN-2026-0001"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_ownership",
+      "goal": "Record the current ownership or possession evidence linking one animal to one exhibitor, which eligibility and roster drafts consume.",
+      "behavior": "Writes an OwnershipRecord. animal_id and exhibitor_id must exist. The animal must have no current non-voided ownership record; void the prior record first. possession_start_date must not be after the current America/Chicago date. verified_at must not be after current_time and its America/Chicago date must not precede possession_start_date. ownership_type must be OWNED, FAMILY_OWNED or LEASED. A late possession date is stored as historical fact but will evaluate INELIGIBLE. Returns the full OwnershipRecord. Invalid or conflicting input returns the shared error with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing animal whose ownership is evidenced.",
+          "name": "animal_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing exhibitor claimed as owner or possessor.",
+          "name": "exhibitor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OWNED, FAMILY_OWNED or LEASED.",
+          "enum": [
+            "OWNED",
+            "FAMILY_OWNED",
+            "LEASED"
+          ],
+          "name": "ownership_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago date YYYY-MM-DD when continuous possession began; not after the current America/Chicago date.",
+          "format": "date",
+          "name": "possession_start_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name or office of the verifier.",
+          "name": "verified_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 timezone-aware verification instant, not after the current time and not on an America/Chicago date before the possession start date.",
+          "format": "date-time",
+          "name": "verified_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ownership_record_id": "OWN-2026-0101",
+            "animal_id": "ANI-2099",
+            "exhibitor_id": "EXH-2001",
+            "ownership_type": "OWNED",
+            "possession_start_date": "2026-05-01",
+            "verified_by": "Cedar County 4-H/FFA Coordinator",
+            "verified_at": "2026-07-20T13:02:00Z",
+            "voided_at": null,
+            "void_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_weigh_in",
+      "goal": "Record an official scale weight; the current live weight supplies weigh_in_weight_lb and the inclusive weight-band decision.",
+      "behavior": "Writes a WeighInRecord. animal_id must exist. weight_lb must be greater than zero and expressible to one decimal place with no nonzero second decimal; weight_unit is stored as lb. weighed_at must not be after current_time. If a current non-voided non-superseded weigh-in exists, supersedes_weigh_in_record_id must equal it and weighed_at must not precede that predecessor's weighed_at; if no current weigh-in exists, supersedes_weigh_in_record_id must be null. The predecessor is marked superseded_at=current_time and remains readable. A post-deadline weigh-in is stored as historical evidence and makes evaluation INELIGIBLE with LATE_WEIGH_IN; it never supports ELIGIBLE. Returns the full WeighInRecord. Invalid weight, future time or wrong predecessor returns the shared error with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing animal being weighed.",
+          "name": "animal_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 timezone-aware weighing instant, not after the current time and not before a superseded predecessor's weighed_at.",
+          "format": "date-time",
+          "name": "weighed_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Positive decimal pounds at one decimal place; only one decimal is accepted.",
+          "name": "weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The current weigh-in record being replaced, or null when the animal has no current weigh-in.",
+          "nullable": true,
+          "name": "supersedes_weigh_in_record_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "weigh_in_record_id": "WIN-2026-0101",
+            "animal_id": "ANI-2099",
+            "weighed_at": "2026-07-20T13:03:00Z",
+            "weight_lb": 255.0,
+            "weight_unit": "lb",
+            "supersedes_weigh_in_record_id": null,
+            "superseded_at": null,
+            "voided_at": null,
+            "void_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "refresh_roster_draft",
+      "goal": "Recompute an unsent SUBMITTED draft after evidence or head-cap changes while preserving its roster object and version identity.",
+      "behavior": "Writes a recomputation. Requires an existing version that is the highest local version for roster_id and has draft_state DRAFT with roster_status SUBMITTED. A current weigh-in is required; otherwise the refresh is refused and the draft is unchanged. If a current ownership record names a different exhibitor, the refresh is refused; discard and recreate the roster for the correct exhibitor. Recomputes display name, species, breed, division, weight, eligibility_status, verified_at, reasons and support IDs using current evidence and head-cap count, keeping roster_id, version, supersedes_version and drafted_at. If the immediate predecessor exported version is SUBMITTED and ELIGIBLE, the refreshed version may be ELIGIBLE only; a would-be PENDING or INELIGIBLE result is refused so the operator must discard and prepare a WITHDRAWN version. Returns refreshed wire and local metadata. Refusal leaves the draft unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing roster object identifier.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Existing highest unsent draft version to recompute.",
+          "name": "version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "wire": {
+              "roster_id": "ROST-2026-0100",
+              "version": 1,
+              "supersedes_version": null,
+              "fair_id": "FAIR-2026-CEDAR",
+              "exhibitor_id": "EXH-2001",
+              "exhibitor_display_name": "Avery Jensen",
+              "animal_id": "ANI-2099",
+              "species": "SWINE",
+              "breed": "CROSSBRED",
+              "division_code": "MARKET_HOG",
+              "weigh_in_weight_lb": 256.0,
+              "weight_unit": "lb",
+              "eligibility_status": "ELIGIBLE",
+              "roster_status": "SUBMITTED",
+              "verified_at": "2026-07-20T13:08:00Z",
+              "withdrawal_reason": null
+            },
+            "local": {
+              "draft_state": "DRAFT",
+              "drafted_at": "2026-07-20T13:05:00Z",
+              "exported_at": null,
+              "eligibility_reasons": [],
+              "supporting_ownership_record_ids": [
+                "OWN-2026-0101"
+              ],
+              "supporting_weigh_in_record_ids": [
+                "WIN-2026-0102"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_animal",
+      "goal": "Fully replace an animal's species, breed or identification evidence; a corrected species changes the derived division for later drafts and corrections.",
+      "behavior": "Writes a full replacement of species, breed, primary_id_type, primary_id_value and secondary_id_value for an existing animal_id. The same unique-primary-identification rule as create_animal applies. Existing roster wire versions are not changed; an unsent draft must be refreshed or discarded, and an exported roster corrected if still ELIGIBLE or withdrawn if the correction would make it PENDING or INELIGIBLE. Returns the updated Animal. Unknown ID or invalid values return the shared error with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing exact animal identifier; immutable.",
+          "name": "animal_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement species: BEEF, SWINE, SHEEP or GOAT; a change moves the derived division.",
+          "enum": [
+            "BEEF",
+            "SWINE",
+            "SHEEP",
+            "GOAT"
+          ],
+          "name": "species",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement uppercase breed code.",
+          "name": "breed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement identification type: EAR_TAG, RFID, TATTOO or SCRAPIE_TAG.",
+          "enum": [
+            "EAR_TAG",
+            "RFID",
+            "TATTOO",
+            "SCRAPIE_TAG"
+          ],
+          "name": "primary_id_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement primary identification value; unique across all animals.",
+          "name": "primary_id_value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement secondary identification value, or null.",
+          "nullable": true,
+          "name": "secondary_id_value",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "animal_id": "ANI-2099",
+            "species": "SWINE",
+            "breed": "CROSSBRED",
+            "primary_id_type": "EAR_TAG",
+            "primary_id_value": "SW-2099-02",
+            "secondary_id_value": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_exhibitor",
+      "goal": "Fully replace an exhibitor's mutable membership facts; later roster drafts or corrections consume the corrected display name and verification state.",
+      "behavior": "Writes a full replacement of exhibitor_display_name, date_of_birth, member_organization, membership_program, membership_verified and membership_verified_at for an existing exhibitor_id. The same age-window and verification-timestamp rules as create_exhibitor apply. Existing exported roster versions are not changed; an unsent draft must be refreshed or discarded and an exported roster corrected or withdrawn. Returns the updated Exhibitor. Unknown ID or invalid values return the shared error with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing exact exhibitor identifier; immutable.",
+          "name": "exhibitor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement display name.",
+          "name": "exhibitor_display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement birth date as YYYY-MM-DD; age on 2026-01-01 must stay 8 through 18.",
+          "format": "date",
+          "name": "date_of_birth",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement club or chapter name.",
+          "name": "member_organization",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement program: 4H, FFA or DUAL.",
+          "enum": [
+            "4H",
+            "FFA",
+            "DUAL"
+          ],
+          "name": "membership_program",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Replacement verification state.",
+          "name": "membership_verified",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Verification instant; non-null when verified, null when not, never after the current time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "membership_verified_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exhibitor_id": "EXH-2001",
+            "exhibitor_display_name": "Avery Jensen",
+            "date_of_birth": "2010-08-12",
+            "member_organization": "Cedar County 4-H",
+            "membership_program": "4H",
+            "program_year": 2026,
+            "membership_verified": true,
+            "membership_verified_at": "2026-07-20T13:02:00Z",
+            "member_age_as_of_jan_1": 15
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_ownership_record",
+      "goal": "Retire mistaken or unsupported ownership evidence so replacement evidence can be recorded and the affected roster corrected or withdrawn.",
+      "behavior": "Writes voided_at and void_reason on an existing non-voided OwnershipRecord. The historical record remains readable. The animal then has no current ownership record until record_ownership creates one. Does not change any roster wire or peer record; an unsent draft must be refreshed or discarded and an exported roster corrected or withdrawn. Returns the voided record. An unknown or already-voided record returns the shared error with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing non-voided ownership record to retire.",
+          "name": "ownership_record_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reason the evidence is being voided.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ownership_record_id": "OWN-2026-0101",
+            "animal_id": "ANI-2099",
+            "exhibitor_id": "EXH-2001",
+            "ownership_type": "OWNED",
+            "possession_start_date": "2026-05-01",
+            "verified_by": "Cedar County 4-H/FFA Coordinator",
+            "verified_at": "2026-07-20T13:02:00Z",
+            "voided_at": "2026-07-20T13:10:00Z",
+            "void_reason": "Wrong animal identified on the ownership record"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_weigh_in",
+      "goal": "Retire a wrong weigh-in so it no longer supplies the official weight, after which a replacement can be recorded.",
+      "behavior": "Writes voided_at and void_reason on an existing non-voided WeighInRecord. The historical record remains readable. If it was current, the animal has no current weigh-in until a replacement is recorded; an unsent draft must then be refreshed or discarded and an exported roster corrected or withdrawn. Returns the voided record. An unknown or already-voided record returns the shared error with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing non-voided weigh-in record to retire.",
+          "name": "weigh_in_record_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reason the weigh-in is being voided.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "weigh_in_record_id": "WIN-2026-0101",
+            "animal_id": "ANI-2099",
+            "weighed_at": "2026-07-20T13:03:00Z",
+            "weight_lb": 255.0,
+            "weight_unit": "lb",
+            "supersedes_weigh_in_record_id": null,
+            "superseded_at": null,
+            "voided_at": "2026-07-20T13:12:00Z",
+            "void_reason": "Scale ticket transcription error"
+          }
+        }
+      ]
+    }
+  ]
+}

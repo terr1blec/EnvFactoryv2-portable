@@ -1,0 +1,1895 @@
+{
+  "name": "MemberRoster",
+  "description": "The Elmridge Running Club membership secretary's roster of record: enrolls members and issues member references, maintains identity, active/lapsed standing, emergency contacts and per-channel communication consent, and serves the audience fact ReminderDesk uses to decide who can receive a session reminder.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Member",
+      "role": "One person on the Elmridge Running Club roster and the owner of the member_reference handoff key that ReminderDesk mirrors. Holds current identity, current standing, the preferred channel and the merge redirect; email and phone live on ContactChannel because they are destinations, not identity.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_member (issues member_reference, creates no channel and no consent); identity corrected by update_member_identity; standing moved by change_membership_status; destinations set by record_contact_channel; preferred_channel set by set_preferred_channel and auto-cleared when that channel stops being CONSENTED with a matching destination; merged_into_member_reference set by merge_members and cleared by unmerge_member; read by get_member, search_members, get_member_audience and list_member_audiences. Every consequential write bumps roster_updated_at, the staleness key the peer compares.",
+      "fields": [
+        {
+          "name": "member_reference",
+          "type": "string",
+          "description": "Opaque roster key issued once by create_member as 'MEM-' plus six uppercase alphanumerics (e.g. MEM-2F7A91); never derived from a name, email or phone, never reused, unchanged by corrections, status changes and merges."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name as enrolled; correctable through update_member_identity."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name as enrolled; correctable through update_member_identity."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Name the club uses in the audience read and in ReminderDesk (Priya's is 'Priya Raman'); must be non-blank."
+        },
+        {
+          "name": "date_of_birth",
+          "type": "date",
+          "description": "YYYY-MM-DD, used only to tell same-name members apart; must not be in the future. No eligibility or guardian rule is applied."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Town of residence; null when never supplied."
+        },
+        {
+          "name": "joined_on",
+          "type": "date",
+          "description": "Local date the member joined; defaults to the America/New_York date of current_time at creation, correctable with a reason."
+        },
+        {
+          "name": "membership_status",
+          "type": "string",
+          "description": "Current standing ACTIVE | LAPSED | SUSPENDED | RESIGNED, derived from the MembershipStatusRecord with the latest effective_at; only ACTIVE permits any reminder contact."
+        },
+        {
+          "name": "membership_status_effective_at",
+          "type": "date-time",
+          "description": "UTC instant the current standing took effect, copied from that status record."
+        },
+        {
+          "name": "preferred_channel",
+          "type": "string",
+          "description": "EMAIL | SMS | null; the ordering hint ReminderDesk reads. Only settable to a channel that is CONSENTED with a matching destination, and cleared automatically when that stops being true."
+        },
+        {
+          "name": "merged_into_member_reference",
+          "type": "string",
+          "description": "Null unless this record was merged away; then holds the survivor's member_reference so this reference still resolves on reads while consequential writes are refused."
+        },
+        {
+          "name": "roster_updated_at",
+          "type": "date-time",
+          "description": "UTC instant of the last consequential write to this member (identity, status, destination, consent, preferred channel, merge); the only staleness key the peer needs and the value update_member_identity must echo as expected_roster_updated_at."
+        },
+        {
+          "name": "created_at",
+          "type": "date-time",
+          "description": "UTC instant create_member enrolled the member; never changes."
+        }
+      ]
+    },
+    {
+      "name": "MembershipStatusRecord",
+      "role": "Append-only record of each standing change for a member, so a lapse, suspension, resignation, reinstatement or corrected effective instant is defensible and the prior standing stays readable.",
+      "visibility": "direct",
+      "lifecycle": "Appended by create_member (the ACTIVE enrollment record) and change_membership_status; transferred to the survivor by merge_members and moved back by unmerge_member; read through get_member's status_history and list_member_history. Nothing is deleted: a mistaken standing is fixed by a new CURRENT record, and a mistaken effective instant is fixed by a new record that supersedes the current one. The member's standing is always derived from the CURRENT record with the latest effective_at.",
+      "fields": [
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE | LAPSED | SUSPENDED | RESIGNED for this record."
+        },
+        {
+          "name": "effective_at",
+          "type": "date-time",
+          "description": "UTC instant the standing takes effect; defaults to current_time, may be back-dated for a correction, may not be in the future, and must be strictly later than the effective_at of the newest CURRENT record it does not supersede."
+        },
+        {
+          "name": "record_status",
+          "type": "string",
+          "description": "CURRENT (counts toward the member's standing) or SUPERSEDED (replaced by a correction, readable but not governing); a transferred record also carries merge_event_reference and never governs the survivor's standing while transferred."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "MEMBERSHIP_LAPSE | NON_PAYMENT | CONDUCT_SUSPENSION | MEMBER_RESIGNED | MEMBER_REINSTATEMENT | IDENTITY_CORRECTION; null only on the enrollment record written by create_member."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text explanation supplied with the change; null when omitted."
+        },
+        {
+          "name": "recorded_at",
+          "type": "date-time",
+          "description": "UTC instant the secretary recorded the change, always current_time, so a back-dated correction stays distinguishable from its entry time."
+        },
+        {
+          "name": "merge_event_reference",
+          "type": "string",
+          "description": "Null unless this row was transferred to the survivor by a merge; then the audit_reference of that merge, which unmerge_member uses to move the row back."
+        }
+      ]
+    },
+    {
+      "name": "ContactChannel",
+      "role": "The current destination for one member on one channel (EMAIL addr-spec or SMS E.164 number). Destinations are contact points, not identity, and a channel may exist with no row at all until a destination is recorded.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced by record_contact_channel; moved to the survivor by merge_members and back by unmerge_member; read through get_member's channels and the audience read. A new destination never carries consent with it: the bound consent row simply stops matching.",
+      "fields": [
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "EMAIL or SMS; one row per member per channel."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Current destination: an RFC 5322 addr-spec for EMAIL or an ITU-T E.164 number such as +16175550123 for SMS."
+        },
+        {
+          "name": "recorded_at",
+          "type": "date-time",
+          "description": "UTC instant this destination was recorded; a consent recorded for this channel may not predate it."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "DESTINATION_CHANGED or IDENTITY_CORRECTION."
+        },
+        {
+          "name": "merge_event_reference",
+          "type": "string",
+          "description": "Null unless the row was transferred by a merge; then that merge's audit_reference."
+        }
+      ]
+    },
+    {
+      "name": "ConsentRecord",
+      "role": "The only evidence that permits contact on one channel: a per-member, per-channel row bound to the exact destination it was given for. Its governing standing drives the audience read's consent_status and the ReminderDesk gate.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_communication_consent (never by enrollment, an identity edit, a destination change, a status reinstatement or a merge); closed by withdraw_communication_consent (the member's decision) or retract_consent_record (the secretary's clerical error), superseded by a later consent row for the same channel, or closed as MERGE_DUPLICATE by merge_members and restored by unmerge_member. Rows are never deleted or edited in place. Governing row = the newest row for that channel whose record_status is not RETRACTED or MERGE_DUPLICATE; ACTIVE gives CONSENTED, WITHDRAWN gives WITHDRAWN, none gives NOT_RECORDED.",
+      "fields": [
+        {
+          "name": "consent_record_reference",
+          "type": "string",
+          "description": "Opaque row key ('CSR-' plus five digits) used by retract_consent_record and shown in get_member."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "EMAIL or SMS; consent on one channel never implies the other."
+        },
+        {
+          "name": "record_status",
+          "type": "string",
+          "description": "ACTIVE (consent in force), WITHDRAWN (member revoked), RETRACTED (clerical error, no longer counts), SUPERSEDED (replaced by a later consent row for the same channel) or MERGE_DUPLICATE (closed by a merge)."
+        },
+        {
+          "name": "consented_destination",
+          "type": "string",
+          "description": "The exact destination the member consented for, copied from ContactChannel at consent time; never rewritten when the destination later changes."
+        },
+        {
+          "name": "consent_source",
+          "type": "string",
+          "description": "SIGNED_FORM | WEB_FORM | VERBAL_RECORDED | EVENT_SIGNUP | PAPER_RENEWAL, recorded as supplied."
+        },
+        {
+          "name": "evidence_reference",
+          "type": "string",
+          "description": "Reference to the form, call log or signup sheet backing the consent; required and never blank."
+        },
+        {
+          "name": "consent_recorded_at",
+          "type": "date-time",
+          "description": "UTC instant the member actually gave consent (evidence time); must not be in the future nor earlier than the channel destination's recorded_at. Never reused as roster_updated_at."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "date-time",
+          "description": "UTC instant the member's revocation was recorded; null unless record_status is WITHDRAWN."
+        },
+        {
+          "name": "withdrawn_reason_code",
+          "type": "string",
+          "description": "MEMBER_REQUEST | CONTACT_PREFERENCE | COMPLAINT when withdrawn; null otherwise."
+        },
+        {
+          "name": "retracted_at",
+          "type": "date-time",
+          "description": "UTC instant the row was retracted as a clerical error; null otherwise."
+        },
+        {
+          "name": "retraction_reason_code",
+          "type": "string",
+          "description": "BAD_EVIDENCE or IDENTITY_CORRECTION for a secretary retraction, MERGE_DUPLICATE when closed by a merge; null otherwise."
+        },
+        {
+          "name": "supersedes_consent_record",
+          "type": "string",
+          "description": "The consent_record_reference of the row this one replaced on the same channel; null for the first row on a channel."
+        },
+        {
+          "name": "restore_record_status",
+          "type": "string",
+          "description": "The record_status this row held before a merge closed it as MERGE_DUPLICATE; unmerge_member restores it. Null on ordinary rows."
+        },
+        {
+          "name": "merge_event_reference",
+          "type": "string",
+          "description": "Null unless the row was transferred by a merge; then that merge's audit_reference."
+        }
+      ]
+    },
+    {
+      "name": "EmergencyContact",
+      "role": "The third party the club would call in an emergency for one member. Staff-visible only; it is never a reminder destination, never appears in the audience read and never counts toward consent or reachability.",
+      "visibility": "indirect",
+      "lifecycle": "Recorded or replaced by record_emergency_contact (keeps prior values in history and refuses a phone already used as the member's own channel destination); transferred to the survivor by merge_members and restored by unmerge_member; read through get_member's emergency_contact and emergency_contact_history.",
+      "fields": [
+        {
+          "name": "contact_name",
+          "type": "string",
+          "description": "Full name of the emergency contact."
+        },
+        {
+          "name": "relationship_code",
+          "type": "string",
+          "description": "SPOUSE | PARTNER | PARENT | GUARDIAN | SIBLING | FRIEND | OTHER."
+        },
+        {
+          "name": "phone_e164",
+          "type": "string",
+          "description": "ITU-T E.164 number, e.g. +16175550199; must differ from the member's own SMS destination."
+        },
+        {
+          "name": "alternate_phone_e164",
+          "type": "string",
+          "description": "Optional second E.164 number; null when not supplied."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text note such as availability; null when omitted."
+        },
+        {
+          "name": "recorded_at",
+          "type": "date-time",
+          "description": "UTC instant this contact version was recorded."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "IDENTITY_CORRECTION | DESTINATION_CHANGED | MERGE_DUPLICATE."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the newest version; earlier versions stay readable as history with false."
+        }
+      ]
+    },
+    {
+      "name": "RosterEvent",
+      "role": "Append-only audit row written by every consequential roster write, so a merge, retraction, withdrawal or standing change can be defended later and the history reads can be filtered.",
+      "visibility": "direct",
+      "lifecycle": "Appended by create_member, update_member_identity, change_membership_status, record_contact_channel, record_emergency_contact, record_communication_consent, withdraw_communication_consent, retract_consent_record, set_preferred_channel, merge_members and unmerge_member; read through list_member_history. Never edited or deleted.",
+      "fields": [
+        {
+          "name": "audit_reference",
+          "type": "string",
+          "description": "Opaque row key ('AUD-' plus six digits) in ascending creation order."
+        },
+        {
+          "name": "occurred_at",
+          "type": "date-time",
+          "description": "UTC instant of the write, equal to current_time when recorded."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Who performed it; always 'MEMBERSHIP_SECRETARY' for this system's single signed-in operator."
+        },
+        {
+          "name": "subject_reference",
+          "type": "string",
+          "description": "The member_reference the write targeted (the survivor's reference for a merge, the restored record's reference for an unmerge)."
+        },
+        {
+          "name": "event_kind",
+          "type": "string",
+          "description": "MEMBER_CREATED | IDENTITY_UPDATED | STATUS_CHANGED | DESTINATION_RECORDED | EMERGENCY_CONTACT_RECORDED | CONSENT_RECORDED | CONSENT_WITHDRAWN | CONSENT_RETRACTED | PREFERRED_CHANNEL_SET | MEMBERS_MERGED | MEMBER_UNMERGED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "The reason code supplied with the write, from the roster reason catalog; null only where the write takes none."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Array of field names the write changed, e.g. ['destination'] or ['membership_status','membership_status_effective_at']."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text note carried over from the write; null when omitted."
+        }
+      ]
+    },
+    {
+      "name": "AudienceFact",
+      "role": "The derived handoff projection for one member that ReminderDesk mirrors before publishing a reminder: the six agreed keys plus the derived reachability fields that explain a suppression. Computed at read time from the member's current standing, destinations and consent rows; never stored, never writable.",
+      "visibility": "indirect",
+      "lifecycle": "Produced by get_member_audience for one reference and list_member_audiences for a filtered roster; recomputed from current state on every read, so a withdrawal, retraction, destination change, status change or merge is visible on the next read. No tool edits it. For each channel the first failing condition in this order yields exactly one code: membership not ACTIVE, no destination, no governing consent row or a withdrawn one, consented destination no longer matching.",
+      "fields": [
+        {
+          "name": "member_reference",
+          "type": "string",
+          "description": "The reference read, or the survivor's reference when a merged alias was supplied; the alias value is echoed as requested_member_reference."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Member.display_name as currently stored."
+        },
+        {
+          "name": "membership_status",
+          "type": "string",
+          "description": "ACTIVE | LAPSED | SUSPENDED | RESIGNED at the read instant."
+        },
+        {
+          "name": "channels",
+          "type": "array",
+          "description": "One element per channel that has a destination or a consent row, EMAIL then SMS: exactly {channel, consent_status, destination, destination_matches_consent, consent_recorded_at, consent_source}. consent_status is CONSENTED | WITHDRAWN | NOT_RECORDED; destination and the three consent fields are null when absent."
+        },
+        {
+          "name": "preferred_channel",
+          "type": "string",
+          "description": "Member.preferred_channel or null; an ordering hint only, never a gate."
+        },
+        {
+          "name": "contactable",
+          "type": "boolean",
+          "description": "True when at least one channel passes all four contactability conditions."
+        },
+        {
+          "name": "contactable_channels",
+          "type": "array",
+          "description": "Channel names that currently pass every condition, in EMAIL-then-SMS order; empty when contactable is false."
+        },
+        {
+          "name": "channel_reachability",
+          "type": "array",
+          "description": "Secretary-only detail parallel to channels: {channel, contactable, blocking_reason_code} with the first failing condition's code, or null when the channel is contactable."
+        },
+        {
+          "name": "blocking_reason_codes",
+          "type": "array",
+          "description": "Distinct blocking codes across the member's channels, deduplicated, in EMAIL-then-SMS order; an ACTIVE member with no channel at all yields [\"NO_DESTINATION\"]."
+        },
+        {
+          "name": "roster_updated_at",
+          "type": "date-time",
+          "description": "The staleness key the peer compares against the value it last mirrored."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "change_membership_status",
+      "goal": "Move a member between ACTIVE, LAPSED, SUSPENDED and RESIGNED with a reason, or correct a mistaken standing or effective instant, appending history rather than overwriting it so reinstatement stays auditable.",
+      "behavior": "Preconditions: the member exists and is not a merged alias (refused with MERGED_MEMBER_ALIAS naming the survivor). Requires member_reference, status, reason_code from the catalog, and a non-blank note. effective_at defaults to current_time; it may be back-dated for a correction but not be in the future and must be strictly later than the effective_at of the standing record it does not supersede. The target CURRENT status record is marked SUPERSEDED and a new CURRENT record is appended; membership_status and membership_status_effective_at follow the newest CURRENT record. A change that would leave the standing and effective instant unchanged is refused with NO_CHANGE. A new ACTIVE record never creates, restores or widens consent, and standing never clears preferred_channel (preference is independent of standing; the audience read reports the status block separately). Writes a STATUS_CHANGED RosterEvent and bumps roster_updated_at. Returns the updated member with status_history.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster key of the member whose standing changes; a merged alias is refused.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, LAPSED, SUSPENDED or RESIGNED.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MEMBERSHIP_LAPSE, NON_PAYMENT, CONDUCT_SUSPENSION, MEMBER_RESIGNED, MEMBER_REINSTATEMENT or IDENTITY_CORRECTION.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation stored with the record; must be non-blank.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC instant the standing takes effect; defaults to current_time, back-dating allowed, a future instant is refused.",
+          "nullable": true,
+          "name": "effective_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member": {
+              "member_reference": "MEM-5C1D08",
+              "display_name": "Tomas Vela",
+              "membership_status": "LAPSED",
+              "membership_status_effective_at": "2026-07-20T14:00:00+00:00",
+              "preferred_channel": "EMAIL",
+              "roster_updated_at": "2026-07-20T14:00:00+00:00"
+            },
+            "status_history": [
+              {
+                "status": "ACTIVE",
+                "effective_at": "2025-09-01T13:00:00+00:00",
+                "record_status": "SUPERSEDED",
+                "reason_code": "MEMBER_REINSTATEMENT",
+                "note": "Renewed for the summer block.",
+                "recorded_at": "2025-09-01T13:00:00+00:00"
+              },
+              {
+                "status": "LAPSED",
+                "effective_at": "2026-07-20T14:00:00+00:00",
+                "record_status": "CURRENT",
+                "reason_code": "MEMBERSHIP_LAPSE",
+                "note": "Summer renewal not received.",
+                "recorded_at": "2026-07-20T14:00:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MERGED_MEMBER_ALIAS",
+              "message": "This reference was merged; use the survivor reference.",
+              "field": "member_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_member",
+      "goal": "Enroll a person on the roster and issue the member_reference the rest of the club uses; creates no destination and no consent, so absence of consent remains the safe default.",
+      "behavior": "Preconditions: get_reference_data has been called. Requires first_name, last_name and display_name (all non-blank after trimming) and a date_of_birth that is a valid calendar date not after the current America/New_York date; city and joined_on optional, joined_on defaulting to that local date. Issues a new opaque member_reference ('MEM-' plus six uppercase alphanumerics, never reused), writes an ACTIVE MembershipStatusRecord effective at current_time with reason_code null, writes a MEMBER_CREATED RosterEvent, sets created_at and roster_updated_at to current_time. Returns the created member plus its status_history. Blank name, future or malformed date_of_birth are refused and nothing is stored.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Given name; must be non-blank.",
+          "name": "first_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Family name; must be non-blank.",
+          "name": "last_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name the club and ReminderDesk show; must be non-blank.",
+          "name": "display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD, used only to disambiguate same-name members; must not be in the future.",
+          "name": "date_of_birth",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Town of residence, e.g. Elmridge; omit to leave null.",
+          "nullable": true,
+          "name": "city",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD join date; defaults to the America/New_York date of current_time.",
+          "nullable": true,
+          "name": "joined_on",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member": {
+              "member_reference": "MEM-2F7A91",
+              "first_name": "Priya",
+              "last_name": "Raman",
+              "display_name": "Priya Raman",
+              "date_of_birth": "1993-04-11",
+              "city": "Elmridge",
+              "joined_on": "2026-07-20",
+              "membership_status": "ACTIVE",
+              "membership_status_effective_at": "2026-07-20T14:00:00+00:00",
+              "preferred_channel": null,
+              "merged_into_member_reference": null,
+              "roster_updated_at": "2026-07-20T14:00:00+00:00",
+              "created_at": "2026-07-20T14:00:00+00:00"
+            },
+            "status_history": [
+              {
+                "status": "ACTIVE",
+                "effective_at": "2026-07-20T14:00:00+00:00",
+                "record_status": "CURRENT",
+                "reason_code": null,
+                "note": null,
+                "recorded_at": "2026-07-20T14:00:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "date_of_birth must be a valid date not after today.",
+              "field": "date_of_birth"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_member",
+      "goal": "Read the full roster record for one member — identity, current standing, status history, channel destinations, every consent row, the emergency contact and its history, and the audit tail — so the secretary can verify state before or after a write.",
+      "behavior": "Pure read. Requires member_reference. A reference merged into a survivor resolves to the survivor and returns alias_of with the requested reference; status_history, channels, consents and emergency_contact_history are oldest-first and include closed or superseded rows. Unknown reference is refused with MEMBER_NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster key from search_members, create_member or a peer handoff; a merged alias is accepted and resolves to the survivor.",
+          "name": "member_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member": {
+              "member_reference": "MEM-2F7A91",
+              "first_name": "Priya",
+              "last_name": "Raman",
+              "display_name": "Priya Raman",
+              "date_of_birth": "1993-04-11",
+              "city": "Elmridge",
+              "joined_on": "2024-03-02",
+              "membership_status": "ACTIVE",
+              "membership_status_effective_at": "2026-01-05T14:00:00+00:00",
+              "preferred_channel": "EMAIL",
+              "merged_into_member_reference": null,
+              "roster_updated_at": "2026-07-20T13:42:00+00:00",
+              "created_at": "2024-03-02T16:10:00+00:00"
+            },
+            "alias_of": null,
+            "status_history": [
+              {
+                "status": "ACTIVE",
+                "effective_at": "2026-01-05T14:00:00+00:00",
+                "record_status": "CURRENT",
+                "reason_code": "MEMBER_REINSTATEMENT",
+                "note": null,
+                "recorded_at": "2026-01-05T14:00:00+00:00"
+              }
+            ],
+            "channels": [
+              {
+                "channel": "EMAIL",
+                "destination": "priya.raman@example.com",
+                "recorded_at": "2026-03-10T18:20:00+00:00",
+                "reason_code": "DESTINATION_CHANGED"
+              }
+            ],
+            "consents": [
+              {
+                "consent_record_reference": "CSR-01044",
+                "channel": "EMAIL",
+                "record_status": "ACTIVE",
+                "consented_destination": "priya.raman@example.com",
+                "consent_source": "SIGNED_FORM",
+                "evidence_reference": "FORM-2026-0117",
+                "consent_recorded_at": "2026-03-12T19:05:00+00:00",
+                "withdrawn_at": null,
+                "withdrawn_reason_code": null,
+                "retracted_at": null,
+                "retraction_reason_code": null,
+                "supersedes_consent_record": null
+              }
+            ],
+            "emergency_contact": {
+              "contact_name": "Arun Raman",
+              "relationship_code": "SPOUSE",
+              "phone_e164": "+16175550199",
+              "alternate_phone_e164": null,
+              "note": null,
+              "recorded_at": "2026-03-12T19:10:00+00:00",
+              "reason_code": "IDENTITY_CORRECTION",
+              "is_current": true
+            },
+            "audit_tail": [
+              {
+                "audit_reference": "AUD-000331",
+                "occurred_at": "2026-03-12T19:10:00+00:00",
+                "event_kind": "EMERGENCY_CONTACT_RECORDED",
+                "reason_code": "IDENTITY_CORRECTION",
+                "changed_fields": [
+                  "emergency_contact"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MEMBER_NOT_FOUND",
+              "message": "No roster record matches member_reference.",
+              "field": "member_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_member_audience",
+      "goal": "Produce the audience fact ReminderDesk mirrors for one member: the six agreed keys plus contactable_channels and the blocking codes, so the coordinator can tell reachable from suppressed and learn why from a read rather than a refusal.",
+      "behavior": "Pure read. Accepts a member_reference or a merged alias; an alias resolves to the survivor and is echoed as requested_member_reference. Computes channels, per-channel consent_status, destination_matches_consent, contactable, contactable_channels, channel_reachability and blocking_reason_codes from current state at read time. Unknown reference is refused with MEMBER_NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster key the peer carries, from search_members, create_member or a member's own record; a merged alias is accepted and resolves to the survivor.",
+          "name": "member_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requested_member_reference": "MEM-2F7A91",
+            "member_reference": "MEM-2F7A91",
+            "display_name": "Priya Raman",
+            "membership_status": "ACTIVE",
+            "channels": [
+              {
+                "channel": "EMAIL",
+                "consent_status": "CONSENTED",
+                "destination": "priya.raman@example.com",
+                "destination_matches_consent": true,
+                "consent_recorded_at": "2026-03-12T19:05:00+00:00",
+                "consent_source": "SIGNED_FORM"
+              },
+              {
+                "channel": "SMS",
+                "consent_status": "WITHDRAWN",
+                "destination": "+16175550123",
+                "destination_matches_consent": true,
+                "consent_recorded_at": "2026-05-02T15:30:00+00:00",
+                "consent_source": "EVENT_SIGNUP"
+              }
+            ],
+            "preferred_channel": "EMAIL",
+            "contactable": true,
+            "contactable_channels": [
+              "EMAIL"
+            ],
+            "channel_reachability": [
+              {
+                "channel": "EMAIL",
+                "contactable": true,
+                "blocking_reason_code": null
+              },
+              {
+                "channel": "SMS",
+                "contactable": false,
+                "blocking_reason_code": "CONSENT_WITHDRAWN"
+              }
+            ],
+            "blocking_reason_codes": [
+              "CONSENT_WITHDRAWN"
+            ],
+            "roster_updated_at": "2026-07-20T13:42:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MEMBER_NOT_FOUND",
+              "message": "No roster record matches member_reference.",
+              "field": "member_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supply the closed catalogs and fixed rules the secretary needs before any write: membership statuses, channels, consent statuses and sources, write reason codes, withdrawal and retraction codes, relationship codes, event kinds, destination formats, the UTC/America-New_York display rule and the contactability rule.",
+      "behavior": "Pure read with no preconditions. Returns every closed set so each code passed to another tool is discoverable rather than guessed; `applies_to` names the tools that accept each write reason code. The contactability rule is returned as text stating all four conditions and the five blocking codes, plus the local-clock rule for America/New_York.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "membership_status": [
+              "ACTIVE",
+              "LAPSED",
+              "SUSPENDED",
+              "RESIGNED"
+            ],
+            "channel": [
+              "EMAIL",
+              "SMS"
+            ],
+            "consent_status": [
+              "CONSENTED",
+              "WITHDRAWN",
+              "NOT_RECORDED"
+            ],
+            "consent_source": [
+              "SIGNED_FORM",
+              "WEB_FORM",
+              "VERBAL_RECORDED",
+              "EVENT_SIGNUP",
+              "PAPER_RENEWAL"
+            ],
+            "relationship_code": [
+              "SPOUSE",
+              "PARTNER",
+              "PARENT",
+              "GUARDIAN",
+              "SIBLING",
+              "FRIEND",
+              "OTHER"
+            ],
+            "blocking_reason_code": [
+              "MEMBERSHIP_NOT_ACTIVE",
+              "CONSENT_NOT_RECORDED",
+              "CONSENT_WITHDRAWN",
+              "NO_DESTINATION",
+              "DESTINATION_NOT_CONSENTED"
+            ],
+            "reason_code": [
+              {
+                "code": "IDENTITY_CORRECTION",
+                "applies_to": [
+                  "update_member_identity",
+                  "change_membership_status",
+                  "record_contact_channel",
+                  "record_emergency_contact",
+                  "retract_consent_record"
+                ]
+              },
+              {
+                "code": "MERGE_DUPLICATE",
+                "applies_to": [
+                  "merge_members"
+                ]
+              },
+              {
+                "code": "UNMERGE_MISTAKE",
+                "applies_to": [
+                  "unmerge_member"
+                ]
+              }
+            ],
+            "withdrawal_reason_code": [
+              "MEMBER_REQUEST",
+              "CONTACT_PREFERENCE",
+              "COMPLAINT"
+            ],
+            "retraction_reason_code": [
+              "BAD_EVIDENCE",
+              "IDENTITY_CORRECTION"
+            ],
+            "event_kind": [
+              "MEMBER_CREATED",
+              "IDENTITY_UPDATED",
+              "STATUS_CHANGED",
+              "DESTINATION_RECORDED",
+              "EMERGENCY_CONTACT_RECORDED",
+              "CONSENT_RECORDED",
+              "CONSENT_WITHDRAWN",
+              "CONSENT_RETRACTED",
+              "PREFERRED_CHANNEL_SET",
+              "MEMBERS_MERGED",
+              "MEMBER_UNMERGED"
+            ],
+            "destination_formats": {
+              "EMAIL": "RFC 5322 addr-spec, e.g. priya.raman@example.com",
+              "SMS": "ITU-T E.164, e.g. +16175550123"
+            },
+            "time_rule": "Instants are stored and returned in UTC ISO-8601 with +00:00; local display is America/New_York, EDT (UTC-4) until 2026-11-01 and EST (UTC-5) after.",
+            "contactability_rule": "A channel is contactable only when membership_status is ACTIVE at the read instant, a destination exists on that channel, the governing consent row for that channel is CONSENTED, and that destination equals the row's consented_destination. Failing conditions yield MEMBERSHIP_NOT_ACTIVE, NO_DESTINATION, CONSENT_NOT_RECORDED or CONSENT_WITHDRAWN, DESTINATION_NOT_CONSENTED in that order."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_member_audiences",
+      "goal": "Give the secretary (and the coordinator's bulk pull) the discoverable list of audience facts for a filtered slice of the roster, so member references and their contactability can be enumerated without already knowing an id.",
+      "behavior": "Pure read. Filters combine with AND: membership_status and channel match the member's current standing and channels carried; contactable true returns only members with at least one contactable channel, false only fully suppressed members; query matches a name fragment. Rows are ordered by last_name, first_name, member_reference and each row carries the same fields as get_member_audience without channel_reachability. Returns total plus the echoed page; an empty match is an empty results array, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE, LAPSED, SUSPENDED or RESIGNED; omit to ignore.",
+          "nullable": true,
+          "name": "membership_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "EMAIL or SMS; keep only members carrying that channel; omit to ignore.",
+          "nullable": true,
+          "name": "channel",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true keeps only members with a contactable channel, false only members with none; omit to ignore.",
+          "nullable": true,
+          "name": "contactable",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name fragment matched case-insensitively; omit to match all.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; default 25.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "member_reference": "MEM-2F7A91",
+                "display_name": "Priya Raman",
+                "membership_status": "ACTIVE",
+                "channels": [
+                  {
+                    "channel": "EMAIL",
+                    "consent_status": "CONSENTED",
+                    "destination": "priya.raman@example.com",
+                    "destination_matches_consent": true,
+                    "consent_recorded_at": "2026-03-12T19:05:00+00:00",
+                    "consent_source": "SIGNED_FORM"
+                  }
+                ],
+                "preferred_channel": "EMAIL",
+                "contactable": true,
+                "contactable_channels": [
+                  "EMAIL"
+                ],
+                "blocking_reason_codes": [],
+                "roster_updated_at": "2026-07-20T13:42:00+00:00"
+              }
+            ],
+            "total": 1,
+            "page": 1,
+            "page_size": 25
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_member_history",
+      "goal": "Read the append-only roster audit for one member or the whole roster, filtered by event kind and instant window, so a merge, retraction, withdrawal or standing change can be reviewed and defended.",
+      "behavior": "Pure read. All filters optional and combined with AND. occurred_from and occurred_to are inclusive UTC instants; event_kind matches exactly; subject_reference matches the member the write targeted (a merge event carries the survivor's reference). Rows are ordered by audit_reference ascending and returned a page at a time with total, page and page_size. An unmatched filter returns an empty results array, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Member reference whose audit rows to read; omit for the whole roster.",
+          "nullable": true,
+          "name": "subject_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One event kind from get_reference_data; omit for all kinds.",
+          "nullable": true,
+          "name": "event_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on occurred_at; omit for no lower bound.",
+          "nullable": true,
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on occurred_at; omit for no upper bound.",
+          "nullable": true,
+          "name": "occurred_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; default 25.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "audit_reference": "AUD-000412",
+                "occurred_at": "2026-07-20T14:00:00+00:00",
+                "actor": "MEMBERSHIP_SECRETARY",
+                "subject_reference": "MEM-2F7A91",
+                "event_kind": "MEMBERS_MERGED",
+                "reason_code": "MERGE_DUPLICATE",
+                "changed_fields": [
+                  "merged_into_member_reference",
+                  "contact_channels",
+                  "consent_records"
+                ],
+                "note": "Duplicate enrollment from the spring signup sheet."
+              }
+            ],
+            "total": 1,
+            "page": 1,
+            "page_size": 25
+          }
+        }
+      ]
+    },
+    {
+      "name": "merge_members",
+      "goal": "Resolve a duplicate identity by merging one member record into a survivor, so the duplicate's member_reference still resolves on reads while only the survivor governs standing, destinations and consent.",
+      "behavior": "Preconditions: both references exist, neither is itself a merged alias, and they differ (else SAME_MEMBER). Requires survivor_member_reference, duplicate_member_reference, reason_code MERGE_DUPLICATE and a non-blank note. For each channel the duplicate holds, a governing consent row on both records with different consent_status is refused with CONSENT_CONFLICT, and differing destinations on the same channel are refused with DESTINATION_CONFLICT; the secretary must reconcile with record_communication_consent or record_contact_channel first. On success: the duplicate's ContactChannel rows for channels the survivor lacks move to the survivor (rows on a channel the survivor already has are left on the duplicate and noted in the audit), its consent rows are closed as MERGE_DUPLICATE with restore_record_status preserved, its status history and emergency contact versions are transferred, its preferred_channel is cleared, and merged_into_member_reference is set to the survivor. One MEMBERS_MERGED RosterEvent names both references; both records get roster_updated_at = current_time. Returns the survivor record and the merge summary with audit_reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the record that keeps governing the member.",
+          "name": "survivor_member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference of the record to merge away; it becomes an alias.",
+          "name": "duplicate_member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MERGE_DUPLICATE.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the records are the same person; must be non-blank.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "survivor": {
+              "member_reference": "MEM-2F7A91",
+              "display_name": "Priya Raman",
+              "membership_status": "ACTIVE",
+              "membership_status_effective_at": "2026-01-05T14:00:00+00:00",
+              "preferred_channel": null,
+              "merged_into_member_reference": null,
+              "roster_updated_at": "2026-07-20T14:00:00+00:00"
+            },
+            "duplicate": {
+              "member_reference": "MEM-7B3C40",
+              "merged_into_member_reference": "MEM-2F7A91",
+              "roster_updated_at": "2026-07-20T14:00:00+00:00"
+            },
+            "merge": {
+              "audit_reference": "AUD-000412",
+              "occurred_at": "2026-07-20T14:00:00+00:00",
+              "transferred_channels": [
+                "SMS"
+              ],
+              "retained_on_duplicate_channels": [
+                "EMAIL"
+              ],
+              "closed_consent_records": [
+                "CSR-01033"
+              ],
+              "transferred_status_records": 1,
+              "transferred_emergency_contact_versions": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONSENT_CONFLICT",
+              "message": "Both records hold live consent rows on EMAIL with different statuses; reconcile consent before merging.",
+              "field": "duplicate_member_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_communication_consent",
+      "goal": "Record a member's consent for exactly one channel with its source and evidence, bound to that channel's current destination, so a reminder send has a live, destination-matching permission to cite.",
+      "behavior": "Preconditions: the member exists, is not a merged alias (refused with MERGED_MEMBER_ALIAS), and has a ContactChannel row for that channel (otherwise refused with NO_DESTINATION). Requires member_reference, channel, consent_source from the catalog, a non-blank evidence_reference, and consent_recorded_at (UTC) not in the future and not earlier than the channel destination's recorded_at. The exact current destination is copied into consented_destination. The previous governing row for that channel, if any (including a WITHDRAWN one), is marked SUPERSEDED and the new row is ACTIVE with supersedes_consent_record set, so an explicit new record is the only way to re-enable a withdrawn channel; consent for one channel never touches the other channel and never changes the member's standing. Writes a CONSENT_RECORDED RosterEvent and bumps roster_updated_at, but consent_recorded_at stays the evidence instant. Returns the consent row and the resulting audience channel element.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster key of the member; a merged alias is refused.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EMAIL or SMS; one channel per call.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SIGNED_FORM, WEB_FORM, VERBAL_RECORDED, EVENT_SIGNUP or PAPER_RENEWAL.",
+          "name": "consent_source",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference to the form, call log or signup sheet; non-blank.",
+          "name": "evidence_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the member gave consent; not in the future and not before the channel destination was recorded.",
+          "name": "consent_recorded_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "consent_record": {
+              "consent_record_reference": "CSR-01187",
+              "channel": "SMS",
+              "record_status": "ACTIVE",
+              "consented_destination": "+16175550123",
+              "consent_source": "WEB_FORM",
+              "evidence_reference": "WEB-2026-0442",
+              "consent_recorded_at": "2026-07-19T23:40:00+00:00",
+              "supersedes_consent_record": "CSR-01051"
+            },
+            "audience_channel": {
+              "channel": "SMS",
+              "consent_status": "CONSENTED",
+              "destination": "+16175550123",
+              "destination_matches_consent": true,
+              "consent_recorded_at": "2026-07-19T23:40:00+00:00",
+              "consent_source": "WEB_FORM"
+            },
+            "roster_updated_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_DESTINATION",
+              "message": "Record a destination on this channel before recording consent.",
+              "field": "channel"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_contact_channel",
+      "goal": "Set or repair a member's EMAIL or SMS destination, so a typo or a genuine change of address is recorded without ever carrying the old consent to the new destination.",
+      "behavior": "Preconditions: the member exists and is not a merged alias (refused with MERGED_MEMBER_ALIAS). Requires member_reference, channel (EMAIL or SMS), destination and a reason_code of DESTINATION_CHANGED or IDENTITY_CORRECTION. EMAIL is validated as an RFC 5322 addr-spec (single @, non-empty local part and dotted domain) and stored lowercased; SMS is validated as ITU-T E.164 (+ and 8-15 digits) and stored verbatim. Creates or replaces the ContactChannel row with recorded_at = current_time, writes a DESTINATION_RECORDED RosterEvent, bumps roster_updated_at, and never creates or alters a consent row: if the channel's governing consent row exists, its consented_destination is unchanged, so the audience read now reports destination_matches_consent false and blocking code DESTINATION_NOT_CONSENTED, and preferred_channel is cleared when it named that channel. Returns the member's channels and the channel's consent_status with destination_matches_consent. Invalid format is refused with VALIDATION_ERROR and stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster key of the member; a merged alias is refused.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EMAIL or SMS.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EMAIL is an RFC 5322 addr-spec such as priya.raman@example.com (stored lowercased); SMS is an ITU-T E.164 number such as +16175550123.",
+          "name": "destination",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DESTINATION_CHANGED or IDENTITY_CORRECTION.",
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_reference": "MEM-2F7A91",
+            "channel": "SMS",
+            "destination": "+16175550123",
+            "recorded_at": "2026-07-20T14:00:00+00:00",
+            "consent_status": "CONSENTED",
+            "destination_matches_consent": false,
+            "channels": [
+              {
+                "channel": "EMAIL",
+                "destination": "priya.raman@example.com",
+                "recorded_at": "2026-03-10T18:20:00+00:00",
+                "reason_code": "DESTINATION_CHANGED"
+              },
+              {
+                "channel": "SMS",
+                "destination": "+16175550123",
+                "recorded_at": "2026-07-20T14:00:00+00:00",
+                "reason_code": "DESTINATION_CHANGED"
+              }
+            ],
+            "preferred_channel": null,
+            "roster_updated_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "destination is not a valid E.164 number for channel SMS.",
+              "field": "destination"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_emergency_contact",
+      "goal": "Record or replace the third party the club would call in an emergency, keeping earlier values readable while never making that number a reminder destination.",
+      "behavior": "Preconditions: the member exists and is not a merged alias (refused with MERGED_MEMBER_ALIAS). Requires member_reference, contact_name, relationship_code from the catalog, phone_e164 and a reason_code of IDENTITY_CORRECTION or DESTINATION_CHANGED. phone_e164 and alternate_phone_e164 must be valid E.164; the call is refused with EMERGENCY_CONTACT_PHONE_CONFLICTS_CHANNEL when either number equals the member's own SMS destination. The previous version is marked is_current false and a new version is stored with recorded_at = current_time; writes an EMERGENCY_CONTACT_RECORDED RosterEvent and bumps roster_updated_at. The contact never appears in the audience read and never affects contactability. Returns the current contact plus the history.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster key of the member; a merged alias is refused.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Full name of the emergency contact; must be non-blank.",
+          "name": "contact_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPOUSE, PARTNER, PARENT, GUARDIAN, SIBLING, FRIEND or OTHER.",
+          "name": "relationship_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Primary E.164 number, e.g. +16175550199.",
+          "name": "phone_e164",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IDENTITY_CORRECTION or DESTINATION_CHANGED.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional second E.164 number.",
+          "nullable": true,
+          "name": "alternate_phone_e164",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text note such as availability; omit for null.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_reference": "MEM-2F7A91",
+            "emergency_contact": {
+              "contact_name": "Arun Raman",
+              "relationship_code": "SPOUSE",
+              "phone_e164": "+16175550199",
+              "alternate_phone_e164": null,
+              "note": "Call after 18:00.",
+              "recorded_at": "2026-07-20T14:00:00+00:00",
+              "reason_code": "IDENTITY_CORRECTION",
+              "is_current": true
+            },
+            "emergency_contact_history": [
+              {
+                "contact_name": "Arun Raman",
+                "relationship_code": "SPOUSE",
+                "phone_e164": "+16175550199",
+                "alternate_phone_e164": null,
+                "note": null,
+                "recorded_at": "2026-03-12T19:10:00+00:00",
+                "reason_code": "IDENTITY_CORRECTION",
+                "is_current": false
+              },
+              {
+                "contact_name": "Arun Raman",
+                "relationship_code": "SPOUSE",
+                "phone_e164": "+16175550199",
+                "alternate_phone_e164": null,
+                "note": "Call after 18:00.",
+                "recorded_at": "2026-07-20T14:00:00+00:00",
+                "reason_code": "IDENTITY_CORRECTION",
+                "is_current": true
+              }
+            ],
+            "roster_updated_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EMERGENCY_CONTACT_PHONE_CONFLICTS_CHANNEL",
+              "message": "The emergency contact number is also the member's own SMS destination.",
+              "field": "phone_e164"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retract_consent_record",
+      "goal": "Remove a consent row that was never the member's real consent (wrong member, wrong channel, bad evidence) without disturbing the member's own withdrawal history, so a clerical error stops gating sends while staying visible.",
+      "behavior": "Preconditions: the row exists on the named member and is not already RETRACTED (refused with CONSENT_RECORD_NOT_RETRACTABLE). Requires member_reference, consent_record_reference, retraction_reason_code (BAD_EVIDENCE or IDENTITY_CORRECTION) and a non-blank note. Marks the row RETRACTED with retracted_at = current_time and the reason, leaving its consented_destination and evidence readable. The channel's consent_status falls back to the next governing row for that channel, or NOT_RECORDED when none remains; a WITHDRAWN row belonging to the member is never changed by this call. preferred_channel is cleared when the channel no longer shows CONSENTED with a matching destination. Writes a CONSENT_RETRACTED RosterEvent and bumps roster_updated_at. Returns the retracted row, the resulting consent_status and the audience read.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster key of the member; a merged alias is refused.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The CSR- row key from get_member's consents array.",
+          "name": "consent_record_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BAD_EVIDENCE or IDENTITY_CORRECTION.",
+          "name": "retraction_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What the clerical error was; must be non-blank.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_reference": "MEM-2F7A91",
+            "consent_record": {
+              "consent_record_reference": "CSR-01188",
+              "channel": "EMAIL",
+              "record_status": "RETRACTED",
+              "consented_destination": "priya.ramen@example.com",
+              "consent_source": "VERBAL_RECORDED",
+              "evidence_reference": "CALL-2026-0731",
+              "consent_recorded_at": "2026-07-18T20:00:00+00:00",
+              "retracted_at": "2026-07-20T14:00:00+00:00",
+              "retraction_reason_code": "BAD_EVIDENCE"
+            },
+            "channel_consent_status": "CONSENTED",
+            "preferred_channel": "EMAIL",
+            "audience": {
+              "member_reference": "MEM-2F7A91",
+              "display_name": "Priya Raman",
+              "membership_status": "ACTIVE",
+              "channels": [
+                {
+                  "channel": "EMAIL",
+                  "consent_status": "CONSENTED",
+                  "destination": "priya.raman@example.com",
+                  "destination_matches_consent": true,
+                  "consent_recorded_at": "2026-03-12T19:05:00+00:00",
+                  "consent_source": "SIGNED_FORM"
+                }
+              ],
+              "preferred_channel": "EMAIL",
+              "contactable": true,
+              "contactable_channels": [
+                "EMAIL"
+              ],
+              "blocking_reason_codes": [],
+              "roster_updated_at": "2026-07-20T14:00:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONSENT_RECORD_NOT_RETRACTABLE",
+              "message": "This consent row is already retracted or was closed by a merge.",
+              "field": "consent_record_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_members",
+      "goal": "Find the right person before acting: by name fragment, email, phone, standing or member reference, including references that were merged away, so the secretary can distinguish same-name members and spot aliases.",
+      "behavior": "Pure read. Filters combine with AND; name, email and phone match case-insensitively on substring except member_reference and membership_status, which must match exactly. `include_merged` defaults to true and adds alias rows flagged with merged_into_member_reference. Returns a page of compact identity rows ordered by last_name, first_name, member_reference plus total and the echoed page; an unmatched filter returns an empty results array with total 0, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name fragment; omit to match all.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact EMAIL destination to match; omit to ignore.",
+          "nullable": true,
+          "name": "email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact E.164 SMS destination to match; omit to ignore.",
+          "nullable": true,
+          "name": "phone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE, LAPSED, SUSPENDED or RESIGNED; omit to ignore.",
+          "nullable": true,
+          "name": "membership_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact member_reference, including a merged alias; omit to ignore.",
+          "nullable": true,
+          "name": "member_reference",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include records merged into a survivor, flagged; default true.",
+          "name": "include_merged",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; default 25.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "member_reference": "MEM-2F7A91",
+                "first_name": "Priya",
+                "last_name": "Raman",
+                "display_name": "Priya Raman",
+                "date_of_birth": "1993-04-11",
+                "city": "Elmridge",
+                "membership_status": "ACTIVE",
+                "merged_into_member_reference": null
+              }
+            ],
+            "total": 1,
+            "page": 1,
+            "page_size": 25
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_preferred_channel",
+      "goal": "Record which channel the member prefers so ReminderDesk can order its attempts, without ever creating consent or bypassing the per-channel gate.",
+      "behavior": "Preconditions: the member exists and is not a merged alias (refused with MERGED_MEMBER_ALIAS). Requires member_reference; preferred_channel is EMAIL, SMS or null to clear. A named channel is refused with CHANNEL_NOT_CONSENTED unless that channel currently shows consent_status CONSENTED with destination_matches_consent true; clearing is always accepted. Changes ordering only — no consent row is written and no standing changes. Refused with NO_CHANGE when the value already matches. Writes a PREFERRED_CHANNEL_SET RosterEvent and bumps roster_updated_at. Returns the member's preferred_channel and the audience read.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster key of the member; a merged alias is refused.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "EMAIL, SMS, or null to clear the preference.",
+          "nullable": true,
+          "name": "preferred_channel",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_reference": "MEM-2F7A91",
+            "preferred_channel": "SMS",
+            "audience": {
+              "member_reference": "MEM-2F7A91",
+              "display_name": "Priya Raman",
+              "membership_status": "ACTIVE",
+              "channels": [
+                {
+                  "channel": "EMAIL",
+                  "consent_status": "CONSENTED",
+                  "destination": "priya.raman@example.com",
+                  "destination_matches_consent": true,
+                  "consent_recorded_at": "2026-03-12T19:05:00+00:00",
+                  "consent_source": "SIGNED_FORM"
+                },
+                {
+                  "channel": "SMS",
+                  "consent_status": "CONSENTED",
+                  "destination": "+16175550123",
+                  "destination_matches_consent": true,
+                  "consent_recorded_at": "2026-07-19T23:40:00+00:00",
+                  "consent_source": "WEB_FORM"
+                }
+              ],
+              "preferred_channel": "SMS",
+              "contactable": true,
+              "contactable_channels": [
+                "EMAIL",
+                "SMS"
+              ],
+              "blocking_reason_codes": [],
+              "roster_updated_at": "2026-07-20T14:00:00+00:00"
+            },
+            "roster_updated_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CHANNEL_NOT_CONSENTED",
+              "message": "The channel must be consented with a matching destination before it can be preferred.",
+              "field": "preferred_channel"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "unmerge_member",
+      "goal": "Recover from a wrong merge by restoring the duplicate's own pre-merge destinations, consent rows, status history and emergency contact and clearing the redirect, while keeping the merge and the unmerge both auditable.",
+      "behavior": "Preconditions: the named reference is currently merged into a survivor (else MEMBER_NOT_MERGED). Requires member_reference (the merged record), reason_code UNMERGE_MISTAKE and a non-blank note. Refused with POST_MERGE_CHANGES_UNATTRIBUTABLE when the survivor holds any contact channel, consent, status or emergency contact row recorded after the merge's occurred_at, or when the survivor's preferred_channel was set after it — those changes cannot be attributed, so the secretary must first settle them. On success: rows carrying that merge's audit_reference move back to the duplicate, consent rows closed as MERGE_DUPLICATE by that merge are restored to their restore_record_status, the duplicate's merged_into_member_reference is cleared and both records' roster_updated_at become current_time. Writes a MEMBER_UNMERGED RosterEvent. Returns both member records and the unmerge summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the merged-away record to restore.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UNMERGE_MISTAKE.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the merge was wrong; must be non-blank.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "restored_member": {
+              "member_reference": "MEM-7B3C40",
+              "display_name": "Priya Raman",
+              "membership_status": "ACTIVE",
+              "membership_status_effective_at": "2026-06-01T13:00:00+00:00",
+              "preferred_channel": null,
+              "merged_into_member_reference": null,
+              "roster_updated_at": "2026-07-20T14:00:00+00:00"
+            },
+            "former_survivor": {
+              "member_reference": "MEM-2F7A91",
+              "display_name": "Priya Raman",
+              "membership_status": "ACTIVE",
+              "merged_into_member_reference": null,
+              "roster_updated_at": "2026-07-20T14:00:00+00:00"
+            },
+            "unmerge": {
+              "audit_reference": "AUD-000418",
+              "occurred_at": "2026-07-20T14:00:00+00:00",
+              "reverted_merge_reference": "AUD-000412",
+              "restored_channels": [
+                "SMS"
+              ],
+              "restored_consent_records": [
+                "CSR-01033"
+              ],
+              "restored_status_records": 1,
+              "restored_emergency_contact_versions": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "POST_MERGE_CHANGES_UNATTRIBUTABLE",
+              "message": "The survivor changed after the merge; reconcile those changes before unmerging.",
+              "field": "member_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_member_identity",
+      "goal": "Correct or change a member's name, date of birth, city or join date after a keying error or a genuine change, without touching destinations or consent, so a name correction can never re-enable a withdrawn channel.",
+      "behavior": "Preconditions: the member exists and is not a merged alias (a merged alias is refused with MERGED_MEMBER_ALIAS naming the survivor). Requires member_reference, at least one of first_name, last_name, display_name, date_of_birth, city, joined_on, and a reason_code of IDENTITY_CORRECTION or DESTINATION_CHANGED. expected_roster_updated_at is required and must equal the member's current roster_updated_at, otherwise refused with STALE_ROSTER_UPDATED_AT and nothing changes. Applies only supplied fields (null clears city), writes an IDENTITY_UPDATED RosterEvent listing changed_fields, bumps roster_updated_at to current_time, and returns the updated member. A no-op update (all supplied values already equal) is refused with NO_CHANGE.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster key of the member to correct; a merged alias is refused.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IDENTITY_CORRECTION or DESTINATION_CHANGED.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The roster_updated_at the caller last read; must match the current value exactly or the write is refused as stale.",
+          "name": "expected_roster_updated_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New given name; omit to keep.",
+          "nullable": true,
+          "name": "first_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New family name; omit to keep.",
+          "nullable": true,
+          "name": "last_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New display name, non-blank; omit to keep.",
+          "nullable": true,
+          "name": "display_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected YYYY-MM-DD, not in the future; omit to keep.",
+          "nullable": true,
+          "name": "date_of_birth",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New city; omit to keep, pass null or a blank string to clear.",
+          "nullable": true,
+          "name": "city",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected join date YYYY-MM-DD; omit to keep.",
+          "nullable": true,
+          "name": "joined_on",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member": {
+              "member_reference": "MEM-2F7A91",
+              "first_name": "Priya",
+              "last_name": "Raman",
+              "display_name": "Priya Raman",
+              "date_of_birth": "1993-04-11",
+              "city": "Elmridge",
+              "joined_on": "2024-03-02",
+              "membership_status": "ACTIVE",
+              "membership_status_effective_at": "2026-01-05T14:00:00+00:00",
+              "preferred_channel": "EMAIL",
+              "merged_into_member_reference": null,
+              "roster_updated_at": "2026-07-20T14:00:00+00:00",
+              "created_at": "2024-03-02T16:10:00+00:00"
+            },
+            "changed_fields": [
+              "display_name"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_ROSTER_UPDATED_AT",
+              "message": "The member changed since you read it; re-read the member and retry.",
+              "field": "expected_roster_updated_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_communication_consent",
+      "goal": "Honour a member's do-not-contact decision for one channel or all channels, effective from the recorded instant, so every later reminder for that channel is suppressed without deleting the member or their history.",
+      "behavior": "Preconditions: the member exists and is not a merged alias (refused with MERGED_MEMBER_ALIAS). Requires member_reference, channel (EMAIL, SMS or ALL), withdrawn_reason_code (MEMBER_REQUEST, CONTACT_PREFERENCE or COMPLAINT) and a non-blank note. Every governing ACTIVE consent row on the targeted channel(s) becomes WITHDRAWN with withdrawn_at = current_time and the reason; rows already WITHDRAWN are left untouched; retracted rows are not revived or changed. Refused with NO_LIVE_CONSENT when no governing row on the target is ACTIVE. preferred_channel is cleared when it named a withdrawn channel. Writes one CONSENT_WITHDRAWN RosterEvent per withdrawn row and bumps roster_updated_at once. Membership standing is untouched. Returns the withdrawn rows and the resulting audience read for the member.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster key of the member; a merged alias is refused.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EMAIL, SMS or ALL to withdraw every live channel.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MEMBER_REQUEST, CONTACT_PREFERENCE or COMPLAINT.",
+          "name": "withdrawn_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "How the request was received; must be non-blank.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_reference": "MEM-5C1D08",
+            "withdrawn": [
+              {
+                "consent_record_reference": "CSR-01052",
+                "channel": "SMS",
+                "record_status": "WITHDRAWN",
+                "consented_destination": "+16175550288",
+                "withdrawn_at": "2026-07-20T14:00:00+00:00",
+                "withdrawn_reason_code": "MEMBER_REQUEST"
+              }
+            ],
+            "preferred_channel": null,
+            "audience": {
+              "member_reference": "MEM-5C1D08",
+              "display_name": "Tomas Vela",
+              "membership_status": "ACTIVE",
+              "channels": [
+                {
+                  "channel": "SMS",
+                  "consent_status": "WITHDRAWN",
+                  "destination": "+16175550288",
+                  "destination_matches_consent": true,
+                  "consent_recorded_at": "2026-02-14T17:00:00+00:00",
+                  "consent_source": "EVENT_SIGNUP"
+                }
+              ],
+              "preferred_channel": null,
+              "contactable": false,
+              "contactable_channels": [],
+              "blocking_reason_codes": [
+                "CONSENT_WITHDRAWN"
+              ],
+              "roster_updated_at": "2026-07-20T14:00:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_LIVE_CONSENT",
+              "message": "No active consent row exists on the requested channel.",
+              "field": "channel"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

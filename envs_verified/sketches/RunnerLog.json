@@ -1,0 +1,759 @@
+{
+  "name": "RunnerLog",
+  "description": "Priya's own training log for the Elmridge Running Club: she records dated workouts in kilometres and minutes with Borg CR-10 effort, nutrition entries and body measurements in kilograms, reviews them by date window, and corrects, voids or restores any entry while every earlier value stays readable in an append-only revision chain.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "RunnerProfile"
+    },
+    {
+      "name": "WorkoutEntry"
+    },
+    {
+      "name": "NutritionEntry"
+    },
+    {
+      "name": "BodyMeasurement"
+    },
+    {
+      "name": "EntryRevision"
+    },
+    {
+      "name": "EntryEvent"
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_body_measurement",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Measurement to correct, owned by the signed-in runner.",
+          "name": "measurement_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The measurement's current revision as just read; stale values are refused as revision_conflict.",
+          "name": "expected_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Measurement correction reason code from get_reference_data.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New local date YYYY-MM-DD, not later than today.",
+          "nullable": true,
+          "name": "measured_on",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New local time HH:MM, not later than now.",
+          "nullable": true,
+          "name": "measured_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "New body mass in kilograms, greater than 0.",
+          "nullable": true,
+          "name": "body_mass_kg",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "New body fat percentage, 0-70.",
+          "nullable": true,
+          "name": "body_fat_percent",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New free-text note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text explanation of the correction.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "correct_nutrition_entry",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Entry to correct, owned by the signed-in runner.",
+          "name": "nutrition_entry_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The entry's current revision as just read; stale values are refused as revision_conflict.",
+          "name": "expected_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Nutrition correction reason code from get_reference_data.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New local date YYYY-MM-DD, not later than today.",
+          "nullable": true,
+          "name": "entry_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New catalog code.",
+          "nullable": true,
+          "name": "meal_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New local time HH:MM, not later than now.",
+          "nullable": true,
+          "name": "logged_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New non-blank description.",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "New energy in kilocalories, integer 0 or more.",
+          "nullable": true,
+          "name": "calories_kcal",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New free-text note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text explanation of the correction.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "correct_workout_entry",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Entry to correct, owned by the signed-in runner.",
+          "name": "workout_entry_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The entry's current revision as just read; a stale value is refused as revision_conflict.",
+          "name": "expected_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Workout correction reason code from get_reference_data.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New local date YYYY-MM-DD, not later than today.",
+          "nullable": true,
+          "name": "workout_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New local start time HH:MM, not later than now.",
+          "nullable": true,
+          "name": "start_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New catalog code.",
+          "nullable": true,
+          "name": "workout_type",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "New distance in kilometres, 0 or more.",
+          "nullable": true,
+          "name": "distance_km",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "New duration in minutes, greater than 0.",
+          "nullable": true,
+          "name": "duration_minutes",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "New Borg CR-10 effort, integer 1-10.",
+          "nullable": true,
+          "name": "perceived_effort",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New free-text note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text explanation of the correction.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "writes": false,
+      "parameters": []
+    },
+    {
+      "name": "get_runner_profile",
+      "writes": false,
+      "parameters": []
+    },
+    {
+      "name": "get_workout_entry",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local workout entry identifier, e.g. from list_workout_entries.",
+          "name": "workout_entry_id",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "list_body_measurements",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The signed-in runner's reference; another member is refused.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window start, local date YYYY-MM-DD, inclusive.",
+          "name": "from_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window end, local date YYYY-MM-DD, inclusive.",
+          "name": "to_date",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Include voided measurements when true; default false.",
+          "name": "include_voided",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-200, default 50.",
+          "name": "page_size",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "list_entry_events",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The signed-in runner's reference; another member is refused.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window start on the event's local date, YYYY-MM-DD, inclusive.",
+          "name": "from_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window end on the event's local date, YYYY-MM-DD, inclusive.",
+          "name": "to_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter to one entry kind.",
+          "enum": [
+            "workout",
+            "nutrition",
+            "measurement",
+            null
+          ],
+          "nullable": true,
+          "name": "entry_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter to one entry id, e.g. the entry whose log changed.",
+          "nullable": true,
+          "name": "entry_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-200, default 50.",
+          "name": "page_size",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "list_nutrition_entries",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The signed-in runner's reference; another member is refused.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window start, local date YYYY-MM-DD, inclusive.",
+          "name": "from_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window end, local date YYYY-MM-DD, inclusive.",
+          "name": "to_date",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Include voided entries when true; default false.",
+          "name": "include_voided",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-200, default 50.",
+          "name": "page_size",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "list_workout_entries",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The signed-in runner's reference; another member is refused.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window start, local date YYYY-MM-DD, inclusive.",
+          "name": "from_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window end, local date YYYY-MM-DD, inclusive.",
+          "name": "to_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional catalog code to filter on.",
+          "nullable": true,
+          "name": "workout_type",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include voided entries when true; default false.",
+          "name": "include_voided",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-200, default 50.",
+          "name": "page_size",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "record_body_measurement",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local date, YYYY-MM-DD, not later than today.",
+          "name": "measured_on",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Body mass in kilograms, greater than 0; the only mass unit accepted.",
+          "name": "body_mass_kg",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional local time HH:MM, not later than now.",
+          "nullable": true,
+          "name": "measured_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional body fat percentage, 0-70.",
+          "nullable": true,
+          "name": "body_fat_percent",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "record_nutrition_entry",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local date, YYYY-MM-DD, not later than today.",
+          "name": "entry_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catalog code from get_reference_data.",
+          "name": "meal_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank text of what was eaten.",
+          "name": "description",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional local time HH:MM, not later than now.",
+          "nullable": true,
+          "name": "logged_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional energy in kilocalories, integer 0 or more.",
+          "nullable": true,
+          "name": "calories_kcal",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "record_workout_entry",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local workout date, YYYY-MM-DD, not later than today.",
+          "name": "workout_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catalog code from get_reference_data; distance-required codes need distance_km greater than 0.",
+          "name": "workout_type",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Duration in minutes, greater than 0.",
+          "name": "duration_minutes",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Borg CR-10 effort, integer 1-10.",
+          "name": "perceived_effort",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional local start time HH:MM, not later than now.",
+          "nullable": true,
+          "name": "start_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Distance in kilometres, 0 or more; required for distance-required codes and optional for cross_training and other.",
+          "nullable": true,
+          "name": "distance_km",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "restore_entry",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Which entry kind the id belongs to.",
+          "enum": [
+            "workout",
+            "nutrition",
+            "measurement"
+          ],
+          "name": "entry_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local identifier of a currently voided entry.",
+          "name": "entry_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the void was mistaken; required.",
+          "name": "reason_note",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "void_entry",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Which entry kind the id belongs to.",
+          "enum": [
+            "workout",
+            "nutrition",
+            "measurement"
+          ],
+          "name": "entry_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local entry identifier, from a list tool or a record result.",
+          "name": "entry_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Void reason code from get_reference_data.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text explanation.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ]
+    }
+  ]
+}

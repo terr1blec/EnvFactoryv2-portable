@@ -1,0 +1,2627 @@
+{
+  "name": "VendorPortal",
+  "description": "Supplier-facing submission channel for a Riverton, Oregon accounts-payable office: the AP intake clerk records supplier bills, credit notes and delivery notices under the supplier's bill number and calendar-month period, corrects, supersedes, withdraws or marks duplicate arrivals, and attaches scans — never approving, applying a credit or paying.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Supplier",
+      "role": "Supplier master record the AP intake clerk resolves before any submission can be recorded or staged; it is the prerequisite for every document and carries the terms and currency the office uses.",
+      "visibility": "direct",
+      "lifecycle": "Read-only master data shipped with the environment and discovered through search_suppliers; referenced by supplier_reference on every draft, recorded submission, correction and supersession. Inactive suppliers cannot start a new draft or recording. Holds no bank/remit-to details, no open balance and no approval state.",
+      "fields": [
+        {
+          "name": "supplier_reference",
+          "type": "string",
+          "description": "Local master identifier, e.g. \"SUP-0001\"; never shared with other members. Supplied to every recording tool and echoed on every submission readback."
+        },
+        {
+          "name": "supplier_account_number",
+          "type": "string",
+          "description": "The supplier's account number with the office, e.g. \"NW-10042\"; searchable by search_suppliers."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Trading name shown to the clerk, e.g. \"Northwind Supplies\"."
+        },
+        {
+          "name": "company_name",
+          "type": "string",
+          "description": "Legal entity name used on supplier documents."
+        },
+        {
+          "name": "primary_email",
+          "type": "string",
+          "description": "Contact email the office corresponds with; informational only."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always \"USD\" in this environment; a submission whose currency is not USD is refused."
+        },
+        {
+          "name": "term_name",
+          "type": "string",
+          "description": "Payment term label, always \"Net 30\" here; copied onto bill submissions as the default due-date basis."
+        },
+        {
+          "name": "term_days",
+          "type": "integer",
+          "description": "Days added to document_date to default a bill submission's due_date; always 30."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "When false the supplier still appears in searches but cannot be used to create a draft or record a submission."
+        }
+      ]
+    },
+    {
+      "name": "Submission",
+      "role": "One supplier document as the office received it — bill, credit note or delivery notice — and the member's central, versioned record; its recorded state is the upstream fact downstream members key on by vendor bill number plus period.",
+      "visibility": "direct",
+      "lifecycle": "Created as a draft by save_submission_draft (discard_submission_draft removes the draft from the working set and keeps a draft_discarded event), promoted to recorded by record_bill_submission / record_credit_submission / record_delivery_notice at revision 1, corrected in place by correct_submission_header / correct_submission_line / correct_delivery_notice (revision increments, before/after values logged), replaced by supersede_submission (prior becomes superseded and names its replacement), retracted by withdraw_submission (becomes withdrawn, freeing its key) or linked to its primary by mark_duplicate_submission (becomes duplicate). Only recorded counts as the upstream fact; superseded, withdrawn and duplicate stay readable forever through get_submission and list_submissions. Among several recorded arrivals for one key the earliest created is the primary upstream fact and the later ones carry duplicate_candidate until marked duplicate. Seeded at opening: recorded bill NW-4471 (Northwind Supplies, period 2026-07, twelve lines, line 7 = 10 CS @ 9.60 = 96.00, line_total and stated_total 1840.00, citing credit CN-118 and delivery notice DN-3312), recorded delivery notice DN-3312 (line 7 ordered 10, delivered 8, condition short) and recorded credit note CN-118 (19.20 against NW-4471, stated unapplied), all received before the opening instant.",
+      "fields": [
+        {
+          "name": "submission_reference",
+          "type": "string",
+          "description": "Member-local submission id, e.g. \"SUB-000101\"; never equal to and never shared as a vendor bill number."
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "One of bill, credit_note, delivery_notice; fixed once recorded and decides which line collection and correction tool applies."
+        },
+        {
+          "name": "supplier_reference",
+          "type": "string",
+          "description": "Local supplier master id from Supplier.supplier_reference; must name an active supplier when created."
+        },
+        {
+          "name": "vendor_bill_number",
+          "type": "string",
+          "description": "The office-wide business key: the bill number for a bill, the credit note's own number (CN-118) for a credit note, optional for a delivery notice that precedes the invoice. 2-30 characters from letters, digits, dot, dash, underscore, slash."
+        },
+        {
+          "name": "applies_to_vendor_bill_number",
+          "type": "string",
+          "description": "Credit notes only: the bill number the credit credits (NW-4471); null on bills and delivery notices."
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "Accounting period YYYY-MM, always derived from document_date's calendar month in America/Los_Angeles and re-derived on every document_date correction or supersession; never supplied by the caller."
+        },
+        {
+          "name": "supplier_document_number",
+          "type": "string",
+          "description": "The supplier's own invoice, credit or delivery-note number as printed; for a delivery notice it is the notice's business key."
+        },
+        {
+          "name": "document_date",
+          "type": "date",
+          "description": "Date the supplier printed on the document (YYYY-MM-DD); may not be later than the Pacific calendar date of received_at."
+        },
+        {
+          "name": "due_date",
+          "type": "date",
+          "description": "Bills only: defaults to document_date + 30 days (Net 30) and may not precede document_date; null on credits and delivery notices."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "UTC instant the office received the document; may never exceed current_time and changes only through correct_submission_header, which logs the prior value."
+        },
+        {
+          "name": "received_at_local",
+          "type": "string",
+          "description": "America/Los_Angeles rendering of received_at, derived on read (e.g. 2026-07-13T16:22:41-07:00)."
+        },
+        {
+          "name": "source_channel",
+          "type": "string",
+          "description": "How the document arrived: portal_upload, email_attachment, supplier_api or paper_scan; retained so a second arrival of the same key can be told apart from the first."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always \"USD\"; other currencies are refused at recording."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of draft, recorded, superseded, withdrawn, duplicate; only recorded is the upstream fact, the rest stay readable and resolvable."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Starts at 1; increments once per in-place correction; a superseding submission starts at the superseded revision + 1."
+        },
+        {
+          "name": "supersedes_submission_reference",
+          "type": "string",
+          "description": "Set on a replacement created by supersede_submission, naming the revision it replaces."
+        },
+        {
+          "name": "superseded_by_submission_reference",
+          "type": "string",
+          "description": "Set on a superseded submission, naming its replacement; null otherwise."
+        },
+        {
+          "name": "duplicate_of_submission_reference",
+          "type": "string",
+          "description": "Set when mark_duplicate_submission points this arrival at the primary; the primary is left untouched."
+        },
+        {
+          "name": "duplicate_candidate",
+          "type": "boolean",
+          "description": "Derived on read: true when another recorded submission for the same supplier + vendor_bill_number + period was created earlier; that earlier arrival is the primary upstream fact."
+        },
+        {
+          "name": "stated_total",
+          "type": "number",
+          "description": "Total the supplier printed in USD, or null when none was printed; kept apart from line_total so a disagreement stays visible."
+        },
+        {
+          "name": "line_total",
+          "type": "number",
+          "description": "Derived: sum of line amounts, each amount = quantity x unit_price rounded half-up to cents; recomputed after every line correction or supersession."
+        },
+        {
+          "name": "total_mismatch",
+          "type": "boolean",
+          "description": "Derived: true when stated_total is present and differs from line_total by any amount (exact cent equality, no tolerance)."
+        },
+        {
+          "name": "unlinked_bill",
+          "type": "boolean",
+          "description": "Credit notes only, computed on read: true while no recorded bill submission for the same supplier and period carries applies_to_vendor_bill_number, so it clears once that bill is recorded; never a refusal."
+        },
+        {
+          "name": "stated_credit_status",
+          "type": "string",
+          "description": "Credit notes only: the supplier's own statement — unapplied, applied or not_stated (default); this member never asserts whether the credit is actually applied."
+        },
+        {
+          "name": "referenced_credit_numbers",
+          "type": "array",
+          "description": "Bills only: credit note numbers the bill cites, stored as text for downstream lookup; items are strings."
+        },
+        {
+          "name": "referenced_delivery_notice_numbers",
+          "type": "array",
+          "description": "Bills only: delivery-notice numbers the bill cites, stored as text; items are strings."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text intake note from the clerk, e.g. which delivery notice came with the bill."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the record was first created; orders the arrival chain and duplicate_candidate."
+        }
+      ]
+    },
+    {
+      "name": "BillSubmissionLine",
+      "role": "One billed line of a bill submission; line 7's 10-billed/8-delivered question is read from here against the delivery notice, and the line amounts feed line_total.",
+      "visibility": "direct",
+      "lifecycle": "Created with record_bill_submission or replaced wholesale when supersede_submission writes a new revision; edited in place by correct_submission_line (amount recomputed, header line_total and total_mismatch re-evaluated, prior values kept in SubmissionEvent). Never deleted; a line exists only on a bill submission.",
+      "fields": [
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "Contiguous 1..n position on the document, supplied by the caller and unique within the submission; other lines reference it."
+        },
+        {
+          "name": "supplier_line_reference",
+          "type": "string",
+          "description": "The supplier's own line reference as printed, or null; informational text only."
+        },
+        {
+          "name": "sku",
+          "type": "string",
+          "description": "Supplier item code, e.g. \"NITRILE-GLV-M\", or null; corrected by correct_submission_line."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "What the supplier billed, e.g. \"Nitrile gloves, medium (case of 100)\"."
+        },
+        {
+          "name": "quantity",
+          "type": "number",
+          "description": "Billed quantity, greater than 0, decimal allowed; multiplied by unit_price to give amount."
+        },
+        {
+          "name": "ordered_quantity",
+          "type": "number",
+          "description": "Quantity the supplier states was ordered, or null when the document does not say; used to explain a short delivery on line 7 (10 ordered)."
+        },
+        {
+          "name": "unit_of_measure",
+          "type": "string",
+          "description": "Closed set EA, CS, PK, KG, LB."
+        },
+        {
+          "name": "unit_price",
+          "type": "number",
+          "description": "USD price per unit, at least 0, up to 4 decimals; kept unrounded so amount is the only rounded figure."
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "description": "Derived: quantity x unit_price rounded half-up to 2 decimals; never caller-supplied and recomputed on every quantity/unit_price correction."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Clerk note for this line, or null."
+        }
+      ]
+    },
+    {
+      "name": "CreditNoteLine",
+      "role": "One credited line of a credit-note submission; supplies the reason and amount the supplier states, which the ledger accountant later applies and this member never applies.",
+      "visibility": "direct",
+      "lifecycle": "Created with record_credit_submission or replaced by supersede_submission; edited by correct_submission_line (amount recomputed, line_total and total_mismatch re-evaluated, before/after logged). Exists only on a credit_note submission.",
+      "fields": [
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "Contiguous 1..n position within the credit note."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "What is being credited, e.g. \"Short shipment on NW-4471 line 7 (2 of 10 units)\"."
+        },
+        {
+          "name": "quantity",
+          "type": "number",
+          "description": "Credited quantity, greater than 0."
+        },
+        {
+          "name": "unit_price",
+          "type": "number",
+          "description": "USD credited unit price, at least 0."
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "description": "Derived: quantity x unit_price rounded half-up to 2 decimals."
+        },
+        {
+          "name": "credit_reason_code",
+          "type": "string",
+          "description": "Closed set short_shipment, damaged_in_transit, pricing_error, return, duplicate_charge."
+        },
+        {
+          "name": "related_bill_line_number",
+          "type": "integer",
+          "description": "The bill line this credit corrects (7 for the NW-4471 short shipment), or null when it relates to no single line."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryNoticeLine",
+      "role": "One delivered line of a supplier delivery notice; its delivered quantity is the per-line received evidence the bookkeeper copies into the reconciliation workbook.",
+      "visibility": "direct",
+      "lifecycle": "Created with record_delivery_notice or replaced by supersede_submission; edited by correct_delivery_notice (delivered quantity, condition, bill-line mapping, bill linkage), each edit logging before/after values. Never deleted.",
+      "fields": [
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "Contiguous 1..n position on the delivery note."
+        },
+        {
+          "name": "bill_line_number",
+          "type": "integer",
+          "description": "The bill line this delivered line maps to, or null; when supplied it must exist on the named bill submission for that vendor bill number and period."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "What was delivered, as printed on the delivery note."
+        },
+        {
+          "name": "sku",
+          "type": "string",
+          "description": "Supplier item code on the delivery note, or null."
+        },
+        {
+          "name": "ordered_quantity",
+          "type": "number",
+          "description": "Quantity the delivery note says was ordered (10 for line 7), or null when not stated."
+        },
+        {
+          "name": "delivered_quantity",
+          "type": "number",
+          "description": "Quantity actually delivered, at least 0 (8 for line 7); a short delivery is valid evidence, not an error."
+        },
+        {
+          "name": "unit_of_measure",
+          "type": "string",
+          "description": "Closed set EA, CS, PK, KG, LB."
+        },
+        {
+          "name": "condition_code",
+          "type": "string",
+          "description": "Closed set good, short, damaged, not_delivered; the supplier-visible basis for a later credit reason."
+        },
+        {
+          "name": "excess_flagged",
+          "type": "boolean",
+          "description": "Derived: true when delivered_quantity exceeds ordered_quantity, which is accepted only when the caller supplies a note."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Clerk note for this line, required when excess_flagged is true."
+        }
+      ]
+    },
+    {
+      "name": "SubmissionFile",
+      "role": "The identity of a scanned or uploaded document image/PDF attached to a submission, so a later scan never overwrites the evidence the supplier sent earlier.",
+      "visibility": "direct",
+      "lifecycle": "Created by attach_submission_file on a draft or recorded submission; each attach adds a new file_version so earlier versions stay readable. Read back inside get_submission. Never updated or deleted; correcting a document's content is done by supersede_submission or a header/line correction, not by replacing a file.",
+      "fields": [
+        {
+          "name": "file_reference",
+          "type": "string",
+          "description": "Local file identifier, e.g. \"FILE-000318\"."
+        },
+        {
+          "name": "submission_reference",
+          "type": "string",
+          "description": "The submission the file belongs to."
+        },
+        {
+          "name": "file_version",
+          "type": "integer",
+          "description": "1-based sequence of attachments on that submission; a later upload gets the next version and does not replace the earlier one."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Original file name, e.g. \"DN-3312-northwind-2026-07-08.pdf\"."
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "description": "MIME type, e.g. application/pdf or image/tiff."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "File size in bytes, greater than 0."
+        },
+        {
+          "name": "checksum_sha256",
+          "type": "string",
+          "description": "64 hex characters identifying the file content; simulator-local integrity field with no QBO counterpart."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Closed set invoice, credit_note, delivery_note, statement, other."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Always stored; files are never deleted or mutated, so historical versions remain readable."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Clerk note about the scan, or null."
+        },
+        {
+          "name": "uploaded_at",
+          "type": "string",
+          "description": "UTC instant of the attach, taken from current_time."
+        }
+      ]
+    },
+    {
+      "name": "SubmissionEvent",
+      "role": "Append-only trail that makes every correction, supersession, withdrawal and duplicate marking inspectable with before/after values, so a downstream member can see what changed and why.",
+      "visibility": "indirect",
+      "lifecycle": "Written only as a side effect of the mutating tools (save_submission_draft, discard_submission_draft, record_*, attach_submission_file, correct_*, supersede_submission, withdraw_submission, mark_duplicate_submission) and never edited or deleted; read through list_submission_events.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Local monotonic identifier, e.g. \"EVT-0000931\"."
+        },
+        {
+          "name": "submission_reference",
+          "type": "string",
+          "description": "The submission the event belongs to; survives the submission's own status changes."
+        },
+        {
+          "name": "vendor_bill_number",
+          "type": "string",
+          "description": "Business key copied at event time so the trail can be read by bill number."
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "Accounting period YYYY-MM copied at event time."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of draft_saved, draft_discarded, recorded, file_attached, header_corrected, line_corrected, delivery_notice_corrected, superseded, withdrawn, duplicate_marked."
+        },
+        {
+          "name": "field_name",
+          "type": "string",
+          "description": "The field or line the event changed, e.g. \"vendor_bill_number\", \"lines[7].quantity\", \"status\"; null for recorded and file_attached."
+        },
+        {
+          "name": "previous_value",
+          "type": "string",
+          "description": "Value before the change rendered as text, or null when there was none."
+        },
+        {
+          "name": "new_value",
+          "type": "string",
+          "description": "Value after the change rendered as text, or null when it was cleared."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Closed set miskeyed_bill_number, wrong_period, transposed_quantity, wrong_unit_price, wrong_unit, wrong_bill_line, supplier_reissued, supplier_retracted, duplicate_arrival; null on non-correction events."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Clerk explanation supplied with the event, or null."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "The signed-in AP intake clerk identity recorded by the system; never a caller parameter."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant of the event, taken from current_time."
+        },
+        {
+          "name": "occurred_at_local",
+          "type": "string",
+          "description": "America/Los_Angeles rendering of occurred_at."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "attach_submission_file",
+      "goal": "Adds a scanned or uploaded copy of the supplier's document — the bill PDF, the credit note, the delivery note — to a draft or recorded submission, giving each scan its own version so an earlier copy stays readable.",
+      "behavior": "Requires a submission_reference naming a draft or recorded submission; withdrawn, superseded and duplicate submissions are closed to new files. Stores the file identity with the next file_version on that submission (earlier versions are never replaced or removed) and writes a file_attached event. size_bytes must be greater than 0, checksum_sha256 exactly 64 hex characters, content_type a non-empty MIME type, and category one of invoice, credit_note, delivery_note, statement, other. Returns the stored file and its submission_reference. Refuses when the submission is unknown or closed to attachments, or when any field fails validation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "draft or recorded submission the file belongs to; withdrawn, superseded and duplicate submissions accept none.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "original file name, e.g. DN-3312-northwind-2026-07-08.pdf.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MIME type, e.g. application/pdf or image/tiff.",
+          "name": "content_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "file size in bytes, greater than 0.",
+          "name": "size_bytes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "exactly 64 hex characters identifying the content.",
+          "name": "checksum_sha256",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "invoice, credit_note, delivery_note, statement or other.",
+          "name": "category",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "clerk note about the scan.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "file": {
+              "file_reference": "FILE-000318",
+              "submission_reference": "SUB-000101",
+              "file_version": 2,
+              "file_name": "DN-3312-northwind-2026-07-08.pdf",
+              "content_type": "application/pdf",
+              "size_bytes": 184320,
+              "checksum_sha256": "9f2c...e41b",
+              "category": "delivery_note",
+              "status": "stored",
+              "note": "Delivery notice for NW-4471",
+              "uploaded_at": "2026-07-20T14:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUBMISSION_CLOSED",
+              "message": "Submission SUB-000104 is withdrawn; no further files can be attached.",
+              "field": "submission_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_delivery_notice",
+      "goal": "Fixes a recorded delivery notice — a mis-keyed delivered quantity, condition code, bill-line mapping, or the bill it is linked to — so the received evidence the bookkeeper copies into the workbook stays accurate.",
+      "behavior": "Applies to one line of a recorded delivery notice when line_number is supplied, and to the notice's bill linkage when vendor_bill_number is supplied; at least one of them must be present. A delivered quantity change re-derives excess_flagged, which must carry a line note when delivery exceeds the ordered quantity. A bill_line_number change must exist on a recorded bill submission for the same supplier, vendor_bill_number and period, otherwise the call is refused rather than silently dropping the mapping. A vendor_bill_number change re-evaluates that mapping against the new bill and re-evaluates the notice's period only through a document_date correction, which stays on correct_submission_header. Revision increments once, and each changed field is logged as a delivery_notice_corrected event with previous and new values. Refuses when the submission is unknown or not a recorded delivery notice, line_number does not exist, nothing is supplied, the reason code is outside the closed set, the delivered quantity is negative, the condition code is outside good/short/damaged/not_delivered, or the bill-line reference cannot be resolved.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "the recorded delivery notice to correct.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "miskeyed_bill_number, wrong_period, transposed_quantity, wrong_unit_price, wrong_unit, wrong_bill_line, supplier_reissued, supplier_retracted or duplicate_arrival.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "the delivery-notice line to correct; omit when only the bill linkage changes.",
+          "nullable": true,
+          "name": "line_number",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "corrected delivered quantity, at least 0.",
+          "nullable": true,
+          "name": "delivered_quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "corrected ordered quantity as the notice states it.",
+          "nullable": true,
+          "name": "ordered_quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected condition, good, short, damaged or not_delivered.",
+          "nullable": true,
+          "name": "condition_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "corrected mapping, which must exist on the linked recorded bill.",
+          "nullable": true,
+          "name": "bill_line_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected bill linkage for the whole notice.",
+          "nullable": true,
+          "name": "vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected line note, required when delivered quantity exceeds the ordered quantity.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_reference": "SUB-000103",
+            "document_type": "delivery_notice",
+            "revision": 2,
+            "vendor_bill_number": "NW-4471",
+            "line": {
+              "line_number": 7,
+              "bill_line_number": 7,
+              "ordered_quantity": 10,
+              "delivered_quantity": 8,
+              "unit_of_measure": "CS",
+              "condition_code": "short",
+              "excess_flagged": false,
+              "note": null
+            },
+            "events": [
+              {
+                "event_id": "EVT-0000953",
+                "event_type": "delivery_notice_corrected",
+                "field_name": "lines[7].delivered_quantity",
+                "previous_value": "10",
+                "new_value": "8",
+                "reason_code": "transposed_quantity"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EXCESS_REQUIRES_NOTE",
+              "message": "delivered_quantity 12 exceeds ordered_quantity 10; supply a note explaining the excess.",
+              "field": "note"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_submission_header",
+      "goal": "Fixes a mis-keyed header on a recorded submission — the wrong bill number, wrong period-bearing document date, wrong printed total or received instant — in place, with the reason and the before/after values kept so the ledger accountant can see what changed.",
+      "behavior": "Applies to a recorded bill, credit note or delivery notice; only the fields supplied change. A document_date change re-derives period; a stated_total change re-evaluates total_mismatch; an applies_to_vendor_bill_number or period change re-evaluates unlinked_bill; a received_at change must stay at or before current_time and must not precede the Pacific date of document_date. Each supplied field writes its own header_corrected event with previous and new values, and revision increments once per successful call. Correcting a bill number onto one already held by another recorded submission of the same supplier and period is accepted and the corrected submission is flagged duplicate_candidate. The submission keeps its reference, files, lines and full history. Refuses when the submission is unknown, is not recorded (draft, superseded, withdrawn or duplicate must be handled by discard, supersede, withdraw or mark-duplicate), no field is supplied, the reason_code is outside miskeyed_bill_number/wrong_period/transposed_quantity/wrong_unit_price/wrong_unit/supplier_reissued/supplier_retracted/duplicate_arrival, or any field rule fails.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "the recorded submission to correct.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "miskeyed_bill_number, wrong_period, transposed_quantity, wrong_unit_price, wrong_unit, wrong_bill_line, supplier_reissued, supplier_retracted or duplicate_arrival.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "new bill or credit number, 2-30 characters from letters, digits, dot, dash, underscore or slash.",
+          "nullable": true,
+          "name": "vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "credit notes only, the corrected bill the credit credits.",
+          "nullable": true,
+          "name": "applies_to_vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected printed document number.",
+          "nullable": true,
+          "name": "supplier_document_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected YYYY-MM-DD date; the period is re-derived from its calendar month and it may not follow received_at's Pacific date.",
+          "nullable": true,
+          "name": "document_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "bills only, corrected YYYY-MM-DD due date not before document_date.",
+          "nullable": true,
+          "name": "due_date",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "corrected printed total in USD, up to 2 decimals.",
+          "nullable": true,
+          "name": "stated_total",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected ISO-8601 UTC instant, not later than the current instant.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected intake note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission": {
+              "submission_reference": "SUB-000101",
+              "document_type": "bill",
+              "status": "recorded",
+              "revision": 2,
+              "vendor_bill_number": "NW-4471",
+              "period": "2026-06",
+              "document_date": "2026-06-30",
+              "line_total": 1840.0,
+              "stated_total": 1840.0,
+              "total_mismatch": false,
+              "duplicate_candidate": false
+            },
+            "events": [
+              {
+                "event_id": "EVT-0000950",
+                "event_type": "header_corrected",
+                "field_name": "document_date",
+                "previous_value": "2026-07-06",
+                "new_value": "2026-06-30",
+                "reason_code": "wrong_period",
+                "note": "Supplier invoice month was June, not July"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_RECORDED",
+              "message": "Submission SUB-000104 is withdrawn; record a new submission instead of correcting it.",
+              "field": "submission_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_submission_line",
+      "goal": "Fixes one keyed line on a recorded bill or credit — a transposed quantity, a wrong unit price, a wrong unit or description — recomputing the line amount, the submission total and the total mismatch.",
+      "behavior": "Applies to one line of a recorded bill or credit note, addressed by line_number; only supplied fields change. amount is recomputed as quantity x unit_price rounded half-up to cents, the header line_total becomes the sum of all line amounts and total_mismatch is re-evaluated against stated_total. Revision increments once, and a line_corrected event records each changed field with previous and new values. Bill lines accept sku, description, quantity, ordered_quantity, unit_of_measure, unit_price and note; credit lines additionally accept credit_reason_code and related_bill_line_number. The line's position, the other lines, the files and the history are never removed. Refuses when the submission is unknown or not recorded, when the submission is a delivery notice (use correct_delivery_notice), when line_number does not exist, when no field is supplied, when reason_code is outside the closed set, or when a value fails its rule (quantity not greater than 0, negative unit_price, unit outside EA/CS/PK/KG/LB, unknown credit_reason_code).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "the recorded bill or credit submission.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "the existing line position to correct, as returned by get_submission.",
+          "name": "line_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "miskeyed_bill_number, wrong_period, transposed_quantity, wrong_unit_price, wrong_unit, wrong_bill_line, supplier_reissued, supplier_retracted or duplicate_arrival.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected supplier item code.",
+          "nullable": true,
+          "name": "sku",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected line description.",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "corrected quantity, greater than 0.",
+          "nullable": true,
+          "name": "quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "corrected ordered quantity as the supplier states it.",
+          "nullable": true,
+          "name": "ordered_quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected unit, EA, CS, PK, KG or LB.",
+          "nullable": true,
+          "name": "unit_of_measure",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "corrected USD unit price, at least 0, up to 4 decimals.",
+          "nullable": true,
+          "name": "unit_price",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "credit lines only, short_shipment, damaged_in_transit, pricing_error, return or duplicate_charge.",
+          "nullable": true,
+          "name": "credit_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "credit lines only, the bill line credited.",
+          "nullable": true,
+          "name": "related_bill_line_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected line note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_reference": "SUB-000101",
+            "revision": 2,
+            "line_total": 1830.4,
+            "stated_total": 1840.0,
+            "total_mismatch": true,
+            "line": {
+              "line_number": 7,
+              "sku": "NITRILE-GLV-M",
+              "description": "Nitrile gloves, medium (case of 100)",
+              "quantity": 10,
+              "ordered_quantity": 10,
+              "unit_of_measure": "CS",
+              "unit_price": 9.6,
+              "amount": 96.0
+            },
+            "events": [
+              {
+                "event_id": "EVT-0000951",
+                "event_type": "line_corrected",
+                "field_name": "lines[7].unit_price",
+                "previous_value": "8.64",
+                "new_value": "9.60",
+                "reason_code": "wrong_unit_price"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_A_LINE_SUBMISSION",
+              "message": "Submission SUB-000133 is a delivery notice; use correct_delivery_notice.",
+              "field": "submission_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_submission_draft",
+      "goal": "Abandons a staged draft — a blank scan, the wrong supplier, a document entered twice by mistake — without recording anything or consuming the supplier's bill number.",
+      "behavior": "Requires a submission_reference naming a draft; removes the draft and its lines from the working set, writes a draft_discarded event that keeps the draft's references and last known header values readable through list_submission_events, and returns the discarded reference. No other status can be discarded. The vendor bill number stays free for a later recording. Refuses when the reference is unknown or the record is not a draft (recorded, superseded, withdrawn or duplicate documents must be withdrawn, superseded or marked duplicate instead).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "the draft to discard, from save_submission_draft or list_submissions with status draft.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "why the draft is abandoned; kept on the draft_discarded event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "discarded": {
+              "submission_reference": "SUB-000124",
+              "document_type": "bill",
+              "status": "discarded",
+              "vendor_bill_number": "NW-4471",
+              "event_id": "EVT-0000944"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_A_DRAFT",
+              "message": "Submission SUB-000101 is recorded and cannot be discarded; withdraw, supersede or mark it duplicate instead.",
+              "field": "submission_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the clerk the closed vocabularies every other tool validates against, plus the current instant in America/Los_Angeles, so document dates, received instants, units, condition and reason codes are formed from catalog values instead of free text.",
+      "behavior": "Pure read; no state changes. Returns the document types, source channels, submission statuses, units of measure, condition codes, credit reason codes, correction/withdrawal reason codes, file categories, credit-status statements, and the payment terms and currency in force. Also returns the current instant as UTC and its Pacific rendering so a caller can tell what 'now' is before recording. Never returns supplier data (use search_suppliers) or another member's financial values.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_types": [
+              "bill",
+              "credit_note",
+              "delivery_notice"
+            ],
+            "source_channels": [
+              "portal_upload",
+              "email_attachment",
+              "supplier_api",
+              "paper_scan"
+            ],
+            "submission_statuses": [
+              "draft",
+              "recorded",
+              "superseded",
+              "withdrawn",
+              "duplicate"
+            ],
+            "units_of_measure": [
+              "EA",
+              "CS",
+              "PK",
+              "KG",
+              "LB"
+            ],
+            "condition_codes": [
+              "good",
+              "short",
+              "damaged",
+              "not_delivered"
+            ],
+            "credit_reason_codes": [
+              "short_shipment",
+              "damaged_in_transit",
+              "pricing_error",
+              "return",
+              "duplicate_charge"
+            ],
+            "correction_reason_codes": [
+              "miskeyed_bill_number",
+              "wrong_period",
+              "transposed_quantity",
+              "wrong_unit_price",
+              "wrong_unit",
+              "wrong_bill_line",
+              "supplier_reissued",
+              "supplier_retracted",
+              "duplicate_arrival"
+            ],
+            "file_categories": [
+              "invoice",
+              "credit_note",
+              "delivery_note",
+              "statement",
+              "other"
+            ],
+            "credit_status_statements": [
+              "unapplied",
+              "applied",
+              "not_stated"
+            ],
+            "terms": [
+              {
+                "term_name": "Net 30",
+                "term_days": 30
+              }
+            ],
+            "currencies": [
+              "USD"
+            ],
+            "now": {
+              "utc": "2026-07-20T14:00:00Z",
+              "local": "2026-07-20T07:00:00-07:00",
+              "time_zone": "America/Los_Angeles"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_submission",
+      "goal": "Full readback of one submission by its reference or by vendor bill number + period, so the clerk (and the ledger accountant's key) can see the header, all lines, cited credits and delivery notices, files, revision and supersession/duplicate chain, derived totals and current status.",
+      "behavior": "Pure read. Supply either submission_reference, or vendor_bill_number with period; supplying both is allowed and they must agree. By business key the response returns every arrival for that key newest first — recorded, superseded, withdrawn and duplicate — and names the upstream_fact reference: the recorded arrival that is not superseded, withdrawn or duplicate, earliest created among duplicates. For a bill it also returns the related credit notes and delivery notices recorded for the same supplier and period, each with the supplier's stated amounts and delivered quantities. Derived values are recomputed on read: received_at_local and occurred instants in America/Los_Angeles, line amounts, line_total, total_mismatch, unlinked_bill, excess_flagged and duplicate_candidate. Refuses when neither lookup form is given, or when the reference or business key matches no submission.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "member-local id such as SUB-000101, returned by every recording tool and list_submissions.",
+          "nullable": true,
+          "name": "submission_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the office-wide business key, e.g. NW-4471 or CN-118; used with period when no reference is given and also matches a delivery notice's own document number.",
+          "nullable": true,
+          "name": "vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "accounting period YYYY-MM scoping a business-key lookup.",
+          "nullable": true,
+          "name": "period",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "upstream_fact": "SUB-000101",
+            "submissions": [
+              {
+                "submission_reference": "SUB-000101",
+                "document_type": "bill",
+                "status": "recorded",
+                "revision": 1,
+                "duplicate_candidate": false,
+                "supplier": {
+                  "supplier_reference": "SUP-0001",
+                  "display_name": "Northwind Supplies",
+                  "supplier_account_number": "NW-10042",
+                  "term_name": "Net 30"
+                },
+                "vendor_bill_number": "NW-4471",
+                "applies_to_vendor_bill_number": null,
+                "period": "2026-07",
+                "supplier_document_number": "NW-4471",
+                "document_date": "2026-07-06",
+                "due_date": "2026-08-05",
+                "received_at": "2026-07-13T23:22:41Z",
+                "received_at_local": "2026-07-13T16:22:41-07:00",
+                "source_channel": "portal_upload",
+                "currency": "USD",
+                "stated_total": 1840.0,
+                "line_total": 1840.0,
+                "total_mismatch": false,
+                "supersedes_submission_reference": null,
+                "superseded_by_submission_reference": null,
+                "duplicate_of_submission_reference": null,
+                "referenced_credit_numbers": [
+                  "CN-118"
+                ],
+                "referenced_delivery_notice_numbers": [
+                  "DN-3312"
+                ],
+                "lines": [
+                  {
+                    "line_number": 7,
+                    "sku": "NITRILE-GLV-M",
+                    "description": "Nitrile gloves, medium (case of 100)",
+                    "quantity": 10,
+                    "ordered_quantity": 10,
+                    "unit_of_measure": "CS",
+                    "unit_price": 9.6,
+                    "amount": 96.0,
+                    "note": null
+                  }
+                ],
+                "files": [
+                  {
+                    "file_reference": "FILE-000301",
+                    "file_version": 1,
+                    "file_name": "DN-3312-northwind-2026-07-08.pdf",
+                    "content_type": "application/pdf",
+                    "size_bytes": 184320,
+                    "checksum_sha256": "9f2c...e41b",
+                    "category": "delivery_note",
+                    "status": "stored",
+                    "note": "Delivery notice for NW-4471",
+                    "uploaded_at": "2026-07-13T23:25:02Z"
+                  }
+                ],
+                "note": "Supplier submission received 2026-07-13; delivery notice DN-3312 attached",
+                "created_at": "2026-07-13T23:22:41Z"
+              }
+            ],
+            "related_credits": [
+              {
+                "submission_reference": "SUB-000102",
+                "vendor_bill_number": "CN-118",
+                "applies_to_vendor_bill_number": "NW-4471",
+                "status": "recorded",
+                "stated_total": 19.2,
+                "line_total": 19.2,
+                "stated_credit_status": "unapplied",
+                "unlinked_bill": false
+              }
+            ],
+            "related_delivery_notices": [
+              {
+                "submission_reference": "SUB-000103",
+                "supplier_document_number": "DN-3312",
+                "status": "recorded",
+                "lines": [
+                  {
+                    "line_number": 7,
+                    "bill_line_number": 7,
+                    "ordered_quantity": 10,
+                    "delivered_quantity": 8,
+                    "unit_of_measure": "CS",
+                    "condition_code": "short",
+                    "excess_flagged": false
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUBMISSION_NOT_FOUND",
+              "message": "No submission exists for vendor_bill_number NW-9999 in period 2026-07.",
+              "field": "vendor_bill_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_submission_events",
+      "goal": "Reads the append-only trail for one submission or for a whole vendor bill number, so the clerk and the ledger accountant can see every correction, supersession, withdrawal and duplicate marking with its reason and before/after values.",
+      "behavior": "Pure read, oldest event first. Supply submission_reference, or vendor_bill_number with an optional period to read the trail across all arrivals for that key (for a delivery notice the supplier_document_number is matched as well). Events are never edited or deleted, so events of superseded, withdrawn and duplicate submissions remain readable. Returns a page of events with pagination metadata; an empty trail is a successful page with total 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "read the trail of this submission only.",
+          "nullable": true,
+          "name": "submission_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "read the trail of every arrival for this business key, e.g. NW-4471 or CN-118; also matches a delivery notice's own document number.",
+          "nullable": true,
+          "name": "vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "optional YYYY-MM to narrow a business-key trail.",
+          "nullable": true,
+          "name": "period",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number, defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "rows per page, 1-100, defaults to 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_id": "EVT-0000901",
+                "submission_reference": "SUB-000101",
+                "vendor_bill_number": "NW-4471",
+                "period": "2026-07",
+                "event_type": "recorded",
+                "field_name": null,
+                "previous_value": null,
+                "new_value": "recorded",
+                "reason_code": null,
+                "note": "Bill received by portal upload",
+                "actor": "AP intake clerk",
+                "occurred_at": "2026-07-13T23:22:41Z",
+                "occurred_at_local": "2026-07-13T16:22:41-07:00"
+              },
+              {
+                "event_id": "EVT-0000950",
+                "submission_reference": "SUB-000101",
+                "vendor_bill_number": "NW-4471",
+                "period": "2026-06",
+                "event_type": "header_corrected",
+                "field_name": "document_date",
+                "previous_value": "2026-07-06",
+                "new_value": "2026-06-30",
+                "reason_code": "wrong_period",
+                "note": "Supplier invoice month was June, not July",
+                "actor": "AP intake clerk",
+                "occurred_at": "2026-07-20T14:00:00Z",
+                "occurred_at_local": "2026-07-20T07:00:00-07:00"
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LOOKUP_REQUIRED",
+              "message": "Supply submission_reference or vendor_bill_number.",
+              "field": "submission_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_submissions",
+      "goal": "Discovery across the intake queue by supplier, bill number, period, document type, status and received-date window, so the clerk can find what arrived for a close, review what was superseded or withdrawn, and locate a draft to finish.",
+      "behavior": "Pure read over all submissions including drafts and closed statuses, newest received first. All filters are optional and combine with AND; vendor_bill_number matches exactly and also matches a delivery notice's supplier_document_number so notices are findable by their own number. received_from and received_to are inclusive UTC instant bounds. Returns a page of summary rows (no line detail; use get_submission) with pagination metadata; an empty result is a successful page with total 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "restrict to one supplier master id.",
+          "nullable": true,
+          "name": "supplier_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "exact bill or credit number, e.g. NW-4471; also matches a delivery notice's own document number.",
+          "nullable": true,
+          "name": "vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "accounting period YYYY-MM, e.g. 2026-07.",
+          "nullable": true,
+          "name": "period",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "bill, credit_note or delivery_notice.",
+          "nullable": true,
+          "name": "document_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "draft, recorded, superseded, withdrawn or duplicate.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "inclusive lower bound on received_at, ISO-8601 UTC.",
+          "nullable": true,
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "inclusive upper bound on received_at, ISO-8601 UTC.",
+          "nullable": true,
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number, defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "rows per page, 1-100, defaults to 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "submission_reference": "SUB-000101",
+                "document_type": "bill",
+                "status": "recorded",
+                "supplier_reference": "SUP-0001",
+                "supplier_display_name": "Northwind Supplies",
+                "vendor_bill_number": "NW-4471",
+                "period": "2026-07",
+                "document_date": "2026-07-06",
+                "received_at": "2026-07-13T23:22:41Z",
+                "received_at_local": "2026-07-13T16:22:41-07:00",
+                "stated_total": 1840.0,
+                "line_total": 1840.0,
+                "total_mismatch": false,
+                "revision": 1,
+                "duplicate_candidate": false
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "mark_duplicate_submission",
+      "goal": "Marks a second arrival of the same supplier document — the portal upload plus the emailed copy — as a duplicate of the primary submission, so the primary stays the single upstream fact while the second arrival remains inspectable.",
+      "behavior": "Requires a recorded submission to mark and, when omitted, resolves the primary as the earliest created recorded submission for the same supplier + vendor_bill_number + period (for a delivery notice, the same supplier + supplier_document_number + period). Both records must share the same supplier and key; the target must not be the primary itself. Sets the target's status to duplicate with duplicate_of_submission_reference naming the primary, writes a duplicate_marked event on the target with reason_code duplicate_arrival, and leaves the primary's status, lines, files and totals untouched. Both records stay readable; only the primary counts as the upstream fact. Refuses when either submission is unknown, the target is not recorded, the resolved or supplied primary is not recorded, the two records do not share the same supplier and business key, or the target is already the primary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "the later recorded arrival to mark duplicate.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the primary it duplicates; omit to use the earliest created recorded submission for the same supplier and business key.",
+          "nullable": true,
+          "name": "duplicate_of_submission_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "where the duplicate came from, e.g. \"same PDF arrived by email after the portal upload\".",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission": {
+              "submission_reference": "SUB-000141",
+              "document_type": "bill",
+              "status": "duplicate",
+              "duplicate_of_submission_reference": "SUB-000101",
+              "vendor_bill_number": "NW-4471",
+              "period": "2026-07"
+            },
+            "primary": {
+              "submission_reference": "SUB-000101",
+              "status": "recorded"
+            },
+            "event": {
+              "event_id": "EVT-0000962",
+              "event_type": "duplicate_marked",
+              "field_name": "status",
+              "previous_value": "recorded",
+              "new_value": "duplicate",
+              "reason_code": "duplicate_arrival"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "KEY_MISMATCH",
+              "message": "SUB-000142 is for bill NW-4502 period 2026-07 and does not duplicate SUB-000101 (NW-4471).",
+              "field": "duplicate_of_submission_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_bill_submission",
+      "goal": "Records the supplier's bill as the office received it — bill number, printed document date, quantity and unit-price lines, cited credits and delivery notices — producing the recorded submission the ledger accountant matches by vendor bill number plus period.",
+      "behavior": "Creates a bill submission at revision 1 with status recorded, or promotes an existing draft when submission_reference names one (the draft's values are used unless overridden and the draft's reference becomes the recorded submission; its lines are replaced when lines are supplied). The accounting period is derived from document_date's Pacific calendar month and is never caller-supplied; due_date defaults to document_date + 30 days; received_at defaults to the current instant; supplier_document_number defaults to vendor_bill_number. Each line amount is quantity x unit_price rounded half-up to cents, line_total is their sum, and total_mismatch is true when stated_total is present and differs by any cent. Writes a recorded event and returns the full submission with lines. When another recorded bill submission already holds the same supplier + vendor_bill_number + period, the recording is accepted and the new arrival is flagged duplicate_candidate, leaving the earlier arrival as the primary upstream fact; superseded and withdrawn submissions never block. Refuses when the supplier is unknown or inactive, currency is not USD, the bill number is malformed, lines are empty or not contiguous from 1, quantity is not greater than 0, unit_of_measure is outside EA/CS/PK/KG/LB, document_date is later than the Pacific date of received_at, received_at is later than current_time, or the named draft is not a draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "active supplier master id from search_suppliers.",
+          "name": "supplier_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "the supplier's bill number, e.g. NW-4471; the office-wide business key, 2-30 characters from letters, digits, dot, dash, underscore or slash.",
+          "name": "vendor_bill_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD invoice date printed by the supplier; the accounting period is its calendar month and it may not follow the Pacific date of received_at.",
+          "name": "document_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "portal_upload, email_attachment, supplier_api or paper_scan.",
+          "name": "source_channel",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "bill line objects, line_number contiguous from 1, each with description, quantity greater than 0, unit_price at least 0 and at most 4 decimals, unit_of_measure (EA/CS/PK/KG/LB), plus optional sku, ordered_quantity, supplier_line_reference and note. amount is derived and must not be supplied.",
+          "items": {
+            "type": "object"
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "draft from save_submission_draft to promote; its values are used unless overridden and its reference is kept.",
+          "nullable": true,
+          "name": "submission_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the printed invoice number, defaults to vendor_bill_number.",
+          "nullable": true,
+          "name": "supplier_document_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD, defaults to document_date + 30 days (Net 30) and may not precede document_date.",
+          "nullable": true,
+          "name": "due_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 UTC instant, defaults to the current instant and may not be later than it.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "must be USD when supplied.",
+          "nullable": true,
+          "name": "currency",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "total printed on the bill in USD, up to 2 decimals; omit when the bill prints none.",
+          "nullable": true,
+          "name": "stated_total",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "credit numbers the bill cites, e.g. [\"CN-118\"].",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "referenced_credit_numbers",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "delivery-notice numbers cited.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "referenced_delivery_notice_numbers",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "intake note, e.g. which delivery notice came with the bill.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission": {
+              "submission_reference": "SUB-000131",
+              "document_type": "bill",
+              "status": "recorded",
+              "revision": 1,
+              "duplicate_candidate": false,
+              "supplier": {
+                "supplier_reference": "SUP-0001",
+                "display_name": "Northwind Supplies",
+                "supplier_account_number": "NW-10042"
+              },
+              "vendor_bill_number": "NW-4471",
+              "period": "2026-07",
+              "supplier_document_number": "NW-4471",
+              "document_date": "2026-07-06",
+              "due_date": "2026-08-05",
+              "received_at": "2026-07-20T14:00:00Z",
+              "received_at_local": "2026-07-20T07:00:00-07:00",
+              "source_channel": "portal_upload",
+              "currency": "USD",
+              "stated_total": 1840.0,
+              "line_total": 1840.0,
+              "total_mismatch": false,
+              "referenced_credit_numbers": [
+                "CN-118"
+              ],
+              "referenced_delivery_notice_numbers": [
+                "DN-3312"
+              ],
+              "lines": [
+                {
+                  "line_number": 7,
+                  "sku": "NITRILE-GLV-M",
+                  "description": "Nitrile gloves, medium (case of 100)",
+                  "quantity": 10,
+                  "ordered_quantity": 10,
+                  "unit_of_measure": "CS",
+                  "unit_price": 9.6,
+                  "amount": 96.0
+                }
+              ],
+              "note": "Delivery notice DN-3312 came with the bill",
+              "created_at": "2026-07-20T14:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_LINES",
+              "message": "lines must be numbered contiguously from 1.",
+              "field": "lines"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_credit_submission",
+      "goal": "Records a credit note the supplier issued — its own credit number, the bill it credits, reason-coded lines and the supplier's statement about whether it has been applied — so the ledger accountant can find CN-118 by bill number and period.",
+      "behavior": "Creates a credit_note submission at revision 1 with status recorded, or promotes a draft when submission_reference names one. vendor_bill_number is the credit's own number (e.g. CN-118) and applies_to_vendor_bill_number is the bill it credits (e.g. NW-4471); the period derives from document_date's Pacific calendar month. stated_credit_status records only what the supplier states (unapplied, applied, not_stated) and never asserts an applied balance. When no recorded bill submission for the same supplier and period carries applies_to_vendor_bill_number, the credit is still accepted and flagged unlinked_bill true, because a credit may arrive before the bill. Line amounts, line_total and total_mismatch are derived exactly as for bills. Writes a recorded event and returns the submission with lines. When another recorded credit for the same supplier + credit number + period exists the arrival is accepted and flagged duplicate_candidate. Refuses on unknown or inactive supplier, non-USD currency, malformed credit number, empty or non-contiguous lines, quantity not greater than 0, unit outside the closed set, unknown credit_reason_code, document_date after received_at's Pacific date, received_at after current_time, or a named draft that is not a draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "active supplier master id from search_suppliers.",
+          "name": "supplier_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "the credit note's own number, e.g. CN-118.",
+          "name": "vendor_bill_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "the supplier bill the credit credits, e.g. NW-4471; the credit is still accepted when no recorded bill exists yet and then reads unlinked_bill true.",
+          "name": "applies_to_vendor_bill_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD credit date; the period is its calendar month and it may not follow the Pacific date of received_at.",
+          "name": "document_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "portal_upload, email_attachment, supplier_api or paper_scan.",
+          "name": "source_channel",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "credit line objects, line_number contiguous from 1, each with description, quantity greater than 0, unit_price at least 0 and at most 4 decimals, credit_reason_code (short_shipment, damaged_in_transit, pricing_error, return, duplicate_charge) and optional related_bill_line_number and note. amount is derived.",
+          "items": {
+            "type": "object"
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "draft from save_submission_draft to promote.",
+          "nullable": true,
+          "name": "submission_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the printed credit number, defaults to vendor_bill_number.",
+          "nullable": true,
+          "name": "supplier_document_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 UTC instant, defaults to the current instant.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "must be USD when supplied.",
+          "nullable": true,
+          "name": "currency",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "credit total printed on the note in USD.",
+          "nullable": true,
+          "name": "stated_total",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the supplier's own statement, unapplied, applied or not_stated (default); recorded as their word only.",
+          "nullable": true,
+          "name": "stated_credit_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "intake note kept with the credit submission.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission": {
+              "submission_reference": "SUB-000132",
+              "document_type": "credit_note",
+              "status": "recorded",
+              "revision": 1,
+              "duplicate_candidate": false,
+              "supplier": {
+                "supplier_reference": "SUP-0001",
+                "display_name": "Northwind Supplies"
+              },
+              "vendor_bill_number": "CN-118",
+              "applies_to_vendor_bill_number": "NW-4471",
+              "period": "2026-07",
+              "supplier_document_number": "CN-118",
+              "document_date": "2026-07-14",
+              "due_date": null,
+              "received_at": "2026-07-20T14:00:00Z",
+              "received_at_local": "2026-07-20T07:00:00-07:00",
+              "source_channel": "portal_upload",
+              "currency": "USD",
+              "stated_total": 19.2,
+              "line_total": 19.2,
+              "total_mismatch": false,
+              "stated_credit_status": "unapplied",
+              "unlinked_bill": false,
+              "lines": [
+                {
+                  "line_number": 1,
+                  "description": "Short shipment on NW-4471 line 7 (2 of 10 units)",
+                  "quantity": 2,
+                  "unit_price": 9.6,
+                  "amount": 19.2,
+                  "credit_reason_code": "short_shipment",
+                  "related_bill_line_number": 7
+                }
+              ],
+              "note": null,
+              "created_at": "2026-07-20T14:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REASON_CODE",
+              "message": "credit_reason_code must be one of short_shipment, damaged_in_transit, pricing_error, return, duplicate_charge.",
+              "field": "lines[1].credit_reason_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_notice",
+      "goal": "Records the supplier's delivery note or packing slip with the ordered and delivered quantity per line, giving the bookkeeper the per-line received evidence (line 7: 10 ordered, 8 delivered) it copies into the reconciliation workbook.",
+      "behavior": "Creates a delivery_notice submission at revision 1 with status recorded, or promotes a draft when submission_reference names one. The notice is keyed by supplier_document_number (e.g. DN-3312); vendor_bill_number is optional because a notice may arrive before the invoice, and when supplied it links the notice to that bill number for the same supplier and period. Each line's excess_flagged is derived as delivered_quantity greater than ordered_quantity and is accepted only when the line carries a note. A delivered quantity below the ordered quantity is valid evidence, not an error. When a line names bill_line_number it must exist on a recorded bill submission for the same supplier, vendor_bill_number and period, otherwise the whole call is refused. Writes a recorded event and returns the submission with lines. A second recorded notice with the same supplier + supplier_document_number + period is accepted and flagged duplicate_candidate. Refuses on unknown or inactive supplier, negative delivered_quantity, a condition_code outside good/short/damaged/not_delivered, a unit outside the closed set, empty or non-contiguous lines, an unknown bill line reference, document_date after received_at's Pacific date, or received_at after current_time.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "active supplier master id from search_suppliers.",
+          "name": "supplier_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "the notice's own number as printed, e.g. DN-3312; it is the notice's business key.",
+          "name": "supplier_document_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD date printed on the delivery note; the period is its calendar month.",
+          "name": "document_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "portal_upload, email_attachment, supplier_api or paper_scan.",
+          "name": "source_channel",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "delivery line objects, line_number contiguous from 1, each with description, delivered_quantity at least 0, unit_of_measure (EA/CS/PK/KG/LB), condition_code (good, short, damaged, not_delivered) and optional bill_line_number, sku, ordered_quantity and note; note is required when delivered exceeds ordered.",
+          "items": {
+            "type": "object"
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "optional supplier bill number the notice relates to; omit when the invoice has not arrived yet.",
+          "nullable": true,
+          "name": "vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "draft from save_submission_draft to promote.",
+          "nullable": true,
+          "name": "submission_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 UTC instant, defaults to the current instant.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "intake note for the whole notice.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission": {
+              "submission_reference": "SUB-000133",
+              "document_type": "delivery_notice",
+              "status": "recorded",
+              "revision": 1,
+              "duplicate_candidate": false,
+              "supplier": {
+                "supplier_reference": "SUP-0001",
+                "display_name": "Northwind Supplies"
+              },
+              "vendor_bill_number": "NW-4471",
+              "period": "2026-07",
+              "supplier_document_number": "DN-3312",
+              "document_date": "2026-07-08",
+              "received_at": "2026-07-20T14:00:00Z",
+              "received_at_local": "2026-07-20T07:00:00-07:00",
+              "source_channel": "paper_scan",
+              "currency": "USD",
+              "lines": [
+                {
+                  "line_number": 7,
+                  "bill_line_number": 7,
+                  "sku": "NITRILE-GLV-M",
+                  "description": "Nitrile gloves, medium (case of 100)",
+                  "ordered_quantity": 10,
+                  "delivered_quantity": 8,
+                  "unit_of_measure": "CS",
+                  "condition_code": "short",
+                  "excess_flagged": false,
+                  "note": null
+                }
+              ],
+              "note": null,
+              "created_at": "2026-07-20T14:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_BILL_LINE",
+              "message": "bill_line_number 12 does not exist on recorded bill NW-4471 for period 2026-07.",
+              "field": "lines[3].bill_line_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_submission_draft",
+      "goal": "Stages a supplier document the clerk has not finished keying, so a half-entered bill, credit or delivery notice can be worked on across calls without becoming the upstream fact the ledger accountant reads.",
+      "behavior": "Without submission_reference creates a new draft and returns its submission_reference; with a submission_reference that names an existing draft, updates that draft in place (fields omitted are left unchanged, a supplied lines array replaces the draft's lines). Validates the same field rules as the recording tools (active supplier, USD, bill-number format, contiguous lines, closed unit/condition/reason codes, document_date not after received_at's Pacific date, received_at not after current_time) but consumes no business key and is invisible to every other member. Derives line amounts, line_total, total_mismatch and period from document_date. Writes a draft_saved event. Refuses when the supplier is unknown or inactive, when the referenced record is not a draft, or when any field rule fails; a draft whose vendor_bill_number matches a recorded submission is allowed, since drafts are not facts.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "existing draft to update; omit to create one. Omitted fields keep their draft value and a supplied lines array replaces the draft's lines.",
+          "nullable": true,
+          "name": "submission_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "active supplier master id from search_suppliers; required on create.",
+          "nullable": true,
+          "name": "supplier_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "bill, credit_note or delivery_notice; required on create and fixed afterwards.",
+          "nullable": true,
+          "name": "document_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the supplier's bill number (bill), the credit's own number such as CN-118 (credit_note), or the linked bill number (optional on a delivery notice).",
+          "nullable": true,
+          "name": "vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "credit notes only, the bill credited.",
+          "nullable": true,
+          "name": "applies_to_vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the supplier's printed document number.",
+          "nullable": true,
+          "name": "supplier_document_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD; the period is derived from its calendar month and it may not follow the Pacific date of received_at.",
+          "nullable": true,
+          "name": "document_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "bills only, YYYY-MM-DD, defaults to document_date + 30 days.",
+          "nullable": true,
+          "name": "due_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 UTC instant, defaults to the current instant and may not be later than it.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "portal_upload, email_attachment, supplier_api or paper_scan.",
+          "nullable": true,
+          "name": "source_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "must be USD when supplied.",
+          "nullable": true,
+          "name": "currency",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "total the supplier printed, USD, up to 2 decimals.",
+          "nullable": true,
+          "name": "stated_total",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "line objects replacing any existing draft lines; each has line_number contiguous from 1, description, quantity, unit_price, unit_of_measure, plus the per-type keys (bill: sku, ordered_quantity, supplier_line_reference; credit: credit_reason_code, related_bill_line_number; delivery notice: delivered_quantity, condition_code, bill_line_number, sku, ordered_quantity). amount is derived and must not be supplied.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "lines",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "bills only, credit numbers the bill cites.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "referenced_credit_numbers",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "bills only, notice numbers cited.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "referenced_delivery_notice_numbers",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "credit notes only, unapplied, applied or not_stated.",
+          "nullable": true,
+          "name": "stated_credit_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "intake note kept with the draft.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "submission_reference": "SUB-000124",
+              "document_type": "bill",
+              "status": "draft",
+              "revision": 1,
+              "supplier_reference": "SUP-0001",
+              "vendor_bill_number": "NW-4471",
+              "period": "2026-07",
+              "supplier_document_number": "NW-4471",
+              "document_date": "2026-07-06",
+              "due_date": "2026-08-05",
+              "received_at": "2026-07-20T14:00:00Z",
+              "received_at_local": "2026-07-20T07:00:00-07:00",
+              "source_channel": "portal_upload",
+              "currency": "USD",
+              "stated_total": 1840.0,
+              "line_total": 1840.0,
+              "total_mismatch": false,
+              "line_count": 12,
+              "note": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUPPLIER_INACTIVE",
+              "message": "Supplier SUP-0004 is inactive and cannot receive new submissions.",
+              "field": "supplier_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_suppliers",
+      "goal": "Lets the clerk resolve the supplier master record before staging or recording anything, by trading name, company name or the supplier's account number with the office; the returned supplier_reference is the value every submission tool requires.",
+      "behavior": "Pure read over the shipped supplier master, case-insensitive substring match on display_name, company_name or supplier_account_number. With no query it lists all suppliers so a clerk can browse. Omit active to see both active and inactive suppliers; an inactive supplier can still be found and read but cannot be used to create a draft or record a submission. Returns a page of supplier rows with pagination metadata; an empty result is a successful page with total 0, not a refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "case-insensitive text matched against display_name, company_name and supplier_account_number. Omit to browse all.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true for active suppliers only, false for inactive only; omit to return both.",
+          "nullable": true,
+          "name": "active",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number, defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "rows per page, 1-100, defaults to 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "supplier_reference": "SUP-0001",
+                "supplier_account_number": "NW-10042",
+                "display_name": "Northwind Supplies",
+                "company_name": "Northwind Supplies LLC",
+                "primary_email": "ap@northwindsupplies.example",
+                "currency": "USD",
+                "term_name": "Net 30",
+                "term_days": 30,
+                "active": true
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_submission",
+      "goal": "Replaces a recorded submission when the supplier reissues the same document with different content, creating the next revision with the corrected lines and totals while the version the ledger accountant already matched stays readable and referenceable.",
+      "behavior": "Requires a recorded submission and a reason_code of supplier_reissued (a retracted document is withdrawn, and a mis-keyed field is corrected in place). Creates a new submission of the same document_type and supplier at revision = prior revision + 1 with status recorded, copies the prior header and lines, applies any supplied header fields and replaces the lines when lines are supplied, and re-derives period from document_date, each amount, line_total, total_mismatch and unlinked_bill. The prior submission becomes superseded with superseded_by_submission_reference pointing at the new revision; it keeps its own lines, files, reference and event trail and no longer counts as the upstream fact, so the vendor bill number + period resolves to the new revision. Writes a superseded event on the prior record and a recorded event on the new one, and returns both references. Files are not copied automatically: attach the reissued scan to the new revision with attach_submission_file. Refuses when the prior submission is unknown or not recorded, the reason code is not supplier_reissued, a supplied value fails its field rule, or the lines are empty, non-contiguous or carry an unknown unit or reason code.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "the recorded submission being replaced.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "must be supplier_reissued; retract with withdraw_submission and fix mis-keyed values with the correct_* tools.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "why the document was reissued and what changed.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the reissued document's printed number when it changed.",
+          "nullable": true,
+          "name": "supplier_document_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the bill or credit number on the reissued document, when it changed.",
+          "nullable": true,
+          "name": "vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the reissued YYYY-MM-DD date; the new revision's period is derived from it.",
+          "nullable": true,
+          "name": "document_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "bills only, the reissued YYYY-MM-DD due date.",
+          "nullable": true,
+          "name": "due_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 UTC instant the reissued copy arrived, defaults to the current instant.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "how the reissued copy arrived.",
+          "nullable": true,
+          "name": "source_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "total printed on the reissued document in USD.",
+          "nullable": true,
+          "name": "stated_total",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "replacement line objects in the same per-document-type shape as the recording tools; omit to keep the prior revision's lines.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "lines",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "bills only, replacement cited credit numbers.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "referenced_credit_numbers",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "bills only, replacement cited notice numbers.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "referenced_delivery_notice_numbers",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "superseded": {
+              "submission_reference": "SUB-000101",
+              "status": "superseded",
+              "revision": 1,
+              "superseded_by_submission_reference": "SUB-000140"
+            },
+            "replacement": {
+              "submission_reference": "SUB-000140",
+              "document_type": "bill",
+              "status": "recorded",
+              "revision": 2,
+              "vendor_bill_number": "NW-4471",
+              "period": "2026-07",
+              "supersedes_submission_reference": "SUB-000101",
+              "stated_total": 1820.8,
+              "line_total": 1820.8,
+              "total_mismatch": false,
+              "line_count": 12
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REASON_CODE",
+              "message": "reason_code must be supplier_reissued; correct mis-keyed fields with correct_submission_header or correct_submission_line.",
+              "field": "reason_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_submission",
+      "goal": "Retracts a recorded submission the supplier issued in error or sent to the wrong office, so it stops being the upstream fact while its reference, files, lines and history stay readable and its vendor bill number becomes recordable again.",
+      "behavior": "Requires a recorded submission and a reason_code of supplier_retracted or miskeyed_bill_number. Sets status withdrawn, keeps every line, file and event readable, and writes a withdrawn event recording the previous status and the reason. A withdrawn submission never blocks a later genuine document for the same supplier + vendor bill number + period, and it stays resolvable by reference and by bill number + period (flagged as no longer the upstream fact) rather than disappearing. Refuses when the submission is unknown, already withdrawn, superseded or duplicate, or the reason code is outside supplier_retracted/miskeyed_bill_number.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "the recorded submission to retract.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "supplier_retracted when the supplier withdrew the document, miskeyed_bill_number when it belongs to a different supplier bill.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "what the supplier said when retracting the document.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission": {
+              "submission_reference": "SUB-000101",
+              "document_type": "bill",
+              "status": "withdrawn",
+              "revision": 1,
+              "vendor_bill_number": "NW-4471",
+              "period": "2026-07",
+              "line_total": 1840.0
+            },
+            "event": {
+              "event_id": "EVT-0000960",
+              "event_type": "withdrawn",
+              "field_name": "status",
+              "previous_value": "recorded",
+              "new_value": "withdrawn",
+              "reason_code": "supplier_retracted"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALREADY_CLOSED",
+              "message": "Submission SUB-000140 is superseded and cannot be withdrawn.",
+              "field": "submission_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

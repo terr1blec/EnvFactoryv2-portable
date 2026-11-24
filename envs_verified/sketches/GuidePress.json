@@ -1,0 +1,1663 @@
+{
+  "name": "GuidePress",
+  "description": "CityMuseum's public-guide publication console for the exhibition Working Water: Port Agnes Harbor Trades. The digital publications coordinator records issued guide versions, stages and publishes numbered visitor-guide versions, supersedes or withdraws them with coded reasons, and serves the public guide page and revision history.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ExhibitionPage",
+      "role": "The single public exhibition page GuidePress publishes to; holds the exhibition display facts and the page publication pointers that every publish, withdraw and public read works against.",
+      "visibility": "direct",
+      "lifecycle": "Exists at open as the page fixture working-water with no publication. Read by get_reference_data, get_exhibition_page and get_public_guide; current_publication_version is advanced only by publish_guide_version, and published_publication_version is set by publish_guide_version and cleared by withdraw_publication_version.",
+      "fields": [
+        {
+          "name": "page_key",
+          "type": "string",
+          "description": "Stable public slug of the page, working-water; the key every GuidePress tool takes."
+        },
+        {
+          "name": "exhibition_title",
+          "type": "string",
+          "description": "Public title: Working Water: Port Agnes Harbor Trades."
+        },
+        {
+          "name": "gallery",
+          "type": "string",
+          "description": "River Gallery."
+        },
+        {
+          "name": "public_path",
+          "type": "string",
+          "description": "Public URL path of the exhibition guide page."
+        },
+        {
+          "name": "opens_on",
+          "type": "string",
+          "description": "Exhibition opening calendar date 2026-10-03 in America/Chicago; display only, never an eligibility input."
+        },
+        {
+          "name": "closes_on",
+          "type": "string",
+          "description": "Exhibition closing calendar date 2027-01-10 in America/Chicago; display only."
+        },
+        {
+          "name": "open_hours",
+          "type": "string",
+          "description": "Tuesday-Sunday 10:00-17:00 America/Chicago; display only."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "America/Chicago; all public dates and hours are local to it."
+        },
+        {
+          "name": "guide_freeze_on",
+          "type": "string",
+          "description": "Guide freeze date 2026-09-18; a display and audit signal only - publishing, superseding and withdrawing after it stay possible and a publication after it is flagged as late."
+        },
+        {
+          "name": "current_publication_version",
+          "type": "integer",
+          "description": "Head of the page's publication numbering: the highest allocated publication_version, or null before the first publication. This is the concurrency token publish and withdraw must present as expected_current_publication_version."
+        },
+        {
+          "name": "published_publication_version",
+          "type": "integer",
+          "description": "The publication_version currently in status published, or null when no guide is published (never published, or the head was withdrawn)."
+        }
+      ]
+    },
+    {
+      "name": "GuideVersionRecord",
+      "role": "The coordinator's transcription of the numbered guide version the exhibition editor issued in ExhibitionDesk, bound to one approved selection version; it is the only content GuidePress may publish and it carries labels and sections verbatim.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_guide_version, amended by correct_guide_version only while it has never backed a publication version, terminated by record_guide_version_notice (withdrawn). Read by get_guide_version, list_guide_versions, create_publication_draft and publish_guide_version; every publication version it backs is listed in backing_publication_versions.",
+      "fields": [
+        {
+          "name": "guide_version_id",
+          "type": "string",
+          "description": "GuidePress-local opaque identifier gv_NNNN, unique and never renumbered; the handle every tool uses to name a guide version."
+        },
+        {
+          "name": "page_key",
+          "type": "string",
+          "description": "Page the guide version belongs to."
+        },
+        {
+          "name": "guide_version_number",
+          "type": "integer",
+          "description": "The editor's own numbering, 1 or greater, unique per page; correctable only before the record backs any publication version."
+        },
+        {
+          "name": "guide_reference",
+          "type": "string",
+          "description": "Opaque editor reference carried from the issued guide version, for example ED-2026-014."
+        },
+        {
+          "name": "selection_version_number",
+          "type": "integer",
+          "description": "Number of the approved SelectionDesk selection version this guide version is bound to; carried and displayed, never resolved or verified locally."
+        },
+        {
+          "name": "revision_note",
+          "type": "string",
+          "description": "Editor's revision note for this guide version; the default public revision note of a publication made from it."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant the editor issued the guide version; may not be later than the operator clock."
+        },
+        {
+          "name": "labels",
+          "type": "array",
+          "description": "Ordered object labels exactly as issued: each {object_number (CollectionIndex stable object identifier, carried not resolved), label_title, attribution_text, credit_line?}. At least one required."
+        },
+        {
+          "name": "sections",
+          "type": "array",
+          "description": "Ordered visitor-guide sections exactly as issued: each {heading, body}. At least one required."
+        },
+        {
+          "name": "guide_status",
+          "type": "string",
+          "description": "issued | withdrawn. Only issued guide versions may be published; withdrawn is terminal for the guide version."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant the editor's withdrawal notice was recorded; null while issued."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Note recorded with the editor's withdrawal notice; null while issued."
+        },
+        {
+          "name": "backing_publication_versions",
+          "type": "array",
+          "description": "Derived: publication versions whose content came from this guide version, ascending; empty means the record may still be corrected."
+        },
+        {
+          "name": "page_state",
+          "type": "string",
+          "description": "Derived page standing, first match wins: current (backs the published version), superseded (backs a superseded version), withdrawn (backs only withdrawn versions), unpublished (backs nothing)."
+        }
+      ]
+    },
+    {
+      "name": "PublicationDraft",
+      "role": "A staged, publicly invisible intent to publish one issued guide version, so the coordinator can prepare, re-target or abandon a publication before it is numbered.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_publication_draft (at most one open draft per page), re-targeted or re-noted by update_publication_draft, removed by discard_publication_draft or consumed by a successful publish_guide_version; never appears in any public projection.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "GuidePress-local opaque identifier dr_NNNN."
+        },
+        {
+          "name": "page_key",
+          "type": "string",
+          "description": "Page the draft will publish to."
+        },
+        {
+          "name": "guide_version_id",
+          "type": "string",
+          "description": "Guide version the draft would publish; must be issued and must not be the currently published guide version."
+        },
+        {
+          "name": "revision_note",
+          "type": "string",
+          "description": "Public-safe revision note to use; null means the guide version's own revision_note applies at publish time."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the draft was staged."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the last update; equals created_at until update_publication_draft runs."
+        }
+      ]
+    },
+    {
+      "name": "PublicationVersion",
+      "role": "One numbered published version of the visitor guide on the exhibition page; the immutable ledger entry the public page and public revision history are served from.",
+      "visibility": "direct",
+      "lifecycle": "Allocated by publish_guide_version as publication_version = page current_publication_version + 1 with status published, which also sets the previous published version to superseded. Terminated by withdraw_publication_version (status withdrawn, terminal for that version). Read by get_publication_version, list_publication_versions, get_public_guide and get_public_revision_history; never edited or deleted after publication.",
+      "fields": [
+        {
+          "name": "publication_version",
+          "type": "integer",
+          "description": "Sequential per page from 1, never reused or renumbered; the page's concurrency token after publication."
+        },
+        {
+          "name": "page_key",
+          "type": "string",
+          "description": "Page this publication version belongs to."
+        },
+        {
+          "name": "guide_version_id",
+          "type": "string",
+          "description": "Guide version whose labels, sections and binding this version published."
+        },
+        {
+          "name": "guide_version_number",
+          "type": "integer",
+          "description": "Editor's guide version number at publication time, copied for readback."
+        },
+        {
+          "name": "selection_version_number",
+          "type": "integer",
+          "description": "Approved selection version carried by that guide version; shown publicly so a visitor guide can be tied to its approved selection."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "published | superseded | withdrawn. At most one version per page is published."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant of publication from the operator clock; immutable."
+        },
+        {
+          "name": "published_by",
+          "type": "string",
+          "description": "Internal staff actor of the publication; never exposed publicly."
+        },
+        {
+          "name": "revision_note",
+          "type": "string",
+          "description": "Public-safe revision note: the supplied note, else the draft's note, else the guide version's revision_note; immutable."
+        },
+        {
+          "name": "supersedes_publication_version",
+          "type": "integer",
+          "description": "The publication version this one replaced, or null for version 1."
+        },
+        {
+          "name": "superseded_by",
+          "type": "integer",
+          "description": "The publication version that replaced this one, or null."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "UTC instant this version was superseded, or null."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant of withdrawal, or null."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "Code from the withdrawal_reason_code catalog when withdrawn, else null."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Coordinator's public withdrawal note when withdrawn, else null."
+        },
+        {
+          "name": "content_digest",
+          "type": "string",
+          "description": "SHA-256 hex of the exact public payload served for this version, so the coordinator can prove what was on display; internal."
+        },
+        {
+          "name": "late_after_freeze",
+          "type": "boolean",
+          "description": "True when this version was published after the page's guide_freeze_on date in America/Chicago; an audit flag only, never a block."
+        },
+        {
+          "name": "attention_reason",
+          "type": "string",
+          "description": "Internal flag set when the editor withdraws the guide version backing this version while it is current; null otherwise. Never exposed publicly and never changes the public page by itself."
+        }
+      ]
+    },
+    {
+      "name": "PublicationEvent",
+      "role": "Internal append-only audit trail of every GuidePress record, draft, publication and withdrawal action, so the coordinator can trace how a public version came to be.",
+      "visibility": "internal",
+      "lifecycle": "Appended only, by record_guide_version, correct_guide_version, record_guide_version_notice, create_publication_draft, update_publication_draft, discard_publication_draft, publish_guide_version and withdraw_publication_version. Read by list_publication_events; never edited, deleted or exposed publicly.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Opaque identifier ev_NNNN in append order."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant from the operator clock."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "The signed-in publications coordinator."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "guide_version_recorded | guide_version_corrected | guide_version_notice_recorded | draft_created | draft_updated | draft_discarded | published | superseded | withdrawn."
+        },
+        {
+          "name": "page_key",
+          "type": "string",
+          "description": "Page the event concerns."
+        },
+        {
+          "name": "guide_version_id",
+          "type": "string",
+          "description": "Guide version the event concerns, or null."
+        },
+        {
+          "name": "publication_version",
+          "type": "integer",
+          "description": "Publication version the event concerns, or null."
+        },
+        {
+          "name": "late",
+          "type": "boolean",
+          "description": "True on published events that fell after the guide freeze date."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Short machine-written description of the recorded change."
+        }
+      ]
+    },
+    {
+      "name": "PublicGuideProjection",
+      "role": "The public-safe view of the exhibition page and its current guide, derived on every read so a visitor never sees drafts, superseded content, staff identities, internal ids or digests.",
+      "visibility": "indirect",
+      "lifecycle": "Never stored; derived by get_public_guide from the ExhibitionPage, the published PublicationVersion and its GuideVersionRecord, and by get_public_revision_history from all publication versions. Returns status no_guide_published, published or withdrawn.",
+      "fields": [
+        {
+          "name": "page_key",
+          "type": "string",
+          "description": "Public page slug."
+        },
+        {
+          "name": "exhibition_title",
+          "type": "string",
+          "description": "Public exhibition title."
+        },
+        {
+          "name": "gallery",
+          "type": "string",
+          "description": "River Gallery."
+        },
+        {
+          "name": "opens_on",
+          "type": "string",
+          "description": "Opening date 2026-10-03."
+        },
+        {
+          "name": "closes_on",
+          "type": "string",
+          "description": "Closing date 2027-01-10."
+        },
+        {
+          "name": "open_hours",
+          "type": "string",
+          "description": "Tuesday-Sunday 10:00-17:00 local."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "America/Chicago."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "published when a version is current; withdrawn when the head version was withdrawn; no_guide_published when nothing has been published yet."
+        },
+        {
+          "name": "current_publication_version",
+          "type": "integer",
+          "description": "Head publication version, or null."
+        },
+        {
+          "name": "current_guide_version_number",
+          "type": "integer",
+          "description": "Guide version number currently on display, or null."
+        },
+        {
+          "name": "selection_version_number",
+          "type": "integer",
+          "description": "Approved selection version behind the current guide, or null."
+        },
+        {
+          "name": "revision_note",
+          "type": "string",
+          "description": "Public revision note of the current version, or the withdrawal note when withdrawn."
+        },
+        {
+          "name": "labels",
+          "type": "array",
+          "description": "The current version's object labels, or an empty list when no guide is published."
+        },
+        {
+          "name": "sections",
+          "type": "array",
+          "description": "The current version's guide sections, or an empty list."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_guide_version",
+      "goal": "Repairs a mis-keyed guide version record transcribed from ExhibitionDesk while that record has never backed a publication version, so a wrong number, note or label can be fixed before it reaches the public page.",
+      "behavior": "Preconditions: guide_version_id exists and backing_publication_versions is empty. Any of guide_version_number, guide_reference, selection_version_number, revision_note, issued_at, labels or sections may be supplied; omitted fields keep their stored values. Effect: replaces only the supplied fields, re-validates the complete resulting record (labels and sections non-empty, issued_at not later than current_time, guide_version_number unique per page), and appends a guide_version_corrected event. Refusals leave state unchanged: the guide version already backs a publication version (conflict - publish a superseding version instead), duplicate resulting guide_version_number (conflict), empty labels or sections (invalid_argument), unknown guide_version_id (not_found). A guide version already withdrawn may still have its record corrected; withdrawal status is untouched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Guide version identifier from record_guide_version or list_guide_versions.",
+          "name": "guide_version_id",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected editor number, 1 or greater and unique per page.",
+          "nullable": true,
+          "name": "guide_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected opaque editor reference.",
+          "nullable": true,
+          "name": "guide_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected approved selection version number, 1 or greater.",
+          "nullable": true,
+          "name": "selection_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected editor revision note.",
+          "nullable": true,
+          "name": "revision_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected UTC ISO-8601 issue instant, not later than current_time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "issued_at",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Complete replacement label list, same item shape as record_guide_version.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "labels",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Complete replacement section list, same item shape as record_guide_version.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "sections",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_version_id": "gv_0001",
+            "page_key": "working-water",
+            "guide_version_number": 1,
+            "guide_reference": "ED-2026-014",
+            "selection_version_number": 3,
+            "revision_note": "First visitor guide for Working Water (selection v3)",
+            "issued_at": "2026-09-10T15:04:00Z",
+            "guide_status": "issued",
+            "backing_publication_versions": [],
+            "page_state": "unpublished",
+            "publication_event_id": "ev_0002"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "conflict",
+              "message": "Guide version gv_0001 already backs publication version 1 and can no longer be corrected; publish a superseding guide version instead.",
+              "field": "guide_version_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_publication_draft",
+      "goal": "Stages a publicly invisible publication intent for one issued guide version, so the coordinator can prepare the public revision note and re-check eligibility before allocating a publication version.",
+      "behavior": "Preconditions: page_key exists; guide_version_id belongs to that page, has guide_status issued, and is not the guide version backing the currently published version; the page has no open draft. Effect: creates a PublicationDraft and appends a draft_created event. Nothing appears in any public projection. Refusals leave state unchanged: guide version withdrawn (conflict), guide version already the current published one (conflict), an open draft already exists for the page (conflict), guide version from another page or unknown (not_found).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Page to publish to, normally working-water.",
+          "name": "page_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Issued guide version the draft would publish.",
+          "name": "guide_version_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Public-safe revision note override; omit or null to use the guide version's own revision_note at publish time.",
+          "nullable": true,
+          "name": "revision_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "dr_0001",
+            "page_key": "working-water",
+            "guide_version_id": "gv_0001",
+            "guide_version_number": 1,
+            "revision_note": "First visitor guide for Working Water",
+            "created_at": "2026-09-16T18:00:00Z",
+            "updated_at": "2026-09-16T18:00:00Z",
+            "publication_event_id": "ev_0003"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_publication_draft",
+      "goal": "Abandons an unsent publication draft so the coordinator can start over with a different guide version, leaving no public trace.",
+      "behavior": "Preconditions: draft_id is an open draft. Effect: removes the draft, leaving it invisible to every later read, and appends a draft_discarded event; no publication version is allocated and no public projection changes. Refusals leave state unchanged: unknown or already discarded/consumed draft (not_found).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft from create_publication_draft or get_exhibition_page.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "dr_0001",
+            "page_key": "working-water",
+            "discarded": true,
+            "publication_event_id": "ev_0005"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_exhibition_page",
+      "goal": "Reads the exhibition page's display facts, its publication pointers and any open draft, giving the coordinator the expected_current_publication_version token that publish and withdraw must present and the state of an unsent draft.",
+      "behavior": "Pure read. Requires an existing page_key; an unknown page_key is refused with not_found. Returns the page attributes plus current_publication_version, published_publication_version, guide_published (true only when published_publication_version is set), guide_freeze_on, guide_freeze_passed computed by comparing the America/Chicago calendar date of current_time with guide_freeze_on, and open_draft (the page's unsent PublicationDraft or null). It never lists guide versions or publication versions.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Public page slug from get_reference_data, normally working-water.",
+          "name": "page_key",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page_key": "working-water",
+            "exhibition_title": "Working Water: Port Agnes Harbor Trades",
+            "gallery": "River Gallery",
+            "public_path": "/exhibitions/working-water/guide",
+            "opens_on": "2026-10-03",
+            "closes_on": "2027-01-10",
+            "open_hours": "Tuesday-Sunday 10:00-17:00 America/Chicago",
+            "timezone": "America/Chicago",
+            "guide_freeze_on": "2026-09-18",
+            "guide_freeze_passed": false,
+            "current_publication_version": null,
+            "published_publication_version": null,
+            "guide_published": false,
+            "open_draft": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "not_found",
+              "message": "No exhibition page with key working-water-2.",
+              "field": "page_key"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_guide_version",
+      "goal": "Reads one recorded guide version with its eligibility and page standing, so the coordinator can confirm the record they are about to publish or correct.",
+      "behavior": "Pure read. Requires an existing guide_version_id; unknown ids are refused with not_found. Returns the stored record including labels and sections, guide_status, backing_publication_versions and the derived page_state (current, superseded, withdrawn or unpublished).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Guide version identifier from record_guide_version or list_guide_versions.",
+          "name": "guide_version_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_version_id": "gv_0002",
+            "page_key": "working-water",
+            "guide_version_number": 2,
+            "guide_reference": "ED-2026-031",
+            "selection_version_number": 4,
+            "revision_note": "Corrected maker attribution for the harbor tug wheel",
+            "issued_at": "2026-10-05T14:20:00Z",
+            "guide_status": "issued",
+            "withdrawn_at": null,
+            "withdrawal_note": null,
+            "backing_publication_versions": [
+              3
+            ],
+            "page_state": "current",
+            "labels": [
+              {
+                "object_number": "PAHM-1937-114",
+                "label_title": "Harbor tug wheel",
+                "attribution_text": "Shipwright's wheel, Port Agnes, c. 1905",
+                "credit_line": "CityMuseum collection"
+              }
+            ],
+            "sections": [
+              {
+                "heading": "Working the water",
+                "body": "Harbor trades shaped Port Agnes."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_public_guide",
+      "goal": "Serves the public exhibition page as a visitor or the curator sees it: the current guide version's labels and sections with the exhibition dates, or an honest no-guide or withdrawn notice.",
+      "behavior": "Pure read and public-safe projection; no state change. Requires an existing page_key; unknown pages are refused with not_found. Derives the view on every call: status published when the page has a published_publication_version (labels and sections of that version's guide version, its guide_version_number, selection_version_number and revision_note); status withdrawn when the page's head version was withdrawn (empty labels and sections, withdrawal reason label and note, withdrawn_at); status no_guide_published when nothing has ever been published. Always returns the exhibition title, gallery, public path, opens_on, closes_on, open_hours and timezone. Never returns drafts, staff identities, internal ids, digests, attention_reason or events.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Public page slug, normally working-water.",
+          "name": "page_key",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page_key": "working-water",
+            "exhibition_title": "Working Water: Port Agnes Harbor Trades",
+            "gallery": "River Gallery",
+            "public_path": "/exhibitions/working-water/guide",
+            "opens_on": "2026-10-03",
+            "closes_on": "2027-01-10",
+            "open_hours": "Tuesday-Sunday 10:00-17:00 America/Chicago",
+            "timezone": "America/Chicago",
+            "status": "published",
+            "current_publication_version": 3,
+            "current_guide_version_number": 2,
+            "selection_version_number": 4,
+            "revision_note": "Corrected maker attribution for the harbor tug wheel",
+            "published_at": "2026-10-05T14:30:00Z",
+            "withdrawal": null,
+            "labels": [
+              {
+                "object_number": "PAHM-1937-114",
+                "label_title": "Harbor tug wheel",
+                "attribution_text": "Shipwright's wheel, Port Agnes, c. 1905",
+                "credit_line": "CityMuseum collection"
+              }
+            ],
+            "sections": [
+              {
+                "heading": "Working the water",
+                "body": "Harbor trades shaped Port Agnes."
+              }
+            ]
+          }
+        },
+        {
+          "label": "success_withdrawn",
+          "return": {
+            "page_key": "working-water",
+            "status": "withdrawn",
+            "current_publication_version": 2,
+            "current_guide_version_number": null,
+            "selection_version_number": null,
+            "revision_note": null,
+            "published_at": null,
+            "withdrawal": {
+              "publication_version": 2,
+              "withdrawn_at": "2026-09-28T16:05:00Z",
+              "reason_label": "Object attribution corrected",
+              "note": "The maker attribution for the harbor tug wheel is being corrected."
+            },
+            "labels": [],
+            "sections": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_public_revision_history",
+      "goal": "Serves the public revision history of the exhibition guide newest first, so a visitor and the curator can see every published version, its status, its revision note and any withdrawal notice.",
+      "behavior": "Pure read and public-safe projection. Requires an existing page_key; unknown pages are refused with not_found. Returns a collection envelope with total, skip, limit and items; items are ordered by publication_version descending and paged by skip (default 0) and limit (1-1000, default 100, capped at 1000). Each item carries only public-safe fields: publication_version, guide_version_number, selection_version_number, status, published_at, revision_note, superseded_by, withdrawn_at, withdrawal reason label and withdrawal note. Drafts, internal ids, digests, attention_reason and events never appear.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Public page slug, normally working-water.",
+          "name": "page_key",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of newest versions to skip; defaults to 0.",
+          "nullable": true,
+          "name": "skip",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-1000; defaults to 100 and is capped at 1000.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 3,
+            "skip": 0,
+            "limit": 100,
+            "items": [
+              {
+                "publication_version": 3,
+                "guide_version_number": 2,
+                "selection_version_number": 4,
+                "status": "published",
+                "published_at": "2026-10-05T14:30:00Z",
+                "revision_note": "Corrected maker attribution for the harbor tug wheel",
+                "superseded_by": null,
+                "withdrawn_at": null,
+                "withdrawal_reason_label": null,
+                "withdrawal_note": null
+              },
+              {
+                "publication_version": 2,
+                "guide_version_number": 1,
+                "selection_version_number": 3,
+                "status": "withdrawn",
+                "published_at": "2026-09-16T18:22:11Z",
+                "revision_note": "First visitor guide for Working Water",
+                "superseded_by": null,
+                "withdrawn_at": "2026-09-28T16:05:00Z",
+                "withdrawal_reason_label": "Object attribution corrected",
+                "withdrawal_note": "The maker attribution for the harbor tug wheel is being corrected."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_publication_version",
+      "goal": "Reads one publication version internally with its status, supersession links, withdrawal reason, freeze flag and attention flag, so the coordinator can audit exactly what was published from which guide version.",
+      "behavior": "Pure read. Requires an existing publication_version on the page; unknown versions are refused with not_found. Returns the full internal record including content_digest, published_by, supersedes_publication_version, superseded_by, superseded_at, withdrawal fields, late_after_freeze and attention_reason, plus the guide version's labels and sections as served at that time.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Page the version belongs to, normally working-water.",
+          "name": "page_key",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number from list_publication_versions or publish_guide_version.",
+          "name": "publication_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "publication_version": 2,
+            "page_key": "working-water",
+            "guide_version_id": "gv_0001",
+            "guide_version_number": 1,
+            "selection_version_number": 3,
+            "status": "superseded",
+            "published_at": "2026-09-16T18:22:11Z",
+            "published_by": "publications.coordinator@citymuseum.portagnes.mn.us",
+            "revision_note": "First visitor guide for Working Water",
+            "supersedes_publication_version": 1,
+            "superseded_by": 3,
+            "superseded_at": "2026-10-05T14:30:00Z",
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "content_digest": "9ab4d2...11c8",
+            "late_after_freeze": false,
+            "attention_reason": null,
+            "labels": [
+              {
+                "object_number": "PAHM-1937-114",
+                "label_title": "Harbor tug wheel",
+                "attribution_text": "Shipwright's wheel, Port Agnes, 1902",
+                "credit_line": "CityMuseum collection"
+              }
+            ],
+            "sections": [
+              {
+                "heading": "Working the water",
+                "body": "Harbor trades shaped Port Agnes."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the publications coordinator the page fixture, the closed status and withdrawal-reason vocabularies, the timezone and freeze date, and the operator clock that every other GuidePress call depends on.",
+      "behavior": "Pure read; no state change. Returns the exhibition page fixtures with their display attributes, the closed publication_status and guide_version_status vocabularies, the local withdrawal_reason_code catalog with the public label each code renders, the timezone and guide freeze date, and current_time in UTC. Call this first to discover the page_key and the reason codes accepted by withdraw_publication_version.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_time": "2026-07-20T14:00:00+00:00",
+            "timezone": "America/Chicago",
+            "pages": [
+              {
+                "page_key": "working-water",
+                "exhibition_title": "Working Water: Port Agnes Harbor Trades",
+                "gallery": "River Gallery",
+                "public_path": "/exhibitions/working-water/guide",
+                "opens_on": "2026-10-03",
+                "closes_on": "2027-01-10",
+                "open_hours": "Tuesday-Sunday 10:00-17:00 America/Chicago",
+                "guide_freeze_on": "2026-09-18",
+                "current_publication_version": null,
+                "published_publication_version": null
+              }
+            ],
+            "publication_status": [
+              "published",
+              "superseded",
+              "withdrawn"
+            ],
+            "guide_version_status": [
+              "issued",
+              "withdrawn"
+            ],
+            "withdrawal_reason_codes": [
+              {
+                "code": "attribution_corrected",
+                "label": "Object attribution corrected"
+              },
+              {
+                "code": "object_removed_from_selection",
+                "label": "Object removed from the approved selection"
+              },
+              {
+                "code": "loan_standing_lapsed",
+                "label": "Loan standing lapsed"
+              },
+              {
+                "code": "factual_error",
+                "label": "Factual error in the guide"
+              },
+              {
+                "code": "editorial_correction",
+                "label": "Editorial correction"
+              },
+              {
+                "code": "publication_mistake",
+                "label": "Published in error"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_guide_versions",
+      "goal": "Lists recorded guide versions for a page with their status and page standing, so the coordinator can find which guide version is current, still unpublished, superseded or withdrawn before staging a publication.",
+      "behavior": "Pure read. Requires an existing page_key. Optional guide_status (issued | withdrawn) and page_state (current | superseded | withdrawn | unpublished) filters are combined with AND. Returns guide versions ordered by guide_version_number ascending, paged by limit (1-100, default 100) and offset (default 0), with total, limit, offset and items; each item carries the record summary without labels and sections. An invalid filter value is refused with invalid_argument.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Page whose guide versions are listed, normally working-water.",
+          "name": "page_key",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, issued or withdrawn.",
+          "enum": [
+            "issued",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "guide_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, current, superseded, withdrawn or unpublished.",
+          "enum": [
+            "current",
+            "superseded",
+            "withdrawn",
+            "unpublished",
+            null
+          ],
+          "nullable": true,
+          "name": "page_state",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-100; defaults to 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of matching guide versions to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 100,
+            "offset": 0,
+            "items": [
+              {
+                "guide_version_id": "gv_0001",
+                "guide_version_number": 1,
+                "guide_reference": "ED-2026-014",
+                "selection_version_number": 3,
+                "guide_status": "withdrawn",
+                "issued_at": "2026-09-10T15:04:00Z",
+                "withdrawn_at": "2026-09-28T16:00:00Z",
+                "backing_publication_versions": [
+                  1,
+                  2
+                ],
+                "page_state": "superseded"
+              },
+              {
+                "guide_version_id": "gv_0002",
+                "guide_version_number": 2,
+                "guide_reference": "ED-2026-031",
+                "selection_version_number": 4,
+                "guide_status": "issued",
+                "issued_at": "2026-10-05T14:20:00Z",
+                "withdrawn_at": null,
+                "backing_publication_versions": [
+                  3
+                ],
+                "page_state": "current"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_publication_events",
+      "goal": "Lists the internal append-only audit trail so the coordinator can trace which guide version, draft, publication or withdrawal produced the current public state, including late-after-freeze publications.",
+      "behavior": "Pure read of internal state; never public. Requires an existing page_key. Optional publication_version filter and optional type filter (guide_version_recorded | guide_version_corrected | guide_version_notice_recorded | draft_created | draft_updated | draft_discarded | published | superseded | withdrawn) are combined with AND. Returns items ordered by event_id ascending, paged by limit (1-200, default 200) and offset (default 0) with total, limit and offset. An invalid type value is refused with invalid_argument.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Page whose audit trail is listed, normally working-water.",
+          "name": "page_key",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional filter to events about one publication version.",
+          "nullable": true,
+          "name": "publication_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter to one event type, such as published, superseded or withdrawn.",
+          "enum": [
+            "guide_version_recorded",
+            "guide_version_corrected",
+            "guide_version_notice_recorded",
+            "draft_created",
+            "draft_updated",
+            "draft_discarded",
+            "published",
+            "superseded",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "type",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-200; defaults to 200.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of matching events to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 200,
+            "offset": 0,
+            "items": [
+              {
+                "event_id": "ev_0006",
+                "at": "2026-09-16T18:22:11Z",
+                "actor": "publications.coordinator@citymuseum.portagnes.mn.us",
+                "type": "published",
+                "page_key": "working-water",
+                "guide_version_id": "gv_0001",
+                "publication_version": 1,
+                "late": false,
+                "note": "Published guide version 1 as publication version 1."
+              },
+              {
+                "event_id": "ev_0007",
+                "at": "2026-09-28T16:00:00Z",
+                "actor": "publications.coordinator@citymuseum.portagnes.mn.us",
+                "type": "guide_version_notice_recorded",
+                "page_key": "working-water",
+                "guide_version_id": "gv_0001",
+                "publication_version": 2,
+                "late": false,
+                "note": "Editor withdrew guide version 1; publication version 2 flagged for attention."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_publication_versions",
+      "goal": "Lists the page's publication versions newest first with their statuses and links, so the coordinator can find the current head, review supersession and withdrawal history, and confirm no version was skipped or reused.",
+      "behavior": "Pure read. Requires an existing page_key. Optional status filter (published | superseded | withdrawn) and optional guide_version_id filter are combined with AND. Returns items ordered by publication_version descending, paged by limit (1-100, default 100) and offset (default 0) with total, limit and offset; each item carries the internal summary fields without labels, sections or digest. An invalid status value is refused with invalid_argument.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Page whose versions are listed, normally working-water.",
+          "name": "page_key",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, published, superseded or withdrawn.",
+          "enum": [
+            "published",
+            "superseded",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter to versions published from one guide version.",
+          "nullable": true,
+          "name": "guide_version_id",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-100; defaults to 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of matching versions to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 100,
+            "offset": 0,
+            "items": [
+              {
+                "publication_version": 2,
+                "guide_version_id": "gv_0001",
+                "guide_version_number": 1,
+                "selection_version_number": 3,
+                "status": "superseded",
+                "published_at": "2026-09-16T18:22:11Z",
+                "revision_note": "First visitor guide for Working Water",
+                "supersedes_publication_version": 1,
+                "superseded_by": 3,
+                "withdrawn_at": null,
+                "withdrawal_reason_code": null,
+                "late_after_freeze": false,
+                "attention_reason": null
+              },
+              {
+                "publication_version": 1,
+                "guide_version_id": "gv_0001",
+                "guide_version_number": 1,
+                "selection_version_number": 3,
+                "status": "superseded",
+                "published_at": "2026-09-16T18:20:00Z",
+                "revision_note": "First visitor guide for Working Water",
+                "supersedes_publication_version": null,
+                "superseded_by": 2,
+                "withdrawn_at": null,
+                "withdrawal_reason_code": null,
+                "late_after_freeze": false,
+                "attention_reason": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_guide_version",
+      "goal": "Publishes one issued guide version as the page's next numbered visitor-guide version, superseding the previous one, so visitors see the approved selection the curator released; this is the only way content reaches the public page.",
+      "behavior": "Preconditions: page_key exists; expected_current_publication_version equals the page's current_publication_version (null before the first publication); exactly one of guide_version_id or draft_id names the content (a draft is consumed on success); the guide version is issued, belongs to the page, and is not the guide version backing the currently published version. Effect: allocates publication_version = current_publication_version + 1 (never reused), stores status published, published_at = current_time, published_by the coordinator, revision_note (the supplied note, else the draft's note, else the guide version's revision_note), supersedes_publication_version = the previously published version, and content_digest of the exact public payload; marks that previous version superseded with superseded_by and superseded_at = current_time; advances the page's current_publication_version and published_publication_version; sets late_after_freeze when the America/Chicago date of current_time is after guide_freeze_on (accepted, flagged only); appends published and, when applicable, superseded events. Refusals leave all state unchanged, including the draft: stale expected_current_publication_version (version_mismatch, 409), withdrawn guide version or unchanged-content republish (conflict), unknown page, guide version or draft (not_found), both or neither content reference (invalid_argument).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Page to publish to, normally working-water.",
+          "name": "page_key",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The page's current_publication_version from get_exhibition_page; null for a first publication. A stale value returns version_mismatch.",
+          "nullable": true,
+          "name": "expected_current_publication_version",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Issued guide version to publish; supply this or draft_id, not both.",
+          "nullable": true,
+          "name": "guide_version_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Open draft whose guide version and note to publish; the draft is consumed on success.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Public revision note for this publication; overrides the draft's, then the guide version's note.",
+          "nullable": true,
+          "name": "revision_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "publication_version": 1,
+            "page_key": "working-water",
+            "guide_version_id": "gv_0001",
+            "guide_version_number": 1,
+            "selection_version_number": 3,
+            "status": "published",
+            "published_at": "2026-09-16T18:22:11Z",
+            "revision_note": "First visitor guide for Working Water",
+            "supersedes_publication_version": null,
+            "superseded_by": null,
+            "superseded_at": null,
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "content_digest": "3f9c1a...e07b",
+            "late_after_freeze": false,
+            "attention_reason": null,
+            "page_current_publication_version": 1,
+            "publication_event_ids": [
+              "ev_0006"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "version_mismatch",
+              "message": "Expected current publication version 1 but the page is at 2; re-read the page and retry.",
+              "field": "expected_current_publication_version",
+              "status": 409
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_guide_version",
+      "goal": "Records the numbered guide version the exhibition editor issued in ExhibitionDesk, exactly as carried, so GuidePress has an eligible guide version to publish; its guide_version_id is the handle for every later GuidePress step.",
+      "behavior": "Preconditions: page_key exists; guide_version_number is not already recorded for that page; labels has at least one item and sections at least one item; selection_version_number is at least 1; issued_at is an ISO-8601 UTC instant not later than current_time. Effect: creates a GuideVersionRecord with guide_status issued, page_state unpublished, backing_publication_versions empty, and appends a guide_version_recorded event. Labels and sections are stored verbatim; GuidePress never resolves object_number, author, citation or loan references and never validates attribution or loan standing. Refusals leave state unchanged: duplicate guide_version_number (conflict), empty labels or sections (invalid_argument), future issued_at (unprocessable), unknown page_key (not_found).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Page the issued guide version belongs to, normally working-water.",
+          "name": "page_key",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The editor's own number, 1 or greater and unique per page.",
+          "name": "guide_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque editor reference such as ED-2026-014.",
+          "name": "guide_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of the approved SelectionDesk selection version, 1 or greater.",
+          "name": "selection_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The editor's revision note; the default public note of a publication from it.",
+          "name": "revision_note",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO-8601 instant the editor issued the version, not later than current_time.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list of objects with object_number, label_title, attribution_text and optional credit_line.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "labels",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list of objects with heading and body.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "sections",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_version_id": "gv_0001",
+            "page_key": "working-water",
+            "guide_version_number": 1,
+            "guide_reference": "ED-2026-014",
+            "selection_version_number": 3,
+            "revision_note": "First visitor guide for Working Water",
+            "issued_at": "2026-09-10T15:04:00Z",
+            "guide_status": "issued",
+            "withdrawn_at": null,
+            "withdrawal_note": null,
+            "backing_publication_versions": [],
+            "page_state": "unpublished",
+            "labels": [
+              {
+                "object_number": "PAHM-1937-114",
+                "label_title": "Harbor tug wheel",
+                "attribution_text": "Shipwright's wheel, Port Agnes, 1902",
+                "credit_line": "CityMuseum collection"
+              }
+            ],
+            "sections": [
+              {
+                "heading": "Working the water",
+                "body": "Harbor trades shaped Port Agnes."
+              }
+            ],
+            "publication_event_id": "ev_0001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "conflict",
+              "message": "Guide version 1 is already recorded for page working-water.",
+              "field": "guide_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_guide_version_notice",
+      "goal": "Mirrors the exhibition editor's withdrawal notice for a guide version, so GuidePress knows that content is no longer publishable and can flag a current publication that rests on it.",
+      "behavior": "Preconditions: guide_version_id exists and is not already withdrawn; notice must be withdrawn (the only notice value); withdrawn_at is an ISO-8601 UTC instant not later than current_time and not earlier than the record's issued_at. Effect: sets guide_status withdrawn, withdrawn_at and withdrawal_note, and appends a guide_version_notice_recorded event. If the guide version backs the currently published publication version, that version's attention_reason is set to a short internal description; the public page is not changed and the version is not withdrawn. Refusals leave state unchanged: already withdrawn (conflict), withdrawn_at before issued_at or after current_time (unprocessable), unknown guide_version_id (not_found).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Guide version the editor withdrew, from record_guide_version or list_guide_versions.",
+          "name": "guide_version_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The editor's notice type; the only accepted value is withdrawn.",
+          "enum": [
+            "withdrawn"
+          ],
+          "name": "notice",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO-8601 instant of the editor's withdrawal, not before issued_at and not later than current_time.",
+          "format": "date-time",
+          "name": "withdrawn_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The editor's withdrawal note, carried verbatim.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_version_id": "gv_0001",
+            "guide_version_number": 1,
+            "guide_status": "withdrawn",
+            "withdrawn_at": "2026-09-28T16:00:00Z",
+            "withdrawal_note": "Attribution under review; editor withdrew guide v1.",
+            "page_state": "current",
+            "flagged_publication_version": 2,
+            "attention_reason": "Backing guide version gv_0001 withdrawn by the editor on 2026-09-28T16:00:00Z.",
+            "publication_event_id": "ev_0007"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_publication_draft",
+      "goal": "Re-targets or re-notes an unsent publication draft after the coordinator picks a different issued guide version or rewrites the public revision note.",
+      "behavior": "Preconditions: draft_id is an open draft; a supplied guide_version_id belongs to the draft's page, is issued, and is not the currently published guide version. At least one of guide_version_id or revision_note must be supplied. Effect: replaces the supplied fields, sets updated_at to current_time and appends a draft_updated event. Supplying revision_note null clears the override so the guide version's note applies. Refusals leave state unchanged: no updatable field supplied (invalid_argument), withdrawn or current guide version (conflict), unknown draft or guide version (not_found).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft from create_publication_draft or get_exhibition_page.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Issued guide version to publish instead; omit to keep the current target.",
+          "nullable": true,
+          "name": "guide_version_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement public revision note; omit to keep the stored override.",
+          "nullable": true,
+          "name": "revision_note",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True removes the stored override so the guide version's own revision_note applies at publish time; omit to keep the stored override.",
+          "nullable": true,
+          "name": "clear_revision_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "dr_0001",
+            "page_key": "working-water",
+            "guide_version_id": "gv_0002",
+            "guide_version_number": 2,
+            "revision_note": "Corrected maker attribution for the harbor tug wheel",
+            "created_at": "2026-09-16T18:00:00Z",
+            "updated_at": "2026-09-20T15:10:00Z",
+            "publication_event_id": "ev_0004"
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_publication_version",
+      "goal": "Withdraws the page's current published guide version with a coded reason, so the public page stops showing content that is no longer approved while the version stays in the public revision history.",
+      "behavior": "Preconditions: page_key exists; publication_version is the page's published_publication_version (a superseded or already withdrawn version cannot be withdrawn); expected_current_publication_version equals the page's current_publication_version; withdrawal_reason_code is in the catalog from get_reference_data; withdrawal_note is non-empty. Effect: sets status withdrawn, withdrawn_at = current_time, the reason code and the public withdrawal note on that version, clears the page's published_publication_version, and appends a withdrawn event; the version number is never reused and get_public_guide then serves status withdrawn with the notice and no labels. Refusals leave state unchanged: stale expected_current_publication_version (version_mismatch, 409), version not the current published one (conflict), unknown reason code (invalid_argument), unknown page or publication version (not_found).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Page whose current version is withdrawn, normally working-water.",
+          "name": "page_key",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The version to withdraw; must equal published_publication_version from get_exhibition_page.",
+          "name": "publication_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The page's current_publication_version from get_exhibition_page; a stale value returns version_mismatch.",
+          "name": "expected_current_publication_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catalog code from get_reference_data, such as attribution_corrected or factual_error.",
+          "enum": [
+            "attribution_corrected",
+            "object_removed_from_selection",
+            "loan_standing_lapsed",
+            "factual_error",
+            "editorial_correction",
+            "publication_mistake"
+          ],
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Public-facing withdrawal note shown with the reason label.",
+          "name": "withdrawal_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "publication_version": 2,
+            "page_key": "working-water",
+            "guide_version_number": 1,
+            "status": "withdrawn",
+            "published_at": "2026-09-16T18:22:11Z",
+            "withdrawn_at": "2026-09-28T16:05:00Z",
+            "withdrawal_reason_code": "attribution_corrected",
+            "withdrawal_reason_label": "Object attribution corrected",
+            "withdrawal_note": "The maker attribution for the harbor tug wheel is being corrected.",
+            "superseded_by": null,
+            "page_published_publication_version": null,
+            "publication_event_id": "ev_0008"
+          }
+        }
+      ]
+    }
+  ]
+}

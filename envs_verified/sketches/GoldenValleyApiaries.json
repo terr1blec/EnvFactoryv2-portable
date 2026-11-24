@@ -1,0 +1,1780 @@
+{
+  "name": "GoldenValleyApiaries",
+  "description": "Golden Valley Apiaries migratory-beekeeper console for the 2026 Stanislaus almond bloom: import cooperative pollination orders, manage apiary lots and hive inventory, draft and export versioned hive placements, and receive county certificates and cooperative service acceptances.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "InboundItem",
+      "role": "Local inbox and audit record for exact producer handoff wires, including the opening unprocessed pollination order.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with the pending ORD-2026-014 v1 order. Successful imports mark a matching pending item IMPORTED or create an IMPORTED receipt item; failed and duplicate imports leave it unchanged. list_inbound_items reads all items and payloads.",
+      "fields": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Local inbox identifier, independent of any wire business ID."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "POLLINATION_ORDER, INSPECTION_CERTIFICATE or SERVICE_ACCEPTANCE."
+        },
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "The wire business ID from the payload: order_id, certificate_id or acceptance_id."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "The wire version of the received payload."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PENDING until imported, then IMPORTED."
+        },
+        {
+          "name": "payload",
+          "type": "object",
+          "description": "The complete received wire object with every producer key and value unchanged."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "UTC timestamp when the item became available locally; the opening order item is available at 2026-02-18T16:00:00Z."
+        },
+        {
+          "name": "imported_at",
+          "type": "string",
+          "description": "UTC timestamp when the matching import succeeded; null while PENDING."
+        }
+      ]
+    },
+    {
+      "name": "PollinationOrder",
+      "role": "Versioned cooperative order received by Golden Valley that authorizes placements for the named grower block.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_pollination_order. The highest version for an order_id is current; lower versions remain readable audit. A current CANCELLED version blocks new placements, while existing placements are not automatically withdrawn. list_pollination_orders reads all versions.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Cooperative business identifier preserved from the wire."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version starting at 1."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null for version 1, otherwise the immediately preceding version."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Grower identity from the wire; immutable within the same order_id."
+        },
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "Block identity from the wire; immutable within the same order_id."
+        },
+        {
+          "name": "acres",
+          "type": "number",
+          "description": "Ordered acres, preserved unrounded."
+        },
+        {
+          "name": "hives_required",
+          "type": "integer",
+          "description": "Ordered hive demand; placements may differ and are not required to equal this value."
+        },
+        {
+          "name": "hive_density_per_acre",
+          "type": "number",
+          "description": "Hives per acre as supplied by the cooperative; not recomputed locally."
+        },
+        {
+          "name": "placement_window_start",
+          "type": "string",
+          "description": "Inclusive local date in America/Los_Angeles."
+        },
+        {
+          "name": "placement_window_end",
+          "type": "string",
+          "description": "Inclusive local date in America/Los_Angeles."
+        },
+        {
+          "name": "pesticide_restriction_start",
+          "type": "string",
+          "description": "Inclusive local date in America/Los_Angeles; preserved as the grower pesticide commitment."
+        },
+        {
+          "name": "pesticide_restriction_end",
+          "type": "string",
+          "description": "Inclusive local date in America/Los_Angeles; preserved as the grower pesticide commitment."
+        },
+        {
+          "name": "order_status",
+          "type": "string",
+          "description": "ISSUED or CANCELLED."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC issuance timestamp from the cooperative."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local UTC receipt timestamp added when the order version is imported."
+        }
+      ]
+    },
+    {
+      "name": "ApiaryRegistrationReference",
+      "role": "Read-only county-held apiary registration cited by Golden Valley lots and placement wires.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded from shared reference data and read through list_apiary_lots. Golden Valley does not issue or amend it.",
+      "fields": [
+        {
+          "name": "apiary_registration_id",
+          "type": "string",
+          "description": "Shared value API-SC-2026-0148."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Exactly Golden Valley Apiaries Stanislaus apiary registration."
+        },
+        {
+          "name": "authority",
+          "type": "string",
+          "description": "StanislausApiaryOffice, the county owner of the registration."
+        }
+      ]
+    },
+    {
+      "name": "ApiaryLot",
+      "role": "Golden Valley inventory and source group for hive placements, mapped to the county apiary registration.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with LOT-GV-07 and read through list_apiary_lots. Its serviceable and committed counts are derived from HiveRecord and current ACTIVE PlacementConfirmation versions.",
+      "fields": [
+        {
+          "name": "apiary_lot_id",
+          "type": "string",
+          "description": "Shared value LOT-GV-07."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Exactly Golden Valley Lot 07."
+        },
+        {
+          "name": "apiary_registration_id",
+          "type": "string",
+          "description": "API-SC-2026-0148, the registration this lot maps to."
+        }
+      ]
+    },
+    {
+      "name": "HiveRecord",
+      "role": "Local hive inventory unit whose serviceability supplies the integer hive capacity for placements.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with enough serviceable hives for the opening order, and maintained with create_hive_record and update_hive_record. list_hives reads them; export_placement_confirmation consumes serviceable counts.",
+      "fields": [
+        {
+          "name": "hive_id",
+          "type": "string",
+          "description": "Local hive identifier, unique within Golden Valley and never transmitted as a wire field."
+        },
+        {
+          "name": "apiary_lot_id",
+          "type": "string",
+          "description": "Owning apiary lot; currently LOT-GV-07."
+        },
+        {
+          "name": "serviceable",
+          "type": "boolean",
+          "description": "True when the hive may be counted toward new or corrected placements."
+        }
+      ]
+    },
+    {
+      "name": "PlacementDraft",
+      "role": "Unsent local draft used to prepare a new placement, hive-count correction or status withdrawal before export.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_placement_draft, create_placement_correction_draft or create_placement_withdrawal_draft; edited by update_placement_draft; discarded by discard_placement_draft; consumed by export_placement_confirmation, which marks it EXPORTED. Drafts are never visible to peers.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier."
+        },
+        {
+          "name": "draft_type",
+          "type": "string",
+          "description": "NEW, CORRECTION or WITHDRAWAL."
+        },
+        {
+          "name": "draft_status",
+          "type": "string",
+          "description": "DRAFT, EXPORTED or DISCARDED."
+        },
+        {
+          "name": "target_placement_id",
+          "type": "string",
+          "description": "Existing placement lineage for CORRECTION or WITHDRAWAL; null for NEW."
+        },
+        {
+          "name": "base_version",
+          "type": "integer",
+          "description": "Current placement version the draft was built from; null for NEW."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order identity consumed by the placement."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact order version consumed by the placement."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Derived from the consuming order and preserved."
+        },
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "Derived from the consuming order and preserved."
+        },
+        {
+          "name": "apiary_registration_id",
+          "type": "string",
+          "description": "Derived from the lot; must be API-SC-2026-0148."
+        },
+        {
+          "name": "apiary_lot_id",
+          "type": "string",
+          "description": "Golden Valley lot supplying the hives."
+        },
+        {
+          "name": "hives_placed",
+          "type": "integer",
+          "description": "Positive hive count planned for the placement."
+        },
+        {
+          "name": "placed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC placement event timestamp."
+        },
+        {
+          "name": "placement_status",
+          "type": "string",
+          "description": "ACTIVE for new or corrected placement drafts; WITHDRAWN for withdrawal drafts."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC draft creation timestamp."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC timestamp of the last draft change."
+        }
+      ]
+    },
+    {
+      "name": "PlacementConfirmation",
+      "role": "Versioned placement assertion sent to the cooperative and county; it records where Golden Valley hives are placed without transferring custody.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_placement_confirmation for NEW, CORRECTION or WITHDRAWAL drafts. The highest version for a placement_id is current; a WITHDRAWN current version is terminal for that lineage. list_placement_confirmations reads all versions and delivery status.",
+      "fields": [
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Golden Valley placement business identifier."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version starting at 1."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null for version 1, otherwise the immediately preceding version."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order identity consumed by the placement."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact order version consumed at placed_at."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Grower identity from the consumed order."
+        },
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "Block identity from the consumed order."
+        },
+        {
+          "name": "apiary_registration_id",
+          "type": "string",
+          "description": "API-SC-2026-0148, derived from the lot."
+        },
+        {
+          "name": "apiary_lot_id",
+          "type": "string",
+          "description": "Golden Valley lot supplying the hives."
+        },
+        {
+          "name": "hives_placed",
+          "type": "integer",
+          "description": "Integer hive count at the placement, not required to equal the order demand."
+        },
+        {
+          "name": "placed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC placement event timestamp; preserved through hive-count corrections."
+        },
+        {
+          "name": "placement_status",
+          "type": "string",
+          "description": "ACTIVE or WITHDRAWN."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local UTC timestamp when this version was sent to both recipients."
+        },
+        {
+          "name": "coop_delivery_status",
+          "type": "string",
+          "description": "Local delivery status to StanislausOrchardCoop; SENT for every exported version."
+        },
+        {
+          "name": "county_delivery_status",
+          "type": "string",
+          "description": "Local delivery status to StanislausApiaryOffice; SENT for every exported version."
+        }
+      ]
+    },
+    {
+      "name": "InspectionCertificate",
+      "role": "Versioned county inspection evidence received by Golden Valley for a placement.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_inspection_certificate. The highest version for a certificate_id is current; lower versions remain audit. A current VOIDED certificate is terminal for the lineage. Certificate receipt rechecks unresolved or verified service acceptances that cite the certificate ID.",
+      "fields": [
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "County certificate business identifier."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version starting at 1."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null for version 1, otherwise the immediately preceding version."
+        },
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Placement lineage cited by the certificate."
+        },
+        {
+          "name": "placement_version",
+          "type": "integer",
+          "description": "Exact placement version consumed by the certificate."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order identity cited by the certificate."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact order version cited by the certificate."
+        },
+        {
+          "name": "apiary_registration_id",
+          "type": "string",
+          "description": "API-SC-2026-0148 from the certificate."
+        },
+        {
+          "name": "apiary_lot_id",
+          "type": "string",
+          "description": "Golden Valley lot from the certificate."
+        },
+        {
+          "name": "inspection_date",
+          "type": "string",
+          "description": "Local inspection date in America/Los_Angeles."
+        },
+        {
+          "name": "colony_strength_avg",
+          "type": "number",
+          "description": "Decimal frames of adult bees, non-null on an issued certificate."
+        },
+        {
+          "name": "pest_findings",
+          "type": "array",
+          "description": "Array of VARROA_ABOVE_THRESHOLD, NOSEMA_ABOVE_THRESHOLD, PESTICIDE_RESIDUE_DETECTED or AMERICAN_FOULBROOD_SUSPECTED; empty means no finding."
+        },
+        {
+          "name": "certificate_status",
+          "type": "string",
+          "description": "PASS, CONDITIONAL, FAIL or VOIDED."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "Local validity date in America/Los_Angeles; expiry alone does not void the certificate or block acceptance."
+        },
+        {
+          "name": "next_action",
+          "type": "string",
+          "description": "NONE, TREAT_AND_REINSPECT, REPLACE_HIVES or REMOVE_HIVES."
+        },
+        {
+          "name": "lab_report_id",
+          "type": "string",
+          "description": "Opaque cited laboratory report string, or null when no report is cited."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC certificate issuance timestamp."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local UTC receipt timestamp added on import."
+        }
+      ]
+    },
+    {
+      "name": "ServiceAcceptance",
+      "role": "Versioned cooperative service decision received by Golden Valley; it is not payment and does not transfer hives.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_service_acceptance. The highest version for an acceptance_id is current; lower versions remain audit. A current VOIDED acceptance is terminal. Certificate receipt and later certificate versions refresh the local reference_status.",
+      "fields": [
+        {
+          "name": "acceptance_id",
+          "type": "string",
+          "description": "Cooperative acceptance business identifier."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version starting at 1."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null for version 1, otherwise the immediately preceding version."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order identity cited by the acceptance; immutable within the same acceptance_id."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact order version cited by the acceptance; immutable within the same acceptance_id."
+        },
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Placement identity cited by the acceptance; immutable within the same acceptance_id."
+        },
+        {
+          "name": "placement_version",
+          "type": "integer",
+          "description": "Exact placement version cited by the acceptance; immutable within the same acceptance_id."
+        },
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Certificate identity cited by the acceptance."
+        },
+        {
+          "name": "certificate_version",
+          "type": "integer",
+          "description": "Exact certificate version cited by the acceptance."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "ACCEPTED, ACCEPTED_WITH_CONDITIONS or REJECTED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Null for ACCEPTED; otherwise COLONY_STRENGTH_BELOW_MINIMUM, PEST_FINDING_UNRESOLVED, PLACEMENT_INCOMPLETE or PESTICIDE_RESTRICTION_BREACH."
+        },
+        {
+          "name": "reinspection_required_by",
+          "type": "string",
+          "description": "Local date only for ACCEPTED_WITH_CONDITIONS; otherwise null."
+        },
+        {
+          "name": "acceptance_status",
+          "type": "string",
+          "description": "FINAL or VOIDED."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "ISO 8601 UTC decision timestamp."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local UTC receipt timestamp added on import."
+        },
+        {
+          "name": "reference_status",
+          "type": "string",
+          "description": "Local verification: VERIFIED, UNRESOLVED_CERTIFICATE, STALE_CERTIFICATE_REFERENCE, CERTIFICATE_VOIDED, CERTIFICATE_PLACEMENT_MISMATCH or NOT_APPLICABLE for VOIDED acceptances."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_hive_record",
+      "goal": "Add a new local hive record to a Golden Valley apiary lot so later placements can use its serviceable capacity.",
+      "behavior": "Requires a unique hive_id and an existing apiary_lot_id. Creates the record with the supplied serviceable value and returns it. A duplicate hive_id or unknown lot refuses with the shared envelope and leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New local hive identifier, unique within Golden Valley.",
+          "name": "hive_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing Golden Valley apiary lot, currently LOT-GV-07.",
+          "name": "apiary_lot_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the hive may count toward placements.",
+          "name": "serviceable",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hive_id": "HIVE-GV-07-101",
+            "apiary_lot_id": "LOT-GV-07",
+            "serviceable": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_placement_correction_draft",
+      "goal": "Create an unsent hive-count correction draft for the current ACTIVE version of an existing placement, preserving its placement_id and placed_at.",
+      "behavior": "Requires an existing placement_id whose current version is ACTIVE, no other DRAFT targeting that placement, and a positive hives_placed value different from the current count. Capacity is rechecked as serviceable_hives minus the current ACTIVE commitments of other placement lineages in the same lot. Creates a CORRECTION draft with the same order, grower, block, registration, lot, placed_at and placement_status ACTIVE, and base_version set to the current version. No wire is emitted and no capacity is reserved until export.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing placement lineage from list_placement_confirmations.",
+          "name": "placement_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "New positive hive count, different from the current count.",
+          "name": "hives_placed",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-0002",
+            "draft_type": "CORRECTION",
+            "draft_status": "DRAFT",
+            "target_placement_id": "PLC-2026-0031",
+            "base_version": 1,
+            "order_id": "ORD-2026-014",
+            "order_version": 1,
+            "grower_id": "GROWER-SC-014",
+            "block_id": "BLOCK-SC-221",
+            "apiary_registration_id": "API-SC-2026-0148",
+            "apiary_lot_id": "LOT-GV-07",
+            "hives_placed": 78,
+            "placed_at": "2026-02-20T17:45:00Z",
+            "placement_status": "ACTIVE",
+            "created_at": "2026-02-21T18:00:00Z",
+            "updated_at": "2026-02-21T18:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_placement_draft",
+      "goal": "Create an unsent draft for a new hive placement from a current Golden Valley order and apiary lot.",
+      "behavior": "Requires an existing order version with order_status ISSUED, a lot mapping to API-SC-2026-0148, a positive hives_placed value and an ISO 8601 UTC placed_at. The local placed_at date in America/Los_Angeles must be inside the cited order's inclusive placement-window endpoints. A future placed_at is allowed for planning, but export requires the event to have occurred. If placed_at is not later than current_time, the cited order_version must be the highest version of that order_id issued at or before placed_at. The draft checks current available capacity without reserving it. Grower, block and registration are derived from the order and lot. Creates a NEW DRAFT with no wire emission and returns the draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Imported order identifier from list_pollination_orders or list_inbound_items.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact imported order version to consume.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Golden Valley lot supplying the hives, currently LOT-GV-07.",
+          "name": "apiary_lot_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer hive count; it need not equal hives_required.",
+          "name": "hives_placed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC placement event timestamp; its local date must fall inside the order's inclusive placement window.",
+          "name": "placed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-0001",
+            "draft_type": "NEW",
+            "draft_status": "DRAFT",
+            "target_placement_id": null,
+            "base_version": null,
+            "order_id": "ORD-2026-014",
+            "order_version": 1,
+            "grower_id": "GROWER-SC-014",
+            "block_id": "BLOCK-SC-221",
+            "apiary_registration_id": "API-SC-2026-0148",
+            "apiary_lot_id": "LOT-GV-07",
+            "hives_placed": 80,
+            "placed_at": "2026-02-20T17:45:00Z",
+            "placement_status": "ACTIVE",
+            "created_at": "2026-02-18T16:10:00Z",
+            "updated_at": "2026-02-18T16:10:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_placement_withdrawal_draft",
+      "goal": "Create an unsent status-only withdrawal draft for the current ACTIVE version of an existing placement.",
+      "behavior": "Requires an existing placement_id whose current version is ACTIVE and no other DRAFT targeting that placement. Creates a WITHDRAWAL draft preserving order, grower, block, registration, lot, hives_placed and placed_at from the current placement, with placement_status WITHDRAWN and base_version set to the current version. The capacity remains committed until export_placement_confirmation emits the withdrawal version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing ACTIVE placement lineage from list_placement_confirmations.",
+          "name": "placement_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-0003",
+            "draft_type": "WITHDRAWAL",
+            "draft_status": "DRAFT",
+            "target_placement_id": "PLC-2026-0031",
+            "base_version": 1,
+            "order_id": "ORD-2026-014",
+            "order_version": 1,
+            "grower_id": "GROWER-SC-014",
+            "block_id": "BLOCK-SC-221",
+            "apiary_registration_id": "API-SC-2026-0148",
+            "apiary_lot_id": "LOT-GV-07",
+            "hives_placed": 80,
+            "placed_at": "2026-02-20T17:45:00Z",
+            "placement_status": "WITHDRAWN",
+            "created_at": "2026-02-22T18:00:00Z",
+            "updated_at": "2026-02-22T18:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_placement_draft",
+      "goal": "Discard an unsent placement draft so no placement version is emitted from it.",
+      "behavior": "Requires an existing DRAFT. Marks draft_status DISCARDED and updates updated_at; no peer wire, version or capacity change occurs. A non-DRAFT or unknown draft refuses with the shared envelope and leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active draft identifier to discard.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-0001",
+            "draft_status": "DISCARDED",
+            "updated_at": "2026-02-18T16:20:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_placement_confirmation",
+      "goal": "Emit the sole placement-confirmation wire to both StanislausOrchardCoop and StanislausApiaryOffice for a new placement, hive-count correction or status withdrawal.",
+      "behavior": "Requires an existing DRAFT. For NEW, revalidates the order, lot, inclusive local window, positive hives_placed, order_version current at placed_at, order_status ISSUED at placed_at, placed_at not later than current_time, and that the highest current order version at current_time is not CANCELLED; it also requires available lot capacity. It generates a new placement_id and version 1 with null supersedes_version. For CORRECTION, the target current version must equal base_version and be ACTIVE, capacity is rechecked excluding the target lineage, and the next version keeps the same placement_id and all identity fields while changing hives_placed. For WITHDRAWAL, the target current version must equal base_version and be ACTIVE, and the next version keeps all fields while setting placement_status WITHDRAWN. Every success marks the draft EXPORTED, sets exported_at and both recipient delivery statuses to SENT, stores the version, and returns exactly the placement wire with no local metadata. Failures leave the draft DRAFT and write nothing. The same payload and version go to both recipients; hives remain in Golden Valley custody.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DRAFT identifier to export; it must still be in DRAFT status.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "placement_id": "PLC-2026-0031",
+            "version": 1,
+            "supersedes_version": null,
+            "order_id": "ORD-2026-014",
+            "order_version": 1,
+            "grower_id": "GROWER-SC-014",
+            "block_id": "BLOCK-SC-221",
+            "apiary_registration_id": "API-SC-2026-0148",
+            "apiary_lot_id": "LOT-GV-07",
+            "hives_placed": 80,
+            "placed_at": "2026-02-20T17:45:00Z",
+            "placement_status": "ACTIVE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_inspection_certificate",
+      "goal": "Import the county's complete inspection-certificate wire for a known Golden Valley placement and recheck service acceptances that cite the certificate.",
+      "behavior": "Validates all required keys and types, certificate_status PASS or CONDITIONAL or FAIL or VOIDED, next_action NONE or TREAT_AND_REINSPECT or REPLACE_HIVES or REMOVE_HIVES, pest_findings codes, non-null colony_strength_avg, version 1 with null supersedes_version or version N greater than 1 with supersedes_version N minus 1, issued_at not later than current_time, and a local inspection_date not later than the issuance local date. The cited placement_id and placement_version must exist with placement_status ACTIVE; order_id, order_version, apiary_registration_id and apiary_lot_id must match that placement; inspection_date must not precede the placement placed_at local date or the placement exported_at local date; issued_at must not precede the placement exported_at. Same-certificate_id versions freeze placement_id, placement_version, order_id, order_version, apiary_registration_id, apiary_lot_id and inspection_date; a wrong placement or inspection date is refused and requires a VOIDED version of the old certificate plus a new certificate_id. Exact duplicates refuse DUPLICATE_IMPORT without writes; same version with different values refuses VERSION_CONFLICT without writes. A lower version after a higher version is stored with is_current false. A current VOIDED certificate is terminal and no higher version is accepted. FAIL and VOIDED certificates are successful imports, not refusals. On success, store every wire value, create an IMPORTED InboundItem, and re-evaluate all FINAL acceptances for the same certificate_id against the certificate versions now on file, updating reference_status to VERIFIED, STALE_CERTIFICATE_REFERENCE, CERTIFICATE_VOIDED or CERTIFICATE_PLACEMENT_MISMATCH. Lab report fields are not inferred and lab_report_id remains opaque.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "County certificate business identifier.",
+          "name": "certificate_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive certificate version; version 1 carries a null predecessor.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1, otherwise exactly version - 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Golden Valley placement lineage from list_placement_confirmations.",
+          "name": "placement_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact ACTIVE placement version the certificate consumed; it must be the placement version current when issued_at occurred.",
+          "name": "placement_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Order identity cited; must equal the placement's order_id.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact order version cited; must equal the placement's order_version.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registration cited; must equal the placement's.",
+          "name": "apiary_registration_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Golden Valley lot cited; must equal the placement's.",
+          "name": "apiary_lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local inspection date, YYYY-MM-DD, America/Los_Angeles.",
+          "name": "inspection_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal frames of adult bees; required and non-null.",
+          "name": "colony_strength_avg",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of VARROA_ABOVE_THRESHOLD, NOSEMA_ABOVE_THRESHOLD, PESTICIDE_RESIDUE_DETECTED or AMERICAN_FOULBROOD_SUSPECTED; empty means no finding.",
+          "items": {
+            "type": "string"
+          },
+          "name": "pest_findings",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS, CONDITIONAL, FAIL or VOIDED.",
+          "enum": [
+            "PASS",
+            "CONDITIONAL",
+            "FAIL",
+            "VOIDED"
+          ],
+          "name": "certificate_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local validity date, YYYY-MM-DD; expiry alone does not void the certificate.",
+          "name": "valid_until",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NONE, TREAT_AND_REINSPECT, REPLACE_HIVES or REMOVE_HIVES.",
+          "enum": [
+            "NONE",
+            "TREAT_AND_REINSPECT",
+            "REPLACE_HIVES",
+            "REMOVE_HIVES"
+          ],
+          "name": "next_action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque cited laboratory report string, or null when none is cited.",
+          "nullable": true,
+          "name": "lab_report_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC issuance timestamp not later than the current instant.",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record": {
+              "certificate_id": "CERT-2026-0074",
+              "version": 1,
+              "supersedes_version": null,
+              "placement_id": "PLC-2026-0031",
+              "placement_version": 1,
+              "order_id": "ORD-2026-014",
+              "order_version": 1,
+              "apiary_registration_id": "API-SC-2026-0148",
+              "apiary_lot_id": "LOT-GV-07",
+              "inspection_date": "2026-02-24",
+              "colony_strength_avg": 8.5,
+              "pest_findings": [
+                "VARROA_ABOVE_THRESHOLD"
+              ],
+              "certificate_status": "CONDITIONAL",
+              "valid_until": "2026-03-15",
+              "next_action": "TREAT_AND_REINSPECT",
+              "lab_report_id": "LBR-2026-0217",
+              "issued_at": "2026-02-28T17:00:00Z"
+            },
+            "received_at": "2026-02-28T17:05:00Z",
+            "is_current": true,
+            "rechecked_acceptance_ids": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_pollination_order",
+      "goal": "Import the cooperative's complete pollination-order wire into Golden Valley as a versioned order, using the literal producer fields without caller reinterpretation.",
+      "behavior": "Validates all required keys and types, date ordering, order_status ISSUED or CANCELLED, version 1 with null supersedes_version or version N greater than 1 with supersedes_version N minus 1, issued_at not later than current_time, and a matching grower_id and block_id across all versions of the same order_id. A legal version may change acres, hives, density, windows, restriction dates, status or issued_at, but never grower_id or block_id; a changed grower or block is refused and requires a new order_id plus a CANCELLED old order from the cooperative. If an exact duplicate order_id and version with identical wire values exists, refuse DUPLICATE_IMPORT without writes; if the same identity and version differs, refuse VERSION_CONFLICT without writes. If a PENDING InboundItem matches the same kind, business_id and version, the incoming payload must exactly equal it or the import refuses PAYLOAD_MISMATCH without writes. A lower version received after a higher version is stored with is_current false and is a successful receipt. A CANCELLED order is a successful import. On success, store the complete wire, mark the matching pending item IMPORTED or create an IMPORTED receipt item, and return the record. Local metadata stays outside the wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cooperative order business ID from the wire.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive order version; version 1 carries a null predecessor.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1, otherwise exactly version - 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Grower identity; must match every existing version of this order_id.",
+          "name": "grower_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Block identity; must match every existing version of this order_id.",
+          "name": "block_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Ordered acres as a decimal number.",
+          "name": "acres",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Ordered hive demand as an integer.",
+          "name": "hives_required",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Hives per acre as a decimal number.",
+          "name": "hive_density_per_acre",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive local start date, YYYY-MM-DD, America/Los_Angeles.",
+          "name": "placement_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive local end date, YYYY-MM-DD, America/Los_Angeles.",
+          "name": "placement_window_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive local pesticide-commitment start date; not a blackout.",
+          "name": "pesticide_restriction_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive local pesticide-commitment end date; not a blackout.",
+          "name": "pesticide_restriction_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISSUED or CANCELLED.",
+          "enum": [
+            "ISSUED",
+            "CANCELLED"
+          ],
+          "name": "order_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC issuance timestamp not later than the current instant.",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record": {
+              "order_id": "ORD-2026-014",
+              "version": 1,
+              "supersedes_version": null,
+              "grower_id": "GROWER-SC-014",
+              "block_id": "BLOCK-SC-221",
+              "acres": 38.5,
+              "hives_required": 77,
+              "hive_density_per_acre": 2.0,
+              "placement_window_start": "2026-02-20",
+              "placement_window_end": "2026-02-26",
+              "pesticide_restriction_start": "2026-02-19",
+              "pesticide_restriction_end": "2026-03-15",
+              "order_status": "ISSUED",
+              "issued_at": "2026-02-18T15:30:00Z"
+            },
+            "received_at": "2026-02-18T16:05:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Order ORD-2026-014 version 1 has already been imported with identical values.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_service_acceptance",
+      "goal": "Import the cooperative's complete service-acceptance wire and record whether its cited certificate supports the decision.",
+      "behavior": "Validates all required keys and types, decision ACCEPTED or ACCEPTED_WITH_CONDITIONS or REJECTED, acceptance_status FINAL or VOIDED, version 1 with null supersedes_version or version N greater than 1 with supersedes_version N minus 1, decided_at not later than current_time, and reason_code null only for ACCEPTED with a non-null code from COLONY_STRENGTH_BELOW_MINIMUM, PEST_FINDING_UNRESOLVED, PLACEMENT_INCOMPLETE or PESTICIDE_RESTRICTION_BREACH otherwise. reinspection_required_by is a local date only for ACCEPTED_WITH_CONDITIONS and null otherwise. order_id and placement_id must exist and match, the placement order_id and order_version must match the acceptance, and decided_at must not precede the placement exported_at. Same-acceptance_id versions freeze order_id, order_version, placement_id and placement_version; wrong order or placement requires a VOIDED version of the old acceptance plus a new acceptance_id. Exact duplicates refuse DUPLICATE_IMPORT without writes; same version with different values refuses VERSION_CONFLICT without writes. A lower version after a higher version is stored with is_current false. A current VOIDED acceptance is terminal and no higher version is accepted. A VOIDED acceptance is a successful retirement record and uses reference_status NOT_APPLICABLE. For a FINAL acceptance, if the cited certificate_id and certificate_version are not on file, the acceptance is stored with reference_status UNRESOLVED_CERTIFICATE and no certificate is fabricated. If the cited certificate is on file, it must match the acceptance placement and order, must be the highest certificate version issued at or before decided_at, and must not have certificate_status VOIDED; otherwise refuse STALE_CERTIFICATE_REFERENCE, CERTIFICATE_NOT_CURRENT, CERTIFICATE_VOIDED or CERTIFICATE_PLACEMENT_MISMATCH without writes. A supported FINAL acceptance is stored with reference_status VERIFIED. REJECTED and ACCEPTED_WITH_CONDITIONS are successful imports. On success, store every wire value and create an IMPORTED InboundItem.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cooperative acceptance business identifier.",
+          "name": "acceptance_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive acceptance version; version 1 carries a null predecessor.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1, otherwise exactly version - 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Order identity cited; immutable within the acceptance_id.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact order version cited; immutable within the acceptance_id.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Placement identity cited; immutable within the acceptance_id.",
+          "name": "placement_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact placement version cited; immutable within the acceptance_id.",
+          "name": "placement_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Certificate identity cited by the acceptance.",
+          "name": "certificate_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact certificate version cited.",
+          "name": "certificate_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, ACCEPTED_WITH_CONDITIONS or REJECTED.",
+          "enum": [
+            "ACCEPTED",
+            "ACCEPTED_WITH_CONDITIONS",
+            "REJECTED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null only for ACCEPTED; otherwise COLONY_STRENGTH_BELOW_MINIMUM, PEST_FINDING_UNRESOLVED, PLACEMENT_INCOMPLETE or PESTICIDE_RESTRICTION_BREACH.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date YYYY-MM-DD only for ACCEPTED_WITH_CONDITIONS, otherwise null.",
+          "nullable": true,
+          "name": "reinspection_required_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL or VOIDED.",
+          "enum": [
+            "FINAL",
+            "VOIDED"
+          ],
+          "name": "acceptance_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC decision timestamp not later than the current instant.",
+          "name": "decided_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record": {
+              "acceptance_id": "ACC-2026-0019",
+              "version": 1,
+              "supersedes_version": null,
+              "order_id": "ORD-2026-014",
+              "order_version": 1,
+              "placement_id": "PLC-2026-0031",
+              "placement_version": 1,
+              "certificate_id": "CERT-2026-0074",
+              "certificate_version": 1,
+              "decision": "ACCEPTED_WITH_CONDITIONS",
+              "reason_code": "PEST_FINDING_UNRESOLVED",
+              "reinspection_required_by": "2026-03-05",
+              "acceptance_status": "FINAL",
+              "decided_at": "2026-02-28T18:20:00Z"
+            },
+            "received_at": "2026-02-28T18:25:00Z",
+            "is_current": true,
+            "reference_status": "VERIFIED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_apiary_lots",
+      "goal": "List Golden Valley apiary lots with their county registration mapping and derived hive capacity.",
+      "behavior": "Pure read. Returns every owned lot with apiary_lot_id, display_name, apiary_registration_id, apiary_registration_name, derived serviceable_hives and derived committed_hives. committed_hives is the sum of hives_placed across current ACTIVE placement versions in the lot.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lots": [
+              {
+                "apiary_lot_id": "LOT-GV-07",
+                "display_name": "Golden Valley Lot 07",
+                "apiary_registration_id": "API-SC-2026-0148",
+                "apiary_registration_name": "Golden Valley Apiaries Stanislaus apiary registration",
+                "serviceable_hives": 100,
+                "committed_hives": 0
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_hives",
+      "goal": "List local hive records and their serviceability so the operator can inspect the inventory that backs placement capacity.",
+      "behavior": "Pure read. Optional apiary_lot_id and serviceable filters narrow the rows. Returns hive_id, apiary_lot_id and serviceable for every match.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional apiary lot identifier to match.",
+          "nullable": true,
+          "name": "apiary_lot_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Optional serviceability filter.",
+          "nullable": true,
+          "name": "serviceable",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hives": [
+              {
+                "hive_id": "HIVE-GV-07-001",
+                "apiary_lot_id": "LOT-GV-07",
+                "serviceable": true
+              }
+            ],
+            "total": 100
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inbound_items",
+      "goal": "List the local inbound handoff inbox, including the opening unprocessed pollination order, so the operator can obtain the exact producer payload for import or audit.",
+      "behavior": "Pure read. Returns every matching item sorted by received_at and item_id. kind filters POLLINATION_ORDER, INSPECTION_CERTIFICATE or SERVICE_ACCEPTANCE; status filters PENDING or IMPORTED; business_id and version filter the wire identity. The payload object contains every wire key and value unchanged. Invalid filter values use the shared refusal envelope and return no rows.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional filter, one of POLLINATION_ORDER, INSPECTION_CERTIFICATE or SERVICE_ACCEPTANCE.",
+          "enum": [
+            "POLLINATION_ORDER",
+            "INSPECTION_CERTIFICATE",
+            "SERVICE_ACCEPTANCE"
+          ],
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter, PENDING or IMPORTED.",
+          "enum": [
+            "PENDING",
+            "IMPORTED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional wire business ID (order_id, certificate_id or acceptance_id).",
+          "nullable": true,
+          "name": "business_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional wire version to match.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "item_id": "INB-0001",
+                "kind": "POLLINATION_ORDER",
+                "business_id": "ORD-2026-014",
+                "version": 1,
+                "status": "PENDING",
+                "received_at": "2026-02-18T16:00:00Z",
+                "imported_at": null,
+                "payload": {
+                  "order_id": "ORD-2026-014",
+                  "version": 1,
+                  "supersedes_version": null,
+                  "grower_id": "GROWER-SC-014",
+                  "block_id": "BLOCK-SC-221",
+                  "acres": 38.5,
+                  "hives_required": 77,
+                  "hive_density_per_acre": 2.0,
+                  "placement_window_start": "2026-02-20",
+                  "placement_window_end": "2026-02-26",
+                  "pesticide_restriction_start": "2026-02-19",
+                  "pesticide_restriction_end": "2026-03-15",
+                  "order_status": "ISSUED",
+                  "issued_at": "2026-02-18T15:30:00Z"
+                }
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inspection_certificates",
+      "goal": "List imported inspection-certificate versions and expose every wire field for public readback and acceptance verification.",
+      "behavior": "Pure read. Optional certificate_id, version, placement_id and current_only narrow rows. current_only true returns only the highest version for each certificate_id; false returns all versions. Each row includes every wire key plus local received_at and derived is_current. Certificate expiry is not recomputed as a status change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional certificate identifier to match.",
+          "nullable": true,
+          "name": "certificate_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version to match.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional placement lineage to match.",
+          "nullable": true,
+          "name": "placement_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each certificate_id; defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificates": [
+              {
+                "certificate_id": "CERT-2026-0074",
+                "version": 1,
+                "supersedes_version": null,
+                "placement_id": "PLC-2026-0031",
+                "placement_version": 1,
+                "order_id": "ORD-2026-014",
+                "order_version": 1,
+                "apiary_registration_id": "API-SC-2026-0148",
+                "apiary_lot_id": "LOT-GV-07",
+                "inspection_date": "2026-02-24",
+                "colony_strength_avg": 8.5,
+                "pest_findings": [
+                  "VARROA_ABOVE_THRESHOLD"
+                ],
+                "certificate_status": "CONDITIONAL",
+                "valid_until": "2026-03-15",
+                "next_action": "TREAT_AND_REINSPECT",
+                "lab_report_id": "LBR-2026-0217",
+                "issued_at": "2026-02-28T17:00:00Z",
+                "received_at": "2026-02-28T17:05:00Z",
+                "is_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_placement_confirmations",
+      "goal": "List placement versions, currentness and delivery status to each declared recipient for public readback and correction audits.",
+      "behavior": "Pure read. Optional placement_id and version narrow rows. current_only true returns only the highest version for each placement_id; false returns all versions. Each row includes every wire key plus local is_current, exported_at and deliveries for StanislausOrchardCoop and StanislausApiaryOffice, each with status SENT and the sent timestamp. A WITHDRAWN current version remains readable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional placement identifier to match.",
+          "nullable": true,
+          "name": "placement_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version to match.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each placement_id; defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "placements": [
+              {
+                "placement_id": "PLC-2026-0031",
+                "version": 1,
+                "supersedes_version": null,
+                "order_id": "ORD-2026-014",
+                "order_version": 1,
+                "grower_id": "GROWER-SC-014",
+                "block_id": "BLOCK-SC-221",
+                "apiary_registration_id": "API-SC-2026-0148",
+                "apiary_lot_id": "LOT-GV-07",
+                "hives_placed": 80,
+                "placed_at": "2026-02-20T17:45:00Z",
+                "placement_status": "ACTIVE",
+                "is_current": true,
+                "exported_at": "2026-02-20T17:45:05Z",
+                "deliveries": [
+                  {
+                    "recipient": "StanislausOrchardCoop",
+                    "status": "SENT",
+                    "sent_at": "2026-02-20T17:45:05Z"
+                  },
+                  {
+                    "recipient": "StanislausApiaryOffice",
+                    "status": "SENT",
+                    "sent_at": "2026-02-20T17:45:05Z"
+                  }
+                ]
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_placement_drafts",
+      "goal": "List placement drafts and their statuses so unsent work can be inspected, resumed or audited.",
+      "behavior": "Pure read. Optional draft_id and draft_status filters where draft_status is DRAFT, EXPORTED or DISCARDED. Returns every matching draft with all draft fields including target_placement_id, base_version, derived order and lot identities, hives_placed, placed_at, placement_status and timestamps.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional draft identifier to match.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter, DRAFT, EXPORTED or DISCARDED.",
+          "enum": [
+            "DRAFT",
+            "EXPORTED",
+            "DISCARDED"
+          ],
+          "nullable": true,
+          "name": "draft_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_id": "DFT-0001",
+                "draft_type": "NEW",
+                "draft_status": "DRAFT",
+                "target_placement_id": null,
+                "base_version": null,
+                "order_id": "ORD-2026-014",
+                "order_version": 1,
+                "grower_id": "GROWER-SC-014",
+                "block_id": "BLOCK-SC-221",
+                "apiary_registration_id": "API-SC-2026-0148",
+                "apiary_lot_id": "LOT-GV-07",
+                "hives_placed": 80,
+                "placed_at": "2026-02-20T17:45:00Z",
+                "placement_status": "ACTIVE",
+                "created_at": "2026-02-18T16:10:00Z",
+                "updated_at": "2026-02-18T16:10:00Z"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pollination_orders",
+      "goal": "List imported pollination-order versions and expose every wire field for public readback and currentness checks.",
+      "behavior": "Pure read. Optional order_id and version narrow the result. current_only true returns only the highest version for each order_id; false returns all versions, including lower audit versions. Each row includes every wire key plus local received_at and derived is_current. Invalid filters use the shared refusal envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional order identifier to match.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version to match.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each order_id; defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "orders": [
+              {
+                "order_id": "ORD-2026-014",
+                "version": 1,
+                "supersedes_version": null,
+                "grower_id": "GROWER-SC-014",
+                "block_id": "BLOCK-SC-221",
+                "acres": 38.5,
+                "hives_required": 77,
+                "hive_density_per_acre": 2.0,
+                "placement_window_start": "2026-02-20",
+                "placement_window_end": "2026-02-26",
+                "pesticide_restriction_start": "2026-02-19",
+                "pesticide_restriction_end": "2026-03-15",
+                "order_status": "ISSUED",
+                "issued_at": "2026-02-18T15:30:00Z",
+                "received_at": "2026-02-18T16:05:00Z",
+                "is_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_service_acceptances",
+      "goal": "List imported service-acceptance versions with every wire field and the local certificate-reference status for public readback.",
+      "behavior": "Pure read. Optional acceptance_id, version, order_id, placement_id and current_only narrow rows. current_only true returns only the highest version for each acceptance_id; false returns all versions. Each row includes every wire key plus local received_at, derived is_current and reference_status. reference_status is VERIFIED, UNRESOLVED_CERTIFICATE, STALE_CERTIFICATE_REFERENCE, CERTIFICATE_VOIDED, CERTIFICATE_PLACEMENT_MISMATCH or NOT_APPLICABLE for VOIDED acceptances.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional acceptance identifier to match.",
+          "nullable": true,
+          "name": "acceptance_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version to match.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional order identifier to match.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional placement identifier to match.",
+          "nullable": true,
+          "name": "placement_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each acceptance_id; defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptances": [
+              {
+                "acceptance_id": "ACC-2026-0019",
+                "version": 1,
+                "supersedes_version": null,
+                "order_id": "ORD-2026-014",
+                "order_version": 1,
+                "placement_id": "PLC-2026-0031",
+                "placement_version": 1,
+                "certificate_id": "CERT-2026-0074",
+                "certificate_version": 1,
+                "decision": "ACCEPTED_WITH_CONDITIONS",
+                "reason_code": "PEST_FINDING_UNRESOLVED",
+                "reinspection_required_by": "2026-03-05",
+                "acceptance_status": "FINAL",
+                "decided_at": "2026-02-28T18:20:00Z",
+                "received_at": "2026-02-28T18:25:00Z",
+                "is_current": true,
+                "reference_status": "VERIFIED"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_hive_record",
+      "goal": "Change a local hive's serviceability while preserving committed placement capacity.",
+      "behavior": "Requires an existing hive_id and a boolean serviceable value. Setting serviceable false refuses with HIVE_CAPACITY_COMMITTED if the lot's remaining serviceable hives would fall below the sum of hives_placed across current ACTIVE placements in that lot; no write occurs. Otherwise update and return the record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing local hive identifier.",
+          "name": "hive_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "New serviceability value.",
+          "name": "serviceable",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hive_id": "HIVE-GV-07-001",
+            "apiary_lot_id": "LOT-GV-07",
+            "serviceable": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_placement_draft",
+      "goal": "Edit an unsent placement draft before any peer sees it.",
+      "behavior": "Requires an existing DRAFT. A NEW draft accepts any supplied order_id, order_version, apiary_lot_id, hives_placed or placed_at values, at least one change, and revalidates the create rules. A CORRECTION draft accepts only a changed hives_placed value and rechecks capacity excluding its target lineage. A WITHDRAWAL draft is not editable. No version or wire is created; the updated draft is returned. Invalid edits use the shared refusal envelope and leave the draft unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active draft identifier from list_placement_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement order_id; NEW drafts only.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional replacement order version; NEW drafts only.",
+          "nullable": true,
+          "name": "order_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement Golden Valley lot; NEW drafts only.",
+          "nullable": true,
+          "name": "apiary_lot_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional replacement positive hive count for a NEW or CORRECTION draft.",
+          "nullable": true,
+          "name": "hives_placed",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement ISO 8601 UTC placement timestamp; NEW drafts only.",
+          "nullable": true,
+          "name": "placed_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-0001",
+            "draft_type": "NEW",
+            "draft_status": "DRAFT",
+            "target_placement_id": null,
+            "base_version": null,
+            "order_id": "ORD-2026-014",
+            "order_version": 1,
+            "grower_id": "GROWER-SC-014",
+            "block_id": "BLOCK-SC-221",
+            "apiary_registration_id": "API-SC-2026-0148",
+            "apiary_lot_id": "LOT-GV-07",
+            "hives_placed": 79,
+            "placed_at": "2026-02-20T17:45:00Z",
+            "placement_status": "ACTIVE",
+            "created_at": "2026-02-18T16:10:00Z",
+            "updated_at": "2026-02-18T16:15:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}
