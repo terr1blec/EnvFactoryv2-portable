@@ -35,7 +35,11 @@ Task data and native assertions remain unchanged. Launcher preflight constructs,
 closes, and grades every selected task before GPU startup.
 Documentation is part of the tool response, so
 evaluation does not apply the training tool-response truncation limit. Each task
-receives one model rollout, sampled with Qwen3.5's thinking-mode settings (temperature 0.6, top-p 0.95, top-k 20), with up to 50 interaction rounds.
+receives one model rollout, sampled with Qwen3.5's thinking-mode settings
+(temperature 0.6, top-p 0.95, top-k 20), with up to 40 interaction rounds in the
+[shipped Slime YAML](../../configs/slime/slime_config.yaml).
+Without `eval_max_interaction_turns`, the rollout uses `max_interaction_turns`;
+if neither is set, its Python fallback is 16, not 40 or 50.
 `--eval-max-response-len` bounds each model call, not the episode: upstream
 verifiers sets no total completion limit. `--eval-max-context-len` bounds the
 whole conversation. The GRPO launcher defaults to 32768 tokens per call and a
@@ -145,7 +149,8 @@ executor. A user turn may execute at most 20 steps (upstream's
 `MAXIMUM_STEP_LIMIT`); exceeding it ends the rollout. As upstream, a rollout that
 misses a later user turn fails, and one stopped on its last turn is graded as it
 stands. `eval_max_interaction_turns` still caps the whole conversation, so
-raise it above 50 for BFCL. The score is the mean over all selected tasks, which
+raise it above the shipped YAML's 40 for longer BFCL conversations. The score is
+the mean over all selected tasks, which
 equals the mean of the four category scores when every category is complete.
 BFCL is kept for historical comparisons; AutomationBench is the default.
 
