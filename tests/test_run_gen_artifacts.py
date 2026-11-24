@@ -1086,3 +1086,42 @@ async def test_scenario_batches_use_the_current_workflow_grade(runner, monkeypat
     else:
         await run_gen.run_scengen(runner.args)
     assert calls == expected_calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("concurrency", [1, 3])
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_goal_schedule_frozen_before_fanout_without_extra_dispatch(runner, monkeypatch, concurrency, enabled):
+    from src.gen.scen_gen.goals import DEFAULT_GOAL_WEIGHTS, allocate_goals
+    runner.args.num_batches = 7
+    runner.args.concurrency = concurrency
+    runner.args.goal_diversity_enabled = enabled
+    runner.args.seed = 72
+    original = runner.fake_scengen.gen
+    completed = []
+    second_done = asyncio.Event()
+
+    async def generate(gen):
+        schedule = gen.config.goal_schedule
+        assert len(runner.args._goal_schedules) == 7
+        if concurrency > 1 and schedule["index"] == 0:
+            await second_done.wait()
+        await original(gen)
+        completed.append(schedule["index"])
+        if schedule["index"] == 1:
+            second_done.set()
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", generate)
+    await run_gen.run_scengen(runner.args)
+    configs = sorted((gen.config for gen in runner.created), key=lambda config: config.goal_schedule["index"])
+    assert len(configs) == len(completed) == 7
+    assert [config.goal_schedule["goal_kind"] for config in configs] == allocate_goals(
+        7, DEFAULT_GOAL_WEIGHTS, 72, enabled=enabled)
+    assert all(config.goal_schedule["count"] == 7 and config.goal_schedule["seed"] == 72 for config in configs)
+    if concurrency > 1:
+        assert completed.index(1) < completed.index(0)
+    for gen in runner.created:
+        assert read(gen.folder / "run.json")["configs"]["ScenGenConfig"]["goal_schedule"] == gen.config.goal_schedule
+        baseline = Gen.load_config(run_gen.QueryGenConfig, run_gen.CONFIG_FOLDER / "query_gen.yaml")
+        assert (gen.query_config.max_plan_calls, gen.query_config.max_repairs, gen.query_config.max_designs) == (
+            baseline.max_plan_calls, baseline.max_repairs, baseline.max_designs)

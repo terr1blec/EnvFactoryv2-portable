@@ -450,3 +450,107 @@ def test_reference_systems_exclude_builtin_and_tool_result_names(bundle):
     phase = report["lifecycles"][0]["phases"][0]
     assert phase["actual_systems"]["value"] == ["Alpha"]
     assert phase["reference_calls"]["value"] == 4
+
+
+def test_goal_metadata_missing_on_old_tasks_is_unknown(bundle):
+    report = build_report([bundle.root])
+    assert report["diversity"]["goal_kinds_planned"]["unknown"] == 3
+    assert report["diversity"]["goal_kinds_committed"]["unknown"] == 2
+    assert report["quality"]["goal_dependencies_used"] == {"yes": 0, "no": 0, "unknown": 2}
+    for phase in report["lifecycles"][0]["phases"]:
+        assert phase["goal_kind"]["status"] == "unknown"
+        assert phase["goal_dependencies"]["status"] == "unknown"
+        assert phase["goal_dependencies_used"]["status"] == "unknown"
+    assert "Goal dependency use" in render_markdown(report)
+
+
+def test_goal_dependency_coverage_counts_by_kind_and_keeps_pending_unknown(bundle):
+    path = bundle.folder / "lifecycle.json"
+    record = read_json(path)
+    for phase in record["scenarios"][0]["phases"]:
+        phase.update(goal_kind="conditional_decision", goal_dependencies={"Alpha": "Supplies the policy", "Beta": "Receives decisions"})
+    write_json(path, record)
+    for index, used in enumerate((["Alpha"], ["Alpha", "Beta"])):
+        path = bundle.folder / f"phase_{index}" / "construction.json"
+        diagnostics = read_json(path)
+        diagnostics["construction"]["goal_dependency_use"] = {
+            "declared": ["Alpha", "Beta"], "used": used,
+            "missing": sorted({"Alpha", "Beta"} - set(used)),
+        }
+        write_json(path, diagnostics)
+    report = build_report([bundle.root])
+    phases = report["lifecycles"][0]["phases"]
+    assert phases[0]["missing_goal_systems"]["value"] == ["Beta"]
+    assert phases[0]["goal_dependencies_used"]["value"] is False
+    assert phases[1]["missing_goal_systems"]["value"] == []
+    assert phases[1]["goal_dependencies_used"]["value"] is True
+    assert phases[2]["goal_dependencies_used"]["status"] == "unknown"
+    assert report["diversity"]["goal_kinds_planned"]["counts"] == {"conditional_decision": 3}
+    assert report["quality"]["goal_dependencies_used_by_kind"] == {"conditional_decision": {"yes": 1, "no": 1, "unknown": 0}}
+    assert "missing goal systems: Beta" in render_markdown(report)
+
+
+def test_goal_metadata_plan_fallback_and_unused_cumulative_system(bundle):
+    path = bundle.folder / "plan.json"
+    plan = read_json(path)
+    plan["phases"][0].update(goal_kind="retrieve_explain", goal_dependencies={"Alpha": "Contains the requested evidence"})
+    write_json(path, plan)
+    path = bundle.folder / "phase_0" / "construction.json"
+    diagnostics = read_json(path)
+    diagnostics["construction"]["goal_dependency_use"] = {"declared": ["Alpha"], "used": ["Alpha"], "missing": []}
+    write_json(path, diagnostics)
+    phase = build_report([bundle.root])["lifecycles"][0]["phases"][0]
+    assert phase["goal_kind"]["value"] == "retrieve_explain"
+    assert phase["goal_dependencies_used"]["value"] is True
+
+
+def test_saved_dependency_check_preserves_exact_system_attribution(bundle):
+    path = bundle.folder / "lifecycle.json"
+    record = read_json(path)
+    record["scenarios"][0]["phases"][0].update(
+        envs=["Alpha_Desk", "Beta"], goal_kind="create_build",
+        goal_dependencies={"Alpha_Desk": "Constructs the requested package"},
+    )
+    write_json(path, record)
+    path = bundle.folder / "phase_0" / "construction.json"
+    diagnostics = read_json(path)
+    diagnostics["construction"]["goal_dependency_use"] = {"declared": ["Alpha_Desk"], "used": ["Alpha_Desk"], "missing": []}
+    write_json(path, diagnostics)
+    phase = build_report([bundle.root])["lifecycles"][0]["phases"][0]
+    assert phase["goal_dependencies_used"]["value"] is True
+    assert phase["missing_goal_systems"]["value"] == []
+    assert "Recorded executed-reference" in phase["goal_dependencies_used"]["reason"]
+
+
+@pytest.mark.parametrize("receipt", [None, {}, {"declared": ["Beta"], "used": ["Alpha"], "missing": []}])
+def test_unchecked_or_inconsistent_goal_usage_stays_unknown(bundle, receipt):
+    path = bundle.folder / "lifecycle.json"
+    record = read_json(path)
+    record["scenarios"][0]["phases"][0].update(
+        goal_kind="retrieve_explain", goal_dependencies={"Alpha": "Evidence"},
+    )
+    write_json(path, record)
+    path = bundle.folder / "phase_0" / "task.json"
+    task = read_json(path)
+    task["best_task"]["reference"].update(
+        termination_reason="plan_error", trajectory=[{"role": "assistant", "tools": [{"name": "alpha_list_records"}]}],
+    )
+    write_json(path, task)
+    if receipt is not None:
+        path = bundle.folder / "phase_0" / "construction.json"
+        diagnostics = read_json(path)
+        diagnostics["construction"]["goal_dependency_use"] = receipt
+        write_json(path, diagnostics)
+    phase = build_report([bundle.root])["lifecycles"][0]["phases"][0]
+    assert phase["goal_dependencies_used"]["status"] == "unknown"
+    assert phase["missing_goal_systems"]["status"] == "unknown"
+
+
+@pytest.mark.parametrize("dependencies", [{}, {"Alpha": ""}, {"Other": "Outside scope"}, ["Alpha"]])
+def test_malformed_goal_dependencies_remain_unknown(bundle, dependencies):
+    path = bundle.folder / "lifecycle.json"
+    record = read_json(path)
+    record["scenarios"][0]["phases"][0]["goal_dependencies"] = dependencies
+    write_json(path, record)
+    phase = build_report([bundle.root])["lifecycles"][0]["phases"][0]
+    assert phase["goal_dependencies_used"]["status"] == "unknown"
