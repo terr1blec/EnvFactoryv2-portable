@@ -95,6 +95,10 @@ class PhaseObservation:
     assessment: dict = field(default_factory=lambda: unknown("No assessment review persisted"))
     skip_reason: dict = field(default_factory=lambda: unknown("No skipped-phase reason persisted"))
     repair_count: dict = field(default_factory=lambda: unknown("No exhaustive repair counter; lineage markers cover binding repair only"))
+    goal_kind: dict = field(default_factory=lambda: unknown("No goal kind persisted"))
+    goal_dependencies: dict = field(default_factory=lambda: unknown("No goal dependencies persisted"))
+    goal_dependencies_used: dict = field(default_factory=lambda: unknown("Need declared goal dependencies and a saved executed-reference check"))
+    missing_goal_systems: dict = field(default_factory=lambda: unknown("Need declared goal dependencies and a saved executed-reference check"))
 
 
 @dataclass
@@ -202,6 +206,32 @@ def judge_observations(construction):
     return results
 
 
+def read_goal_metadata(phase, record, dependency_use=None):
+    kind = record.get("goal_kind")
+    if isinstance(kind, str) and kind.strip():
+        phase.goal_kind = known(kind, "Planner label, not an independently classified task goal")
+    dependencies = record.get("goal_dependencies")
+    if not isinstance(dependencies, dict) or not dependencies or not all(
+        isinstance(env, str) and env.strip() and isinstance(reason, str) and reason.strip()
+        for env, reason in dependencies.items()
+    ):
+        return
+    if phase.planned_systems["status"] != "known" or not set(dependencies) <= set(phase.planned_systems["value"]):
+        phase.goal_dependencies = unknown("Goal dependencies are outside the recorded phase scope")
+        return
+    phase.goal_dependencies = known(dependencies)
+    receipt = obj(dependency_use)
+    if all(isinstance(receipt.get(key), list) and all(isinstance(env, str) and env for env in receipt[key])
+           for key in ("declared", "used", "missing")):
+        declared, used, missing = (set(receipt[key]) for key in ("declared", "used", "missing"))
+        if declared == set(dependencies) and missing == declared - used:
+            phase.missing_goal_systems = known(sorted(missing), "Recorded executed-reference dependency check")
+            phase.goal_dependencies_used = known(not missing, "Recorded executed-reference dependency check, not proof of semantic necessity")
+    if phase.goal_dependencies_used["status"] != "known":
+        phase.goal_dependencies_used = unknown("No consistent executed-reference dependency check persisted")
+        phase.missing_goal_systems = unknown("No consistent executed-reference dependency check persisted")
+
+
 def normalize_phase(reader, folder, lifecycle_id, phase_id, plan_phase, turn=None):
     source = str(folder)
     folder_phase = folder.name if turn is None else turn.get("phase")
@@ -286,6 +316,7 @@ def normalize_phase(reader, folder, lifecycle_id, phase_id, plan_phase, turn=Non
         phase.assessment = known(construction["assessment_review"], "Recorded review only; source binding not independently requalified")
     if isinstance(plan_phase.get("skip_reason"), str) and plan_phase["skip_reason"]:
         phase.skip_reason = known(plan_phase["skip_reason"])
+    read_goal_metadata(phase, plan_phase, construction.get("goal_dependency_use"))
     return phase
 
 
@@ -315,7 +346,12 @@ def normalize_lifecycle(reader, path, data, plan, run, *, bundle):
             ladder = seq(plan.get("phases"))
             count_known = bool(ladder)
         planned_count += len(ladder)
-        by_id = {str(p.get("id", f"phase_{i + 1}")): p for i, p in enumerate(ladder) if isinstance(p, dict)}
+        planned = {str(p.get("id", f"phase_{i + 1}")): p for i, p in enumerate(seq(plan.get("phases"))) if isinstance(p, dict)}
+        by_id = {}
+        for i, record in enumerate(ladder):
+            if isinstance(record, dict):
+                phase_id = str(record.get("id", f"phase_{i + 1}"))
+                by_id[phase_id] = {**obj(planned.get(phase_id)), **record}
         turns = scenario.get("turns")
         if not isinstance(turns, list):
             reader.issue(path, "unparseable lifecycle: turns is not a list")
@@ -350,6 +386,7 @@ def normalize_lifecycle(reader, path, data, plan, run, *, bundle):
                     unknown("No committed grader"), unknown("No committed reference"), unknown("No committed reference"),
                     unknown("No committed reference"), judge_observations({}), unknown("No committed grader"), "", unknown("No committed request"),
                     skip_reason=known(record["skip_reason"]) if isinstance(record.get("skip_reason"), str) and record["skip_reason"] else unknown("No skipped-phase reason persisted")))
+                read_goal_metadata(phases[-1], record)
     outcome = data.get("outcome")
     return LifecycleObservation(str(path), identity, "task_bundle" if bundle else "legacy_nested_json",
         known(outcome) if isinstance(outcome, str) else unknown("No lifecycle outcome"), ecosystem_observation(data, run),
@@ -756,6 +793,9 @@ def build_report(task_roots=(), *, export_paths=(), log_roots=(), environment_co
     usage["batch_wall_seconds_sum"] = wall_sum
     usage["per_exported_valid_task"]["batch_wall_seconds"] = known(wall_sum["value"] / exported_valid, "Concurrent batch-duration aggregate per attributed exported valid phase, not agent latency") if wall_sum["status"] == "known" and exports_complete and exported_valid else unknown("Need complete observed batch wall durations and complete attributed exports with a valid phase")
     unknown_actual = sum(p.actual_systems["status"] != "known" for p in committed)
+    goal_groups = defaultdict(list)
+    for phase in committed:
+        goal_groups[phase.goal_kind["value"] if phase.goal_kind["status"] == "known" else "unknown"].append(phase.goal_dependencies_used)
     registry = {"environments": known(len(environments)) if env_registry_known else unknown("No readable, supported environment registry supplied"),
                 "ecosystems": known(len(ecosystems)) if eco_registry_known else unknown("No readable, supported ecosystem registry supplied"),
                 "unique_members": known(len(members)) if eco_registry_known else unknown("No readable, supported ecosystem registry supplied"),
@@ -775,7 +815,9 @@ def build_report(task_roots=(), *, export_paths=(), log_roots=(), environment_co
                    "actual_exported_phases": exports["unique_cohort_phases"], "observed_exported_valid_phases": exported_valid,
                    "actual_exported_valid_phases": known(exported_valid) if exports_complete else unknown("Actual export attribution is incomplete or unavailable")},
         "registry": registry,
-        "diversity": {"environment_phase_use": distribution(actual_envs, unknown_count=unknown_actual), "planned_environment_phase_use": distribution(planned_envs),
+        "diversity": {"goal_kinds_planned": observation_distribution([p.goal_kind for p in phases]),
+                       "goal_kinds_committed": observation_distribution([p.goal_kind for p in committed]),
+                       "environment_phase_use": distribution(actual_envs, unknown_count=unknown_actual), "planned_environment_phase_use": distribution(planned_envs),
                       "member_environment_phase_use": distribution([env for env in actual_envs if env in members], unknown_count=unknown_actual if eco_registry_known else len(committed)),
                       "standalone_environment_phase_use": distribution([env for env in actual_envs if env in environments and env not in members], unknown_count=unknown_actual if env_registry_known and eco_registry_known else len(committed)),
                       "ecosystem_lifecycles": distribution(selected_ecosystems, unknown_count=sum(x.ecosystem["status"] != "known" for x in lifecycles)),
@@ -784,7 +826,9 @@ def build_report(task_roots=(), *, export_paths=(), log_roots=(), environment_co
                       "planned_system_counts": observation_distribution([known(len(p.planned_systems["value"])) if p.planned_systems["status"] == "known" else p.planned_systems for p in phases]),
                       "actual_system_counts": observation_distribution([known(len(p.actual_systems["value"])) if p.actual_systems["status"] == "known" else p.actual_systems for p in committed]),
                       "near_duplicates": duplicate_report(committed, near_duplicate_threshold)},
-        "quality": {"valid_tasks": boolean_counts([p.valid_task for p in committed]), "qualified_graders": boolean_counts([p.qualified_grader for p in committed]),
+        "quality": {"goal_dependencies_used": boolean_counts([p.goal_dependencies_used for p in committed]),
+                     "goal_dependencies_used_by_kind": {kind: boolean_counts(values) for kind, values in sorted(goal_groups.items())},
+                     "valid_tasks": boolean_counts([p.valid_task for p in committed]), "qualified_graders": boolean_counts([p.qualified_grader for p in committed]),
                     "qualification_receipts": observation_distribution([p.qualification_receipt for p in committed]), "grade_status": observation_distribution([p.grade_status for p in committed]),
                     "judges": judges, "discarded_candidates": sum(p.discarded_candidates for p in committed) + sum(x["candidates"] for x in rejected), "rejected_phase_artifacts": rejected,
                     "skipped_phase_reason_counts": dict(sorted(phase_reasons.items())),
@@ -833,6 +877,13 @@ def render_markdown(report):
     for lifecycle in report["lifecycles"]:
         for phase in lifecycle["phases"]:
             lines.append("| " + " | ".join(escape(x) for x in [lifecycle["lifecycle_id"] or lifecycle["source"], phase["phase_id"] + " / " + str(phase["folder_phase"]), display(phase["planned_systems"]), display(phase["actual_systems"]), display(phase["reference_calls"]) + " / " + display(phase["reference_steps"]), display(phase["valid_task"]), display(phase["qualified_grader"])]) + " |")
+    lines += ["", "## Goal dependency use", "", "Planner labels and recorded reference coverage do not prove semantic necessity.", "", "| Goal kind | Used | Missing | Unknown |", "|---|---:|---:|---:|"]
+    for kind, counts in report["quality"]["goal_dependencies_used_by_kind"].items():
+        lines.append(f"| {escape(kind)} | {counts['yes']} | {counts['no']} | {counts['unknown']} |")
+    for lifecycle in report["lifecycles"]:
+        for phase in lifecycle["phases"]:
+            if phase["missing_goal_systems"]["status"] == "known" and phase["missing_goal_systems"]["value"]:
+                lines.append(f"- {escape(phase['lifecycle_id'])} / {escape(phase['phase_id'])} missing goal systems: {escape(display(phase['missing_goal_systems']))}.")
     quality = report["quality"]
     lines += ["", "## Quality", "", "| Evidence | Observed counts | Unknown |", "|---|---|---:|"]
     for name in ("qualification_receipts", "grade_status"):
