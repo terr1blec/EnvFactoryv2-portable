@@ -105,6 +105,27 @@ full Review scrutiny on every newly added or widened check.
   reject missing/extra/duplicate IDs or changed values; actual business sequences remain ordered.
   allowed_variation must agree with the assertion, not merely promise an alternative it rejects.
 
+# Query writing safety
+Independently inspect business decisions and omitted protections in every writing style.
+- Distinguish a solver conclusion from a genuine user decision. If the task asks the solver to
+  judge eligibility, approve or return submissions, or select an option using public evidence,
+  the query must not preselect those outcomes. Flag the shortest exact span as solver_conclusion
+  and require rewriting the request around the goal and discoverable criteria.
+- A real user's own settled choice, preference, authorization or withdrawal is user_decision,
+  not an answer leak. For example, withdrawing one's own application is a legitimate instruction.
+  Do not invent a prior user decision to excuse an author-supplied approval or rejection verdict.
+- Every fact needed to complete the task must be available from the query and public sources.
+  Inspect every graded restriction not explicitly stated in the query. An omitted protection is
+  valid only as an ordinary business default or a discoverable public fact. Unrelated records
+  normally remain untouched. User-only restrictions, non-obvious exclusions, and intermediate
+  no-touch rules cannot become hidden rules merely to shorten the request. Inspect the actual
+  public basis, not the assigned style label. Summary wording must also preserve material intent.
+Return query_writing on every review, including when both lists are empty. List decision spans
+with their semantic judgment and reason. For each omitted restriction, quote the exact broad goal
+it constrains, name its basis and whether required information is available in query_and_public
+or missing. hidden_rule, unsupported, or missing requires a rewrite. These are semantic judgments,
+not keyword matches. The host validates quotes and routes the reported findings.
+
 # Levers
 List every Design lever in order. leak is the shortest exact request span giving away its
 discoverable identifier/member set, computed value, chosen authority/prerequisite or action
@@ -145,7 +166,11 @@ host checks only binding.answer_facts in the final reply.
 
 # Output
 Inside <review>...</review>, return this JSON object with actual values, not type placeholders:
-{"checks": [{"check_id": str, "verdict": "ok" | "propose" | "design", "problem": str}],
+{"query_writing": {
+   "decisions": [{"quote": str, "judgment": "solver_conclusion" | "user_decision", "reason": str}],
+   "omissions": [{"quote": str, "basis": "ordinary_business_default" | "public_fact" | "hidden_rule" | "unsupported",
+                  "required_information": "query_and_public" | "missing", "reason": str}]},
+ "checks": [{"check_id": str, "verdict": "ok" | "propose" | "design", "problem": str}],
  "levers": [{"lever": str, "leak": str}],
  "clauses": [{"sentence": int, "kind": "obligation" | "prohibition" | "context",
    "assertions": {"check_id": {"frozen_assertion_id": ["compared_field"]}},

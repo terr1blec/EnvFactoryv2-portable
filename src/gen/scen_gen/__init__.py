@@ -22,6 +22,10 @@ from src.gen import Gen, GenConfig
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenContext
 from src.gen.query_gen.instructions import get_world_agent_instructions
+from src.gen.query_gen.writing import (
+    DEFAULT_WRITING_WEIGHTS, annotate_writing_plan, opening_writing_schedules,
+    validate_writing_schedule, validate_writing_weights,
+)
 from src.gen.query_gen.query import (
     Event,
     Phase,
@@ -183,6 +187,10 @@ class ScenGenConfig(GenConfig):
     goal_diversity_enabled: bool = True
     goal_weights: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_GOAL_WEIGHTS))
     goal_schedule: Optional[dict] = None
+    writing_diversity_enabled: bool = True
+    writing_seed: Optional[int] = None
+    writing_weights: dict[str, dict[str, int]] = field(default_factory=lambda: deepcopy(DEFAULT_WRITING_WEIGHTS))
+    writing_schedule: Optional[dict] = None
     max_lifecycle_envs: int = 8 # Distinct-env cap across one lifecycle ladder
     max_ecosystem_envs: int = 16
     max_phases: int = 4
@@ -195,6 +203,14 @@ class ScenGenConfig(GenConfig):
     def __post_init__(self):
         super().__post_init__()
         validate_goal_weights(self.goal_weights)
+        validate_writing_weights(self.writing_weights)
+        if type(self.writing_diversity_enabled) is not bool:
+            raise ValueError("writing_diversity_enabled must be boolean.")
+        if self.writing_seed is not None and type(self.writing_seed) is not int:
+            raise ValueError("writing_seed must be an integer or None.")
+        if self.writing_schedule is not None:
+            validate_writing_schedule(self.writing_schedule, enabled=self.writing_diversity_enabled,
+                                      seed=self.writing_seed, weights=self.writing_weights)
         if type(self.goal_diversity_enabled) is not bool:
             raise ValueError("goal_diversity_enabled must be boolean.")
         if self.goal_schedule is not None:
@@ -266,6 +282,14 @@ class ScenGen(Gen):
             config.goal_schedule = {"enabled": config.goal_diversity_enabled,
                 "goal_kind": allocate_goals(1, config.goal_weights, seed, enabled=config.goal_diversity_enabled)[0],
                 "seed": seed, "index": 0, "count": 1, "weights": dict(config.goal_weights), "policy": "opening_phase"}
+        if config.writing_schedule is None:
+            if config.writing_seed is None:
+                config.writing_seed = random.SystemRandom().randrange(2**63)
+            config.writing_schedule = opening_writing_schedules(
+                1, config.writing_weights, config.writing_seed, enabled=config.writing_diversity_enabled,
+            )[0]
+        else:
+            config.writing_seed = config.writing_schedule["seed"]
         self.batch_folder = Path(batch_folder)
         self.tool_manager = ToolManager(str(config.environment_config_path))
         self.query_gen = QueryGen(query_gen_config, grade_gen_config, tool_manager=self.tool_manager)
@@ -523,6 +547,8 @@ class ScenGen(Gen):
         self._validate_ladder(phases, start_time=start_time)
 
         chain.plan = deepcopy(plan)
+        if self.config.writing_schedule is not None:
+            annotate_writing_plan(phases, chain.plan, self.config.writing_schedule)
         if self.config.goal_schedule is not None:
             chain.plan["goal_schedule"] = deepcopy(self.config.goal_schedule)
         chain.persona = plan["persona"].strip()
@@ -721,6 +747,8 @@ class ScenGen(Gen):
         self.last_batch_summary = {
             "id": context.id, "error": batch_error,
             "goal_schedule": self.config.goal_schedule,
+            "writing_schedule": (chain.plan.get("writing_schedule", self.config.writing_schedule)
+                                 if chain is not None else self.config.writing_schedule),
             "admission_errors": getattr(self, "_admission_errors", {}),
             "chains": rows,
             "lifecycles_completed": sum(row["outcome"] == "succeeded" for row in rows),
@@ -737,7 +765,8 @@ class ScenGen(Gen):
         context = ScenGenContext(config=self.config, id=folder.name)
         self.logger.task_logs[context.id] = folder / "logs"
         save_status(folder, stage="plan", outcome="running")
-        merge_run_metadata(folder, goal_schedule=self.config.goal_schedule)
+        merge_run_metadata(folder, goal_schedule=self.config.goal_schedule,
+                           writing_schedule=self.config.writing_schedule)
         chain: Optional[QueryGenContext] = None
         batch_error = None
         self._stage = "planning"

@@ -30,6 +30,7 @@ class Phase:
     envs: List[str] = field(default_factory=list)
     goal_kind: Optional[Literal["audit_correct", "retrieve_explain", "conditional_decision", "plan_schedule", "create_build"]] = None
     goal_dependencies: Dict[str, str] = field(default_factory=dict)
+    writing_style: Optional[Dict[str, str]] = None
 
 
 @dataclass
@@ -183,7 +184,7 @@ def _checkpoint_values(data: dict, model, *, nested: set[str] = frozenset()) -> 
 
 def load_phase(data: dict) -> Phase:
     """Load a Phase from a trusted checkpoint."""
-    values = _checkpoint_values({"goal_kind": None, "goal_dependencies": {}, **data}, Phase, nested={"event"})
+    values = _checkpoint_values({"goal_kind": None, "goal_dependencies": {}, "writing_style": None, **data}, Phase, nested={"event"})
     phase = Phase(**values)
     phase.event = load_event(data["event"])
     return phase

@@ -28,6 +28,7 @@ from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
 from src.gen.scen_gen import ScenGen, ScenGenConfig
 from src.gen.scen_gen.goals import allocate_goals, validate_goal_weights
+from src.gen.query_gen.writing import opening_writing_schedules, validate_writing_weights
 from src.gen.eco_gen import EcoGen, EcoGenConfig, HandoffValidationError
 from src.gen.eco_gen.registry import handoff_fingerprint, load_ecosystems
 from src.utils.provenance import config_models, generation_startup, recorded, run_id, run_record, terminate
@@ -76,6 +77,15 @@ def _goal_weights(value):
         raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
+def _writing_weights(value):
+    try:
+        weights = json.loads(value)
+        validate_writing_weights(weights)
+        return weights
+    except (ValueError, TypeError) as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
     result.add_argument("--num-batches", type=_positive_count, default=1)
@@ -95,6 +105,11 @@ def parser():
                         default=None, help="Enable seeded goal quotas for opening phases; --no-goal-diversity restores unconstrained planning.")
     result.add_argument("--goal-weights", type=_goal_weights,
                         help="JSON object with all five goal kinds and integer weights, each 0..100, sum 1..100. Default equal 20 percent.")
+    result.add_argument("--writing-diversity", dest="writing_diversity_enabled", action=argparse.BooleanOptionalAction,
+                        default=None, help="Enable independent writing quotas; --no-writing-diversity restores original writing prompts for new runs.")
+    result.add_argument("--writing-seed", type=int, help="Independent writing RNG seed; omitted resolves and records one random seed per run.")
+    result.add_argument("--writing-weights", type=_writing_weights,
+                        help="JSON object of length/form/organization/protection weight maps; integer weights 0..100, each axis sums to 1..100.")
     result.add_argument("--max-phases", type=int, choices=range(1, 5))
     result.add_argument("--save-folder", type=Path, default=Path("tasks"))
     result.add_argument("--evolve", action=argparse.BooleanOptionalAction, default=None,
@@ -158,6 +173,9 @@ def _scen_overrides(evo_config: EnvGenConfig, args) -> dict:
                 ("ecosystem_name", args.ecosystem_name),
                 ("goal_diversity_enabled", getattr(args, "goal_diversity_enabled", None)),
                 ("goal_weights", getattr(args, "goal_weights", None)),
+                ("writing_diversity_enabled", getattr(args, "writing_diversity_enabled", None)),
+                ("writing_seed", getattr(args, "writing_seed", None)),
+                ("writing_weights", getattr(args, "writing_weights", None)),
             ) if value is not None}}
 
 
@@ -203,6 +221,8 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 scen_config = replace(scen_config, seed=scen_config.seed + index)
             if schedules := getattr(args, "_goal_schedules", None):
                 scen_config = replace(scen_config, goal_schedule=schedules[index])
+            if schedules := getattr(args, "_writing_schedules", None):
+                scen_config = replace(scen_config, writing_seed=schedules[index]["seed"], writing_schedule=schedules[index])
             query_config = Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml",
                 environment_config_path=evo_config.environment_config_path,
                 save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen")
@@ -385,6 +405,12 @@ async def run_scengen(args) -> None:
     args._goal_schedules = [{"enabled": goal_config.goal_diversity_enabled, "goal_kind": kind,
         "seed": goal_seed, "index": index, "count": batches, "weights": dict(goal_config.goal_weights),
         "policy": "opening_phase"} for index, kind in enumerate(goals)]
+    writing_seed = goal_config.writing_seed
+    if writing_seed is None:
+        writing_seed = random.SystemRandom().randrange(2**63)
+    args._writing_schedules = opening_writing_schedules(
+        batches, goal_config.writing_weights, writing_seed, enabled=goal_config.writing_diversity_enabled,
+    )
     # A previous process may have stopped mid-publication; restore before any library load.
     recover_pending_publication(evo_config.environment_config_path, tool_folder=evo_config.tool_folder)
     _check_registry_paths(evo_config.environment_config_path)

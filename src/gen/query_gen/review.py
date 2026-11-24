@@ -74,7 +74,65 @@ def get_review_agent_instructions(context, agent) -> str:
 {json.dumps(ctx.executed_calls, ensure_ascii=False, separators=(",", ":"))}"""
 
 
-def parse_review(value: object, spec, request: str, evidence: dict) -> dict:
+def query_writing_feedback(value: object, request: str) -> list[dict]:
+    """Validate model judgments and route defects, without inferring semantics from wording."""
+    if not isinstance(value, dict) or set(value) != {"decisions", "omissions"}:
+        raise ModelOutputValidationError("Review.query_writing needs exactly decisions and omissions lists.")
+    schemas = {
+        "decisions": {"judgment": {"solver_conclusion", "user_decision"}},
+        "omissions": {
+            "basis": {"ordinary_business_default", "public_fact", "hidden_rule", "unsupported"},
+            "required_information": {"query_and_public", "missing"},
+        },
+    }
+    feedback = []
+    for category, judgments in schemas.items():
+        items = value[category]
+        if not isinstance(items, list):
+            raise ModelOutputValidationError(f"Review.query_writing.{category} must be a list.")
+        for index, item in enumerate(items):
+            location = f"Review.query_writing.{category}[{index}]"
+            if not isinstance(item, dict) or set(item) != {"quote", "reason", *judgments}:
+                raise ModelOutputValidationError(
+                    f"{location} needs exactly quote, reason and {', '.join(judgments)}."
+                )
+            if not all(isinstance(item[key], str) and item[key].strip() for key in item):
+                raise ModelOutputValidationError(f"{location} fields must be nonempty strings.")
+            for key, allowed in judgments.items():
+                if item[key] not in allowed:
+                    raise ModelOutputValidationError(f"{location}.{key} must be one of {sorted(allowed)}.")
+            if item["quote"] not in request:
+                raise ModelOutputValidationError(f"{location}.quote must be an exact span of the request.")
+            if category == "decisions":
+                if item["judgment"] == "user_decision":
+                    continue
+                problem = "The model identifies a premature solver conclusion"
+                suggestion = (
+                    "Rewrite the request to express the user's goal without supplying the business decision "
+                    "the solver must derive from public evidence. Preserve genuine user-set choices."
+                )
+            else:
+                if (item["basis"] in {"ordinary_business_default", "public_fact"}
+                        and item["required_information"] == "query_and_public"):
+                    continue
+                problem = (
+                    "The model identifies an unsupported omission "
+                    f"(basis={item['basis']}, required_information={item['required_information']})"
+                )
+                suggestion = (
+                    "Restore the needed preservation constraint or make its basis publicly discoverable. "
+                    "Only ordinary business defaults or public facts may justify omissions, never hidden rules. "
+                    "Keep all required task information in the query plus publicly discoverable evidence."
+                )
+            feedback.append({
+                "check_id": "task", "owner": "propose", "category": category,
+                "quote": item["quote"], "problem": f"{problem} at {item['quote']!r}: {item['reason']}",
+                "suggestion": suggestion,
+            })
+    return feedback
+
+
+def parse_review(value: object, spec, request: str, evidence: dict, *, require_query_writing: bool = False) -> dict:
     """Validate frozen assertion ownership and derive blocking Review feedback."""
     value = last_payload(value)
     if isinstance(value, str):
@@ -88,9 +146,13 @@ def parse_review(value: object, spec, request: str, evidence: dict) -> dict:
             raise ModelOutputValidationError(
                 f"Review must contain valid JSON: {exc.msg} at {json_error_context(raw, exc)}."
             ) from exc
-    assert isinstance(value, dict) and set(value) == {"checks", "levers", "clauses"}, (
-        "Review must be a JSON object with exactly checks, levers and clauses."
+    required = {"checks", "levers", "clauses"}
+    assert isinstance(value, dict) and set(value) in (required, required | {"query_writing"}), (
+        "Review must be a JSON object with checks, levers, clauses and optionally query_writing."
     )
+    if require_query_writing and "query_writing" not in value:
+        raise ModelOutputValidationError("New reviews require structured Review.query_writing judgments.")
+    writing_feedback = query_writing_feedback(value["query_writing"], request) if "query_writing" in value else []
     checks, levers, clauses = value["checks"], value["levers"], value["clauses"]
     assert isinstance(checks, list) and all(
         isinstance(item, dict) and set(item) == {"check_id", "verdict", "problem"} for item in checks
@@ -126,7 +188,7 @@ def parse_review(value: object, spec, request: str, evidence: dict) -> dict:
     assert [item["sentence"] for item in clauses] == list(range(1, len(sentences) + 1)), (
         f"Review.clauses must list every numbered request sentence once, in order: 1 to {len(sentences)}."
     )
-    feedback, unquoted, review_format_errors = [], [], []
+    feedback, unquoted, review_format_errors = writing_feedback, [], []
     from src.gen.grade_gen.bindings import answer_field_problems, clause_binding_problems
     coverage_problems = [
         clause_binding_problems(item["assertions"], item["mandatory_fields"], evidence)
@@ -282,4 +344,4 @@ async def review(gen, context, task: Task, *, sub_id: str) -> dict:
         tags=(REVIEW_TAG,),
         build_prompt=lambda: REVIEW_AGENT_USER_PROMPT,
     )
-    return parse_review(result[REVIEW_TAG], task.spec, task.query, entries)
+    return parse_review(result[REVIEW_TAG], task.spec, task.query, entries, require_query_writing=True)
