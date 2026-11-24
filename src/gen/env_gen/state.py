@@ -255,6 +255,20 @@ def validate_judge_output(
     return items, not failed, feedback
 
 
+def validate_check_waivers(raw: Any, findings: List[str]) -> Dict[str, str]:
+    """Accept only explicit reasons for exact, currently waivable findings."""
+    if not isinstance(raw, dict):
+        raise ValueError("check_waivers must be a JSON object mapping exact findings to reasons.")
+    waivers = {}
+    for finding, reason in raw.items():
+        if finding not in findings:
+            raise ValueError(f"check_waivers names an unknown or nonwaivable finding: {finding!r}.")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError(f"check_waivers requires a nonempty auditable reason for {finding!r}.")
+        waivers[finding] = reason.strip()
+    return waivers
+
+
 @dataclass
 class Verdict:
     """Validated findings from one complete or partial Judge audit."""
@@ -269,6 +283,8 @@ class Verdict:
     default_state_hash: str = ""
     check_findings: List[str] = field(default_factory=list)
     incomplete: bool = False # Partial audits may retain concrete failures, never unproven PASSes
+    check_waivers: Dict[str, str] = field(default_factory=dict)
+    check_resolutions: Dict[str, Dict[str, str]] = field(default_factory=dict)
 
 
 def verdict_artifact(verdict: Optional[Verdict]) -> dict:

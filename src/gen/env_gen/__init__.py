@@ -20,7 +20,7 @@ from src.gen.artifacts import operation_folder
 from src.utils.decorator import ContextOverflowError, ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.diff import unified_text_diff
 from src.utils.hashing import sha256_json, sha256_text
-from src.gen.evidence import admitted_handoff_payloads, handoff_payload, last_payload, scan_handoff_receipts, wire_records, wire_type_conflict, wire_values_equal
+from src.gen.evidence import admitted_handoff_payloads, last_payload, scan_handoff_receipts, wire_records, wire_type_conflict, wire_values_equal
 from src.utils.agent_tools import (
     search, batch_search, extract, get_sub_domains,
     read_sketch, web_enabled, web_tools,
@@ -39,7 +39,7 @@ from src.gen.env_gen.instructions import (
 )
 from src.gen.env_gen.checks import (
     ADVANCE_TIME_SCHEMA, STATE_ROUND_TRIP_PREFIX, contract_drift, declared_effects, default_world_coverage,
-    probe_judge_calls, public_contract, run_checks, advance_clock, check_receiver_examples,
+    probe_judge_calls, public_contract, run_checks, advance_clock, check_producer_output, check_receiver_examples,
 )
 from src.gen.env_gen.evidence import research_excerpt
 from src.gen.env_gen.evolve import ACTIONS, MODES, PRODUCTION_ACTIONS, EnvEvolution
@@ -48,7 +48,7 @@ from src.gen.env_gen.validation import out_of_scope, reusable_tool_names
 from src.gen.env_gen.state import (
     ADVANCE_TIME, JudgeEvidenceError, Verdict,
     expected_checklist_ids, render_guidelines,
-    validate_judge_output, verdict_artifact,
+    validate_check_waivers, validate_judge_output, verdict_artifact,
 )
 from src.gen.query_gen.execute import BUDGET_HINT_ROUNDS, shown_tool_result
 from src.tools.tool_manager import BUILTIN_ENVS, ENVIRONMENT_NAME, ToolManager
@@ -403,6 +403,8 @@ class EnvGenContext:
     tool_calls: Dict[str, int] = field(default_factory=dict)
     member_cases_used: int = 0
     check_findings: List[str] = field(default_factory=list)
+    check_resolutions: Dict[str, Dict[str, str]] = field(default_factory=dict)
+    check_replay_ledgers: List[List[Dict[str, Any]]] = field(default_factory=list)
     check_bounces: int = 0 # Pre-Judge check routes since the last verdict, free up to FREE_CHECK_BOUNCES
     code_restarts: int = 0 # Code-stage restarts on a fresh session after exhausted output retries
     iterations: int = 0
@@ -688,6 +690,11 @@ class EnvGen(EnvEvolution, Gen):
                            for item in (output.get("results") if isinstance(output.get("results"), list) else []))
             if mixed_l1 and "L1" not in prior_passed:
                 raise ValueError("Only a previous PASS may supply the Reused part of Fresh+Reused: L1.")
+            check_waivers = validate_check_waivers(
+                output.get("check_waivers", {}),
+                [finding for finding in getattr(context, "check_findings", [])
+                 if not finding.startswith(STATE_ROUND_TRIP_PREFIX)],
+            )
             missing_evidence = None
             try:
                 items, decision, feedback = validate_judge_output(
@@ -808,6 +815,7 @@ class EnvGen(EnvEvolution, Gen):
                 code_hash=code_hash,
                 default_state_hash=default_state_hash,
                 incomplete=missing_evidence is not None,
+                check_waivers=check_waivers if missing_evidence is None else {},
             )
 
         # Prepare session and prompt
@@ -839,6 +847,17 @@ class EnvGen(EnvEvolution, Gen):
                 prompt += ("\n\n# Pre-Verified Read Coverage\nHost checks already verified successful default-world "
                            "reads for: " + ", ".join(sorted(pre_verified_reads))
                            + ". You do not need to call them again solely for L1 coverage unless you need their data.")
+        if getattr(context, "check_findings", []):
+            prompt += (
+                "\n\n# Unresolved Deterministic Findings\n"
+                + json.dumps(context.check_findings, ensure_ascii=False, indent=2)
+                + "\nA checklist PASS does not clear these findings. For each genuine false positive, "
+                "return a <check_waivers> JSON object mapping its EXACT finding string to a nonempty "
+                "auditable reason citing the source or observed calls that disprove it. "
+                "Omitted findings remain unresolved and block admission. Do not waive a real defect "
+                "or a state round-trip failure; request a Code repair instead. "
+                "Waivers apply only to this candidate and audit. Omit the block if none are justified."
+            )
         if contracts := getattr(self.config, "handoff_contracts", ()):
             requirements = []
             for contract in contracts:
@@ -886,19 +905,7 @@ class EnvGen(EnvEvolution, Gen):
                     findings = []
                     batch_start = checked_outputs
                     for index, entry in enumerate(tool_ledger[checked_outputs:], checked_outputs):
-                        if entry["outcome"] != "success":
-                            continue
-                        for contract in producer_contracts:
-                            if entry["tool_name"] != f"{context.env_name.lower()}_{contract['produce_tool']}":
-                                continue
-                            try:
-                                handoff_payload(contract, entry["result"], event=entry)
-                            except (TypeError, ValueError) as exc:
-                                findings.append(
-                                    f"Shared producer {entry['tool_name']} tool_ledger[{index}]: {exc} "
-                                    f"Expected payload_path {contract['payload_path']} and exactly wire keys "
-                                    f"{sorted(contract['payload'])}. Keep local audit detail outside the wire."
-                                )
+                        findings += check_producer_output(context.env_name, producer_contracts, entry, index)
                     checked_outputs = len(tool_ledger)
                     if findings:
                         record_attempt(False, "incomplete audit: observed producer-wire violation: "
@@ -1486,16 +1493,26 @@ class EnvGen(EnvEvolution, Gen):
             run_checks, self.tool_manager, env_name, effects,
         )
         findings += check_receiver_examples(self.tool_manager, env_name, getattr(self.config, "handoff_contracts", ()))
+        ledgers = list(getattr(context, "check_replay_ledgers", []))
         if ledger := getattr(getattr(context, "verdict", None), "tool_ledger", None):
+            if ledger not in ledgers:
+                ledgers.append(ledger)
+        for ledger in ledgers:
             findings += await self._checks(
                 probe_judge_calls, self.tool_manager, env_name,
                 self.tool_manager.default_world(env_name), ledger, effects,
+                getattr(self.config, "handoff_contracts", ()),
             )
+        findings = list(dict.fromkeys(findings))
         findings = [finding for finding in findings if finding not in context.accepted_findings]
         drift = [] if context.frozen_contract is None else contract_drift(
             context.frozen_contract, public_contract(self.tool_manager, env_name), additive=context.additive,
             schema_delta=context.schema_delta)
         findings += drift
+        context.check_resolutions = {
+            finding: {"status": "unresolved" if finding in findings else "fixed"}
+            for finding in dict.fromkeys([*getattr(context, "check_resolutions", {}), *findings])
+        }
         repeated, context.check_findings = findings == context.check_findings, findings
         if findings and not repeated:
             self.logger.logger.info("🔧 %s failed %d pre-Judge check(s)", env_name, len(findings))
@@ -1647,12 +1664,36 @@ class EnvGen(EnvEvolution, Gen):
         # Replay the Judge's calls with one argument made invalid, reaching branches the default world cannot
         replay_findings = await self._checks(
             probe_judge_calls, self.tool_manager, env_name, default_state, verdict.tool_ledger,
-            declared_effects(context.sketch),
+            declared_effects(context.sketch), getattr(self.config, "handoff_contracts", ()),
         )
-        # A Judge that avoids the corrupting input cannot clear a schema failure on this same candidate.
-        required = [finding for finding in getattr(context, "check_findings", [])
-                    if finding.startswith(STATE_ROUND_TRIP_PREFIX)]
-        verdict.check_findings = list(dict.fromkeys([*required, *verdict.check_findings, *replay_findings]))
+        if verdict.tool_ledger:
+            ledgers = getattr(context, "check_replay_ledgers", [])
+            if verdict.tool_ledger not in ledgers:
+                context.check_replay_ledgers = [*ledgers, deepcopy(verdict.tool_ledger)]
+        current = getattr(context, "check_findings", [])
+        pending = [finding for finding, resolution in getattr(context, "check_resolutions", {}).items()
+                   if resolution["status"] != "fixed"]
+        observed = list(dict.fromkeys([*current, *pending, *verdict.check_findings, *replay_findings]))
+        waivers = {} if verdict.incomplete else validate_check_waivers(
+            verdict.check_waivers,
+            [finding for finding in current if not finding.startswith(STATE_ROUND_TRIP_PREFIX)],
+        )
+        verdict.check_waivers = waivers
+        verdict.check_resolutions = {
+            finding: {"status": "fixed" if resolution["status"] == "fixed" else "unresolved"}
+            for finding, resolution in getattr(context, "check_resolutions", {}).items()
+        }
+        for finding in observed:
+            verdict.check_resolutions[finding] = (
+                {"status": "waived", "reason": waivers[finding]} if finding in waivers
+                else {"status": "unresolved"}
+            )
+        verdict.check_findings = [finding for finding in observed if finding not in waivers]
+        context.check_resolutions = deepcopy(verdict.check_resolutions)
+        if waivers:
+            verdict.feedback = "\n".join(filter(None, [verdict.feedback, *(
+                f"[Check waived] {finding}\nReason: {reason}" for finding, reason in waivers.items()
+            )]))
         if verdict.check_findings:
             verdict.decision = False
             verdict.feedback = "\n".join(

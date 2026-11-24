@@ -9,6 +9,7 @@ import litellm
 
 from src.gen.env_gen import EnvGenContext
 from src.utils.decorator import ModelOutputError, provider_failure_kind
+from src.utils.parser import parse_structured_output
 import pytest
 
 from src.gen.env_gen import EnvGen, EnvGenState
@@ -556,6 +557,59 @@ def test_a_judge_that_overflows_finishes_from_its_ledger_on_a_fresh_session():
     assert ("overflow", "JudgeAgent:r1:final") in env.context_manager.closed
 
 
+@pytest.mark.parametrize("waivers", [
+    {"probe finding": "The observed call and source show this precondition is invalid."},
+    {},
+    {"probe finding": " "},
+    {"unknown finding": "A reason cannot waive an unshown finding."},
+    {"probe finding": True},
+    [],
+    {envgen_module.STATE_ROUND_TRIP_PREFIX + " invalid state": "Cannot waive a schema failure."},
+])
+def test_judge_validates_per_finding_waivers_with_existing_format_budget(waivers):
+    checks = [{"id": check_id, "decision": True, "evidence": "Fresh: observed read and refusal"}
+              for check_id in ("S1", "L1", "L2", "L3", "L4", "L5", "L6")]
+    calls = []
+
+    async def finalize(*_args, **_kwargs):
+        calls.append(1)
+        return parse_structured_output(
+            "<results>" + json.dumps(checks) + "</results>"
+            "<check_waivers>" + json.dumps(waivers) + "</check_waivers>"
+        )
+
+    env, context = _overflowing_judge(finalize)
+    context.check_findings = ["probe finding", envgen_module.STATE_ROUND_TRIP_PREFIX + " invalid state"]
+    verdict = asyncio.run(env._judge_one(context, state={"count": 0}, sub_id="JudgeAgent:r1",
+                                         expected_tools=["example_list"]))
+    valid = isinstance(waivers, dict) and (not waivers or waivers == {
+        "probe finding": "The observed call and source show this precondition is invalid."})
+    if valid:
+        assert verdict.check_waivers == waivers and not verdict.incomplete
+        assert len(calls) == 1
+    else:
+        assert verdict.incomplete and verdict.check_waivers == {}
+        assert len(calls) == envgen_module.EVIDENCE_RETRIES + 1
+        assert "check_waivers" in context.judge_attempts[-1]["error"]
+    prompt = verdict.trajectory[0]["content"]
+    assert "Unresolved Deterministic Findings" in prompt and "probe finding" in prompt
+    assert "<check_waivers>" in prompt and "EXACT finding string" in prompt
+
+
+def test_invalid_judge_evidence_cannot_commit_an_otherwise_valid_waiver():
+    checks = [{"id": check_id, "decision": True, "evidence": "Fresh: observed read and refusal"}
+              for check_id in ("S1", "L1", "L2", "L3", "L4", "L5", "L6")]
+
+    async def finalize(*_args, **_kwargs):
+        return {"results": checks, "check_waivers": {"probe finding": "Source disproves the probe."}}
+
+    env, context = _overflowing_judge(finalize)
+    context.check_findings = ["probe finding"]
+    verdict = asyncio.run(env._judge_one(context, state={"count": 0}, sub_id="JudgeAgent:r1",
+                                         expected_tools=["example_list", "example_uncalled"]))
+    assert verdict.incomplete and not verdict.check_waivers
+
+
 def test_a_judge_whose_final_answer_also_overflows_is_incomplete_not_an_abort():
     async def finalize(*_args, **_kwargs):
         raise envgen_module.ContextOverflowError("Context limit reached")
@@ -1100,8 +1154,9 @@ def test_early_producer_finding_merges_replay_and_required_state_findings(monkey
     monkeypatch.setattr(envgen_module, "probe_judge_calls", lambda *_: ["replay finding", required])
     assert asyncio.run(case.env.judge(case.context)) == EnvGenState.Coding
     findings = case.captured["verdict"].check_findings
-    assert len(findings) == 3 and findings[0] == required and findings[-1] == "replay finding"
-    assert "Shared producer example_export" in findings[1]
+    assert len(findings) == 4 and findings[:2] == [required, "unrelated old finding"]
+    assert findings[-1] == "replay finding"
+    assert "Shared producer example_export" in findings[2]
     assert all(finding in case.env.context_manager.prompts[(case.context.id, "CodeAgent")] for finding in findings)
 
 
@@ -1115,6 +1170,9 @@ def test_repaired_producer_starts_a_fresh_full_audit_with_existing_round_limits(
 
     case.env.tool_manager.result = '{"id":"repaired new record"}'
     case.context.code = "repaired candidate source"
+    # This Judge-only fixture skips the Code-stage rerun.
+    case.context.check_resolutions = {finding: {"status": "fixed"}
+                                      for finding in partial.check_findings}
     assert asyncio.run(case.env.judge(case.context)) == EnvGenState.Terminated
     assert case.requests == [1, 2, 2]  # Fresh producing batch and separate complete verdict.
     final = case.context.verdict

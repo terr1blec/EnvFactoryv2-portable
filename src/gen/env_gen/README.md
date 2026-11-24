@@ -50,6 +50,20 @@ config = Gen.load_config(EnvGenConfig, "configs/gen/env_gen.yaml",
 name = await EnvGen(config).gen()  # Admitted name, or None if construction failed
 ```
 
+## Deterministic finding admission
+
+Judge PASS cannot clear an observed deterministic finding. In memory, each finding is
+`fixed` only when a Code-stage rerun no longer observes it, `waived` only with an explicit
+per-finding reason, or `unresolved`, which blocks admission. For a genuine false positive,
+Judge may return `<check_waivers>{"exact finding string": "evidence-based reason"}</check_waivers>`
+alongside its results. Unknown findings, blank reasons and state round-trip waivers are
+invalid. Waivers apply only to the current candidate and complete audit. Reasons appear
+in the existing verdict feedback; persisted verdict and repair keys do not change.
+Prior Judge ledgers survive Draft revisions and rerun independently from the canonical
+world so an omitted replay cannot look fixed. The existing Judge-round and correction
+budgets bound these ledgers and all retries. Revision baseline `accepted_findings`
+exemptions remain separate and unchanged.
+
 ## Standalone grade and repair
 
 ```bash
