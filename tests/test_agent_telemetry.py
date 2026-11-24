@@ -416,6 +416,7 @@ def test_unknown_cache_tokens_price_only_when_cache_rate_equals_input():
     assert telemetry.cost(flat, 1000, None, 10) == pytest.approx((1000 + 20) / 1e6)
     assert telemetry.cost(tiered, 1000, None, 10) is None
     assert telemetry.cost(None, 1000, 0, 10) is None
+    assert telemetry.cost(tiered, 1000, 1001, 10) is None
 
 
 @pytest.mark.parametrize("prices", [

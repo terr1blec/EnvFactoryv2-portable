@@ -41,6 +41,8 @@ _DATA_PATHSPECS = tuple(f":(exclude,glob){folder}/**" for folder in (
     "data", "data_v*", "tasks", "task", "tasks_recovered", "outputs", "log", "log_*", "tmp", "temp"))
 _SECRET_FILE = re.compile(rb"(^\.env|\.(pem|key)$)")
 _ZERO_MODE = "000000"
+_MAX_NESTING = 8 # Submodule levels fingerprinted before the state is recorded unknown
+_GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY")
 _STARTUP: dict | None = None # Source state that this process's generation entry already checked
 
 
@@ -70,9 +72,12 @@ def _excluded(root: Path) -> list[str]:
 
 
 def _raw_changes(root: Path, *args: str, excluded: list[str]) -> dict[bytes, tuple[str, str, str]]:
-    """Path -> (status, new mode, new blob id) from `git diff --raw -z`; -z keeps quoted or newline paths intact."""
+    """Path -> (status, new mode, new blob id) from `git diff --raw -z`; -z keeps quoted or newline paths intact.
+
+    `--ignore-submodules=none` keeps `diff.ignoreSubmodules` or `.gitmodules` `ignore=` from hiding a dirty submodule.
+    """
     parts = _git_bytes(root, "diff", *args, "--raw", "-z", "--no-renames", "--no-abbrev", "--no-ext-diff",
-                       "--", *excluded).split(b"\0")
+                       "--ignore-submodules=none", "--", *excluded).split(b"\0")
     changes = {}
     for meta, path in zip(parts[0::2], parts[1::2]):
         _, mode, _, blob, status = meta.decode().lstrip(":").split(" ")
@@ -80,14 +85,91 @@ def _raw_changes(root: Path, *args: str, excluded: list[str]) -> dict[bytes, tup
     return changes
 
 
-def _worktree_token(root: Path, path: bytes, mode: str) -> str:
+def _nested_excluded(excluded: list[str], path: bytes) -> list[str]:
+    """The parent's exclusions that fall inside nested repository `path`, relative to it.
+
+    Exclusions are anchored at the parent root, so one outside `path` cannot match inside it.
+    """
+    prefix = os.fsdecode(path.rstrip(b"/")) + "/"
+    nested = []
+    for spec in excluded:
+        magic, _, pattern = spec.rpartition(")")
+        if pattern.startswith(prefix):
+            nested.append(f"{magic}){pattern[len(prefix):]}")
+    return nested
+
+
+def _not_own_repository(repo: Path) -> str | None:
+    """None when `repo` is the top level of its own Git repository, else the `unknown:` reason.
+
+    A plain folder (an uninitialized submodule's copy) resolves to the parent repository instead.
+    """
+    if any(os.environ.get(name) for name in _GIT_LOCATION_ENV): # Would point git at another repository
+        return "unknown:git-environment"
+    try:
+        top = _git_bytes(repo, "rev-parse", "--show-toplevel").rstrip(b"\n")
+    except Exception as exc:
+        return f"unknown:{type(exc).__name__}"
+    return None if os.path.realpath(top) == os.fsencode(os.path.realpath(repo)) else "unknown:not-a-repository"
+
+
+def _unverified_gitlinks(root: Path, excluded: list[str], reported, seen: tuple[str, ...]) -> dict[bytes, tuple[str, str, str]]:
+    """Tracked submodules whose folder holds files but is not its own repository, e.g. a plain copy.
+
+    Git reports nothing for them and their files are not the parent's, so their state is unknown.
+    An empty folder (an uninitialized submodule) runs no source and stays pinned.
+    """
+    unverified = {}
+    for line in _git_bytes(root, "ls-files", "--stage", "-z", "--", *excluded).split(b"\0"):
+        meta, _, path = line.partition(b"\t")
+        if not meta.startswith(b"160000 ") or path in reported:
+            continue
+        folder = os.path.join(os.fsencode(root), path)
+        try:
+            with os.scandir(folder) as children:
+                populated = any(True for _ in children)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            unverified[path] = "X", "head", f"unknown:{type(exc).__name__}"
+            continue
+        if populated:
+            token = _nested_token(Path(os.fsdecode(folder)), _nested_excluded(excluded, path), seen)
+            if token.startswith("unknown:"):
+                unverified[path] = "X", "head", token
+    return unverified
+
+
+def _nested_token(repo: Path, excluded: list[str], seen: tuple[str, ...]) -> str:
+    """Checked-out commit of a submodule or nested repository, plus a digest of its own dirty source.
+
+    Anything that cannot be read as that repository's own state is `unknown:`, never a made-up hash.
+    """
+    real = os.path.realpath(repo)
+    if real in seen or len(seen) > _MAX_NESTING:
+        return "unknown:nesting"
+    if problem := _not_own_repository(repo):
+        return problem
+    try:
+        head = _git_bytes(repo, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+        entries = _source_entries(repo, excluded, (*seen, real))
+        if _git_bytes(repo, "rev-parse", "--verify", "HEAD^{commit}").decode().strip() != head:
+            return "unknown:moved"
+    except Exception as exc:
+        return f"unknown:{type(exc).__name__}"
+    if _unknown_paths(entries):
+        return "unknown:nested"
+    return f"gitlink:{head}" + (f":{_entries_digest(entries)}" if entries else "")
+
+
+def _worktree_token(root: Path, path: bytes, mode: str, excluded: list[str], seen: tuple[str, ...]) -> str:
     """Mode and sha256 of what the run would execute, read without following symlinks."""
     full = os.path.join(os.fsencode(root), path.rstrip(b"/"))
     try:
         if mode == _ZERO_MODE:
             return "absent"
-        if mode == "160000" or path.endswith(b"/"): # Submodule or nested repository: its checked-out commit
-            return "gitlink:" + _git_bytes(Path(os.fsdecode(full)), "rev-parse", "HEAD").decode().strip()
+        if mode == "160000" or path.endswith(b"/"): # Submodule or nested repository
+            return _nested_token(Path(os.fsdecode(full)), _nested_excluded(excluded, path), seen)
         if mode == "120000":
             return f"{mode}:{hashlib.sha256(os.readlink(full)).hexdigest()}"
         digest = hashlib.sha256()
@@ -96,7 +178,7 @@ def _worktree_token(root: Path, path: bytes, mode: str) -> str:
                 digest.update(chunk)
         return f"{mode}:{digest.hexdigest()}"
     except Exception as exc: # Raced away or unreadable: still a change, never a clean tree
-        return f"unreadable:{type(exc).__name__}"
+        return f"unknown:{type(exc).__name__}"
 
 
 def _untracked_mode(root: Path, path: bytes) -> str:
@@ -113,7 +195,11 @@ def source_state(root: Path | None = None) -> dict:
     `diff_sha256` hashes, per changed path in sorted byte order, the index entry (mode and blob, or
     unchanged from HEAD) and the worktree entry (mode and content sha256, or unchanged from the
     index). Two staged patches with the same worktree differ; untracked contents count by bytes.
-    Unknown state (no git, no HEAD, timeout) is recorded and never blocks.
+    A submodule or nested repository counts by its checked-out commit and, recursively, its own
+    dirty source. Unknown state (no git, no HEAD, timeout) is recorded and never blocks; a path
+    that is dirty but unreadable leaves the tree dirty with `diff_sha256` None and status unknown.
+    A tracked submodule folder holding a plain copy is change `X`: `diff_sha256` None and, unless
+    another path is dirty, `worktree_clean` None.
     """
     root = Path(root or ROOT)
     excluded = _excluded(root)
@@ -121,29 +207,53 @@ def source_state(root: Path | None = None) -> dict:
     commit = None
     try:
         commit = _git_bytes(root, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
-        staged = _raw_changes(root, "--cached", "HEAD", excluded=excluded)
-        unstaged = _raw_changes(root, excluded=excluded)
-        untracked = [path for path in _git_bytes(root, "ls-files", "--others", "--exclude-standard", "-z",
-                                                 "--", *excluded).split(b"\0")
-                     if path and not _SECRET_FILE.search(os.path.basename(path.rstrip(b"/")))]
+        entries = _source_entries(root, excluded, (os.path.realpath(root),))
     except Exception as exc:
         return {"commit": commit, "worktree_clean": None, "dirty_files": None, "diff_sha256": None,
                 "source_provenance": {"status": "unknown", **policy,
                                       "reason": telemetry.redact(f"{type(exc).__name__}: {exc}")[:300]}}
+    changes = {_display(path): entries[path][0] for path in sorted(entries)}
+    dirty = [path for path, status in changes.items() if status != "X"]
+    state = {"commit": commit, "worktree_clean": False if dirty else None if changes else True, "dirty_files": dirty,
+             "diff_sha256": _entries_digest(entries) if entries else "",
+             "source_provenance": {"status": "known", **policy, "changes": changes}}
+    if unknown := _unknown_paths(entries): # Changed or unverifiable, but its content cannot be fingerprinted
+        state["diff_sha256"] = None
+        state["source_provenance"].update(status="unknown", reason=telemetry.redact(
+            "Unreadable source state: " + ", ".join(f"{_display(path)} ({entries[path][2]})" for path in unknown[:5]))[:300])
+    return state
+
+
+def _source_entries(root: Path, excluded: list[str], seen: tuple[str, ...]) -> dict[bytes, tuple[str, str, str]]:
+    """Path -> (status, index entry, worktree entry) for every changed or untracked source path of `root`."""
+    staged = _raw_changes(root, "--cached", "HEAD", excluded=excluded)
+    unstaged = _raw_changes(root, excluded=excluded)
+    untracked = [path for path in _git_bytes(root, "ls-files", "--others", "--exclude-standard", "-z",
+                                             "--", *excluded).split(b"\0")
+                 if path and not _SECRET_FILE.search(os.path.basename(path.rstrip(b"/")))]
     entries = {}
     for path in {*staged, *unstaged}:
         index = f"{staged[path][1]}:{staged[path][2]}" if path in staged else "head"
-        worktree = _worktree_token(root, path, unstaged[path][1]) if path in unstaged else "index"
+        worktree = _worktree_token(root, path, unstaged[path][1], excluded, seen) if path in unstaged else "index"
         entries[path] = (staged.get(path) or unstaged[path])[0], index, worktree
     for path in untracked:
-        entries[path] = "?", "absent", _worktree_token(root, path, _untracked_mode(root, path))
+        entries[path] = "?", "absent", _worktree_token(root, path, _untracked_mode(root, path), excluded, seen)
+    return {**entries, **_unverified_gitlinks(root, excluded, entries, seen)}
+
+
+def _entries_digest(entries: dict[bytes, tuple[str, str, str]]) -> str:
     digest = hashlib.sha256()
     for path in sorted(entries):
         digest.update(b"\0".join([path, *(field.encode() for field in entries[path])]) + b"\0")
-    changes = {path.decode("utf-8", "backslashreplace"): entries[path][0] for path in sorted(entries)}
-    return {"commit": commit, "worktree_clean": not entries, "dirty_files": list(changes),
-            "diff_sha256": digest.hexdigest() if entries else "",
-            "source_provenance": {"status": "known", **policy, "changes": changes}}
+    return digest.hexdigest()
+
+
+def _unknown_paths(entries: dict[bytes, tuple[str, str, str]]) -> list[bytes]:
+    return [path for path in sorted(entries) if entries[path][2].startswith("unknown:")]
+
+
+def _display(path: bytes) -> str:
+    return path.decode("utf-8", "backslashreplace")
 
 
 def _redacted_argv(argv: list[str]) -> list[str]:

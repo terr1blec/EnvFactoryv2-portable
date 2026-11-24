@@ -218,6 +218,8 @@ def cost(price: Optional[dict], prompt_tokens, cache_hit_tokens, completion_toke
         if price["cached_input"] != price["input"]:
             return None
         cache_hit_tokens = 0
+    if not 0 <= cache_hit_tokens <= prompt_tokens:
+        return None
     return ((prompt_tokens - cache_hit_tokens) * price["input"] + cache_hit_tokens * price["cached_input"]
             + completion_tokens * price["output"]) / 1e6
 

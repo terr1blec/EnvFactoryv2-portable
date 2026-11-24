@@ -111,8 +111,10 @@ source state when its `recorded` stage starts in `run_gen`, `run_envgen` or `run
 Changed source paths are staged and unstaged changes against `HEAD`, deletions
 included, plus untracked files Git does not ignore. Renames appear as a deletion and
 an addition. Scheme `git-worktree-v1` hashes each path's index entry and worktree
-bytes, so it covers staged-only changes and untracked contents. No diff text is
-stored. Gitignored files, the data folders `data/`, `data_v*/`, `tasks/`, `task/`,
+bytes, so it covers staged-only changes and untracked contents. Submodule source
+includes its commit and recursively fingerprinted dirty contents. Unreadable or
+unverifiable source has an unknown fingerprint, never a hash of an error message.
+No diff text is stored. Gitignored files, the data folders `data/`, `data_v*/`, `tasks/`, `task/`,
 `tasks_recovered/`, `outputs/`, `log/`, `log_*/`, `tmp/` and `temp/`, a
 `TOOLAGENT_ROOT` inside the checkout, and untracked `.env*`,
 `*.pem` and `*.key` files are excluded. Environment libraries and registries under

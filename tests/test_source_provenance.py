@@ -1,5 +1,6 @@
 """Source provenance captured by `recorded`, against throwaway git repositories; no model calls."""
 import json
+import shutil
 import signal
 import subprocess
 from pathlib import Path
@@ -202,6 +203,138 @@ def test_resume_keeps_the_earlier_invocation_source_state(repo, tmp_path, monkey
     [earlier] = saved["attempts"]
     assert (earlier["worktree_clean"], earlier["diff_sha256"]) == (True, "")
     assert saved["worktree_clean"] is False and saved["source_provenance"]["changes"] == {"src/gen.py": "M"}
+
+
+@pytest.fixture
+def with_submodule(repo, tmp_path):
+    """`repo` plus submodule `module` cloned over the local file protocol, committed at the module's HEAD."""
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    (upstream / "x.py").write_text("x = 1\n")
+    git(upstream, "init", "-q")
+    git(upstream, "add", ".")
+    git(upstream, "commit", "-qm", "module")
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(upstream), "module")
+    git(repo, "commit", "-qm", "add module")
+    assert provenance.source_state()["worktree_clean"] is True
+    return repo / "module"
+
+
+def test_dirty_submodule_at_the_same_commit_is_fingerprinted_by_content(repo, with_submodule):
+    module = with_submodule
+    head = git(module, "rev-parse", "HEAD")
+    # Configuration cannot hide submodule dirtiness
+    git(repo, "config", "diff.ignoreSubmodules", "all")
+    git(repo, "config", "-f", ".gitmodules", "submodule.module.ignore", "all")
+    git(repo, "add", ".gitmodules")
+    git(repo, "commit", "-qm", "ignore module")
+    assert provenance.source_state()["worktree_clean"] is True
+    digests = []
+    for step in ("x = 2\n", "x = 3\n", "untracked", "untracked edit", "untracked chmod"):
+        if step.startswith("x"):
+            (module / "x.py").write_text(step)
+        elif step == "untracked":
+            (module / "new.py").write_text("one\n")
+        elif step == "untracked edit":
+            (module / "new.py").write_text("two\n")
+        else:
+            (module / "new.py").chmod(0o755)
+        assert git(module, "rev-parse", "HEAD") == head
+        state = provenance.source_state()
+        assert (state["worktree_clean"], state["dirty_files"]) == (False, ["module"])
+        assert state["source_provenance"]["status"] == "known" and len(state["diff_sha256"]) == 64
+        assert state["diff_sha256"] == provenance.source_state()["diff_sha256"]
+        digests.append(state["diff_sha256"])
+    assert len(set(digests)) == len(digests)
+    # Only untracked source left, still at the same commit
+    git(module, "checkout", "-q", "x.py")
+    state = provenance.source_state()
+    assert state["dirty_files"] == ["module"] and state["diff_sha256"] not in (None, "", *digests)
+
+
+def test_submodule_fingerprint_respects_exclusions(repo, with_submodule, monkeypatch):
+    module = with_submodule
+    (module / "x.py").write_text("x = 2\n")
+    before = provenance.source_state()["diff_sha256"]
+    (module / ".env").write_text("API_KEY=sk-secret\n")  # Secret, not ignored
+    assert provenance.source_state()["diff_sha256"] == before
+    monkeypatch.setenv("TOOLAGENT_ROOT", str(module / "data"))
+    before = provenance.source_state()["diff_sha256"]
+    (module / "data").mkdir()
+    (module / "data" / "rows.json").write_text("[]")  # Data root inside the submodule
+    assert provenance.source_state()["diff_sha256"] == before
+    (module / "src.py").write_text("S = 1\n")
+    assert provenance.source_state()["diff_sha256"] != before
+
+
+def test_a_plain_folder_is_never_fingerprinted_as_its_parent_repository(repo):
+    # An uninitialized submodule's copy: `git -C` there resolves to the parent repository
+    (repo / "slime").mkdir()
+    (repo / "slime" / "x.py").write_text("x = 1\n")
+    seen = (provenance.os.path.realpath(repo),)
+    assert provenance._nested_token(repo / "slime", [], seen) == "unknown:not-a-repository"
+    assert provenance._nested_token(repo, [], seen) == "unknown:nesting"
+
+
+def test_a_plain_copy_in_a_submodule_folder_is_unknown_not_clean(repo, with_submodule, tmp_path, monkeypatch):
+    module = with_submodule
+    git(repo, "submodule", "--quiet", "deinit", "-f", "module")  # Uninitialized: empty folder, nothing runs from it
+    assert not any(module.iterdir())
+    clean = provenance.source_state()
+    assert (clean["worktree_clean"], clean["diff_sha256"], clean["source_provenance"]["status"]) == (True, "", "known")
+    shutil.copytree(tmp_path / "upstream", module, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".git"))
+    assert git(module, "rev-parse", "--show-toplevel") == git(repo, "rev-parse", "--show-toplevel")
+    for body in ("x = 1\n", "x = 2\n"):  # Same as the pinned commit, then edited: neither can be verified
+        (module / "x.py").write_text(body)
+        state = provenance.source_state()
+        assert (state["worktree_clean"], state["dirty_files"], state["diff_sha256"]) == (None, [], None)
+        assert state["source_provenance"]["status"] == "unknown"
+        assert state["source_provenance"]["changes"] == {"module": "X"}
+        assert "module (unknown:not-a-repository)" in state["source_provenance"]["reason"]
+    monkeypatch.setenv(provenance.REQUIRE_CLEAN, "1")
+    assert provenance.generation_startup("envgen")["worktree_clean"] is None  # Unknown never blocks
+    (repo / "src" / "gen.py").write_text("A = 2\n")
+    state = provenance.source_state()
+    assert (state["worktree_clean"], state["dirty_files"], state["diff_sha256"]) == (False, ["src/gen.py"], None)
+    assert state["source_provenance"]["changes"] == {"module": "X", "src/gen.py": "M"}
+    with pytest.raises(provenance.DirtyWorktreeError, match="src/gen.py"):
+        provenance.generation_startup("envgen")
+
+
+def test_plain_copy_below_a_git_clean_submodule_is_still_unknown(repo, with_submodule, tmp_path):
+    module = with_submodule
+    leaf = tmp_path / "leaf-upstream"
+    leaf.mkdir()
+    (leaf / "leaf.py").write_text("VALUE = 1\n")
+    git(leaf, "init", "-q")
+    git(leaf, "add", ".")
+    git(leaf, "commit", "-qm", "leaf")
+    git(module, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(leaf), "leaf")
+    git(module, "commit", "-qam", "nested module")
+    git(repo, "add", "module")
+    git(repo, "commit", "-qm", "advance module")
+    git(module, "submodule", "--quiet", "deinit", "-f", "leaf")
+    (module / "leaf" / "leaf.py").write_text("VALUE = 2\n")
+    assert git(repo, "diff", "--ignore-submodules=none", "HEAD") == ""
+
+    state = provenance.source_state()
+
+    assert state["worktree_clean"] is None
+    assert state["diff_sha256"] is None
+    assert state["source_provenance"]["status"] == "unknown"
+
+
+def test_unreadable_nested_state_is_dirty_with_an_unknown_digest(repo, monkeypatch):
+    nested = repo / "vendor"
+    nested.mkdir()
+    git(nested, "init", "-q")  # Untracked nested repository without a commit
+    (nested / "v.py").write_text("V = 1\n")
+    state = provenance.source_state()
+    assert (state["worktree_clean"], state["dirty_files"], state["diff_sha256"]) == (False, ["vendor/"], None)
+    assert state["source_provenance"]["status"] == "unknown" and "vendor/" in state["source_provenance"]["reason"]
+    monkeypatch.setenv(provenance.REQUIRE_CLEAN, "1")
+    with pytest.raises(provenance.DirtyWorktreeError, match="vendor/"):
+        provenance.generation_startup("envgen")
 
 
 async def run_gen_main(args):
