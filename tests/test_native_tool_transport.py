@@ -505,6 +505,77 @@ def test_nested_optional_wire_values_pass_standard_json_schema():
 
 
 
+@pytest.mark.parametrize("annotation,valid,invalid", [
+    (Literal["food", "craft"] | list[str], ["food", "craft", [], ["record"]], ["other", [7], {}]),
+    (Literal[1, 2] | str, [1, 2, "record"], [3, False, []]),
+    (list[str] | list[int], [["record"], [7], []], [[True], ["record", 7], {}]),
+    (dict[str, list[str]] | int, [{"ids": ["record"]}, {}, 7], [{"ids": [7]}, {"ids": "record"}, "7"]),
+    (list[list[Literal["food"] | int]], [[["food", 7]], []], [[["craft"]], [[False]], [7]]),
+    (dict[str, list[str] | None], [{"ids": ["record"]}, {"ids": None}], [{"ids": [7]}, {"ids": 7}]),
+    (Optional[Literal["food", "craft"] | list[str]], [None, "food", ["record"]], ["other", [7], {}]),
+    (str | int | bool, ["record", 7, True], [None, [], {}]),
+    (Optional[list], [None, [], [7, "record"]], [7, {}]),
+])
+def test_published_union_schemas_validate_parameter_contracts(annotation, valid, invalid):
+    from jsonschema import Draft202012Validator
+
+    def choose(value) -> dict:
+        """Choose a value.
+
+        Args:
+            value: The selection.
+        """
+        return {}
+
+    choose.__annotations__["value"] = annotation
+    schema = build_schema_from_fn(choose).function.parameters.model_dump(exclude_none=True)
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema)
+    for value in valid:
+        assert validator.is_valid({"value": value}), (annotation, value, schema)
+    for value in invalid:
+        assert not validator.is_valid({"value": value}), (annotation, value, schema)
+    assert not validator.is_valid({})
+
+
+def test_union_schema_repair_preserves_documentation_formats_and_defaults():
+    from typing import Annotated
+
+    from jsonschema import Draft202012Validator
+    from pydantic import Field
+
+    def choose(value: Literal["food", "craft"] | list[str], service: str = "table",
+               extra: Optional[list] = None,
+               date: Annotated[Optional[str], Field(json_schema_extra={"format": "date"})] = None) -> dict:
+        """Choose a documented selection.
+
+        Args:
+            value: A kind or record identifiers.
+            service: The service. (choices: ["table", "delivery"])
+            extra: Optional extra values.
+            date: Optional selection date.
+
+        Returns:
+            The selected record.
+        """
+        return {}
+
+    function = build_schema_from_fn(choose).model_dump(exclude_none=True)["function"]
+    schema = function["parameters"]
+    assert function["description"] == "Choose a documented selection.\n\nReturns:\nThe selected record."
+    assert "return" not in function
+    assert schema["required"] == ["value"]
+    assert schema["properties"]["value"]["description"] == "A kind or record identifiers."
+    assert schema["properties"]["service"]["description"] == "The service."
+    assert schema["properties"]["service"]["enum"] == ["table", "delivery"]
+    assert schema["properties"]["date"]["format"] == "date"
+    assert schema["properties"]["date"]["nullable"] is True
+    validator = Draft202012Validator(schema)
+    assert validator.is_valid({"value": "food"})
+    assert validator.is_valid({"value": ["record"], "extra": [7], "date": None})
+    assert not validator.is_valid({"value": "food", "service": "other"})
+
+
 def test_text_null_for_a_nullable_parameter_arrives_as_json_null():
     def import_record(record_id: str, supersedes_id: Optional[str] = None) -> dict:
         """Import a record.
