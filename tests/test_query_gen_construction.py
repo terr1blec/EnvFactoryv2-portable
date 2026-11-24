@@ -489,7 +489,7 @@ def test_review_retries_malformed_payload_with_a_fresh_session(review_verifier, 
     gen, context, task = review_verifier
     gen._run_agent.side_effect = [
         SimpleNamespace(final_output=f"<review>{payload}</review>"),
-        SimpleNamespace(final_output=f"<review>{json.dumps(_review())}</review>"),
+        SimpleNamespace(final_output=f"<review>{json.dumps({**_review(), 'query_writing': {'decisions': [], 'omissions': []}})}</review>"),
     ]
 
     result = asyncio.run(review_stage.review(gen, context, task, sub_id="review"))
