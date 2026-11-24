@@ -1,33 +1,25 @@
 #!/usr/bin/env bash
-# Convert QueryGen samples (data/queries) into RL train/val JSONL.
+# Export qualified phases and their frozen environments into a portable RL dataset.
 set -euo pipefail
 
-# UTF-8 so the ✅/⚠️ progress logs print on Windows (cp936/GBK) consoles.
 export PYTHONIOENCODING=utf-8
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$PROJECT_DIR"
+OUTPUT_DIR="${OUTPUT_DIR:-$PROJECT_DIR/data/slime_rl}"
+case "$OUTPUT_DIR" in /*) ;; *) OUTPUT_DIR="$PROJECT_DIR/$OUTPUT_DIR" ;; esac
+PYTHON_BIN="${PYTHON_BIN:-python}"
+if [ "$#" -eq 0 ]; then
+    set -- tasks
+fi
 
-# verl rows: prompt / envs / reward_model / extra_info, values JSON-encoded.
-python -m src.data.process_data \
-    --raw_data_folder data/queries_agent data/queries_llm \
-    --rl_output_train_path data/rl/toolagent_train.jsonl \
-    --rl_output_val_path data/rl/toolagent_val.jsonl \
-    --train_val_split_ratio 0.95 \
+# Pass one or more task roots, e.g. bash scripts/process_data.sh tasks/ tasks_2/.
+# Set OUTPUT_DIR=data/my_rl to choose a different dataset folder.
+# Each row names its own frozen files; TOOLAGENT_ROOT=OUTPUT_DIR resolves bundled paths.
+# Export saved grade_trustworthy=true phases; no export-time requalification or validation split.
+"$PYTHON_BIN" -m src.data.process_data \
+    --raw_data_folder "$@" \
+    --slime_output_train_path "$OUTPUT_DIR/train.jsonl" \
+    --bundle_envs \
+    --train_val_split_ratio 1.0 \
     --seed 42 \
     --shuffle
-
-# slime rows: prompt / label / metadata, values as real objects. slime's Dataset keeps
-# exactly ONE metadata column, so envs / initial_state / grade_fcn / final_state all
-# live inside `metadata` -- that column is what reaches generate() and the reward.
-# Same seed and split ratio as above, so the two backends train on the same partition.
-python -m src.data.process_data \
-    --raw_data_folder data/queries_agent data/queries_llm \
-    --slime_output_train_path data/rl/toolagent_slime_train.jsonl \
-    --slime_output_val_path data/rl/toolagent_slime_val.jsonl \
-    --train_val_split_ratio 0.95 \
-    --seed 42 \
-    --shuffle
-
-# python -m src.data.process_data \
-#     --raw_data_folder data/queries_agent data/queries_v1_converted \
-#     --swift_sft_output_path data/sft/toolagent.jsonl \
-#     --seed 42 \
-#     --shuffle

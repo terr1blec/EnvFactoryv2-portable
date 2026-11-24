@@ -1,0 +1,1470 @@
+{
+  "name": "BeaconTitle",
+  "description": "Title officer and disbursing agent for the Harborview monthly draw cycle. Imports NorthgateLending funding authorizations, disburses loan funds to LakesideBuilders, records member and non-member unconditional lien waivers, and exports the draw's lien-status report to NorthgateLending.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "ProjectReference",
+      "role": "Supplies the Harborview project, site, time zone and owner/GC/lender/title party IDs used for scoping, payee verification and date evaluation.",
+      "visibility": "direct",
+      "lifecycle": "Seeded static reference; read by list_reference_data; consumed by import and export validation. Never written.",
+      "fields": [
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project identifier; always HRB-2026 for this environment."
+        },
+        {
+          "name": "project_name",
+          "type": "string",
+          "description": "Harborview."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site identifier SITE-001."
+        },
+        {
+          "name": "site_address",
+          "type": "string",
+          "description": "400 Quarry Street, Duluth, Minnesota."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA zone America/Chicago used for report_date and draw-period date evaluation."
+        },
+        {
+          "name": "owner_party_id",
+          "type": "string",
+          "description": "Owner party OWN-001."
+        },
+        {
+          "name": "gc_party_id",
+          "type": "string",
+          "description": "General contractor party GC-001; the only valid disbursement payee."
+        },
+        {
+          "name": "lender_party_id",
+          "type": "string",
+          "description": "Lender party LN-001."
+        },
+        {
+          "name": "title_agent_party_id",
+          "type": "string",
+          "description": "Title agent party TI-001."
+        }
+      ]
+    },
+    {
+      "name": "PartyRegister",
+      "role": "Registered project parties used to validate imported payee IDs and display identities.",
+      "visibility": "direct",
+      "lifecycle": "Seeded static reference; read by list_reference_data; import_funding_authorization checks payee_party_id; add_subcontract checks non-null subcontractor_party_id.",
+      "fields": [
+        {
+          "name": "party_id",
+          "type": "string",
+          "description": "Party identifier such as OWN-001, GC-001, SUB-001, AR-001, LN-001 or TI-001."
+        },
+        {
+          "name": "party_name",
+          "type": "string",
+          "description": "Legal party name."
+        },
+        {
+          "name": "party_role",
+          "type": "string",
+          "description": "OWNER, GENERAL_CONTRACTOR, SUBCONTRACTOR, ARCHITECT, LENDER or TITLE_AGENT."
+        }
+      ]
+    },
+    {
+      "name": "SubcontractRegister",
+      "role": "Local lien register of subcontracts on the improvement; draw coverage may include only registered contracts, and local waivers may be recorded only for non-member rows.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with SC-2026-017 for Ridge Mechanical Inc; add_subcontract appends non-member rows; list_reference_data reads; set_draw_coverage validates contract IDs. No delete or update.",
+      "fields": [
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "Subcontract identifier, such as SC-2026-017."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project identifier HRB-2026."
+        },
+        {
+          "name": "subcontractor_party_id",
+          "type": "string",
+          "description": "Registered party ID for a member subcontract, or null for a non-member subcontract; local waiver recording requires null."
+        },
+        {
+          "name": "subcontractor_name",
+          "type": "string",
+          "description": "Subcontractor legal or operating name."
+        }
+      ]
+    },
+    {
+      "name": "ClosingPolicy",
+      "role": "Reference identity of the closing loan policy under which Draw 1 funds move; held for context and readback, not as a Beacon disbursement prerequisite.",
+      "visibility": "direct",
+      "lifecycle": "Seeded static reference; read by list_reference_data; no selected workflow modifies it.",
+      "fields": [
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Closing title policy identifier TL-2026-0001."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project identifier HRB-2026."
+        },
+        {
+          "name": "insured_lender_party_id",
+          "type": "string",
+          "description": "Insured lender LN-001."
+        },
+        {
+          "name": "mortgagor_party_id",
+          "type": "string",
+          "description": "Mortgagor/owner OWN-001."
+        }
+      ]
+    },
+    {
+      "name": "DrawCoverage",
+      "role": "Local denominator of contracts expected on a draw version; determines which waivers count and how open_lien_count is computed.",
+      "visibility": "direct",
+      "lifecycle": "set_draw_coverage creates or replaces coverage for draw_id and draw_version; list_draw_coverage reads; export_lien_status consumes. Coverage is never evidence that a waiver exists. No delete.",
+      "fields": [
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project identifier HRB-2026."
+        },
+        {
+          "name": "draw_id",
+          "type": "string",
+          "description": "Draw business identifier, such as DRW-2026-001."
+        },
+        {
+          "name": "draw_version",
+          "type": "integer",
+          "description": "Draw-request version covered by this local record."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Billing-period start date YYYY-MM-DD in America/Chicago."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Billing-period end date YYYY-MM-DD in America/Chicago; a waiver counts only when its through_date equals this date."
+        },
+        {
+          "name": "contract_ids",
+          "type": "array",
+          "description": "Non-empty unique list of registered subcontract contract IDs covered by the draw version."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedFundingAuthorization",
+      "role": "Immutable custody copy of the NorthgateLending-to-BeaconTitle funding-authorization wire; supplies the funds authority for a draw.",
+      "visibility": "direct",
+      "lifecycle": "import_funding_authorization appends versions; highest authorization_version per authorization_id is current; lower versions remain audit-only; list_funding_authorizations reads; export_disbursement consumes the current AUTHORIZED version. Exact duplicates and same-version conflicts are refused without writes.",
+      "fields": [
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "Funding-authorization business identifier, such as FA-2026-001."
+        },
+        {
+          "name": "authorization_version",
+          "type": "integer",
+          "description": "Version starting at 1; highest received version is current."
+        },
+        {
+          "name": "prior_version",
+          "type": "integer",
+          "description": "Null exactly at version 1; otherwise the immediately preceding authorization_version."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project identifier HRB-2026."
+        },
+        {
+          "name": "draw_id",
+          "type": "string",
+          "description": "Draw identifier."
+        },
+        {
+          "name": "draw_version",
+          "type": "integer",
+          "description": "Draw-request version referenced by the authorization."
+        },
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Architect certificate identifier referenced by the authorization."
+        },
+        {
+          "name": "certificate_version",
+          "type": "integer",
+          "description": "Certificate version referenced by the authorization."
+        },
+        {
+          "name": "amount_cents",
+          "type": "integer",
+          "description": "Authorized amount in USD cents."
+        },
+        {
+          "name": "payee_party_id",
+          "type": "string",
+          "description": "Payee party ID; must be registered and must equal GC-001 for disbursement."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "AUTHORIZED or REVOKED."
+        },
+        {
+          "name": "authorized_at",
+          "type": "string",
+          "description": "Authorization timestamp in ISO 8601 UTC; must not be later than current_time at import."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedLienWaiver",
+      "role": "Immutable custody copy of a RidgeMechanical-to-BeaconTitle unconditional lien-waiver wire.",
+      "visibility": "direct",
+      "lifecycle": "import_lien_waiver appends versions; highest waiver_version per waiver_id is current; lower versions remain audit-only; VOID is terminal; list_lien_waivers reads; export_lien_status consumes current EFFECTIVE waivers. Exact duplicates and same-version conflicts are refused without writes.",
+      "fields": [
+        {
+          "name": "waiver_id",
+          "type": "string",
+          "description": "Waiver business identifier, such as LW-2026-001."
+        },
+        {
+          "name": "waiver_version",
+          "type": "integer",
+          "description": "Version starting at 1; highest received version is current."
+        },
+        {
+          "name": "prior_version",
+          "type": "integer",
+          "description": "Null exactly at version 1; otherwise the immediately preceding waiver_version."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project identifier HRB-2026."
+        },
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "Subcontract identifier; must remain fixed under a waiver_id."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Pay-application identifier referenced by the waiver."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "Pay-application version referenced by the waiver."
+        },
+        {
+          "name": "waiver_type",
+          "type": "string",
+          "description": "Always UNCONDITIONAL."
+        },
+        {
+          "name": "through_date",
+          "type": "string",
+          "description": "Waived-through date YYYY-MM-DD in America/Chicago; must equal draw coverage period_end to count."
+        },
+        {
+          "name": "amount_cents",
+          "type": "integer",
+          "description": "Waived/received amount in USD cents."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "EFFECTIVE or VOID; VOID is terminal for the waiver_id."
+        },
+        {
+          "name": "signed_at",
+          "type": "string",
+          "description": "Signature timestamp in ISO 8601 UTC; must not be later than current_time at import."
+        }
+      ]
+    },
+    {
+      "name": "LocalLienWaiver",
+      "role": "Local adaptation for a non-member subcontractor's unconditional lien waiver; same wire field contract as a member waiver but not a shared peer import.",
+      "visibility": "direct",
+      "lifecycle": "record_local_lien_waiver creates a new waiver_id at version 1 EFFECTIVE or adds a higher EFFECTIVE correction or terminal VOID version; list_lien_waivers reads; export_lien_status consumes current EFFECTIVE local waivers. No delete.",
+      "fields": [
+        {
+          "name": "waiver_id",
+          "type": "string",
+          "description": "Local waiver business identifier, unique across received and local waiver records."
+        },
+        {
+          "name": "waiver_version",
+          "type": "integer",
+          "description": "Version starting at 1; highest local version is current."
+        },
+        {
+          "name": "prior_version",
+          "type": "integer",
+          "description": "Null exactly at version 1; otherwise the immediately preceding local waiver_version."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project identifier HRB-2026."
+        },
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "Non-member subcontract identifier; must remain fixed under a local waiver_id."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Pay-application identifier transcribed from the signed local waiver."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "Pay-application version transcribed from the signed local waiver."
+        },
+        {
+          "name": "waiver_type",
+          "type": "string",
+          "description": "Always UNCONDITIONAL."
+        },
+        {
+          "name": "through_date",
+          "type": "string",
+          "description": "Waived-through date YYYY-MM-DD in America/Chicago."
+        },
+        {
+          "name": "amount_cents",
+          "type": "integer",
+          "description": "Waived/received amount in USD cents."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "EFFECTIVE or VOID; VOID is terminal for the local waiver_id."
+        },
+        {
+          "name": "signed_at",
+          "type": "string",
+          "description": "Signature timestamp in ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "Disbursement",
+      "role": "Immutable produced BeaconTitle-to-LakesideBuilders wire that transfers custody of loan funds to the general contractor.",
+      "visibility": "direct",
+      "lifecycle": "export_disbursement creates v1 only as DISBURSED or a higher version correcting payment_reference/disbursed_at or peer-reissued authorization/draw references; a higher RETURNED version is terminal. One active DISBURSED disbursement per draw_id. list_disbursements reads; export_lien_status uses the current DISBURSED version as its timing anchor. Contrast: with FA-2026-001 current, export DSB-2026-001 v1 DISBURSED, then export DSB-2026-001 v2 DISBURSED with a corrected payment_reference; v2 is current and v1 remains readable. Exporting DSB-2026-002 v1 for the same draw is refused while DSB-2026-001 v2 is DISBURSED; after DSB-2026-001 v3 RETURNED, DSB-2026-002 v1 is allowed.",
+      "fields": [
+        {
+          "name": "disbursement_id",
+          "type": "string",
+          "description": "Disbursement business identifier, such as DSB-2026-001."
+        },
+        {
+          "name": "disbursement_version",
+          "type": "integer",
+          "description": "Version starting at 1; highest produced version is current."
+        },
+        {
+          "name": "prior_version",
+          "type": "integer",
+          "description": "Null exactly at version 1; otherwise the immediately preceding disbursement_version."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project identifier HRB-2026."
+        },
+        {
+          "name": "draw_id",
+          "type": "string",
+          "description": "Draw identifier; fixed under a disbursement_id."
+        },
+        {
+          "name": "draw_version",
+          "type": "integer",
+          "description": "Draw-request version referenced by the current authorization."
+        },
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "Funding-authorization identifier; fixed under a disbursement_id."
+        },
+        {
+          "name": "authorization_version",
+          "type": "integer",
+          "description": "Funding-authorization version referenced by the disbursement."
+        },
+        {
+          "name": "amount_cents",
+          "type": "integer",
+          "description": "Disbursed amount in USD cents; must equal the authorizing amount for a new disbursement."
+        },
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "Operator-supplied transfer identifier; no mandated format."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DISBURSED or RETURNED; RETURNED is terminal."
+        },
+        {
+          "name": "disbursed_at",
+          "type": "string",
+          "description": "Disbursement timestamp in ISO 8601 UTC; must be on or after authorization and not later than current_time."
+        }
+      ]
+    },
+    {
+      "name": "LienStatusReport",
+      "role": "Immutable produced BeaconTitle-to-NorthgateLending wire reporting current waiver coverage and open lien count for a draw version.",
+      "visibility": "direct",
+      "lifecycle": "export_lien_status creates v1 or a higher version of the same report_id; CLEAR/EXCEPTIONS is recomputed from current effective member and local waivers; reports are non-terminal. A later waiver version, waiver void or coverage replacement makes a prior report stale and is corrected only by a higher report version. list_lien_status_reports reads. Contrast: with coverage SC-2026-017 and LW-2026-001 v1 EFFECTIVE, LSR-2026-001 v1 is CLEAR with open_lien_count 0; after importing LW-2026-001 v2 VOID, export_lien_status on LSR-2026-001 returns v2 EXCEPTIONS with open_lien_count 1, while v1 remains readable and is not edited.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Lien-status report business identifier, such as LSR-2026-001; unique to one draw_id."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Version starting at 1; highest produced version is current."
+        },
+        {
+          "name": "prior_version",
+          "type": "integer",
+          "description": "Null exactly at version 1; otherwise the immediately preceding report_version."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project identifier HRB-2026."
+        },
+        {
+          "name": "draw_id",
+          "type": "string",
+          "description": "Draw identifier; fixed for a report_id."
+        },
+        {
+          "name": "draw_version",
+          "type": "integer",
+          "description": "Draw-request version covered by the report."
+        },
+        {
+          "name": "waivers_received",
+          "type": "array",
+          "description": "One object per covered contract with a counting waiver: contract_id, waiver_id, waiver_version and amount_cents in USD cents."
+        },
+        {
+          "name": "open_lien_count",
+          "type": "integer",
+          "description": "Number of covered contracts without a counting current EFFECTIVE waiver; integer >= 0."
+        },
+        {
+          "name": "report_date",
+          "type": "string",
+          "description": "America/Chicago calendar date YYYY-MM-DD of current_time at issuance."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CLEAR exactly when open_lien_count is 0; otherwise EXCEPTIONS."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Issuance timestamp in ISO 8601 UTC, equal to current_time."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_subcontract",
+      "goal": "Add a subcontract to the local lien register so it can be included in draw coverage and, when non-member, receive a local waiver.",
+      "behavior": "Preconditions: project_id must be HRB-2026; contract_id must not already exist in the register; a non-null subcontractor_party_id must be a registered party. Appends one subcontract-register row and returns it. Refuses a duplicate contract_id, unknown project or unknown party without writes. No delete or update is supported.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New subcontract identifier, unique in the register (for example SC-2026-004).",
+          "name": "contract_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Project identifier; must be HRB-2026.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registered party ID for a member subcontract, or null for a non-member subcontract; a non-null value must be an existing party ID.",
+          "nullable": true,
+          "name": "subcontractor_party_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Subcontractor name shown in coverage and waiver workflows.",
+          "name": "subcontractor_name",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contract_id": "SC-2026-004",
+            "project_id": "HRB-2026",
+            "subcontractor_party_id": null,
+            "subcontractor_name": "Northline Glass LLC"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SUBCONTRACT_EXISTS",
+              "message": "contract_id already exists in the subcontract register",
+              "field": "contract_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_disbursement",
+      "goal": "Create or version the BeaconTitle-to-LakesideBuilders disbursement wire after verifying current lender authority and the GC payee.",
+      "behavior": "Creates a new disbursement v1 or a higher version of an existing disbursement_id and emits the BeaconTitle-to-LakesideBuilders wire. For a new ID, status must be DISBURSED and the current funding authorization for authorization_id and authorization_version must be the highest version, status AUTHORIZED, project HRB-2026, same draw_id and draw_version, amount_cents equal to the authorization amount, payee_party_id equal to project gc_party_id GC-001, and authorized_at not later than current_time. For an existing DISBURSED version, a higher DISBURSED version may correct payment_reference, disbursed_at or a peer-reissued authorization_version or draw_version; a higher RETURNED version is allowed only from a current DISBURSED version, must keep the current amount, payment_reference and disbursed_at, and is terminal. A same-ID DISBURSED correction remains available even if the original authorization was later revoked; any newly referenced authorization version must be current AUTHORIZED. disbursed_at must be on or after the referenced authorization authorized_at and not later than current_time. Refuses a different disbursement_id while a current DISBURSED version exists for the same draw_id; a RETURNED current version permits a replacement under a new disbursement_id. Computes disbursement_version and prior_version. Returns the stored wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New or existing disbursement business identifier, such as DSB-2026-001.",
+          "name": "disbursement_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Project identifier; must be HRB-2026.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Draw identifier; fixed for an existing disbursement_id.",
+          "name": "draw_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Draw-request version referenced by the named authorization.",
+          "name": "draw_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Funding-authorization identifier; fixed for an existing disbursement_id.",
+          "name": "authorization_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Authorization version; must be the highest received version and AUTHORIZED when newly referenced, and it cannot be a version of an authorization_id that was already REVOKED.",
+          "name": "authorization_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Disbursed amount in integer USD cents; must equal the authorizing amount.",
+          "name": "amount_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator-supplied transfer identifier; no mandated format.",
+          "name": "payment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DISBURSED to create or correct; RETURNED only as a higher version reversing a DISBURSED version.",
+          "enum": [
+            "DISBURSED",
+            "RETURNED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Transfer timestamp, ISO 8601 UTC, on or after authorized_at and not later than current_time.",
+          "name": "disbursed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "disbursement_id": "DSB-2026-001",
+            "disbursement_version": 1,
+            "prior_version": null,
+            "project_id": "HRB-2026",
+            "draw_id": "DRW-2026-001",
+            "draw_version": 1,
+            "authorization_id": "FA-2026-001",
+            "authorization_version": 1,
+            "amount_cents": 246287500,
+            "payment_reference": "WIRE-20260715-88412",
+            "status": "DISBURSED",
+            "disbursed_at": "2026-07-15T16:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_lien_status",
+      "goal": "Produce the BeaconTitle-to-NorthgateLending lien-status wire, creating or superseding a report from current coverage, waivers and the active disbursement.",
+      "behavior": "Creates a new report v1 or a higher version of report_id and emits the BeaconTitle-to-NorthgateLending wire with exactly the declared keys. Requires non-empty coverage for draw_id plus draw_version and a current DISBURSED disbursement for the same draw_id and draw_version; that disbursement's disbursed_at is the 30-day anchor. For each covered contract, counts at most one current EFFECTIVE member or local waiver whose through_date equals the coverage period_end and signed_at is not later than current_time; if two current EFFECTIVE waiver_ids match one contract, refuses AMBIGUOUS_WAIVER_COVERAGE. open_lien_count is the number of covered contracts without a counting waiver; status is CLEAR exactly when open_lien_count is 0, otherwise EXCEPTIONS. EXCEPTIONS may issue only when current_time is at or after disbursed_at plus 30 days; CLEAR may issue as soon as every covered contract counts. A report_id is unique to a draw_id: a new report_id is refused if any report already exists for that draw, and an existing report_id must keep the same draw_id. report_date is the America/Chicago date of current_time and issued_at is current_time in ISO 8601 UTC. Computes report_version and prior_version. Reports are non-terminal and are superseded only by a higher version of the same report_id. Returns the stored wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New report identifier for the draw, or the existing identifier when superseding it with a higher version; one report_id is fixed to one draw_id.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Project identifier; must be HRB-2026.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Draw identifier being reported.",
+          "name": "draw_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Draw-request version to report; must match the current DISBURSED disbursement.",
+          "name": "draw_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "LSR-2026-001",
+            "report_version": 1,
+            "prior_version": null,
+            "project_id": "HRB-2026",
+            "draw_id": "DRW-2026-001",
+            "draw_version": 1,
+            "waivers_received": [
+              {
+                "contract_id": "SC-2026-017",
+                "waiver_id": "LW-2026-001",
+                "waiver_version": 1,
+                "amount_cents": 178077500
+              },
+              {
+                "contract_id": "SC-2026-004",
+                "waiver_id": "LW-2026-004",
+                "waiver_version": 1,
+                "amount_cents": 49685000
+              },
+              {
+                "contract_id": "SC-2026-009",
+                "waiver_id": "LW-2026-003",
+                "waiver_version": 1,
+                "amount_cents": 18525000
+              }
+            ],
+            "open_lien_count": 0,
+            "report_date": "2026-07-21",
+            "status": "CLEAR",
+            "issued_at": "2026-07-21T14:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_funding_authorization",
+      "goal": "Receive and preserve NorthgateLending's versioned funding-authorization wire so export_disbursement can verify current funds authority.",
+      "behavior": "Receives the flat NorthgateLending-to-BeaconTitle wire with exactly the declared top-level keys and stores an immutable received version. Highest authorization_version per authorization_id is current; lower versions remain audit-only. Enforces version 1 prior_version null and later prior_version equal to authorization_version minus 1, project_id HRB-2026, status AUTHORIZED or REVOKED, a registered payee_party_id, and authorized_at not later than current_time. An exact duplicate id plus version is refused with DUPLICATE_FUNDING_AUTHORIZATION and no write; the same id plus version with different values is refused with CONFLICTING_FUNDING_AUTHORIZATION and no overwrite. Returns the stored wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Funding-authorization business identifier, such as FA-2026-001.",
+          "name": "authorization_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version starting at 1; the highest received version is current.",
+          "name": "authorization_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null exactly at version 1; otherwise the immediately preceding version.",
+          "nullable": true,
+          "name": "prior_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Project identifier; must be HRB-2026.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Draw identifier the authorization funds.",
+          "name": "draw_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Draw-request version the authorization references.",
+          "name": "draw_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Architect certificate identifier the authorization references.",
+          "name": "certificate_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Certificate version the authorization references.",
+          "name": "certificate_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Authorized amount in integer USD cents.",
+          "name": "amount_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registered payee party; a disbursement requires GC-001.",
+          "name": "payee_party_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AUTHORIZED or REVOKED.",
+          "enum": [
+            "AUTHORIZED",
+            "REVOKED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Authorization timestamp, ISO 8601 UTC, not later than current_time.",
+          "name": "authorized_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "authorization_id": "FA-2026-001",
+            "authorization_version": 1,
+            "prior_version": null,
+            "project_id": "HRB-2026",
+            "draw_id": "DRW-2026-001",
+            "draw_version": 1,
+            "certificate_id": "CERT-2026-001",
+            "certificate_version": 1,
+            "amount_cents": 246287500,
+            "payee_party_id": "GC-001",
+            "status": "AUTHORIZED",
+            "authorized_at": "2026-07-13T18:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_lien_waiver",
+      "goal": "Receive and preserve RidgeMechanical's versioned unconditional lien-waiver wire for use in draw lien-status reporting.",
+      "behavior": "Receives the flat RidgeMechanical-to-BeaconTitle wire with exactly the declared top-level keys and stores an immutable received version. Highest waiver_version per waiver_id is current; lower versions remain audit-only. Enforces version 1 prior_version null and later prior_version equal to waiver_version minus 1, project_id HRB-2026, waiver_type UNCONDITIONAL, status EFFECTIVE or VOID, signed_at not later than current_time, and an existing waiver_id keeping the same project_id and contract_id. Application_id, application_version, amount_cents, through_date, status and signed_at may change only by a higher version; VOID is terminal. An exact duplicate id plus version is refused with DUPLICATE_LIEN_WAIVER and no write; the same id plus version with different values is refused with CONFLICTING_LIEN_WAIVER and no overwrite. Does not require remittance evidence. Returns the stored wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Waiver business identifier, such as LW-2026-001.",
+          "name": "waiver_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version starting at 1; the highest received version is current.",
+          "name": "waiver_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null exactly at version 1; otherwise the immediately preceding version.",
+          "nullable": true,
+          "name": "prior_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Project identifier; must be HRB-2026.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Subcontract identifier; fixed under a waiver_id.",
+          "name": "contract_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pay-application identifier referenced by the waiver.",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pay-application version referenced by the waiver.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be UNCONDITIONAL.",
+          "enum": [
+            "UNCONDITIONAL"
+          ],
+          "name": "waiver_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Waived-through date YYYY-MM-DD in America/Chicago.",
+          "name": "through_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Waived/received amount in integer USD cents.",
+          "name": "amount_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EFFECTIVE or VOID; VOID is terminal for the waiver_id.",
+          "enum": [
+            "EFFECTIVE",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Signature timestamp, ISO 8601 UTC, not later than current_time.",
+          "name": "signed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "waiver_id": "LW-2026-001",
+            "waiver_version": 1,
+            "prior_version": null,
+            "project_id": "HRB-2026",
+            "contract_id": "SC-2026-017",
+            "application_id": "PA-2026-001",
+            "application_version": 1,
+            "waiver_type": "UNCONDITIONAL",
+            "through_date": "2026-06-30",
+            "amount_cents": 178077500,
+            "status": "EFFECTIVE",
+            "signed_at": "2026-07-20T15:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_disbursements",
+      "goal": "Read produced disbursement versions, including historical versions and the current version per disbursement_id.",
+      "behavior": "Pure read. Filters by disbursement_id, draw_id, status and current_only. current_only returns the highest disbursement_version for each disbursement_id. Returns a disbursements array of exact produced wire records, including historical versions unless current_only is true. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact disbursement_id filter.",
+          "nullable": true,
+          "name": "disbursement_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional draw_id filter.",
+          "nullable": true,
+          "name": "draw_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional DISBURSED or RETURNED filter.",
+          "enum": [
+            "DISBURSED",
+            "RETURNED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest disbursement_version per disbursement_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "disbursements": [
+              {
+                "disbursement_id": "DSB-2026-001",
+                "disbursement_version": 1,
+                "prior_version": null,
+                "project_id": "HRB-2026",
+                "draw_id": "DRW-2026-001",
+                "draw_version": 1,
+                "authorization_id": "FA-2026-001",
+                "authorization_version": 1,
+                "amount_cents": 246287500,
+                "payment_reference": "WIRE-20260715-88412",
+                "status": "DISBURSED",
+                "disbursed_at": "2026-07-15T16:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_draw_coverage",
+      "goal": "Read local draw coverage records before setting up or reissuing a lien-status report.",
+      "behavior": "Pure read. Filters by draw_id, draw_version and project_id. Returns a coverages array of local coverage records, each with project_id, draw_id, draw_version, period_start, period_end and contract_ids. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional draw_id filter.",
+          "nullable": true,
+          "name": "draw_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional draw_version filter.",
+          "nullable": true,
+          "name": "draw_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional project_id filter; use HRB-2026.",
+          "nullable": true,
+          "name": "project_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverages": [
+              {
+                "project_id": "HRB-2026",
+                "draw_id": "DRW-2026-001",
+                "draw_version": 1,
+                "period_start": "2026-06-01",
+                "period_end": "2026-06-30",
+                "contract_ids": [
+                  "SC-2026-017",
+                  "SC-2026-004",
+                  "SC-2026-009"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_funding_authorizations",
+      "goal": "Read received funding-authorization versions, including historical versions and the current version per authorization_id.",
+      "behavior": "Pure read. Filters by authorization_id, draw_id, status and current_only. current_only returns the highest authorization_version for each authorization_id. Returns an authorizations array of exact received wire records, including historical versions unless current_only is true. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact authorization_id filter.",
+          "nullable": true,
+          "name": "authorization_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional draw_id filter.",
+          "nullable": true,
+          "name": "draw_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional AUTHORIZED or REVOKED filter.",
+          "enum": [
+            "AUTHORIZED",
+            "REVOKED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest authorization_version per authorization_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "authorizations": [
+              {
+                "authorization_id": "FA-2026-001",
+                "authorization_version": 1,
+                "prior_version": null,
+                "project_id": "HRB-2026",
+                "draw_id": "DRW-2026-001",
+                "draw_version": 1,
+                "certificate_id": "CERT-2026-001",
+                "certificate_version": 1,
+                "amount_cents": 246287500,
+                "payee_party_id": "GC-001",
+                "status": "AUTHORIZED",
+                "authorized_at": "2026-07-13T18:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lien_status_reports",
+      "goal": "Read issued lien-status report versions, including historical versions and the current version per report_id.",
+      "behavior": "Pure read. Filters by report_id, draw_id, status and current_only. current_only returns the highest report_version for each report_id. Returns a reports array of exact produced wire records, including historical versions unless current_only is true. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact report_id filter.",
+          "nullable": true,
+          "name": "report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional draw_id filter.",
+          "nullable": true,
+          "name": "draw_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional CLEAR or EXCEPTIONS filter.",
+          "enum": [
+            "CLEAR",
+            "EXCEPTIONS"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest report_version per report_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reports": [
+              {
+                "report_id": "LSR-2026-001",
+                "report_version": 1,
+                "prior_version": null,
+                "project_id": "HRB-2026",
+                "draw_id": "DRW-2026-001",
+                "draw_version": 1,
+                "waivers_received": [
+                  {
+                    "contract_id": "SC-2026-017",
+                    "waiver_id": "LW-2026-001",
+                    "waiver_version": 1,
+                    "amount_cents": 178077500
+                  },
+                  {
+                    "contract_id": "SC-2026-004",
+                    "waiver_id": "LW-2026-004",
+                    "waiver_version": 1,
+                    "amount_cents": 49685000
+                  },
+                  {
+                    "contract_id": "SC-2026-009",
+                    "waiver_id": "LW-2026-003",
+                    "waiver_version": 1,
+                    "amount_cents": 18525000
+                  }
+                ],
+                "open_lien_count": 0,
+                "report_date": "2026-07-21",
+                "status": "CLEAR",
+                "issued_at": "2026-07-21T14:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lien_waivers",
+      "goal": "Read received member waivers and local non-member waivers together, including historical versions and current versions.",
+      "behavior": "Pure read. Filters by waiver_id, contract_id, application_id, status, source and current_only. source MEMBER selects RidgeMechanical imports; LOCAL selects local non-member records. current_only returns the highest version for each source plus waiver_id pair. Returns a waivers array in which each row retains every wire key and adds a source label MEMBER or LOCAL. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact waiver_id filter.",
+          "nullable": true,
+          "name": "waiver_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional contract_id filter.",
+          "nullable": true,
+          "name": "contract_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional application_id filter.",
+          "nullable": true,
+          "name": "application_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional EFFECTIVE or VOID filter.",
+          "enum": [
+            "EFFECTIVE",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional MEMBER (RidgeMechanical import) or LOCAL (non-member record) filter.",
+          "enum": [
+            "MEMBER",
+            "LOCAL"
+          ],
+          "nullable": true,
+          "name": "source",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per source plus waiver_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "waivers": [
+              {
+                "source": "MEMBER",
+                "waiver_id": "LW-2026-001",
+                "waiver_version": 1,
+                "prior_version": null,
+                "project_id": "HRB-2026",
+                "contract_id": "SC-2026-017",
+                "application_id": "PA-2026-001",
+                "application_version": 1,
+                "waiver_type": "UNCONDITIONAL",
+                "through_date": "2026-06-30",
+                "amount_cents": 178077500,
+                "status": "EFFECTIVE",
+                "signed_at": "2026-07-20T15:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Discover project/site/party IDs, registered parties, subcontract-register rows and closing-policy identity needed for payee checks and coverage setup.",
+      "behavior": "Pure read. Returns the single HRB-2026 project reference, all registered parties, all subcontract-register rows and the closing-policy reference. No state changes. Arrays are unpaginated and contain every matching reference row.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "project": {
+              "project_id": "HRB-2026",
+              "project_name": "Harborview",
+              "site_id": "SITE-001",
+              "site_address": "400 Quarry Street, Duluth, Minnesota",
+              "time_zone": "America/Chicago",
+              "owner_party_id": "OWN-001",
+              "gc_party_id": "GC-001",
+              "lender_party_id": "LN-001",
+              "title_agent_party_id": "TI-001"
+            },
+            "parties": [
+              {
+                "party_id": "GC-001",
+                "party_name": "Lakeside Builders Inc",
+                "party_role": "GENERAL_CONTRACTOR"
+              }
+            ],
+            "subcontracts": [
+              {
+                "contract_id": "SC-2026-017",
+                "project_id": "HRB-2026",
+                "subcontractor_party_id": "SUB-001",
+                "subcontractor_name": "Ridge Mechanical Inc"
+              }
+            ],
+            "closing_policy": {
+              "policy_id": "TL-2026-0001",
+              "project_id": "HRB-2026",
+              "insured_lender_party_id": "LN-001",
+              "mortgagor_party_id": "OWN-001"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_local_lien_waiver",
+      "goal": "Record, correct or void a non-member subcontractor's unconditional lien waiver from local signed evidence so it can count in draw coverage.",
+      "behavior": "Records a local waiver for a registered non-member subcontract whose subcontractor_party_id is null. waiver_type is fixed UNCONDITIONAL. A new waiver_id starts at version 1 with prior_version null and status EFFECTIVE; an existing EFFECTIVE waiver may be corrected by a higher EFFECTIVE version or voided by a higher VOID version, which is terminal and must keep the current application_id, application_version, through_date, amount_cents and signed_at. An existing waiver_id must keep the same project_id and contract_id. waiver_id must not already exist in received or local waiver records. signed_at must not be later than current_time. Computes waiver_version and prior_version. Refuses unknown or member contracts, future signed_at, ID collisions, or any version after VOID. Returns the stored local wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New local waiver identifier, unique across received and local waiver records.",
+          "name": "waiver_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Project identifier; must be HRB-2026.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registered subcontract identifier whose subcontractor_party_id is null.",
+          "name": "contract_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pay-application identifier transcribed from the signed waiver.",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pay-application version transcribed from the signed waiver.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Waived-through date YYYY-MM-DD in America/Chicago.",
+          "name": "through_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Waived/received amount in integer USD cents.",
+          "name": "amount_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EFFECTIVE to record or correct; VOID only as a higher version of an existing EFFECTIVE waiver.",
+          "enum": [
+            "EFFECTIVE",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Signature timestamp, ISO 8601 UTC, not later than current_time.",
+          "name": "signed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "waiver_id": "LW-2026-004",
+            "waiver_version": 1,
+            "prior_version": null,
+            "project_id": "HRB-2026",
+            "contract_id": "SC-2026-004",
+            "application_id": "PA-2026-014",
+            "application_version": 2,
+            "waiver_type": "UNCONDITIONAL",
+            "through_date": "2026-06-30",
+            "amount_cents": 49685000,
+            "status": "EFFECTIVE",
+            "signed_at": "2026-07-20T15:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_draw_coverage",
+      "goal": "Define or replace the local contract coverage for a draw version, the denominator used to compute open lien count.",
+      "behavior": "Creates or replaces the entire coverage record for draw_id plus draw_version. project_id must be HRB-2026; draw_version must be at least 1; period_start must not be after period_end; contract_ids must be non-empty, unique and each must exist in the subcontract register. Coverage is not evidence of any waiver. Replacing coverage makes a previously issued report for that draw stale until a higher report version is exported. Returns the coverage record. No delete.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Project identifier; must be HRB-2026.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Draw identifier, such as DRW-2026-001.",
+          "name": "draw_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Draw-request version covered by this record; at least 1.",
+          "name": "draw_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Billing-period start date YYYY-MM-DD in America/Chicago.",
+          "name": "period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Billing-period end date YYYY-MM-DD; a waiver counts only when through_date equals it.",
+          "name": "period_end",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of unique registered subcontract contract IDs.",
+          "items": {
+            "type": "string"
+          },
+          "name": "contract_ids",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "project_id": "HRB-2026",
+            "draw_id": "DRW-2026-001",
+            "draw_version": 1,
+            "period_start": "2026-06-01",
+            "period_end": "2026-06-30",
+            "contract_ids": [
+              "SC-2026-017",
+              "SC-2026-004",
+              "SC-2026-009"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

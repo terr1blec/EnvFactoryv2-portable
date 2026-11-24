@@ -8,13 +8,19 @@ _BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 if _BASE_DIR not in sys.path:
     sys.path.insert(0, _BASE_DIR)
 
-from flask import Blueprint, render_template, request, jsonify
+from flask import Blueprint, render_template, request, jsonify  # noqa: E402
 
-from src.data.process_judge_sft import (
+from src.data.process_judge_sft import (  # noqa: E402
     QUERYGEN_AGENT_JUDGE_PROMPT as DEFAULT_JUDGE_SYSTEM_PROMPT,
     judge_attempt_status,
     resolve_judge_trajectory_mode,
     trajectory_to_sft_messages,
+)
+from src.utils.query_sample import (  # noqa: E402
+    is_query_sample,
+    sample_init_state,
+    sample_narrative,
+    sample_turns,
 )
 
 # Mounted at /data by viewer.py, the single entry point for both viewers.
@@ -125,59 +131,22 @@ def _judge_decision(attempt):
     return (attempt.get('judge') or {}).get('decision')
 
 
-def _judge_acc(task):
-    """Judge accuracy (new field), falling back to the legacy acc."""
-    return task.get('judge_acc', task.get('acc', 0.0))
-
-
 def _grade_decision(attempt):
-    """Structured grade success, falling back to legacy full-credit signals."""
-    success = attempt.get('grade_success')
-    if isinstance(success, bool):
-        return success
-    score = attempt.get('grade_score')
-    if score is not None:
-        return score >= 1.0
-    if attempt.get('grade_decision') is not None:  # legacy explicit verdict
-        return attempt.get('grade_decision')
-    return attempt.get('rubric_fcn_decision')
+    """Structured grade success for an executed evidence case."""
+    return attempt.get('grade_success')
 
 
 def _grade_code(task):
-    """Grade function source (new field), falling back to legacy grade/rubric."""
-    return task.get('grade_fcn') or task.get('grade') or task.get('rubric', '')
-
-
-def _grade_acc(task):
-    """Grade accuracy (new field), falling back to legacy rubric_acc."""
-    return task.get('grade_acc', task.get('rubric_acc', 0.0))
-
-
-def _consistency(task):
-    """Task-level held-out consistency, with legacy fallback."""
-    heldout = task.get('grade_heldout_consistency')
-    if heldout is not None:
-        return heldout
-    return task.get('consistency', 0.0)
+    """Grade function source."""
+    return task.get('grade_fcn') or ''
 
 
 def _grade_split_metrics(task):
-    """Return auditable grade split metrics while preserving legacy samples."""
-    has_split = any(
-        key in task
-        for key in (
-            'grade_calibration_indices',
-            'grade_heldout_indices',
-            'grade_calibration_consistency',
-            'grade_heldout_consistency',
-        )
-    )
+    """Return the explicit contrast split."""
     return {
-        'has_grade_split': has_split,
+        'has_grade_split': True,
         'grade_calibration_indices': task.get('grade_calibration_indices', []) or [],
         'grade_heldout_indices': task.get('grade_heldout_indices', []) or [],
-        'grade_calibration_consistency': task.get('grade_calibration_consistency'),
-        'grade_heldout_consistency': task.get('grade_heldout_consistency'),
     }
 
 
@@ -185,32 +154,7 @@ def _task_sig(task):
     """Cheap identity of a task, used to spot the best_task copy among the tasks."""
     if not isinstance(task, dict):
         return None
-    return (task.get('evolve_step'), task.get('query'))
-
-
-def _attempt_sig(attempt):
-    """Cheap identity of an attempt, used to spot the best_attempt copy."""
-    if not isinstance(attempt, dict):
-        return None
-    return (
-        len(attempt.get('trajectory', []) or []),
-        attempt.get('state_diff', ''),
-        _judge_decision(attempt),
-        _grade_decision(attempt),
-    )
-
-
-def _attempt_counts(attempts):
-    """Tally judge/grade outcomes over a task's attempts."""
-    n = len(attempts)
-    correct = sum(1 for a in attempts if _judge_decision(a))
-    graded = sum(1 for a in attempts if _grade_decision(a) is not None)
-    disagree = sum(
-        1 for a in attempts
-        if _grade_decision(a) is not None
-        and _grade_decision(a) != _judge_decision(a)
-    )
-    return {'n': n, 'correct': correct, 'graded': graded, 'disagree': disagree}
+    return (task.get('candidate_index'), task.get('query'))
 
 
 def parse_sample_data(raw, file_path=None):
@@ -220,31 +164,29 @@ def parse_sample_data(raw, file_path=None):
     of headers drives the page outline without shipping any trajectory.
     """
     name = os.path.splitext(os.path.basename(file_path))[0] if file_path else 'sample'
-    if not isinstance(raw, dict) or 'turns' not in raw:
+    if not is_query_sample(raw):
         return None  # not a query sample; caller skips it
 
-    turns = list(raw.get('turns', []) or [])
+    turns = sample_turns(raw)
     if isinstance(raw.get('current_turn'), dict):
         turns.append(raw['current_turn'])
     task_index = []
     for ti, turn in enumerate(turns):
         best_sig = _task_sig(turn.get('best_task'))
         for ki, task in enumerate(turn.get('tasks', []) or []):
-            counts = _attempt_counts(task.get('attempts', []) or [])
             grade_split = _grade_split_metrics(task)
+            evidence_count = isinstance(task.get("reference"), dict) + len(
+                (task.get("construction") or {}).get("cases") or []
+            )
             task_index.append({
                 'key': f'{ti}:{ki}',
                 'turn_idx': ti,
                 'task_idx': ki,
-                'evolve_step': task.get('evolve_step', 0),
+                'candidate_index': task.get('candidate_index', 0),
                 'mode': task.get('mode', ''),
-                'acc': _judge_acc(task),
-                'rubric_acc': _grade_acc(task),
-                'consistency': _consistency(task),
+                'grade_status': task.get('grade_status', ''),
                 'has_rubric': bool(_grade_code(task)),
-                'n_attempts': counts['n'],
-                'n_correct': counts['correct'],
-                'n_disagree': counts['disagree'],
+                'n_evidence': evidence_count,
                 'is_best': best_sig is not None and _task_sig(task) == best_sig,
                 **grade_split,
             })
@@ -256,8 +198,8 @@ def parse_sample_data(raw, file_path=None):
         'completed': bool(raw.get('completed')),
         'error': raw.get('error'),
         'envs': raw.get('envs', []) or [],
-        'scenario': raw.get('scenario', ''),
-        'init_state': raw.get('init_state', {}) or {},
+        'scenario': sample_narrative(raw),
+        'init_state': sample_init_state(raw),
         'judge_config': raw.get('judge_config', {}) or {},
         'turns': turns,
         'task_index': task_index,
@@ -325,7 +267,6 @@ def _judge_sft_preview(attempt, judge_config):
             'judge_backend': judge_config.get('backend'),
             'agent_model': judge_config.get('agent_model'),
             'model_family': judge_config.get('model_family'),
-            'prompt_version': judge_config.get('prompt_version'),
             'trajectory_mode': trajectory_mode,
             'trajectory_compression': trajectory_compression,
             'termination_reason': attempt.get('termination_reason', ''),
@@ -336,8 +277,6 @@ def _judge_sft_preview(attempt, judge_config):
             'grade_success': attempt.get('grade_success'),
             'grade_report': attempt.get('grade_report') or {},
             'grade_agreement': status['grade_agreement'],
-            'judge_mutated_environment': status['mutated'],
-            'judge_state_diff': judge.get('state_diff', ''),
             'judge_retry_count': status['retry_count'],
             'judge_retry_errors': judge.get('retry_errors') or [],
             'judge_error': status['judge_error'],
@@ -349,9 +288,9 @@ def _judge_sft_preview(attempt, judge_config):
 # ---------- Cross-sample index (for the Environment / Sample dropdowns) ----------
 def _extract_meta(raw, file_path):
     """Lightweight catalog header from a raw sample dict, or None if not a sample."""
-    if not isinstance(raw, dict) or 'turns' not in raw:
+    if not is_query_sample(raw):
         return None
-    n_turns = len(raw.get('turns') or []) + (1 if isinstance(raw.get('current_turn'), dict) else 0)
+    n_turns = len(sample_turns(raw)) + (1 if isinstance(raw.get('current_turn'), dict) else 0)
     return {
         'id': os.path.splitext(os.path.basename(file_path))[0],
         'file_path': file_path,
@@ -448,10 +387,10 @@ def find_run_counterpart(sample_id):
 
 # ---------- Outline & summary for one selected sample ----------
 def _task_in_scope(card, selected_turn, selected_step):
-    """Whether a task card survives the Turn and Step (evolve-step) filters."""
+    """Whether a task card survives the turn and candidate-index filters."""
     if selected_turn != 'All' and str(card['turn_idx']) != selected_turn:
         return False
-    if selected_step != 'All' and str(card['evolve_step']) != selected_step:
+    if selected_step != 'All' and str(card['candidate_index']) != selected_step:
         return False
     return True
 
@@ -468,44 +407,6 @@ def build_sample_outline(sample_data, selected_turn, selected_step):
             continue
         turns.setdefault(card['turn_idx'], []).append(card)
     return [{'turn_idx': ti, 'tasks': turns[ti]} for ti in sorted(turns)]
-
-
-def build_accuracy_summary(sample_data, selected_turn, selected_step):
-    """Per-task and overall judge/rubric accuracy for the tasks in scope.
-
-    Honors the task-level Turn and Step filters. Overall judge accuracy is over
-    every in-scope attempt; rubric accuracy is the mean over in-scope best tasks
-    carrying a rubric. The attempt-level pass-k filter does not change either.
-    """
-    cards = [
-        card for card in sample_data['task_index']
-        if _task_in_scope(card, selected_turn, selected_step)
-    ]
-    rows = []
-    tot_attempts = tot_correct = 0
-    for card in cards:
-        tot_attempts += card['n_attempts']
-        tot_correct += card['n_correct']
-        rows.append({
-            'label': f"turn {card['turn_idx']} · step {card['evolve_step']} · {card['mode']}",
-            'attempts': card['n_attempts'],
-            'correct': card['n_correct'],
-            'judge_acc': card['acc'],
-            'rubric_acc': card['rubric_acc'],
-            'consistency': card['consistency'],
-            'has_rubric': card['has_rubric'],
-            'is_best': card['is_best'],
-        })
-    best_cards = [c for c in cards if c['is_best'] and c['has_rubric']]
-    total = {
-        'attempts': tot_attempts,
-        'correct': tot_correct,
-        'judge_acc': (tot_correct / tot_attempts) if tot_attempts else 0.0,
-        'rubric_acc': (sum(c['rubric_acc'] for c in best_cards) / len(best_cards)) if best_cards else 0.0,
-        'consistency': (sum(c['consistency'] for c in best_cards) / len(best_cards)) if best_cards else 0.0,
-        'has_rubric': bool(best_cards),
-    }
-    return rows, total
 
 
 def _pretty_init_state(init_state):
@@ -547,7 +448,7 @@ def index():
 
     sample_meta, scenario, init_state_json = None, '', {}
     turn_options, step_options, attempt_options = [], [], []
-    turns_outline, summary_rows, summary_total = [], [], {}
+    turns_outline = []
     run_counterpart = None
     if selected_sample is not None:
         run_counterpart = find_run_counterpart(selected_sample)
@@ -561,22 +462,22 @@ def index():
                 selected_turn.isdigit() and int(selected_turn) < sample_data['n_turns']
             ):
                 selected_turn = 'All'
-            # Turn gates the Step options (evolve steps within the chosen turn).
+            # Turn gates the candidate options within the chosen turn.
             turn_cards = [
                 c for c in task_index
                 if selected_turn == 'All' or str(c['turn_idx']) == selected_turn
             ]
-            step_options = sorted({c['evolve_step'] for c in turn_cards})
+            step_options = sorted({c['candidate_index'] for c in turn_cards})
             if selected_step != 'All' and not (
                 selected_step.isdigit() and int(selected_step) in step_options
             ):
                 selected_step = 'All'
-            # Turn + Step gate the Attempt (pass-k) options: 0 .. max attempts in scope.
+            # Turn + Step gate the evidence-case options.
             scope_cards = [
                 c for c in turn_cards
-                if selected_step == 'All' or str(c['evolve_step']) == selected_step
+                if selected_step == 'All' or str(c['candidate_index']) == selected_step
             ]
-            max_attempts = max((c['n_attempts'] for c in scope_cards), default=0)
+            max_attempts = max((c['n_evidence'] for c in scope_cards), default=0)
             attempt_options = list(range(max_attempts))
             if selected_attempt != 'All' and not (
                 selected_attempt.isdigit() and int(selected_attempt) < max_attempts
@@ -595,7 +496,6 @@ def index():
             scenario = sample_data['scenario']
             init_state_json = _pretty_init_state(sample_data['init_state'])
             turns_outline = build_sample_outline(sample_data, selected_turn, selected_step)
-            summary_rows, summary_total = build_accuracy_summary(sample_data, selected_turn, selected_step)
 
     return render_template('data_viewer.html',
                            samples=sample_ids,
@@ -614,8 +514,6 @@ def index():
                            scenario=scenario,
                            init_state_json=init_state_json,
                            turns_outline=turns_outline,
-                           summary_rows=summary_rows,
-                           summary_total=summary_total,
                            run_counterpart=run_counterpart)
 
 
@@ -661,29 +559,47 @@ def api_sample_task(sample_id, turn_idx, task_idx):
         return jsonify({'error': f'Task {task_idx} not found'}), 404
 
     task = tasks[task_idx]
-    best_sig = _attempt_sig(task.get('best_attempt')) if task.get('best_attempt') else None
     grade_split = _grade_split_metrics(task)
 
-    # Attempt (pass-k) filter: 'all'/'All' keeps every attempt, else a single index.
+    # Attempt/case filter: 'all'/'All' keeps every item, else a single index.
     attempt_filter = request.args.get('attempt', 'all')
 
     attempts = []
     judge_config = sample_data.get('judge_config', {}) or {}
-    for i, attempt in enumerate(task.get('attempts', []) or []):
+    canonical = (
+        [{**task["reference"], "id": "reference", "provenance": "reference"}]
+        if isinstance(task.get("reference"), dict) else []
+    )
+    raw_attempts = [
+        {
+            **case,
+            "judge": {
+                "decision": case.get("judge_decision"),
+                "evidence": case.get("judge_evidence", ""),
+                "check_results": case.get("check_results", {}),
+            },
+        }
+        for case in (task.get("construction") or {}).get("cases", [])
+    ]
+    raw_attempts = canonical + raw_attempts
+    reports = (task.get("construction") or {}).get("grade_reports") or {}
+    for i, attempt in enumerate(raw_attempts):
         if attempt_filter not in ('all', 'All') and str(i) != attempt_filter:
             continue
+        report = reports.get(attempt.get('id', i)) or attempt.get('grade_report') or {}
         attempts.append({
-            'index': i,
+            'index': attempt.get('id', i),
+            'provenance': attempt.get('provenance', 'learner'),
             'termination_reason': attempt.get('termination_reason', ''),
             'llm_judge_decision': bool(_judge_decision(attempt)),
-            'rubric_fcn_decision': _grade_decision(attempt),
-            'grade_score': attempt.get('grade_score'),
-            'grade_success': attempt.get('grade_success'),
-            'grade_report': attempt.get('grade_report') or {},
+            'rubric_fcn_decision': report.get('success', _grade_decision(attempt)),
+            'grade_score': report.get('reward', attempt.get('grade_score')),
+            'grade_success': report.get('success', attempt.get('grade_success')),
+            'grade_report': report,
             'trajectory': attempt.get('trajectory', []),
             'state_diff': attempt.get('state_diff', ''),
             'judge_sft': _judge_sft_preview(attempt, judge_config),
-            'is_best': best_sig is not None and _attempt_sig(attempt) == best_sig,
+            'is_best': attempt.get('id') == 'reference',
         })
 
     resp = jsonify({
@@ -691,14 +607,15 @@ def api_sample_task(sample_id, turn_idx, task_idx):
         'turn_idx': turn_idx,
         'task_idx': task_idx,
         'query': task.get('query', ''),
+        'spec': task.get('spec') or {},
         'goals': task.get('goals', ''),
         'answer': task.get('answer', ''),
         'rubric': _grade_code(task),
-        'evolve_step': task.get('evolve_step', 0),
+        'candidate_index': task.get('candidate_index', 0),
         'mode': task.get('mode', ''),
-        'acc': _judge_acc(task),
-        'rubric_acc': _grade_acc(task),
-        'consistency': _consistency(task),
+        'grade_status': task.get('grade_status', ''),
+        'grade_error': task.get('grade_error', ''),
+        'construction': task.get('construction') or {},
         **grade_split,
         'attempts': attempts,
     })

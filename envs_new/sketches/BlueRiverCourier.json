@@ -1,0 +1,1905 @@
+{
+  "name": "BlueRiverCourier",
+  "description": "Blue River Courier's dispatch-and-custody console for CRL-032 in Larkspur, Indiana. The supervisor imports pharmacy delivery requests, assigns routes, drivers and vehicles, records pickup and delivery or exception evidence, and exports versioned delivery confirmations; it does not own prescriptions, payment or pharmacy receipt.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "DeliveryRequest",
+      "role": "Peer-owned, versioned pharmacy request for one physical delivery; stored verbatim and used for dispatch and confirmation evidence.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_delivery_request from LarkspurCommunityPharmacy and never locally edited. Highest request_version per delivery_id is current; a CANCELLED version is terminal for that version and never dispatchable. Read by list_delivery_requests and consumed by dispatch, pickup and confirmation tools.",
+      "fields": [
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Stable pharmacy delivery identity across request versions."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Version number starting at 1; highest version for a delivery_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only for version 1; for later versions equals the prior current request_version."
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Must be PHM-014."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Pseudonymous patient identifier copied to delivery confirmations."
+        },
+        {
+          "name": "prescription_id",
+          "type": "string",
+          "description": "Pharmacy prescription cited by this delivery request."
+        },
+        {
+          "name": "prescription_version",
+          "type": "integer",
+          "description": "Exact prescription version cited by this delivery request."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Integer package count, at least 1; copied into pickup custody and confirmation."
+        },
+        {
+          "name": "temperature_control",
+          "type": "string",
+          "description": "Closed enum: AMBIENT, REFRIGERATED or FROZEN."
+        },
+        {
+          "name": "delivery_address_id",
+          "type": "string",
+          "description": "Address key from the pharmacy; wire address lines remain authoritative."
+        },
+        {
+          "name": "delivery_address_line1",
+          "type": "string",
+          "description": "Authoritative delivery street line supplied by the pharmacy."
+        },
+        {
+          "name": "delivery_city",
+          "type": "string",
+          "description": "Authoritative delivery city supplied by the pharmacy."
+        },
+        {
+          "name": "delivery_state",
+          "type": "string",
+          "description": "Authoritative delivery state supplied by the pharmacy."
+        },
+        {
+          "name": "delivery_postal_code",
+          "type": "string",
+          "description": "Authoritative delivery postal code supplied by the pharmacy."
+        },
+        {
+          "name": "delivery_instructions",
+          "type": "string",
+          "description": "Courier instruction string or null; null means no instruction."
+        },
+        {
+          "name": "requested_window_start",
+          "type": "string",
+          "description": "ISO 8601 UTC instant for the requested window start."
+        },
+        {
+          "name": "requested_window_end",
+          "type": "string",
+          "description": "ISO 8601 UTC instant for the requested window end; must be after start."
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Contact phone supplied by the pharmacy."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REQUESTED or CANCELLED; CANCELLED is terminal for that request version and not dispatchable."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Pharmacy note string or null; null means no note."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC instant when the courier stored this request version."
+        }
+      ]
+    },
+    {
+      "name": "DispatchAssignment",
+      "role": "Local courier routing record binding one current delivery request version to a route, driver and vehicle.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_dispatch_assignment; cancelled by cancel_dispatch_assignment or by import_delivery_request when a later request version supersedes an ASSIGNED assignment before pickup; record_pickup_custody changes it to PICKED_UP; export_delivery_confirmation changes it to COMPLETED. A voided pickup may return PICKED_UP to ASSIGNED. Read by list_dispatch_assignments.",
+      "fields": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Local assignment identifier used by pickup and cancellation tools."
+        },
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Delivery request identity being dispatched."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Exact request version being dispatched."
+        },
+        {
+          "name": "route_id",
+          "type": "string",
+          "description": "Local route selected from list_reference_data."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Local driver selected from list_reference_data."
+        },
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "description": "Local vehicle selected from list_reference_data."
+        },
+        {
+          "name": "assigned_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant when the assignment was created."
+        },
+        {
+          "name": "stop_sequence",
+          "type": "integer",
+          "description": "Optional local stop number, at least 1, or null."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ASSIGNED, PICKED_UP, COMPLETED or CANCELLED."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "ISO 8601 UTC cancellation instant, or null when not cancelled."
+        },
+        {
+          "name": "cancel_reason",
+          "type": "string",
+          "description": "Required non-empty reason when CANCELLED; otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "PickupCustody",
+      "role": "Local evidence that CRL-032 took physical custody of the packages at PHM-014.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_pickup_custody; corrected by correct_pickup_custody, which voids the prior record and creates a linked replacement; voided by void_pickup_custody before any confirmation draft or export. Read by list_pickup_custody. Only one RECORDED custody may be current for a request version.",
+      "fields": [
+        {
+          "name": "custody_id",
+          "type": "string",
+          "description": "Local pickup custody identifier."
+        },
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Delivery request identity whose packages were picked up."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Exact request version actually picked up."
+        },
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Dispatch assignment under which pickup occurred."
+        },
+        {
+          "name": "picked_up_at",
+          "type": "string",
+          "description": "ISO 8601 UTC pickup instant, at or after assigned_at and not after current_time."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Package count at pickup; must equal the request package_count."
+        },
+        {
+          "name": "temperature_at_pickup_c",
+          "type": "number",
+          "description": "Optional decimal pickup temperature in degrees Celsius, or null when no reading was taken."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RECORDED or VOIDED."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant when this custody record was created."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "ISO 8601 UTC void instant, or null when RECORDED."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Required non-empty reason when VOIDED; otherwise null."
+        },
+        {
+          "name": "supersedes_custody_id",
+          "type": "string",
+          "description": "Prior custody_id when this record is a correction; null for an original pickup."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryConfirmation",
+      "role": "Versioned delivery, exception or cancellation evidence; drafts are local and exported versions form the declared peer wire.",
+      "visibility": "direct",
+      "lifecycle": "Draft created by record_delivery_outcome, create_confirmation_correction or prepare_confirmation_cancellation; discarded by discard_confirmation_draft; exported by export_delivery_confirmation. Exported versions are immutable. Highest exported confirmation_version for the exact delivery_id+request_version is current; CANCELLED is terminal for that confirmation chain. Read by list_delivery_confirmations.",
+      "fields": [
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Delivery request identity confirmed by this record."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Exact request version documented by this confirmation."
+        },
+        {
+          "name": "confirmation_version",
+          "type": "integer",
+          "description": "Version number starting at 1 for each exact request version."
+        },
+        {
+          "name": "supersedes_confirmation_version",
+          "type": "integer",
+          "description": "Null only for version 1; later versions name the prior current confirmation version."
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Copied from the request; always PHM-014."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Copied from the request; pseudonymous patient identifier."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED, EXCEPTION or CANCELLED."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC delivery instant for DELIVERED; null otherwise."
+        },
+        {
+          "name": "recipient_name",
+          "type": "string",
+          "description": "Person or role accepting the package; non-empty for DELIVERED and may be empty for EXCEPTION or CANCELLED."
+        },
+        {
+          "name": "signature_captured",
+          "type": "boolean",
+          "description": "True only when signature evidence was captured; false for contactless handoff, refusal, no answer, damage or cancellation."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Copied from the request package_count."
+        },
+        {
+          "name": "temperature_at_delivery_c",
+          "type": "number",
+          "description": "Decimal delivery temperature in degrees Celsius, or null only when no reading was taken."
+        },
+        {
+          "name": "exception_code",
+          "type": "string",
+          "description": "Null for DELIVERED or CANCELLED; for EXCEPTION one of NO_ANSWER, REFUSED, DAMAGED or WRONG_ADDRESS."
+        },
+        {
+          "name": "exception_note",
+          "type": "string",
+          "description": "Null when DELIVERED; non-empty explanation for EXCEPTION; required cancellation reason for CANCELLED."
+        },
+        {
+          "name": "export_state",
+          "type": "string",
+          "description": "DRAFT or EXPORTED; drafts may be discarded and never affect peers."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant when the draft was created."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant when the wire was exported, or null for a draft."
+        }
+      ]
+    },
+    {
+      "name": "Driver",
+      "role": "Local driver reference used for dispatch eligibility and duty-status control.",
+      "visibility": "direct",
+      "lifecycle": "Seeded local reference; duty_status changed by set_driver_duty_status; read by list_reference_data and consumed by create_dispatch_assignment.",
+      "fields": [
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Local driver identifier such as DRV-01."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Driver display name."
+        },
+        {
+          "name": "duty_status",
+          "type": "string",
+          "description": "ON_DUTY or OFF_DUTY."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the driver may be assigned at all."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Optional driver phone, or null."
+        }
+      ]
+    },
+    {
+      "name": "Vehicle",
+      "role": "Local vehicle reference used for temperature-capability eligibility.",
+      "visibility": "direct",
+      "lifecycle": "Seeded local reference; read by list_reference_data and consumed by create_dispatch_assignment.",
+      "fields": [
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "description": "Local vehicle identifier such as VEH-12."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Vehicle description."
+        },
+        {
+          "name": "temperature_capabilities",
+          "type": "array",
+          "description": "Array of supported temperature_control values: AMBIENT, REFRIGERATED and/or FROZEN."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the vehicle may be assigned."
+        }
+      ]
+    },
+    {
+      "name": "Route",
+      "role": "Local route reference used to match a delivery window's local service date.",
+      "visibility": "direct",
+      "lifecycle": "Seeded local reference; planned_service_date changed by set_route_service_date; read by list_reference_data and consumed by create_dispatch_assignment.",
+      "fields": [
+        {
+          "name": "route_id",
+          "type": "string",
+          "description": "Local route identifier such as ROUTE-NORTH."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Route display name."
+        },
+        {
+          "name": "service_area",
+          "type": "string",
+          "description": "Local service-area description."
+        },
+        {
+          "name": "planned_service_date",
+          "type": "string",
+          "description": "Local calendar date in America/Indiana/Indianapolis that the route is planned to serve."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the route may be assigned."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_dispatch_assignment",
+      "goal": "Cancel a local dispatch assignment before pickup so the request can be reassigned or retired.",
+      "behavior": "Requires an existing assignment_id in ASSIGNED status and a non-empty cancel_reason. Refuses if the assignment is PICKED_UP, COMPLETED or CANCELLED, or if a RECORDED pickup custody exists for its delivery_id and request_version. Sets status CANCELLED, cancelled_at to current_time and cancel_reason to the supplied reason. The pharmacy request is unchanged and remains available for a new assignment only if current, REQUESTED and its window end remains after current_time. No pickup or confirmation is created. Returns the cancelled assignment. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ASSIGNED assignment identifier from create_dispatch_assignment.",
+          "name": "assignment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty local cancellation reason.",
+          "name": "cancel_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_id": "ASG-0001",
+            "delivery_id": "DEL-2026-00614",
+            "request_version": 1,
+            "route_id": "ROUTE-NORTH",
+            "driver_id": "DRV-01",
+            "vehicle_id": "VEH-12",
+            "assigned_at": "2026-08-03T13:10:00Z",
+            "stop_sequence": 1,
+            "status": "CANCELLED",
+            "cancelled_at": "2026-08-03T13:15:00Z",
+            "cancel_reason": "Reassigned to a different driver"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PICKUP_ALREADY_RECORDED",
+              "message": "The assignment cannot be cancelled after pickup custody exists.",
+              "field": "assignment_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_pickup_custody",
+      "goal": "Correct a mistaken pickup time, package count or optional temperature before any confirmation draft or export exists, preserving the prior custody as audit evidence.",
+      "behavior": "Requires custody_id of a current RECORDED custody, no DRAFT or EXPORTED delivery confirmation for the exact delivery_id and request_version, and a non-empty correction_reason. The new picked_up_at must be at or after assignment.assigned_at and not after current_time; the new package_count must equal the request package_count; temperature_at_pickup_c is null or numeric. Voids the prior custody with void_reason equal to correction_reason and voided_at equal to current_time, then creates a replacement RECORDED custody linked by supersedes_custody_id. The assignment remains PICKED_UP. Returns the replacement custody. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current RECORDED custody identifier from list_pickup_custody.",
+          "name": "custody_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected ISO 8601 UTC pickup instant, at or after assigned_at and not after current_time.",
+          "name": "picked_up_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected package count; must equal the request package_count.",
+          "name": "package_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected decimal Celsius reading, or null when none was taken.",
+          "nullable": true,
+          "name": "temperature_at_pickup_c",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason recorded on the voided prior custody.",
+          "name": "correction_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "custody_id": "CUS-0002",
+            "delivery_id": "DEL-2026-00614",
+            "request_version": 1,
+            "assignment_id": "ASG-0001",
+            "picked_up_at": "2026-08-03T20:40:00Z",
+            "package_count": 1,
+            "temperature_at_pickup_c": 20.5,
+            "status": "RECORDED",
+            "recorded_at": "2026-08-03T20:42:00Z",
+            "voided_at": null,
+            "void_reason": null,
+            "supersedes_custody_id": "CUS-0001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONFIRMATION_DRAFT_EXISTS",
+              "message": "Discard the existing confirmation draft before correcting pickup custody.",
+              "field": "custody_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_confirmation_correction",
+      "goal": "Create a new unsent confirmation version that corrects or replaces the current exported confirmation evidence for the same delivery and request version.",
+      "behavior": "Requires an exported current confirmation for the exact delivery_id and request_version and no unsent DRAFT for that chain. The prior current status must not be CANCELLED. The new draft gets the next highest confirmation_version and supersedes_confirmation_version equal to the prior current exported version. status must be DELIVERED or EXCEPTION; CANCELLED uses prepare_confirmation_cancellation. If the prior current is DELIVERED, the new version must also be DELIVERED and must preserve the prior delivered_at exactly; use prepare_confirmation_cancellation to retire an erroneous DELIVERED. If the prior current is EXCEPTION, a new DELIVERED uses the actual later delivered_at at or after the prior confirmation exported_at, at or after picked_up_at, and not after current_time; a new EXCEPTION has delivered_at null. The same recipient, signature, exception and temperature rules as record_delivery_outcome apply, and package_count is copied from the request. If new status is DELIVERED and the request version is not current, allow only when delivered_at is before the current request version received_at or when the current request version has the same patient_id and identical delivery address fields; otherwise refuse. Creates a DRAFT with exported_at null. Returns the local confirmation object with export_state DRAFT. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery identity whose current exported confirmation is corrected.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact request version whose confirmation is corrected.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED or EXCEPTION; CANCELLED uses prepare_confirmation_cancellation.",
+          "enum": [
+            "DELIVERED",
+            "EXCEPTION"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC delivery instant; preserved for a prior DELIVERED, later for a replacing DELIVERED after an EXCEPTION, and null for EXCEPTION.",
+          "nullable": true,
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected recipient or accepting role; non-empty for DELIVERED.",
+          "name": "recipient_name",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Corrected signature-evidence flag.",
+          "name": "signature_captured",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected decimal Celsius reading, or null only when no reading was taken.",
+          "nullable": true,
+          "name": "temperature_at_delivery_c",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for DELIVERED; one of the four codes for EXCEPTION.",
+          "enum": [
+            "NO_ANSWER",
+            "REFUSED",
+            "DAMAGED",
+            "WRONG_ADDRESS"
+          ],
+          "nullable": true,
+          "name": "exception_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for DELIVERED; non-empty explanation for EXCEPTION.",
+          "nullable": true,
+          "name": "exception_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DEL-2026-00614",
+            "request_version": 1,
+            "confirmation_version": 2,
+            "supersedes_confirmation_version": 1,
+            "pharmacy_id": "PHM-014",
+            "patient_id": "PT-008431",
+            "status": "DELIVERED",
+            "delivered_at": "2026-08-03T22:14:00Z",
+            "recipient_name": "Building concierge",
+            "signature_captured": false,
+            "package_count": 1,
+            "temperature_at_delivery_c": 22.0,
+            "exception_code": null,
+            "exception_note": null,
+            "export_state": "DRAFT",
+            "recorded_at": "2026-08-03T22:25:00Z",
+            "exported_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DELIVERED_MUST_PRESERVE_EVENT",
+              "message": "A correction of a DELIVERED confirmation must preserve its delivered_at.",
+              "field": "delivered_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_dispatch_assignment",
+      "goal": "Assign one current, dispatchable delivery request version to a route, ON_DUTY driver and temperature-capable vehicle.",
+      "behavior": "Requires the exact delivery_id and request_version to be the current request version, status REQUESTED, and requested_window_end after current_time. Refuses if an ASSIGNED or PICKED_UP assignment already exists for that request version. Requires an active route_id whose planned_service_date equals the local date of requested_window_start in America/Indiana/Indianapolis, an active driver_id with duty_status ON_DUTY, an active vehicle_id whose temperature_capabilities includes the request temperature_control, and stop_sequence null or at least 1. Creates an ASSIGNED assignment with assigned_at equal to current_time. Assignment does not create pickup custody or a confirmation. Returns the assignment. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery identity from list_delivery_requests.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current request version to dispatch.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Route identifier from list_reference_data.",
+          "name": "route_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Driver identifier from list_reference_data.",
+          "name": "driver_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vehicle identifier from list_reference_data.",
+          "name": "vehicle_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional stop number of at least 1, or null when no stop sequence is assigned.",
+          "nullable": true,
+          "name": "stop_sequence",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_id": "ASG-0001",
+            "delivery_id": "DEL-2026-00614",
+            "request_version": 1,
+            "route_id": "ROUTE-NORTH",
+            "driver_id": "DRV-01",
+            "vehicle_id": "VEH-12",
+            "assigned_at": "2026-08-03T13:10:00Z",
+            "stop_sequence": 1,
+            "status": "ASSIGNED",
+            "cancelled_at": null,
+            "cancel_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VEHICLE_TEMPERATURE_MISMATCH",
+              "message": "Vehicle does not support the request temperature control.",
+              "field": "vehicle_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_confirmation_draft",
+      "goal": "Discard the current unsent confirmation draft without producing a peer wire.",
+      "behavior": "Requires an unsent DRAFT for the exact delivery_id and request_version. Deletes that draft only; exported versions, assignment, pickup custody and the pharmacy request are unchanged. Returns the discarded delivery_id, request_version and confirmation_version with discarded true. Refuses if no draft exists. No wire is sent, and a later call can create a new draft at the same version because the discarded draft was never exported.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery identity of the draft to discard.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact request version of the draft to discard.",
+          "name": "request_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DEL-2026-00614",
+            "request_version": 1,
+            "confirmation_version": 2,
+            "discarded": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_UNSENT_DRAFT",
+              "message": "There is no unsent confirmation draft for this request version.",
+              "field": "request_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_delivery_confirmation",
+      "goal": "Send the current unsent confirmation draft through the declared BlueRiverCourier to LarkspurCommunityPharmacy handoff and return the exact wire object.",
+      "behavior": "Requires an unsent DRAFT for the exact delivery_id and request_version. Revalidates status, event time, temperature, package count and confirmation version-chain rules against stored request and pickup custody. If this is the first exported confirmation for that request version and the request version is no longer current, a DELIVERED draft is allowed only when delivered_at is before the current request version received_at; otherwise a first DELIVERED on a superseded request is refused and a terminal EXCEPTION or CANCELLED is required. For later confirmation versions, confirmation_version must be the next highest and supersedes_confirmation_version must name the prior current exported version. Sets exported_at to current_time and export_state to EXPORTED, marks the matching assignment COMPLETED, and returns exactly the 14-key delivery-confirmation wire object with no local fields. A second export attempt has no draft and returns DUPLICATE_EXPORT or NO_UNSENT_DRAFT with no write. Export does not create pharmacy receipt, payment, prescription or claim data, pharmacy-request cancellation, or a courier_id field.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery identity of the unsent draft.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact request version of the unsent draft.",
+          "name": "request_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DEL-2026-00614",
+            "request_version": 1,
+            "confirmation_version": 1,
+            "supersedes_confirmation_version": null,
+            "pharmacy_id": "PHM-014",
+            "patient_id": "PT-008431",
+            "status": "DELIVERED",
+            "delivered_at": "2026-08-03T22:14:00Z",
+            "recipient_name": "A. Morgan",
+            "signature_captured": true,
+            "package_count": 1,
+            "temperature_at_delivery_c": 22.0,
+            "exception_code": null,
+            "exception_note": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_EXPORT",
+              "message": "This confirmation version has already been exported.",
+              "field": "confirmation_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_request",
+      "goal": "Receive the pharmacy's exact versioned delivery-request wire from LarkspurCommunityPharmacy and store it verbatim for dispatch.",
+      "behavior": "Accepts only the listed flat wire keys. Validates pharmacy_id = PHM-014, request_version at least 1, supersedes_version null only for version 1 and equal to the prior current request_version for later versions, request_version greater than every stored version for that delivery_id, package_count at least 1, requested_window_start before requested_window_end, temperature_control in AMBIENT, REFRIGERATED or FROZEN, status REQUESTED or CANCELLED, and non-empty address and contact fields. Stores every wire value unchanged and adds received_at equal to current_time. The highest request_version per delivery_id becomes current; a CANCELLED version is terminal for that version and never dispatchable. An exact duplicate with the same delivery_id, request_version and every wire value identical returns DUPLICATE_IMPORT with no write; the same version with different values returns VERSION_CONFLICT with no write; a lower version is refused. An accepted later version automatically cancels any ASSIGNED assignment for the prior current version with cancel_reason SUPERSEDED_BY_REQUEST, while a PICKED_UP assignment is left tied to the request version actually picked up. Returns the stored request with all wire fields plus received_at and is_current. Importing does not create an assignment, pickup or confirmation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable pharmacy delivery identity.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Request version starting at 1.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null only for version 1; later versions name the prior current request_version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PHM-014.",
+          "name": "pharmacy_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pseudonymous patient identifier.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pharmacy prescription identity cited by the request.",
+          "name": "prescription_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact prescription version cited by the request.",
+          "name": "prescription_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer package count of at least 1.",
+          "name": "package_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AMBIENT, REFRIGERATED or FROZEN.",
+          "enum": [
+            "AMBIENT",
+            "REFRIGERATED",
+            "FROZEN"
+          ],
+          "name": "temperature_control",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Address key supplied by the pharmacy.",
+          "name": "delivery_address_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Authoritative street line.",
+          "name": "delivery_address_line1",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Authoritative city.",
+          "name": "delivery_city",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Authoritative state code.",
+          "name": "delivery_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Authoritative postal code.",
+          "name": "delivery_postal_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instruction string, or null when there is no instruction.",
+          "nullable": true,
+          "name": "delivery_instructions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC window start.",
+          "name": "requested_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC window end, after the start.",
+          "name": "requested_window_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact phone supplied by the pharmacy.",
+          "name": "contact_phone",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUESTED, or CANCELLED which is terminal for that version.",
+          "enum": [
+            "REQUESTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pharmacy note, or null when there is no note.",
+          "nullable": true,
+          "name": "notes",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DEL-2026-00614",
+            "request_version": 1,
+            "supersedes_version": null,
+            "pharmacy_id": "PHM-014",
+            "patient_id": "PT-008431",
+            "prescription_id": "RX-2026-004182",
+            "prescription_version": 1,
+            "package_count": 1,
+            "temperature_control": "AMBIENT",
+            "delivery_address_id": "ADDR-008431-01",
+            "delivery_address_line1": "1427 Wren Street",
+            "delivery_city": "Larkspur",
+            "delivery_state": "IN",
+            "delivery_postal_code": "46077",
+            "delivery_instructions": "Leave with building concierge",
+            "requested_window_start": "2026-08-03T21:00:00Z",
+            "requested_window_end": "2026-08-03T23:00:00Z",
+            "contact_phone": "555-0142",
+            "status": "REQUESTED",
+            "notes": null,
+            "received_at": "2026-08-03T13:05:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "This delivery request version is already stored with identical values.",
+              "field": "request_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_confirmations",
+      "goal": "Read back all confirmation versions, including drafts, prior exported versions and cancelled outcomes, retaining every wire field.",
+      "behavior": "Read-only. Filters by delivery_id, request_version, confirmation_version, status, export_state and exported_at range. Orders by delivery_id, request_version and confirmation_version ascending. Pages with limit default 50 maximum 100 and an opaque cursor; returns data, next_cursor and has_more. Each row contains every wire field plus export_state, recorded_at, exported_at and is_current, where is_current is true only for the highest EXPORTED confirmation_version for the exact delivery_id and request_version; drafts are never current. Prior and CANCELLED versions remain readable. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact delivery identity filter.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact request version filter.",
+          "nullable": true,
+          "name": "request_version",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact confirmation version filter.",
+          "nullable": true,
+          "name": "confirmation_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED, EXCEPTION or CANCELLED filter.",
+          "enum": [
+            "DELIVERED",
+            "EXCEPTION",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "DRAFT or EXPORTED filter.",
+          "enum": [
+            "DRAFT",
+            "EXPORTED"
+          ],
+          "nullable": true,
+          "name": "export_state",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive ISO 8601 UTC lower bound on exported_at; drafts never match.",
+          "nullable": true,
+          "name": "exported_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive ISO 8601 UTC upper bound on exported_at; drafts never match.",
+          "nullable": true,
+          "name": "exported_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 50, maximum 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Opaque cursor from a prior page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "delivery_id": "DEL-2026-00614",
+                "request_version": 1,
+                "confirmation_version": 1,
+                "supersedes_confirmation_version": null,
+                "pharmacy_id": "PHM-014",
+                "patient_id": "PT-008431",
+                "status": "DELIVERED",
+                "delivered_at": "2026-08-03T22:14:00Z",
+                "recipient_name": "A. Morgan",
+                "signature_captured": true,
+                "package_count": 1,
+                "temperature_at_delivery_c": 22.0,
+                "exception_code": null,
+                "exception_note": null,
+                "export_state": "EXPORTED",
+                "recorded_at": "2026-08-03T22:16:00Z",
+                "exported_at": "2026-08-03T22:20:00Z",
+                "is_current": true
+              }
+            ],
+            "next_cursor": null,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_CURSOR",
+              "message": "The pagination cursor is not valid.",
+              "field": "cursor"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_requests",
+      "goal": "Read back every received delivery-request version, including superseded and cancelled versions, with all original wire values for dispatch and audit.",
+      "behavior": "Read-only. Filters by delivery_id, request_version, status, patient_id, requested_window_start_from inclusive and requested_window_start_to inclusive. Orders by delivery_id then request_version ascending. Pages with limit default 50 maximum 100 and an opaque cursor; returns data, next_cursor and has_more. Each row retains every wire field plus received_at and is_current, where is_current is true only for the highest request_version of that delivery_id. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact delivery identity filter.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact request version filter.",
+          "nullable": true,
+          "name": "request_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "REQUESTED or CANCELLED filter.",
+          "enum": [
+            "REQUESTED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact pseudonymous patient identifier filter.",
+          "nullable": true,
+          "name": "patient_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive ISO 8601 UTC lower bound on requested_window_start.",
+          "nullable": true,
+          "name": "requested_window_start_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive ISO 8601 UTC upper bound on requested_window_start.",
+          "nullable": true,
+          "name": "requested_window_start_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 50, maximum 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Opaque cursor from a prior page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "delivery_id": "DEL-2026-00614",
+                "request_version": 1,
+                "supersedes_version": null,
+                "pharmacy_id": "PHM-014",
+                "patient_id": "PT-008431",
+                "prescription_id": "RX-2026-004182",
+                "prescription_version": 1,
+                "package_count": 1,
+                "temperature_control": "AMBIENT",
+                "delivery_address_id": "ADDR-008431-01",
+                "delivery_address_line1": "1427 Wren Street",
+                "delivery_city": "Larkspur",
+                "delivery_state": "IN",
+                "delivery_postal_code": "46077",
+                "delivery_instructions": "Leave with building concierge",
+                "requested_window_start": "2026-08-03T21:00:00Z",
+                "requested_window_end": "2026-08-03T23:00:00Z",
+                "contact_phone": "555-0142",
+                "status": "REQUESTED",
+                "notes": null,
+                "received_at": "2026-08-03T13:05:00Z",
+                "is_current": true
+              }
+            ],
+            "next_cursor": null,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_CURSOR",
+              "message": "The pagination cursor is not valid.",
+              "field": "cursor"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_dispatch_assignments",
+      "goal": "Read assignment history, including cancelled and completed records, by delivery, request version, route, driver or status.",
+      "behavior": "Read-only. Filters by delivery_id, request_version, status, route_id and driver_id. Orders by assigned_at then assignment_id ascending. Pages with limit default 50 maximum 100 and an opaque cursor; returns data, next_cursor and has_more. Each row contains all assignment fields. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact delivery identity filter.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact request version filter.",
+          "nullable": true,
+          "name": "request_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ASSIGNED, PICKED_UP, COMPLETED or CANCELLED filter.",
+          "enum": [
+            "ASSIGNED",
+            "PICKED_UP",
+            "COMPLETED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact route identifier filter.",
+          "nullable": true,
+          "name": "route_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact driver identifier filter.",
+          "nullable": true,
+          "name": "driver_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 50, maximum 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Opaque cursor from a prior page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "assignment_id": "ASG-0001",
+                "delivery_id": "DEL-2026-00614",
+                "request_version": 1,
+                "route_id": "ROUTE-NORTH",
+                "driver_id": "DRV-01",
+                "vehicle_id": "VEH-12",
+                "assigned_at": "2026-08-03T13:10:00Z",
+                "stop_sequence": 1,
+                "status": "ASSIGNED",
+                "cancelled_at": null,
+                "cancel_reason": null
+              }
+            ],
+            "next_cursor": null,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_CURSOR",
+              "message": "The pagination cursor is not valid.",
+              "field": "cursor"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pickup_custody",
+      "goal": "Read pickup custody history, including voided and superseded local records, by delivery, request version, assignment or status.",
+      "behavior": "Read-only. Filters by delivery_id, request_version, assignment_id and status. Orders by recorded_at then custody_id ascending. Pages with limit default 50 maximum 100 and an opaque cursor; returns data, next_cursor and has_more. Each row contains all custody fields, including void reason and supersedes_custody_id. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact delivery identity filter.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact request version filter.",
+          "nullable": true,
+          "name": "request_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact assignment identifier filter.",
+          "nullable": true,
+          "name": "assignment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "RECORDED or VOIDED filter.",
+          "enum": [
+            "RECORDED",
+            "VOIDED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 50, maximum 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Opaque cursor from a prior page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "custody_id": "CUS-0001",
+                "delivery_id": "DEL-2026-00614",
+                "request_version": 1,
+                "assignment_id": "ASG-0001",
+                "picked_up_at": "2026-08-03T20:35:00Z",
+                "package_count": 1,
+                "temperature_at_pickup_c": 20.5,
+                "status": "RECORDED",
+                "recorded_at": "2026-08-03T20:36:00Z",
+                "voided_at": null,
+                "void_reason": null,
+                "supersedes_custody_id": null
+              }
+            ],
+            "next_cursor": null,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_CURSOR",
+              "message": "The pagination cursor is not valid.",
+              "field": "cursor"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Discover the CRL-032 account, PHM-014 pickup reference, seeded address, driver/vehicle/route catalogs and closed enums before dispatch.",
+      "behavior": "Read-only. Returns the fixed CRL-032 courier account, PHM-014 pickup location, ADDR-008431-01 address reference, every driver with current duty_status and active flag, every vehicle with temperature_capabilities and active flag, every route with planned_service_date and active flag, the temperature_control values AMBIENT, REFRIGERATED and FROZEN, the exception codes NO_ANSWER, REFUSED, DAMAGED and WRONG_ADDRESS, and the time zone America/Indiana/Indianapolis. No state changes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "courier_account": {
+              "courier_id": "CRL-032",
+              "name": "Blue River Courier"
+            },
+            "pickup_location": {
+              "pharmacy_id": "PHM-014",
+              "name": "Larkspur Community Pharmacy"
+            },
+            "delivery_addresses": [
+              {
+                "delivery_address_id": "ADDR-008431-01",
+                "line1": "1427 Wren Street",
+                "city": "Larkspur",
+                "state": "IN",
+                "postal_code": "46077"
+              }
+            ],
+            "drivers": [
+              {
+                "driver_id": "DRV-01",
+                "name": "M. Alvarez",
+                "duty_status": "ON_DUTY",
+                "active": true,
+                "phone": null
+              },
+              {
+                "driver_id": "DRV-02",
+                "name": "J. Whitfield",
+                "duty_status": "ON_DUTY",
+                "active": true,
+                "phone": null
+              },
+              {
+                "driver_id": "DRV-03",
+                "name": "S. Chen",
+                "duty_status": "OFF_DUTY",
+                "active": true,
+                "phone": null
+              }
+            ],
+            "vehicles": [
+              {
+                "vehicle_id": "VEH-12",
+                "description": "Refrigerated van",
+                "temperature_capabilities": [
+                  "AMBIENT",
+                  "REFRIGERATED"
+                ],
+                "active": true
+              },
+              {
+                "vehicle_id": "VEH-08",
+                "description": "Ambient sedan",
+                "temperature_capabilities": [
+                  "AMBIENT"
+                ],
+                "active": true
+              },
+              {
+                "vehicle_id": "VEH-21",
+                "description": "Freezer van",
+                "temperature_capabilities": [
+                  "FROZEN",
+                  "REFRIGERATED"
+                ],
+                "active": true
+              }
+            ],
+            "routes": [
+              {
+                "route_id": "ROUTE-NORTH",
+                "name": "North Larkspur",
+                "service_area": "North Larkspur / Wren Street",
+                "planned_service_date": "2026-08-03",
+                "active": true
+              },
+              {
+                "route_id": "ROUTE-SOUTH",
+                "name": "South Larkspur",
+                "service_area": "South Larkspur",
+                "planned_service_date": "2026-08-03",
+                "active": true
+              }
+            ],
+            "temperature_control_values": [
+              "AMBIENT",
+              "REFRIGERATED",
+              "FROZEN"
+            ],
+            "exception_codes": [
+              "NO_ANSWER",
+              "REFUSED",
+              "DAMAGED",
+              "WRONG_ADDRESS"
+            ],
+            "time_zone": "America/Indiana/Indianapolis"
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_confirmation_cancellation",
+      "goal": "Create an unsent CANCELLED confirmation version to retire an erroneous confirmation or document a delivery cancelled after pickup and returned to PHM-014.",
+      "behavior": "Requires the exact delivery_id and request_version to have current RECORDED pickup custody and no unsent DRAFT. If an exported current confirmation exists, it must not already be CANCELLED; the draft gets the next highest confirmation_version and supersedes_confirmation_version equal to the prior current. If no exported confirmation exists, the draft is version 1 with supersedes_confirmation_version null. cancellation_reason must be non-empty and is placed in exception_note. Sets status CANCELLED, delivered_at null, recipient_name empty string, signature_captured false, package_count copied from the request, temperature_at_delivery_c null and exception_code null. Creates a DRAFT with exported_at null. It does not cancel the pharmacy request; the reason should state return to PHM-014 when applicable. Returns the local confirmation object. Once exported, CANCELLED is terminal for that confirmation chain. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery identity with current recorded pickup custody.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact request version whose confirmation chain is being cancelled.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty cancellation reason placed in exception_note.",
+          "name": "cancellation_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DEL-2026-00614",
+            "request_version": 1,
+            "confirmation_version": 2,
+            "supersedes_confirmation_version": 1,
+            "pharmacy_id": "PHM-014",
+            "patient_id": "PT-008431",
+            "status": "CANCELLED",
+            "delivered_at": null,
+            "recipient_name": "",
+            "signature_captured": false,
+            "package_count": 1,
+            "temperature_at_delivery_c": null,
+            "exception_code": null,
+            "exception_note": "Pharmacy cancelled after pickup; packages returned to PHM-014.",
+            "export_state": "DRAFT",
+            "recorded_at": "2026-08-03T22:30:00Z",
+            "exported_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONFIRMATION_CANCELLED_TERMINAL",
+              "message": "The current confirmation is already CANCELLED.",
+              "field": "request_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_outcome",
+      "goal": "Create the first unsent versioned delivery confirmation draft for a picked-up request version, recording either a successful delivery or a failed attempt.",
+      "behavior": "Requires the exact delivery_id and request_version to have current RECORDED pickup custody and a PICKED_UP assignment, with no DRAFT or EXPORTED confirmation for that exact chain; the draft is confirmation_version 1 with supersedes_confirmation_version null. status must be DELIVERED or EXCEPTION. For DELIVERED: delivered_at is required, at or after picked_up_at and not after current_time; recipient_name is non-empty; exception_code and exception_note are null; signature_captured is boolean; package_count is copied from the request. If the request version is not current, DELIVERED is allowed only when delivered_at is before the current request version received_at; otherwise use EXCEPTION or prepare_confirmation_cancellation. For EXCEPTION: delivered_at must be null; exception_code is one of NO_ANSWER, REFUSED, DAMAGED or WRONG_ADDRESS; exception_note is non-empty; signature_captured is false; package_count is copied from the request. For REFRIGERATED or FROZEN, temperature_at_delivery_c must be numeric; for AMBIENT it may be null. Creates a DRAFT with pharmacy_id and patient_id copied from the request, recorded_at equal to current_time and exported_at null. Returns the local confirmation object with export_state DRAFT. A failed attempt is a successful EXCEPTION draft, not an error. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery identity with current recorded pickup custody.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact picked-up request version.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED or EXCEPTION.",
+          "enum": [
+            "DELIVERED",
+            "EXCEPTION"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC delivery instant for DELIVERED; null for EXCEPTION.",
+          "nullable": true,
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Person or role accepting the package; may be empty for EXCEPTION.",
+          "name": "recipient_name",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True only when signature evidence was captured.",
+          "name": "signature_captured",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal Celsius reading, required for REFRIGERATED or FROZEN.",
+          "nullable": true,
+          "name": "temperature_at_delivery_c",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for DELIVERED; NO_ANSWER, REFUSED, DAMAGED or WRONG_ADDRESS for EXCEPTION.",
+          "enum": [
+            "NO_ANSWER",
+            "REFUSED",
+            "DAMAGED",
+            "WRONG_ADDRESS"
+          ],
+          "nullable": true,
+          "name": "exception_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for DELIVERED; non-empty explanation for EXCEPTION.",
+          "nullable": true,
+          "name": "exception_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DEL-2026-00614",
+            "request_version": 1,
+            "confirmation_version": 1,
+            "supersedes_confirmation_version": null,
+            "pharmacy_id": "PHM-014",
+            "patient_id": "PT-008431",
+            "status": "DELIVERED",
+            "delivered_at": "2026-08-03T22:14:00Z",
+            "recipient_name": "A. Morgan",
+            "signature_captured": true,
+            "package_count": 1,
+            "temperature_at_delivery_c": 22.0,
+            "exception_code": null,
+            "exception_note": null,
+            "export_state": "DRAFT",
+            "recorded_at": "2026-08-03T22:16:00Z",
+            "exported_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_PICKUP_CUSTODY",
+              "message": "A current recorded pickup custody is required before a delivery outcome.",
+              "field": "request_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_pickup_custody",
+      "goal": "Record physical custody handoff from PHM-014 to CRL-032 for an assigned request version.",
+      "behavior": "Requires assignment_id in ASSIGNED status whose delivery_id and request_version are still current and REQUESTED, no current RECORDED pickup custody for that request version, picked_up_at at or after assignment.assigned_at and not after current_time, package_count equal to the request package_count, and temperature_at_pickup_c null or a decimal Celsius reading. Creates a RECORDED custody at PHM-014 with recorded_at equal to current_time and changes the assignment to PICKED_UP. Does not create a confirmation. Returns the custody record. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ASSIGNED assignment identifier from create_dispatch_assignment.",
+          "name": "assignment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC pickup instant at the pharmacy.",
+          "name": "picked_up_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Package count at pickup; must equal the request package_count.",
+          "name": "package_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Optional decimal Celsius reading, or null when none was taken.",
+          "nullable": true,
+          "name": "temperature_at_pickup_c",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "custody_id": "CUS-0001",
+            "delivery_id": "DEL-2026-00614",
+            "request_version": 1,
+            "assignment_id": "ASG-0001",
+            "picked_up_at": "2026-08-03T20:35:00Z",
+            "package_count": 1,
+            "temperature_at_pickup_c": 20.5,
+            "status": "RECORDED",
+            "recorded_at": "2026-08-03T20:36:00Z",
+            "voided_at": null,
+            "void_reason": null,
+            "supersedes_custody_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PACKAGE_COUNT_MISMATCH",
+              "message": "Pickup package count must equal the request package count.",
+              "field": "package_count"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_driver_duty_status",
+      "goal": "Change a driver's ON_DUTY or OFF_DUTY status so create_dispatch_assignment uses current eligibility.",
+      "behavior": "Requires an existing driver_id. duty_status must be ON_DUTY or OFF_DUTY. Setting OFF_DUTY is refused while the driver has an assignment in ASSIGNED or PICKED_UP status; setting ON_DUTY is allowed. The change is persisted immediately, and the updated driver object is returned. A same-status request succeeds without a state change. Refusal leaves all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Driver identifier from list_reference_data.",
+          "name": "driver_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ON_DUTY or OFF_DUTY. OFF_DUTY is refused while the driver holds an ASSIGNED or PICKED_UP assignment.",
+          "enum": [
+            "ON_DUTY",
+            "OFF_DUTY"
+          ],
+          "name": "duty_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "driver_id": "DRV-01",
+            "name": "M. Alvarez",
+            "duty_status": "OFF_DUTY",
+            "active": true,
+            "phone": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRIVER_HAS_ACTIVE_ASSIGNMENT",
+              "message": "Driver has an active assignment and cannot be set OFF_DUTY.",
+              "field": "duty_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_route_service_date",
+      "goal": "Set a local route's planned service date so create_dispatch_assignment can match a delivery window's local date.",
+      "behavior": "Requires an existing route_id and a date interpreted in America/Indiana/Indianapolis. Refuses if the route has an ASSIGNED or PICKED_UP assignment, unless the new date equals the current planned_service_date. Updates planned_service_date and returns the route. Historical assignments are unaffected. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Route identifier from list_reference_data.",
+          "name": "route_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date in YYYY-MM-DD interpreted in America/Indiana/Indianapolis.",
+          "name": "planned_service_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "route_id": "ROUTE-NORTH",
+            "name": "North Larkspur",
+            "service_area": "North Larkspur / Wren Street",
+            "planned_service_date": "2026-08-04",
+            "active": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ROUTE_HAS_ACTIVE_ASSIGNMENT",
+              "message": "The route has an active assignment and its service date cannot change.",
+              "field": "planned_service_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_pickup_custody",
+      "goal": "Void erroneous pickup custody before any confirmation draft or export exists so the assignment can be corrected or cancelled.",
+      "behavior": "Requires custody_id of a current RECORDED custody, no DRAFT or EXPORTED confirmation for its delivery_id and request_version, and a non-empty void_reason. Sets status VOIDED, voided_at to current_time and void_reason to the supplied reason. If the linked assignment is PICKED_UP and no other current RECORDED custody exists, returns it to ASSIGNED; otherwise the assignment is unchanged. The custody record is retained for audit. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current RECORDED custody identifier from list_pickup_custody.",
+          "name": "custody_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason recorded on the voided row.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "custody_id": "CUS-0001",
+            "delivery_id": "DEL-2026-00614",
+            "request_version": 1,
+            "assignment_id": "ASG-0001",
+            "picked_up_at": "2026-08-03T20:35:00Z",
+            "package_count": 1,
+            "temperature_at_pickup_c": 20.5,
+            "status": "VOIDED",
+            "recorded_at": "2026-08-03T20:36:00Z",
+            "voided_at": "2026-08-03T20:45:00Z",
+            "void_reason": "Pickup time entered against the wrong assignment",
+            "supersedes_custody_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONFIRMATION_ALREADY_EXPORTED",
+              "message": "Exported confirmation evidence cannot be retired by voiding pickup custody.",
+              "field": "custody_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

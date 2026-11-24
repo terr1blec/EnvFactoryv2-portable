@@ -1,0 +1,1555 @@
+{
+  "name": "BlueHeronDistribution",
+  "description": "Regional seafood distributor quality console for the 2026 Eastern Shore oyster season. The quality manager imports Cape Charles Dealer shipment manifests, records dock cold-chain and tag evidence, maintains lot traceability, and exports versioned ACCEPTED, HOLD, REJECTED or RELEASED market dispositions.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ReceivedDealerManifest",
+      "role": "Verbatim local copy of each dealer-authored shipment-manifest version and the source record for lot identity and market dispositions.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_shipment_manifest. Legal later versions share manifest_id with version incremented by one and predecessor_version naming the prior version; the highest version is current and prior versions are read-only. Read by list_received_manifests and get_lot_traceability; consumed by record_dock_receipt and export_market_disposition.",
+      "fields": [
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Dealer business ID; stable across versions and preserved verbatim from the wire."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer; highest version for a manifest_id is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise the immediately preceding version."
+        },
+        {
+          "name": "dealer_license_id",
+          "type": "string",
+          "description": "Dealer shellfish license ID preserved verbatim, e.g. VA-DLR-0217; not validated against a local license catalog."
+        },
+        {
+          "name": "harvest_lot_id",
+          "type": "string",
+          "description": "Harvest-lot identifier preserved verbatim; part of the traceability key."
+        },
+        {
+          "name": "tag_number",
+          "type": "string",
+          "description": "Harvest tag number preserved verbatim; BlueHeron never rewrites it."
+        },
+        {
+          "name": "quantity_bushels",
+          "type": "number",
+          "description": "Decimal bushels with one decimal place; greater than zero."
+        },
+        {
+          "name": "ship_date",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD evaluated in America/New_York."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Carrier name preserved verbatim."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Dealer-owned uppercase enum: SHIPPED, RECEIVED, ON_HOLD, RETURNED."
+        }
+      ]
+    },
+    {
+      "name": "DockReceipt",
+      "role": "Distributor-local custody event recording physical receipt, cold-chain, quantity and tag-observation evidence at the BlueHeron dock.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_dock_receipt against the current manifest version with no active receipt for that version. Corrected by amend_dock_receipt as a new receipt_version under the same receipt_id; retired by void_dock_receipt as a new VOID version. Highest receipt_version is current; a VOID receipt cannot support a disposition. Read by list_receipts and get_lot_traceability; consumed by draft and export gates.",
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Local receipt business ID allocated on first record; stable across receipt versions."
+        },
+        {
+          "name": "receipt_version",
+          "type": "integer",
+          "description": "Positive integer; highest version for a receipt_id is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null only for receipt version 1; otherwise the immediately preceding receipt version."
+        },
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Source manifest business ID; cannot be changed by amendment."
+        },
+        {
+          "name": "manifest_version",
+          "type": "integer",
+          "description": "Exact source manifest version; cannot be changed by amendment."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of physical dock receipt; not in the future and its America/New_York date is on or after the manifest ship_date."
+        },
+        {
+          "name": "dock_id",
+          "type": "string",
+          "description": "Local dock reference; fixed to CHERITON-DOCK-1 from the quality reference."
+        },
+        {
+          "name": "seal_status",
+          "type": "string",
+          "description": "Uppercase enum: INTACT, BROKEN, NOT_SEALED."
+        },
+        {
+          "name": "trailer_air_temp_f",
+          "type": "number",
+          "description": "Trailer or conveyance air temperature in decimal degrees Fahrenheit; compared unrounded to 45.0 F."
+        },
+        {
+          "name": "shellstock_internal_temp_f",
+          "type": "number",
+          "description": "Shellstock internal temperature in decimal degrees Fahrenheit; compared unrounded to 50.0 F and 60.0 F."
+        },
+        {
+          "name": "cold_chain_log_present",
+          "type": "boolean",
+          "description": "Whether required shipping time and temperature documentation was present."
+        },
+        {
+          "name": "tag_present",
+          "type": "boolean",
+          "description": "Whether a harvest tag was physically present."
+        },
+        {
+          "name": "tag_number_observed",
+          "type": "string",
+          "description": "Tag number observed at the dock, preserved verbatim; empty string when no tag is present."
+        },
+        {
+          "name": "tag_matches_manifest",
+          "type": "boolean",
+          "description": "Derived as tag_present true and tag_number_observed exactly equal to the manifest tag_number; never caller-set."
+        },
+        {
+          "name": "quantity_received_bushels",
+          "type": "number",
+          "description": "Decimal bushels with one decimal place; nonnegative."
+        },
+        {
+          "name": "dead_shellstock_observed",
+          "type": "boolean",
+          "description": "Whether dead shellstock was observed at intake."
+        },
+        {
+          "name": "broken_shellstock_observed",
+          "type": "boolean",
+          "description": "Whether broken shellstock was observed at intake."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Uppercase enum: RECORDED, VOID. A VOID receipt cannot support a disposition."
+        }
+      ]
+    },
+    {
+      "name": "ColdChainRecheck",
+      "role": "Later physical re-examination of a held lot, kept separate from the original intake evidence.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_cold_chain_recheck only when the lot has a current HOLD disposition or a HOLD draft. checked_at must follow the receipt and not be in the future. Latest ACTIVE recheck is current. Retired in place by void_cold_chain_recheck. Read by list_receipts and get_lot_traceability; consumed by RELEASED export.",
+      "fields": [
+        {
+          "name": "recheck_id",
+          "type": "string",
+          "description": "Local recheck ID."
+        },
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Dock receipt business ID being re-examined."
+        },
+        {
+          "name": "receipt_version",
+          "type": "integer",
+          "description": "Exact receipt version being re-examined."
+        },
+        {
+          "name": "checked_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of the re-examination; later than the receipt received_at and not in the future."
+        },
+        {
+          "name": "air_temp_f",
+          "type": "number",
+          "description": "Recheck air temperature in decimal degrees Fahrenheit; compared unrounded to 45.0 F."
+        },
+        {
+          "name": "internal_temp_f",
+          "type": "number",
+          "description": "Recheck shellstock internal temperature in decimal degrees Fahrenheit; compared unrounded to 50.0 F."
+        },
+        {
+          "name": "tag_ok",
+          "type": "boolean",
+          "description": "Whether the tag was present and matched during recheck."
+        },
+        {
+          "name": "seal_ok",
+          "type": "boolean",
+          "description": "Whether seal integrity was acceptable during recheck."
+        },
+        {
+          "name": "cold_chain_log_present",
+          "type": "boolean",
+          "description": "Whether the cold-chain log was present during recheck."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Uppercase enum: ACTIVE, VOID. Only the latest ACTIVE recheck is current."
+        }
+      ]
+    },
+    {
+      "name": "MarketDispositionDraft",
+      "role": "Unsent editable composition of a prospective market-disposition version so wrong references or decisions can be corrected before export.",
+      "visibility": "direct",
+      "lifecycle": "Created or updated by save_disposition_draft while DRAFT; discarded by discard_disposition_draft; exported by export_market_disposition, which sets state EXPORTED. Only DRAFT records are editable. Discarded and exported drafts remain readable through list_disposition_drafts.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft ID."
+        },
+        {
+          "name": "disposition_id",
+          "type": "string",
+          "description": "Proposed stable disposition business ID; export finalizes or reuses the current non-VOID ID for the manifest and lot."
+        },
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Manifest business ID the draft cites."
+        },
+        {
+          "name": "manifest_version",
+          "type": "integer",
+          "description": "Exact manifest version the draft cites; normal export requires it to be current, while a void draft may cite the prior disposition version."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "Uppercase enum: ACCEPTED, HOLD, REJECTED, RELEASED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Nullable local quality reason code; null for ACCEPTED and RELEASED, required for HOLD and REJECTED from the allowed codes."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/New_York; on or after the source receipt local date, for RELEASED on or after the qualifying recheck local date, and not after the current local date."
+        },
+        {
+          "name": "is_void",
+          "type": "boolean",
+          "description": "True when this draft is intended to export a terminal VOID version of an existing disposition; false for a normal ISSUED version."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Uppercase enum: DRAFT, DISCARDED, EXPORTED. Only DRAFT is editable."
+        },
+        {
+          "name": "source_receipt_id",
+          "type": "string",
+          "description": "Dock receipt business ID supplying the evidence."
+        },
+        {
+          "name": "source_receipt_version",
+          "type": "integer",
+          "description": "Exact receipt version supplying the evidence."
+        }
+      ]
+    },
+    {
+      "name": "MarketDispositionVersion",
+      "role": "Immutable outbound wire record exported to Cape Charles Dealer, versioned by disposition_id and readable with currentness and stale-evidence flags.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_market_disposition. Normal exports have status ISSUED; a void draft creates a terminal VOID version under the same disposition_id. Highest version is current and prior versions are read-only. At most one non-VOID current disposition exists per manifest_id and harvest_lot_id. Read by list_market_dispositions and get_lot_traceability.",
+      "fields": [
+        {
+          "name": "disposition_id",
+          "type": "string",
+          "description": "Stable disposition business ID; versioned."
+        },
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Manifest business ID cited by the disposition."
+        },
+        {
+          "name": "manifest_version",
+          "type": "integer",
+          "description": "Exact manifest version cited; for VOID may be the prior disposition version even if no longer current."
+        },
+        {
+          "name": "harvest_lot_id",
+          "type": "string",
+          "description": "Harvest-lot identifier copied from the cited manifest version; not independently entered."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive disposition version; highest version for a disposition_id is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise the immediately preceding disposition version."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "Uppercase enum: ACCEPTED, HOLD, REJECTED, RELEASED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Nullable; null for ACCEPTED and RELEASED, required for HOLD and REJECTED."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/New_York."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Uppercase enum: ISSUED, VOID."
+        },
+        {
+          "name": "source_receipt_id",
+          "type": "string",
+          "description": "Local audit link to the dock receipt used for the decision; not part of the wire payload."
+        },
+        {
+          "name": "source_receipt_version",
+          "type": "integer",
+          "description": "Exact receipt version used for the decision; not part of the wire payload."
+        }
+      ]
+    },
+    {
+      "name": "LotTraceabilityView",
+      "role": "Derived read model grouping manifests, receipts, rechecks and dispositions by the traceability key of dealer license, harvest lot and tag number.",
+      "visibility": "indirect",
+      "lifecycle": "Computed by get_lot_traceability from stored records. It has no independent writes and is not a warehouse inventory balance.",
+      "fields": [
+        {
+          "name": "dealer_license_id",
+          "type": "string",
+          "description": "Dealer license ID from the trace key."
+        },
+        {
+          "name": "harvest_lot_id",
+          "type": "string",
+          "description": "Harvest-lot ID from the trace key."
+        },
+        {
+          "name": "tag_number",
+          "type": "string",
+          "description": "Tag number from the trace key."
+        },
+        {
+          "name": "current_manifest",
+          "type": "object",
+          "description": "Highest-version manifest object with all wire fields and is_current."
+        },
+        {
+          "name": "current_receipt",
+          "type": "object",
+          "description": "Latest active RECORDED receipt supporting the current manifest lot identity, or null if none."
+        },
+        {
+          "name": "latest_active_recheck",
+          "type": "object",
+          "description": "Latest ACTIVE recheck for the current receipt, or null if none."
+        },
+        {
+          "name": "current_disposition",
+          "type": "object",
+          "description": "Highest-version non-VOID disposition for the lot, or the highest-version VOID if all are void; null if none."
+        },
+        {
+          "name": "prior_manifest_versions",
+          "type": "array",
+          "description": "All non-current manifest versions for the trace key."
+        },
+        {
+          "name": "prior_receipt_versions",
+          "type": "array",
+          "description": "All non-current receipt versions for the trace key."
+        },
+        {
+          "name": "prior_disposition_versions",
+          "type": "array",
+          "description": "All non-current disposition versions for the trace key."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_dock_receipt",
+      "goal": "Correct transcription errors on a current RECORDED dock receipt by creating a new receipt version while preserving the prior version.",
+      "behavior": "Preconditions: receipt_id and receipt_version identify the current version of a RECORDED receipt, and at least one optional evidence field is supplied. Cannot change manifest_id or manifest_version; a wrong manifest requires void_dock_receipt and a new receipt. Validates supplied fields exactly as record_dock_receipt, including received_at not in the future and local date on or after the source manifest ship_date. Creates a new receipt_version equal to the supplied version plus one, sets predecessor_version to the supplied version, copies unchanged fields, re-derives tag_matches_manifest and keeps status RECORDED. Returns the new receipt with is_current true. Refuses if the receipt is VOID, not current, or no change is supplied.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt business ID from list_receipts.",
+          "name": "receipt_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current receipt version being corrected.",
+          "name": "receipt_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected ISO 8601 UTC receipt timestamp.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected INTACT, BROKEN or NOT_SEALED observation.",
+          "enum": [
+            "INTACT",
+            "BROKEN",
+            "NOT_SEALED"
+          ],
+          "nullable": true,
+          "name": "seal_status",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Optional corrected conveyance air temperature in F.",
+          "nullable": true,
+          "name": "trailer_air_temp_f",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Optional corrected shellstock internal temperature in F.",
+          "nullable": true,
+          "name": "shellstock_internal_temp_f",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Optional corrected cold-chain log presence.",
+          "nullable": true,
+          "name": "cold_chain_log_present",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Optional corrected tag presence.",
+          "nullable": true,
+          "name": "tag_present",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected observed tag number.",
+          "nullable": true,
+          "name": "tag_number_observed",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Optional corrected decimal bushels, one decimal place.",
+          "nullable": true,
+          "name": "quantity_received_bushels",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Optional corrected dead-shellstock observation.",
+          "nullable": true,
+          "name": "dead_shellstock_observed",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Optional corrected broken-shellstock observation.",
+          "nullable": true,
+          "name": "broken_shellstock_observed",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "RCPT-2026-0001",
+            "receipt_version": 2,
+            "predecessor_version": 1,
+            "manifest_id": "MAN-2026-0311",
+            "manifest_version": 1,
+            "received_at": "2026-04-24T10:15:00Z",
+            "dock_id": "CHERITON-DOCK-1",
+            "seal_status": "INTACT",
+            "trailer_air_temp_f": 44.0,
+            "shellstock_internal_temp_f": 48.0,
+            "cold_chain_log_present": true,
+            "tag_present": true,
+            "tag_number_observed": "VA-ES-0142-2026-0011",
+            "tag_matches_manifest": true,
+            "quantity_received_bushels": 18.5,
+            "dead_shellstock_observed": false,
+            "broken_shellstock_observed": false,
+            "status": "RECORDED",
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_disposition_draft",
+      "goal": "Discard an unsent DRAFT disposition without exporting it while preserving an audit record.",
+      "behavior": "Preconditions: draft_id exists and state is DRAFT. Sets state DISCARDED; the draft remains readable and is never exported. Releases its unexported proposed disposition_id for reuse. Returns the discarded draft. Refuses if the draft is already DISCARDED or EXPORTED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft ID from list_disposition_drafts or save_disposition_draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRAFT-2026-0001",
+            "disposition_id": "DISP-2026-0042",
+            "manifest_id": "MAN-2026-0311",
+            "manifest_version": 1,
+            "decision": "HOLD",
+            "reason_code": "TEMP_ABOVE_45F",
+            "effective_date": "2026-04-24",
+            "is_void": false,
+            "state": "DISCARDED",
+            "source_receipt_id": "RCPT-2026-0001",
+            "source_receipt_version": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_market_disposition",
+      "goal": "Run all evidence, time, reason-code and version gates and emit the exact market-disposition wire to Cape Charles Dealer.",
+      "behavior": "Preconditions: draft_id exists and state is DRAFT. For a normal export with is_void false: the draft manifest_version must equal the current manifest version; harvest_lot_id is copied from that current manifest; source_receipt_id and source_receipt_version must identify the current RECORDED receipt and that receipt must support the current manifest lot identity, meaning the same dealer_license_id, harvest_lot_id and tag_number as the receipt source manifest. effective_date must be on or after the source receipt local date, not after the current local date, and for RELEASED on or after the qualifying recheck local date. ACCEPTED requires reason_code null; tag_present true; tag_matches_manifest true; seal_status INTACT; cold_chain_log_present true; trailer_air_temp_f less than or equal to 45.0; shellstock_internal_temp_f less than or equal to 50.0; no dead or broken shellstock observed; and quantity_received_bushels exactly equal to manifest quantity_bushels at one-decimal precision, because any quantity discrepancy is a HOLD condition under local policy. HOLD requires a reason code matching an observed exception and refuses if internal temperature exceeds 60.0. REJECTED requires a reason code matching an observed exception: INTERNAL_TEMP_ABOVE_60F with internal temperature greater than 60.0, TAG_MISSING_OR_ILLEGIBLE with tag_present false, TAG_MISMATCH with tag_present true and tag_matches_manifest false, or DEAD_OR_BROKEN_SHELLSTOCK with a dead or broken observation. RELEASED requires reason_code null, the current non-VOID disposition for the lot to be HOLD, and the latest ACTIVE recheck for the source receipt version to pass air_temp_f less than or equal to 45.0, internal_temp_f less than or equal to 50.0, tag_ok true, seal_ok true and cold_chain_log_present true. If a current non-VOID disposition exists for the manifest and harvest lot, reuse its disposition_id, set version to current plus one and predecessor_version to current version; otherwise allocate a new disposition_id, version 1 and predecessor_version null. status is ISSUED. Mark the draft EXPORTED. Return exactly the ten wire keys. For a void export with is_void true: a current non-VOID disposition must exist for the draft manifest_id and manifest_version; use that disposition's disposition_id, manifest_id, manifest_version and harvest_lot_id, set version to current plus one and predecessor_version to current version, status VOID, and copy the draft decision, reason_code and effective_date; the current manifest may have advanced. Mark the draft EXPORTED. Return exactly the ten wire keys. The disposition is a market-quality decision only; it does not close a growing area, alter a harvest tag or transfer custody to a customer. All refusals use the shared error envelope and write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DRAFT composition from save_disposition_draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "disposition_id": "DISP-2026-0042",
+            "manifest_id": "MAN-2026-0311",
+            "manifest_version": 1,
+            "harvest_lot_id": "HARV-LOT-2026-0011",
+            "version": 1,
+            "predecessor_version": null,
+            "decision": "HOLD",
+            "reason_code": "TEMP_ABOVE_45F",
+            "effective_date": "2026-04-24",
+            "status": "ISSUED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_lot_traceability",
+      "goal": "Return the evidence chain for one dealer license, harvest lot and tag, including current and prior manifest, receipt, recheck and disposition records.",
+      "behavior": "Requires the exact trace key dealer_license_id, harvest_lot_id and tag_number. Finds all manifest versions with that triple; if none, refuses LOT_NOT_FOUND. Returns the derived view: current_manifest is the highest manifest version with all wire fields and is_current; current_receipt is the latest active RECORDED receipt supporting the current manifest lot identity, or null; latest_active_recheck is the latest ACTIVE recheck for that receipt, or null; current_disposition is the highest-version non-VOID disposition for the lot, or the highest-version VOID if all are void, or null; prior_manifest_versions, prior_receipt_versions and prior_disposition_versions contain the remaining versions. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dealer license ID from a received manifest, e.g. VA-DLR-0217.",
+          "name": "dealer_license_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Harvest-lot ID from a received manifest.",
+          "name": "harvest_lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tag number from a received manifest.",
+          "name": "tag_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dealer_license_id": "VA-DLR-0217",
+            "harvest_lot_id": "HARV-LOT-2026-0011",
+            "tag_number": "VA-ES-0142-2026-0011",
+            "current_manifest": {
+              "manifest_id": "MAN-2026-0311",
+              "version": 1,
+              "predecessor_version": null,
+              "dealer_license_id": "VA-DLR-0217",
+              "harvest_lot_id": "HARV-LOT-2026-0011",
+              "tag_number": "VA-ES-0142-2026-0011",
+              "quantity_bushels": 18.5,
+              "ship_date": "2026-04-23",
+              "carrier": "Chesapeake Reefer Lines",
+              "status": "SHIPPED",
+              "is_current": true
+            },
+            "current_receipt": null,
+            "latest_active_recheck": null,
+            "current_disposition": null,
+            "prior_manifest_versions": [],
+            "prior_receipt_versions": [],
+            "prior_disposition_versions": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_quality_reference",
+      "goal": "Return static dock, quality-limit, reason-code and enum reference data used by receiving and disposition gates.",
+      "behavior": "Read-only static reference. Returns the facility and dock, program ID, known dealer license, quality limits, local reason-code catalog with allowed decisions, and closed enums. Does not include operational records.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "program_id": "ESVA-OYSTER-2026",
+            "facility": {
+              "dock_id": "CHERITON-DOCK-1",
+              "name": "BlueHeron Distribution - Cheriton Receiving Dock",
+              "timezone": "America/New_York"
+            },
+            "dealer_license_id": "VA-DLR-0217",
+            "quality_limits": {
+              "conveyance_air_max_f": 45.0,
+              "shellstock_internal_receipt_max_f": 50.0,
+              "shellstock_internal_reject_f": 60.0,
+              "tag_retention_days": 90,
+              "cold_chain_log_required": true
+            },
+            "reason_codes": [
+              {
+                "code": "TEMP_ABOVE_45F",
+                "allowed_decisions": [
+                  "HOLD"
+                ],
+                "description": "Conveyance or storage air above 45.0 F."
+              },
+              {
+                "code": "INTERNAL_TEMP_ABOVE_50F",
+                "allowed_decisions": [
+                  "HOLD"
+                ],
+                "description": "Shellstock internal temperature above 50.0 F but not above 60.0 F."
+              },
+              {
+                "code": "INTERNAL_TEMP_ABOVE_60F",
+                "allowed_decisions": [
+                  "REJECTED"
+                ],
+                "description": "Shellstock internal temperature above 60.0 F."
+              },
+              {
+                "code": "TAG_MISSING_OR_ILLEGIBLE",
+                "allowed_decisions": [
+                  "HOLD",
+                  "REJECTED"
+                ],
+                "description": "Required tag absent, unreadable or incomplete."
+              },
+              {
+                "code": "TAG_MISMATCH",
+                "allowed_decisions": [
+                  "HOLD",
+                  "REJECTED"
+                ],
+                "description": "Observed tag number does not match the manifest."
+              },
+              {
+                "code": "QUANTITY_DISCREPANCY",
+                "allowed_decisions": [
+                  "HOLD"
+                ],
+                "description": "Received bushels differ from manifest quantity."
+              },
+              {
+                "code": "DEAD_OR_BROKEN_SHELLSTOCK",
+                "allowed_decisions": [
+                  "HOLD",
+                  "REJECTED"
+                ],
+                "description": "Dead shellstock or broken shells observed."
+              },
+              {
+                "code": "COLD_CHAIN_LOG_MISSING",
+                "allowed_decisions": [
+                  "HOLD"
+                ],
+                "description": "Required shipping time and temperature documentation absent."
+              },
+              {
+                "code": "CARRIER_SEAL_BROKEN",
+                "allowed_decisions": [
+                  "HOLD"
+                ],
+                "description": "Carrier seal broken or integrity not established."
+              }
+            ],
+            "enums": {
+              "manifest_status": [
+                "SHIPPED",
+                "RECEIVED",
+                "ON_HOLD",
+                "RETURNED"
+              ],
+              "disposition_status": [
+                "ISSUED",
+                "VOID"
+              ],
+              "decision": [
+                "ACCEPTED",
+                "HOLD",
+                "REJECTED",
+                "RELEASED"
+              ],
+              "seal_status": [
+                "INTACT",
+                "BROKEN",
+                "NOT_SEALED"
+              ],
+              "receipt_status": [
+                "RECORDED",
+                "VOID"
+              ],
+              "recheck_status": [
+                "ACTIVE",
+                "VOID"
+              ],
+              "draft_state": [
+                "DRAFT",
+                "DISCARDED",
+                "EXPORTED"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_shipment_manifest",
+      "goal": "Receive one Cape Charles Dealer shipment-manifest version exactly as declared and store it as a verbatim local copy for dock receiving and market disposition.",
+      "behavior": "Flat handoff: these ten wire keys are top-level parameters; no payload object or extra fields are accepted. Preconditions: version 1 with predecessor_version null when manifest_id is new; otherwise version must equal the current version plus one and predecessor_version must equal the current version. An exact duplicate of all ten values for an existing manifest_id and version returns DUPLICATE_MANIFEST_VERSION with no write; same manifest_id and version with any changed value returns MANIFEST_VERSION_CONFLICT with no write. Gaps, regressive versions and reordered predecessors are refused. Validates quantity_bushels greater than zero with at most one decimal, a valid ship_date, and status in SHIPPED, RECEIVED, ON_HOLD or RETURNED. Preserves dealer_license_id, harvest_lot_id, tag_number and carrier verbatim; does not validate them against local catalogs. Stores one ReceivedDealerManifest version; does not create a dock receipt, transfer custody, change manifest status or create a disposition. Returns the stored wire record. Refusals use the shared error envelope and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dealer manifest business ID, preserved verbatim.",
+          "name": "manifest_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive manifest version.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1, otherwise the immediately preceding version.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Dealer shellfish license ID, preserved verbatim.",
+          "name": "dealer_license_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Harvest-lot identifier, preserved verbatim.",
+          "name": "harvest_lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Harvest tag number, preserved verbatim.",
+          "name": "tag_number",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal bushels with one decimal place, greater than zero.",
+          "name": "quantity_bushels",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD evaluated in America/New_York.",
+          "name": "ship_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Carrier name, preserved verbatim.",
+          "name": "carrier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHIPPED, RECEIVED, ON_HOLD or RETURNED.",
+          "enum": [
+            "SHIPPED",
+            "RECEIVED",
+            "ON_HOLD",
+            "RETURNED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "manifest_id": "MAN-2026-0311",
+            "version": 1,
+            "predecessor_version": null,
+            "dealer_license_id": "VA-DLR-0217",
+            "harvest_lot_id": "HARV-LOT-2026-0011",
+            "tag_number": "VA-ES-0142-2026-0011",
+            "quantity_bushels": 18.5,
+            "ship_date": "2026-04-23",
+            "carrier": "Chesapeake Reefer Lines",
+            "status": "SHIPPED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_MANIFEST_VERSION",
+              "message": "Manifest version already imported with identical values.",
+              "field": "manifest_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_disposition_drafts",
+      "goal": "Public readback of disposition drafts, including discarded and exported audit states.",
+      "behavior": "Read-only. Filters by draft_id, state and manifest_id. Returns an items array of draft objects with every draft field. No match returns an empty items array. An invalid state filter returns the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional draft ID filter.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional DRAFT, DISCARDED or EXPORTED filter.",
+          "enum": [
+            "DRAFT",
+            "EXPORTED",
+            "DISCARDED"
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional manifest business ID filter.",
+          "nullable": true,
+          "name": "manifest_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "draft_id": "DRAFT-2026-0001",
+                "disposition_id": "DISP-2026-0042",
+                "manifest_id": "MAN-2026-0311",
+                "manifest_version": 1,
+                "decision": "HOLD",
+                "reason_code": "TEMP_ABOVE_45F",
+                "effective_date": "2026-04-24",
+                "is_void": false,
+                "state": "DRAFT",
+                "source_receipt_id": "RCPT-2026-0001",
+                "source_receipt_version": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_market_dispositions",
+      "goal": "Public readback of exported market-disposition versions with currentness and stale-evidence flags.",
+      "behavior": "Read-only. Filters by disposition_id, manifest_id, manifest_version, decision, status and current_only. Returns an items array of disposition objects; each object contains every wire field plus source_receipt_id, source_receipt_version, is_current boolean and stale_evidence boolean. Currentness is the highest version for its disposition_id. stale_evidence is true for an ISSUED current version when the current manifest version is greater than manifest_version, or the source receipt current version differs from source_receipt_version, or the source receipt current status is VOID; VOID versions are never stale. No match returns an empty items array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional disposition business ID filter.",
+          "nullable": true,
+          "name": "disposition_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional manifest business ID filter.",
+          "nullable": true,
+          "name": "manifest_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional manifest version filter.",
+          "nullable": true,
+          "name": "manifest_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional ACCEPTED, HOLD, REJECTED or RELEASED filter.",
+          "enum": [
+            "ACCEPTED",
+            "HOLD",
+            "REJECTED",
+            "RELEASED"
+          ],
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional ISSUED or VOID filter.",
+          "enum": [
+            "ISSUED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per disposition_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "disposition_id": "DISP-2026-0042",
+                "manifest_id": "MAN-2026-0311",
+                "manifest_version": 1,
+                "harvest_lot_id": "HARV-LOT-2026-0011",
+                "version": 1,
+                "predecessor_version": null,
+                "decision": "HOLD",
+                "reason_code": "TEMP_ABOVE_45F",
+                "effective_date": "2026-04-24",
+                "status": "ISSUED",
+                "source_receipt_id": "RCPT-2026-0001",
+                "source_receipt_version": 1,
+                "is_current": true,
+                "stale_evidence": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_receipts",
+      "goal": "Public readback of dock receipts and their rechecks, retaining every receipt field and showing currentness.",
+      "behavior": "Read-only. Filters by receipt_id, manifest_id, manifest_version, status and current_only. Returns an items array of receipt objects; each receipt contains every DockReceipt field plus is_current boolean and a rechecks array. Receipt currentness is the highest receipt_version for its receipt_id. Each recheck contains every ColdChainRecheck field plus is_current boolean; only the latest ACTIVE recheck by checked_at is current. No match returns an empty items array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional receipt business ID filter.",
+          "nullable": true,
+          "name": "receipt_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional source manifest ID filter.",
+          "nullable": true,
+          "name": "manifest_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional source manifest version filter.",
+          "nullable": true,
+          "name": "manifest_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional RECORDED or VOID filter.",
+          "enum": [
+            "RECORDED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per receipt_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "receipt_id": "RCPT-2026-0001",
+                "receipt_version": 1,
+                "predecessor_version": null,
+                "manifest_id": "MAN-2026-0311",
+                "manifest_version": 1,
+                "received_at": "2026-04-24T10:15:00Z",
+                "dock_id": "CHERITON-DOCK-1",
+                "seal_status": "INTACT",
+                "trailer_air_temp_f": 47.5,
+                "shellstock_internal_temp_f": 48.0,
+                "cold_chain_log_present": true,
+                "tag_present": true,
+                "tag_number_observed": "VA-ES-0142-2026-0011",
+                "tag_matches_manifest": true,
+                "quantity_received_bushels": 18.5,
+                "dead_shellstock_observed": false,
+                "broken_shellstock_observed": false,
+                "status": "RECORDED",
+                "is_current": true,
+                "rechecks": [
+                  {
+                    "recheck_id": "RCHK-2026-0001",
+                    "receipt_id": "RCPT-2026-0001",
+                    "receipt_version": 1,
+                    "checked_at": "2026-04-25T09:30:00Z",
+                    "air_temp_f": 44.0,
+                    "internal_temp_f": 47.0,
+                    "tag_ok": true,
+                    "seal_ok": true,
+                    "cold_chain_log_present": true,
+                    "status": "ACTIVE",
+                    "is_current": true
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_manifests",
+      "goal": "Public readback of imported dealer manifests, retaining every wire field and showing currentness.",
+      "behavior": "Read-only. Filters by any supplied wire field and by current_only. Returns an items array of manifest objects; each object contains every wire field plus is_current boolean. The highest version per manifest_id is current. No match returns an empty items array. An invalid status filter returns the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional manifest business ID filter.",
+          "nullable": true,
+          "name": "manifest_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional dealer license ID filter.",
+          "nullable": true,
+          "name": "dealer_license_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional harvest-lot ID filter.",
+          "nullable": true,
+          "name": "harvest_lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional tag number filter.",
+          "nullable": true,
+          "name": "tag_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional SHIPPED, RECEIVED, ON_HOLD or RETURNED filter.",
+          "enum": [
+            "SHIPPED",
+            "RECEIVED",
+            "ON_HOLD",
+            "RETURNED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per manifest_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "manifest_id": "MAN-2026-0311",
+                "version": 1,
+                "predecessor_version": null,
+                "dealer_license_id": "VA-DLR-0217",
+                "harvest_lot_id": "HARV-LOT-2026-0011",
+                "tag_number": "VA-ES-0142-2026-0011",
+                "quantity_bushels": 18.5,
+                "ship_date": "2026-04-23",
+                "carrier": "Chesapeake Reefer Lines",
+                "status": "SHIPPED",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_cold_chain_recheck",
+      "goal": "Record a later physical re-examination of a held lot without overwriting the original intake evidence.",
+      "behavior": "Preconditions: receipt_id and receipt_version identify a current RECORDED receipt; the current non-VOID disposition for the same manifest and lot is HOLD, or a DRAFT disposition with decision HOLD exists for the same manifest, lot and source receipt. checked_at must be ISO 8601 UTC, later than the receipt received_at and not after current_time. Creates a new ACTIVE ColdChainRecheck; does not modify the receipt or disposition. Multiple ACTIVE rechecks may exist, but only the latest by checked_at is current. Returns the recheck with is_current true. Refuses with the shared error envelope if there is no HOLD basis, the receipt is void or not current, or the time is invalid.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt business ID from list_receipts.",
+          "name": "receipt_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current receipt version being re-examined.",
+          "name": "receipt_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of the re-examination.",
+          "name": "checked_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Recheck air temperature in degrees Fahrenheit.",
+          "name": "air_temp_f",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Recheck shellstock internal temperature in degrees Fahrenheit.",
+          "name": "internal_temp_f",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the tag was present and matched during recheck.",
+          "name": "tag_ok",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether seal integrity was acceptable during recheck.",
+          "name": "seal_ok",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the cold-chain log was present during recheck.",
+          "name": "cold_chain_log_present",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recheck_id": "RCHK-2026-0001",
+            "receipt_id": "RCPT-2026-0001",
+            "receipt_version": 1,
+            "checked_at": "2026-04-25T09:30:00Z",
+            "air_temp_f": 44.0,
+            "internal_temp_f": 47.0,
+            "tag_ok": true,
+            "seal_ok": true,
+            "cold_chain_log_present": true,
+            "status": "ACTIVE",
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_dock_receipt",
+      "goal": "Record the physical dock receipt and cold-chain, quantity and tag evidence for a current manifest version, creating the distributor custody event.",
+      "behavior": "Preconditions: manifest_id has a current version equal to manifest_version, and no active RECORDED current receipt exists for that manifest version. received_at must be ISO 8601 UTC, not after current_time, and its America/New_York calendar date must be on or after the manifest ship_date. Allocates a new receipt_id, receipt_version 1, predecessor_version null, dock_id CHERITON-DOCK-1 and status RECORDED. Derives tag_matches_manifest as tag_present true and tag_number_observed exactly equal to the manifest tag_number; the caller cannot set it. Records observations without changing manifest status or physical tags. Returns the new receipt with is_current true. Refuses with the shared error envelope if there is no current manifest, the manifest version is not current, an active receipt already exists for that manifest version, received_at is in the future, the local receipt date precedes ship_date, seal_status is invalid or quantity is invalid.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Manifest business ID from list_received_manifests.",
+          "name": "manifest_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current manifest version being received.",
+          "name": "manifest_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of the physical dock receipt.",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INTACT, BROKEN or NOT_SEALED.",
+          "enum": [
+            "INTACT",
+            "BROKEN",
+            "NOT_SEALED"
+          ],
+          "name": "seal_status",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Conveyance air temperature in degrees Fahrenheit.",
+          "name": "trailer_air_temp_f",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Shellstock internal temperature in degrees Fahrenheit.",
+          "name": "shellstock_internal_temp_f",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether shipping temperature documentation was present.",
+          "name": "cold_chain_log_present",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether a harvest tag was physically present.",
+          "name": "tag_present",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Observed tag number preserved verbatim; empty string if absent.",
+          "name": "tag_number_observed",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal bushels received, one decimal place, nonnegative.",
+          "name": "quantity_received_bushels",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether dead shellstock was observed.",
+          "name": "dead_shellstock_observed",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether broken shellstock was observed.",
+          "name": "broken_shellstock_observed",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "RCPT-2026-0001",
+            "receipt_version": 1,
+            "predecessor_version": null,
+            "manifest_id": "MAN-2026-0311",
+            "manifest_version": 1,
+            "received_at": "2026-04-24T10:15:00Z",
+            "dock_id": "CHERITON-DOCK-1",
+            "seal_status": "INTACT",
+            "trailer_air_temp_f": 47.5,
+            "shellstock_internal_temp_f": 48.0,
+            "cold_chain_log_present": true,
+            "tag_present": true,
+            "tag_number_observed": "VA-ES-0142-2026-0011",
+            "tag_matches_manifest": true,
+            "quantity_received_bushels": 18.5,
+            "dead_shellstock_observed": false,
+            "broken_shellstock_observed": false,
+            "status": "RECORDED",
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_disposition_draft",
+      "goal": "Create or update an unsent market-disposition composition with evidence, time and reason-code validation.",
+      "behavior": "Creates a DRAFT when draft_id is omitted; updates an existing DRAFT when draft_id is supplied; no other state is editable. For a normal draft with is_void false: manifest_id must exist and manifest_version must be the current manifest version; source_receipt_id and source_receipt_version must identify the current RECORDED receipt whose source manifest lot identity, meaning dealer_license_id, harvest_lot_id and tag_number, equals the current manifest's. For a void draft with is_void true: a current non-VOID disposition must exist for manifest_id, and the draft must cite that disposition's manifest_version and source receipt; the manifest version need not be current so an old lot decision can be retired after a dealer correction. effective_date must be YYYY-MM-DD in America/New_York, on or after the source receipt local date and not after the current local date. decision must be ACCEPTED, HOLD, REJECTED or RELEASED. reason_code must be null for ACCEPTED and RELEASED; for HOLD it must be one of TEMP_ABOVE_45F, INTERNAL_TEMP_ABOVE_50F, TAG_MISSING_OR_ILLEGIBLE, TAG_MISMATCH, QUANTITY_DISCREPANCY, DEAD_OR_BROKEN_SHELLSTOCK, COLD_CHAIN_LOG_MISSING or CARRIER_SEAL_BROKEN; for REJECTED it must be one of INTERNAL_TEMP_ABOVE_60F, TAG_MISSING_OR_ILLEGIBLE, TAG_MISMATCH or DEAD_OR_BROKEN_SHELLSTOCK. RELEASED also requires the current non-VOID disposition for the lot to be HOLD. Allocates draft_id and proposes disposition_id by reusing the current non-VOID disposition ID for the manifest and lot when one exists, otherwise a new ID; an unexported proposed ID may be reused after discard. Returns the DRAFT. Refuses with the shared error envelope on any failed structural or evidence precondition.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Manifest business ID from list_received_manifests.",
+          "name": "manifest_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact manifest version the draft cites.",
+          "name": "manifest_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, HOLD, REJECTED or RELEASED.",
+          "enum": [
+            "ACCEPTED",
+            "HOLD",
+            "REJECTED",
+            "RELEASED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for ACCEPTED and RELEASED; a quality reference code otherwise.",
+          "enum": [
+            "TEMP_ABOVE_45F",
+            "INTERNAL_TEMP_ABOVE_50F",
+            "INTERNAL_TEMP_ABOVE_60F",
+            "TAG_MISSING_OR_ILLEGIBLE",
+            "TAG_MISMATCH",
+            "QUANTITY_DISCREPANCY",
+            "DEAD_OR_BROKEN_SHELLSTOCK",
+            "COLD_CHAIN_LOG_MISSING",
+            "CARRIER_SEAL_BROKEN"
+          ],
+          "nullable": true,
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/New_York.",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receipt business ID supplying the evidence.",
+          "name": "source_receipt_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact receipt version supplying the evidence.",
+          "name": "source_receipt_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Omit to create a new draft, or an existing DRAFT draft ID to update.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True to compose a terminal VOID version of an existing disposition.",
+          "name": "is_void",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRAFT-2026-0001",
+            "disposition_id": "DISP-2026-0042",
+            "manifest_id": "MAN-2026-0311",
+            "manifest_version": 1,
+            "decision": "HOLD",
+            "reason_code": "TEMP_ABOVE_45F",
+            "effective_date": "2026-04-24",
+            "is_void": false,
+            "state": "DRAFT",
+            "source_receipt_id": "RCPT-2026-0001",
+            "source_receipt_version": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_cold_chain_recheck",
+      "goal": "Retire a wrong ACTIVE cold-chain recheck so it cannot support a release.",
+      "behavior": "Preconditions: recheck_id exists and status is ACTIVE. Sets status VOID in place; the record remains readable and cannot support RELEASED. Does not create a replacement automatically; record a new recheck through record_cold_chain_recheck. Returns the VOID recheck with is_current false. Refuses if already VOID or not found.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Recheck ID from list_receipts or get_lot_traceability.",
+          "name": "recheck_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recheck_id": "RCHK-2026-0001",
+            "receipt_id": "RCPT-2026-0001",
+            "receipt_version": 1,
+            "checked_at": "2026-04-25T09:30:00Z",
+            "air_temp_f": 44.0,
+            "internal_temp_f": 47.0,
+            "tag_ok": true,
+            "seal_ok": true,
+            "cold_chain_log_present": true,
+            "status": "VOID",
+            "is_current": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_dock_receipt",
+      "goal": "Retire a current RECORDED dock receipt by creating a terminal VOID version so no disposition relies on it.",
+      "behavior": "Preconditions: receipt_id and receipt_version identify the current RECORDED version. Creates a new receipt_version equal to the supplied version plus one, sets predecessor_version to the supplied version, copies all evidence and sets status VOID. The prior version remains readable; the new VOID version is current and cannot support a disposition. A later physical receipt for the same manifest version must use a new receipt_id. Returns the new VOID receipt with is_current true. Refuses if the receipt is already VOID or not current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt business ID from list_receipts.",
+          "name": "receipt_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current RECORDED receipt version to retire.",
+          "name": "receipt_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "RCPT-2026-0001",
+            "receipt_version": 2,
+            "predecessor_version": 1,
+            "manifest_id": "MAN-2026-0311",
+            "manifest_version": 1,
+            "received_at": "2026-04-24T10:15:00Z",
+            "dock_id": "CHERITON-DOCK-1",
+            "seal_status": "INTACT",
+            "trailer_air_temp_f": 47.5,
+            "shellstock_internal_temp_f": 48.0,
+            "cold_chain_log_present": true,
+            "tag_present": true,
+            "tag_number_observed": "VA-ES-0142-2026-0011",
+            "tag_matches_manifest": true,
+            "quantity_received_bushels": 18.5,
+            "dead_shellstock_observed": false,
+            "broken_shellstock_observed": false,
+            "status": "VOID",
+            "is_current": true
+          }
+        }
+      ]
+    }
+  ]
+}

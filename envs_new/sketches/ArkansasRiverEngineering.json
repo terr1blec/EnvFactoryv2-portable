@@ -1,0 +1,1008 @@
+{
+  "name": "ArkansasRiverEngineering",
+  "description": "Structural engineer of record for the Crosstown Arena foundation (TUL-ARENA-2026, Tulsa). The reviewer receives ASTM C39 cylinder-break strength reports, evaluates them against the 4000 psi design basis, and exports versioned acceptance determinations to the general contractor and the City of Tulsa building inspection desk.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "StrengthReport",
+      "role": "Received lab evidence owned by SoonerMaterialsLab; the only technical basis the engineer evaluates when authorizing or refusing concrete.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_strength_report, one record per report_id + report_version, immutable afterwards. The highest stored version is current; a higher version is a correction or a VOID withdrawal of the same report_id. Read by list_strength_reports and evaluate_strength_report, and cited by determination drafts and exported determinations; a non-current or VOID version can never be the basis of a new non-REVOKED determination. The current version of an attributed report_id contributes to its pour location's test series even if the latest determination citing it is REVOKED, because report_id and pour_location are immutable across determination versions.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Lab-issued report identity shared by all versions (e.g. SR-2026-0031)."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Integer >= 1 assigned by the lab; the highest stored value for a report_id is current and versions are never reused."
+        },
+        {
+          "name": "report_status",
+          "type": "string",
+          "description": "Peer-asserted PASS | FAIL | VOID, stored verbatim; VOID withdraws that version as a basis, and the engineer never treats PASS as its own decision."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project the lab attributes the samples to, e.g. TUL-ARENA-2026; must match the registered pour location for a non-REVOKED determination."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Delivery ticket the samples came from; taken as received and never re-verified because no ticket handoff reaches this member."
+        },
+        {
+          "name": "ticket_version",
+          "type": "integer",
+          "description": "Exact delivery-ticket version cited by the lab, stored as received."
+        },
+        {
+          "name": "mix_id",
+          "type": "string",
+          "description": "Mix design tested, e.g. MD-17-2500; must match the design basis of the pour location for a non-REVOKED determination."
+        },
+        {
+          "name": "break_age_days",
+          "type": "integer",
+          "description": "Specimen age at break in whole days; only 28 is the designated acceptance age, while 7 is indicator-only."
+        },
+        {
+          "name": "compressive_strength_psi",
+          "type": "number",
+          "description": "Measured compressive strength in psi, compared unrounded to the 4000 psi design strength and the 3500 psi individual floor."
+        },
+        {
+          "name": "required_strength_psi",
+          "type": "number",
+          "description": "Required strength the lab states for the mix, in psi; must equal the 4000 psi design basis to support a non-REVOKED determination."
+        },
+        {
+          "name": "tested_at",
+          "type": "string",
+          "description": "ISO 8601 UTC specimen break time; preserved unchanged when a corrected version corrects the measured strength."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local import timestamp (ISO 8601 UTC), outside the wire payload."
+        }
+      ]
+    },
+    {
+      "name": "AcceptanceDetermination",
+      "role": "Engineer-owned frozen version record that authorizes, conditions, rejects or revokes the concrete represented by one strength-report version at one pour location; the artifact delivered to CrosstownBuilders and TulsaBuildingInspection.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_acceptance_determination from a validated draft, which allocates the next determination_version for the determination_id and freezes the payload. For an existing determination_id every later version must keep the same report_id and pour_location as the latest exported version; a correction of decision, conditions, cited report_version or effective_at is a new version of the same determination_id. A wrong pour_location or wrong cited report_id is retired by exporting a REVOKED version, which keeps that same report_id and pour_location and has conditions null, and issuing a fresh determination under a new determination_id. A REVOKED version may be exported at any time on the current report_version of that same report_id, even when the lab has not superseded or voided it. The highest version is current; older versions stay readable and non-authorizing. Read by list_acceptance_determinations and re-delivered by retransmit_determination_version.",
+      "fields": [
+        {
+          "name": "determination_id",
+          "type": "string",
+          "description": "Engineer-issued determination identity shared by all versions (e.g. AD-2026-0014); a new business object requires a new ID."
+        },
+        {
+          "name": "determination_version",
+          "type": "integer",
+          "description": "Integer >= 1 allocated only at export; highest is current, never reused, older versions are non-authorizing evidence."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project of the cited pour location, e.g. TUL-ARENA-2026; derived from the registered pour location, not caller-supplied."
+        },
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Strength report identity this version relies on; immutable across versions of this determination_id, so a wrong cited report is handled by REVOKED plus a new determination_id."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Exact report version relied on; may be updated to the current version of the same report_id in a later version, and a later report version makes this determination stale by basis without changing the frozen record."
+        },
+        {
+          "name": "pour_location",
+          "type": "string",
+          "description": "Registered design-basis placing identifier this determination attributes the report to; immutable across versions of this determination_id, so a wrong location is handled by REVOKED plus a new determination_id."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "ACCEPTED | ACCEPTED_WITH_CONDITIONS | REJECTED | REVOKED; REVOKED is terminal for that version only and may be issued at any time on the current report_version of the same report_id, without waiting for lab supersession or void."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Null means no conditions; required non-empty only for ACCEPTED_WITH_CONDITIONS and null for ACCEPTED, REJECTED and REVOKED."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the determination takes effect; at or after the cited report's tested_at, at or after the previous version's effective_at, and never after the current time."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local freeze timestamp (ISO 8601 UTC), outside the wire payload."
+        },
+        {
+          "name": "deliveries",
+          "type": "array",
+          "description": "Local audit list of {recipient, delivered_at} entries for CrosstownBuilders and TulsaBuildingInspection; never part of the payload."
+        }
+      ]
+    },
+    {
+      "name": "DeterminationDraft",
+      "role": "Unsent local working record holding the exact payload being prepared for a new determination, a new version, or a revocation; discardable and never visible to a peer.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_determination_draft, fully replaced by update_determination_draft, deleted by discard_determination_draft or consumed by export_acceptance_determination. Discarding burns no determination_version because versioning happens at export. At most one open draft exists per determination_id. A draft for an existing determination_id may change report_version, decision, conditions and effective_at, but never report_id or pour_location; a different report or location requires discarding the draft, revoking the old determination_id, and creating a draft under a new determination_id.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identity returned at creation and used by update, discard and export."
+        },
+        {
+          "name": "determination_id",
+          "type": "string",
+          "description": "Target determination identity; existing for a revision or revocation, new for a fresh determination."
+        },
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Report the payload will cite; for a draft targeting an existing determination_id it must equal the latest exported version's report_id, because a wrong report is retired by REVOKED plus a new determination_id."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Exact report version the payload will cite; must be the current stored version of report_id."
+        },
+        {
+          "name": "pour_location",
+          "type": "string",
+          "description": "Registered placing identifier the payload will name; for a draft targeting an existing determination_id it must equal the latest exported version's pour_location."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "Decision the payload will carry; validated against the cited report and design basis at creation, update and export."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Conditions text or null, mirroring the wire field."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "Planned effective instant, re-validated against the clock at export."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local creation timestamp (ISO 8601 UTC)."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Local timestamp of the last update (ISO 8601 UTC)."
+        }
+      ]
+    },
+    {
+      "name": "PourLocation",
+      "role": "Local design-basis register of the structural drawings' placing identifiers, supplying the pour_location the lab report wire does not carry.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference rows shipped with the environment and read via list_pour_locations and evaluate_strength_report; a non-REVOKED determination may only cite a registered row whose project_id and mix_id match the cited report.",
+      "fields": [
+        {
+          "name": "pour_location",
+          "type": "string",
+          "description": "Placing identifier used on determinations, e.g. FOUNDATION-ZONE-B-TEST-PANEL."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Project owning the placing, e.g. TUL-ARENA-2026."
+        },
+        {
+          "name": "mix_id",
+          "type": "string",
+          "description": "Design mix required at this placing, e.g. MD-17-2500."
+        },
+        {
+          "name": "f_c_psi",
+          "type": "number",
+          "description": "Design compressive strength for the placing in psi (4000)."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable placing name, e.g. Arena foundation test panel B."
+        }
+      ]
+    },
+    {
+      "name": "DesignBasis",
+      "role": "Immutable project acceptance criteria the engineer evaluates every report against.",
+      "visibility": "direct",
+      "lifecycle": "Static reference shipped with the environment and read via get_design_basis; imported reports, drafts and exported determinations all resolve design strength, age and tolerance from these values.",
+      "fields": [
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "TUL-ARENA-2026."
+        },
+        {
+          "name": "project_name",
+          "type": "string",
+          "description": "Crosstown Arena Foundation."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "TUL-BP-2026-0451, City of Tulsa foundation permit; contextual only, never a determination wire field."
+        },
+        {
+          "name": "mix_id",
+          "type": "string",
+          "description": "MD-17-2500, 4000 psi foundation mix."
+        },
+        {
+          "name": "mix_name",
+          "type": "string",
+          "description": "Human-readable mix name."
+        },
+        {
+          "name": "required_strength_psi",
+          "type": "number",
+          "description": "Design f'c = 4000 psi at 28 days; a report stating another required strength does not apply."
+        },
+        {
+          "name": "testing_standard",
+          "type": "string",
+          "description": "ASTM-C39, the cylinder compressive strength basis."
+        },
+        {
+          "name": "acceptance_tolerance_psi",
+          "type": "number",
+          "description": "500 psi individual-test tolerance because f'c <= 5000 psi."
+        },
+        {
+          "name": "min_individual_strength_psi",
+          "type": "number",
+          "description": "3500 psi individual-test floor (f'c minus tolerance)."
+        },
+        {
+          "name": "designated_acceptance_age_days",
+          "type": "integer",
+          "description": "28, the only age eligible for an acceptance determination."
+        },
+        {
+          "name": "core_average_min_percent",
+          "type": "number",
+          "description": "85 percent of f'c required for a three-core average adequacy claim stated in conditions text."
+        },
+        {
+          "name": "core_individual_min_percent",
+          "type": "number",
+          "description": "75 percent of f'c minimum for any single core in that claim."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_determination_draft",
+      "goal": "Build the exact acceptance-determination payload for a new determination, a corrected version of an existing one, or a revocation, so it can be validated and later exported unchanged.",
+      "behavior": "Creates one draft and returns it with a draft_id; allocates no determination_version. Refuses when an unsent draft already exists for the same determination_id. Universal checks: report_id + report_version must be stored (unknown_report_version) and must be the highest stored version for that report_id (superseded_report_version, message naming the current version); conditions must be null for ACCEPTED, REJECTED and REVOKED and a non-empty string for ACCEPTED_WITH_CONDITIONS; effective_at must be an ISO 8601 UTC instant not earlier than the cited report's tested_at, not earlier than the effective_at of the latest exported version of the same determination_id, and not later than the current time. For ACCEPTED, ACCEPTED_WITH_CONDITIONS and REJECTED: the report must not be VOID (void_report), break_age_days must be 28 (ineligible_break_age), pour_location must be registered (unknown_pour_location) with the report's project_id and mix_id (pour_location_project_mismatch, pour_location_mix_mismatch), and required_strength_psi must equal the 4000 psi design strength (required_strength_mismatch). If determination_id already has an exported version, this non-REVOKED draft must keep the latest version's report_id (report_id_changed_on_revision) and pour_location (pour_location_changed_on_revision); a wrong report or location is handled by a REVOKED version and a new determination_id. ACCEPTED additionally requires compressive_strength_psi >= 4000 (strength_below_design), no current 28-day non-VOID report attributed to that pour_location below 3500 psi (individual_floor_breach) and every three-consecutive-test average of the location's series, candidate included and unrounded, >= 4000 psi (three_test_average_below_design). REJECTED requires compressive_strength_psi < 3500 (rejection_not_supported). For REVOKED: the determination_id must already have an exported version (unknown_determination); the draft must keep that latest version's pour_location and report_id (pour_location_changed_on_revision, report_id_changed_on_revision); report_version must be the current highest stored version of that report_id, which may be VOID; no supersession or VOID precondition applies, so an existing determination can always be withdrawn. A refused call writes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Target determination identity: existing when revising or revoking, new for a fresh determination.",
+          "name": "determination_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Strength report to cite, from list_strength_reports; for an existing determination_id it must equal the latest exported version's report_id, since a wrong cited report is retired by REVOKED plus a new ID.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact report version to cite; must be the current version of that report_id.",
+          "name": "report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registered placing identifier from list_pour_locations matching the report's project and mix; for an existing determination_id it must equal the latest exported version's pour_location.",
+          "name": "pour_location",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, ACCEPTED_WITH_CONDITIONS, REJECTED or REVOKED; REVOKED needs no lab supersession.",
+          "enum": [
+            "ACCEPTED",
+            "ACCEPTED_WITH_CONDITIONS",
+            "REJECTED",
+            "REVOKED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-empty text for ACCEPTED_WITH_CONDITIONS; null for every other decision.",
+          "nullable": true,
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC instant the determination takes effect; not before the cited tested_at, not before the previous version's effective_at, and not after the current time.",
+          "name": "effective_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-0007",
+            "determination_id": "AD-2026-0014",
+            "report_id": "SR-2026-0031",
+            "report_version": 1,
+            "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL",
+            "decision": "ACCEPTED",
+            "conditions": null,
+            "effective_at": "2026-07-15T15:00:00Z",
+            "created_at": "2026-07-15T16:20:00Z",
+            "updated_at": "2026-07-15T16:20:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_determination_draft",
+      "goal": "Abandon an unsent draft whose basis was wrong or is no longer wanted, without burning a determination_version.",
+      "behavior": "Deletes the draft and returns its identity. Refuses an unknown draft_id with no write. No determination version is allocated and no peer is notified; the determination_id and its exported versions are untouched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to discard, from create_determination_draft or list_determination_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-0007",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "evaluate_strength_report",
+      "goal": "Expose the derived acceptance checks for one report version without writing anything, so the reviewer can see eligibility, which registered pour locations it applies to, the three-consecutive-test evidence, and which exported determinations it makes stale before drafting.",
+      "behavior": "Pure read. Refuses a report_id + report_version that is not stored. Compares stored values unrounded: compressive_strength_psi against 4000 and against the 3500 psi floor, required_strength_psi against the 4000 psi design basis, break_age_days against the designated 28-day acceptance age, project_id against TUL-ARENA-2026. For each registered pour location of the project it reports mix_matches and, when the mix matches and the report is current, non-VOID and 28-day, the test series for that location: every current, non-VOID 28-day report attributed to the location through the latest version of any exported determination_id, including a REVOKED version because report_id and pour_location are immutable across versions, plus this report, de-duplicated by report_id and ordered by tested_at (ties by report_id); three_test_averages lists the arithmetic mean of each consecutive triple (unrounded, empty when fewer than three tests exist); meets_average_criterion is null when no triple exists. recommended_decision is REJECTED when compressive_strength_psi < 3500; ACCEPTED when compressive_strength_psi >= 4000, no series member is below 3500 psi and every existing triple average is >= 4000 psi; ACCEPTED_WITH_CONDITIONS when the report is otherwise eligible and compressive_strength_psi >= 3500 but the ACCEPTED conditions are not met; null when the report is ineligible or the mix does not match. invalidates_determination_versions lists the current version of each determination_id whose cited report_id equals this report_id with an earlier cited report_version, and is empty for a non-current version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report identity, from list_strength_reports or an import response.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact stored version to evaluate.",
+          "name": "report_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "SR-2026-0031",
+            "report_version": 1,
+            "report_current_version": 1,
+            "is_current": true,
+            "report_status": "PASS",
+            "break_age_days": 28,
+            "compressive_strength_psi": 4320,
+            "required_strength_psi": 4000,
+            "tested_at": "2026-07-14T15:30:00Z",
+            "cited_ticket": {
+              "ticket_id": "DT-2026-0187",
+              "ticket_version": 1
+            },
+            "checks": {
+              "current_version": true,
+              "not_void": true,
+              "project_matches_design_basis": true,
+              "required_strength_matches_design": true,
+              "designated_acceptance_age": true
+            },
+            "eligible_for_determination": true,
+            "ineligibility_reasons": [],
+            "pour_locations": [
+              {
+                "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL",
+                "mix_matches": true,
+                "series_size": 1,
+                "three_test_averages": [],
+                "meets_average_criterion": null,
+                "meets_individual_floor": true,
+                "meets_design_strength": true,
+                "recommended_decision": "ACCEPTED"
+              }
+            ],
+            "invalidates_determination_versions": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_acceptance_determination",
+      "goal": "Freeze a validated draft into the next determination_version and deliver the identical payload to CrosstownBuilders and TulsaBuildingInspection through the declared acceptance-determination handoff.",
+      "behavior": "Preconditions: draft_id must exist. Re-runs all draft validations against current stored evidence and the current time, including current report version, unchanged report_id and pour_location for an existing determination_id, and effective_at not later than the current time; a REVOKED draft may cite a VOID current report version and needs no lab supersession. On success allocates determination_version = highest stored version for the determination_id + 1 (1 for a new determination_id), freezes the payload, deletes the draft, and records one delivery entry per recipient (CrosstownBuilders, TulsaBuildingInspection) with delivered_at = current time in local audit metadata outside the payload. Returns exactly the nine wire keys as the response body; exported_at, version currentness and delivery entries are readable through list_acceptance_determinations. A frozen version is never re-derived: changing decision, conditions, cited report version or effective_at requires a new draft and a new version, while a wrong report_id or pour_location requires a REVOKED version plus a new determination_id. A re-delivery uses retransmit_determination_version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Validated draft to freeze and deliver, from create_determination_draft or list_determination_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination_id": "AD-2026-0014",
+            "determination_version": 1,
+            "project_id": "TUL-ARENA-2026",
+            "report_id": "SR-2026-0031",
+            "report_version": 1,
+            "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL",
+            "decision": "ACCEPTED",
+            "conditions": null,
+            "effective_at": "2026-07-15T15:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_design_basis",
+      "goal": "Read the project acceptance criteria, tolerance, designated age and core-adequacy percentages used by every evaluation.",
+      "behavior": "Pure read. Returns the immutable criteria row for the requested project; refuses an unknown project_id.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Project whose criteria are requested, e.g. TUL-ARENA-2026.",
+          "name": "project_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "project_id": "TUL-ARENA-2026",
+            "project_name": "Crosstown Arena Foundation",
+            "permit_id": "TUL-BP-2026-0451",
+            "mix_id": "MD-17-2500",
+            "mix_name": "4000 psi foundation mix",
+            "required_strength_psi": 4000,
+            "testing_standard": "ASTM-C39",
+            "acceptance_tolerance_psi": 500,
+            "min_individual_strength_psi": 3500,
+            "designated_acceptance_age_days": 28,
+            "core_average_min_percent": 85,
+            "core_individual_min_percent": 75
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_strength_report",
+      "goal": "Receive one strength-report version exactly as the lab sent it through the declared strength-report handoff, so it can be read and evaluated; the report is the only evidence a determination may rely on.",
+      "behavior": "Flat wire contract: the caller passes exactly the lab's payload keys, no wrapper object and no extra fields. Validates that report_version, ticket_version and break_age_days are integers >= 1, strengths are positive numbers, report_status is PASS | FAIL | VOID and tested_at is ISO 8601 UTC. Refuses tested_at later than the current time (future evidence is not staged), refuses an exact report_id + report_version already held (duplicate_report_version, no write), and refuses a report_version lower than the highest stored version for that report_id (stale_report_version, no write). On success stores every wire value verbatim with received_at = current time, makes it the current version, and returns the stored record. No ticket, mix, project or location precondition is applied at import; those are evaluation gates.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Lab report identity shared by all versions, e.g. SR-2026-0031.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Lab-assigned integer version, at least 1; must exceed every version already held for report_id.",
+          "name": "report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS, FAIL or VOID as asserted by the lab; stored verbatim, VOID withdraws the version as a basis.",
+          "enum": [
+            "PASS",
+            "FAIL",
+            "VOID"
+          ],
+          "name": "report_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Project the lab attributes the samples to, e.g. TUL-ARENA-2026.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery ticket the samples came from, e.g. DT-2026-0187; stored as received, not verified locally.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact delivery-ticket version cited by the lab, at least 1.",
+          "name": "ticket_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mix design tested, e.g. MD-17-2500.",
+          "name": "mix_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Specimen age at break in whole days; only 28 is the designated acceptance age.",
+          "name": "break_age_days",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Measured compressive strength in psi, greater than zero.",
+          "name": "compressive_strength_psi",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Required strength stated by the lab in psi, greater than zero.",
+          "name": "required_strength_psi",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC specimen break time; may not be later than the current time.",
+          "name": "tested_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "SR-2026-0031",
+            "report_version": 1,
+            "report_status": "PASS",
+            "project_id": "TUL-ARENA-2026",
+            "ticket_id": "DT-2026-0187",
+            "ticket_version": 1,
+            "mix_id": "MD-17-2500",
+            "break_age_days": 28,
+            "compressive_strength_psi": 4320,
+            "required_strength_psi": 4000,
+            "tested_at": "2026-07-14T15:30:00Z",
+            "received_at": "2026-07-14T16:02:00Z",
+            "current_version": 1,
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_report_version",
+              "message": "Report SR-2026-0031 version 1 has already been received.",
+              "field": "report_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_acceptance_determinations",
+      "goal": "Read back every exported determination version verbatim with its currentness and authority, so the contractor and city payloads can be audited and stale versions identified.",
+      "behavior": "Pure read. Filters combine with AND; current_only=true returns only the highest version of each determination_id. Ordered by determination_id then determination_version ascending, paginated by limit and offset. Each item returns the nine wire keys verbatim plus exported_at, deliveries, is_current, cited_report_current and authorizes. is_current means the highest version for its determination_id. cited_report_current means the cited report_version equals the highest stored version of that report_id. authorizes is true only when is_current, decision is ACCEPTED or ACCEPTED_WITH_CONDITIONS, cited_report_current is true, the cited report's current version is not VOID, and effective_at <= current time. For a plain ACCEPTED version, authorizes is additionally false unless the pour_location's current series, meaning every current, non-VOID 28-day report attributed through the latest version of each determination_id including REVOKED versions, de-duplicated by report_id, contains no report below 3500 psi and every existing three-consecutive-test average is >= 4000 psi unrounded. Superseded and revoked versions remain readable with authorizes=false.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to versions of one determination identity.",
+          "nullable": true,
+          "name": "determination_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to one placing identifier.",
+          "nullable": true,
+          "name": "pour_location",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to ACCEPTED, ACCEPTED_WITH_CONDITIONS, REJECTED or REVOKED.",
+          "enum": [
+            "ACCEPTED",
+            "ACCEPTED_WITH_CONDITIONS",
+            "REJECTED",
+            "REVOKED"
+          ],
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to versions citing one strength report.",
+          "nullable": true,
+          "name": "report_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest version of each determination_id; defaults to false.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of records to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "determination_id": "AD-2026-0014",
+                "determination_version": 1,
+                "project_id": "TUL-ARENA-2026",
+                "report_id": "SR-2026-0031",
+                "report_version": 1,
+                "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL",
+                "decision": "ACCEPTED",
+                "conditions": null,
+                "effective_at": "2026-07-15T15:00:00Z",
+                "exported_at": "2026-07-15T16:25:00Z",
+                "deliveries": [
+                  {
+                    "recipient": "CrosstownBuilders",
+                    "delivered_at": "2026-07-15T16:25:00Z"
+                  },
+                  {
+                    "recipient": "TulsaBuildingInspection",
+                    "delivered_at": "2026-07-15T16:25:00Z"
+                  }
+                ],
+                "is_current": true,
+                "cited_report_current": true,
+                "authorizes": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_determination_drafts",
+      "goal": "Discover open drafts and their draft_ids so an existing working draft can be updated, discarded or exported.",
+      "behavior": "Pure read. Returns every unsent draft, optionally restricted to one determination_id, ordered by created_at ascending.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to drafts targeting one determination identity.",
+          "nullable": true,
+          "name": "determination_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "draft_id": "DFT-0007",
+                "determination_id": "AD-2026-0014",
+                "report_id": "SR-2026-0031",
+                "report_version": 1,
+                "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL",
+                "decision": "ACCEPTED",
+                "conditions": null,
+                "effective_at": "2026-07-15T15:00:00Z",
+                "created_at": "2026-07-15T16:20:00Z",
+                "updated_at": "2026-07-15T16:20:00Z"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pour_locations",
+      "goal": "List the engineer's registered placing identifiers because the received report wire carries no pour location and a determination must name one.",
+      "behavior": "Pure read over the PourLocation register. Filters combine with AND; omitted filters do not restrict. Returns every matching row with its design strength; no volume, status or custody is held.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to one project, e.g. TUL-ARENA-2026.",
+          "nullable": true,
+          "name": "project_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to placings designed for one mix, e.g. MD-17-2500.",
+          "nullable": true,
+          "name": "mix_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL",
+                "project_id": "TUL-ARENA-2026",
+                "mix_id": "MD-17-2500",
+                "f_c_psi": 4000,
+                "description": "Arena foundation test panel B"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_strength_reports",
+      "goal": "Read back every received report version verbatim so the reviewer can find the current version of a report, inspect an earlier version, or see which reports cite a given ticket or mix.",
+      "behavior": "Pure read over stored StrengthReport records. Filters are combined with AND; omitted filters do not restrict. current_only=true returns only the highest stored version of each report_id. Results are ordered by tested_at ascending then report_id and report_version ascending, paginated by limit and offset. Each item returns the complete wire payload plus received_at, current_version and is_current.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to versions of one report identity.",
+          "nullable": true,
+          "name": "report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to reports citing one delivery ticket.",
+          "nullable": true,
+          "name": "ticket_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to one mix design.",
+          "nullable": true,
+          "name": "mix_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to PASS, FAIL or VOID.",
+          "enum": [
+            "PASS",
+            "FAIL",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "report_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Restrict to one specimen age in days.",
+          "nullable": true,
+          "name": "break_age_days",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest stored version of each report_id; defaults to false.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of records to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "report_id": "SR-2026-0031",
+                "report_version": 1,
+                "report_status": "PASS",
+                "project_id": "TUL-ARENA-2026",
+                "ticket_id": "DT-2026-0187",
+                "ticket_version": 1,
+                "mix_id": "MD-17-2500",
+                "break_age_days": 28,
+                "compressive_strength_psi": 4320,
+                "required_strength_psi": 4000,
+                "tested_at": "2026-07-14T15:30:00Z",
+                "received_at": "2026-07-14T16:02:00Z",
+                "current_version": 1,
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "retransmit_determination_version",
+      "goal": "Re-deliver an already frozen determination version byte-for-byte to both recipients when a prior delivery was missed, without re-deriving or creating a version.",
+      "behavior": "Refuses an unknown determination_id + determination_version with no write. Otherwise appends one delivery entry per recipient (CrosstownBuilders, TulsaBuildingInspection) with delivered_at = current time to the stored version's local audit metadata, leaves the frozen payload and determination_version untouched, and returns exactly the nine stored wire keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Determination identity, from list_acceptance_determinations.",
+          "name": "determination_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact frozen version to re-deliver, at least 1.",
+          "name": "determination_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination_id": "AD-2026-0014",
+            "determination_version": 1,
+            "project_id": "TUL-ARENA-2026",
+            "report_id": "SR-2026-0031",
+            "report_version": 1,
+            "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL",
+            "decision": "ACCEPTED",
+            "conditions": null,
+            "effective_at": "2026-07-15T15:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_determination_draft",
+      "goal": "Replace the contents of an unsent draft when the basis, decision, conditions or effective time was entered wrongly, before anything is exported.",
+      "behavior": "Full replacement of the draft's report_id, report_version, pour_location, decision, conditions and effective_at; determination_id and draft_id are unchanged and the draft keeps its identity and creation time. Re-runs every creation validation against current stored evidence and the current time, including the rule that a draft for an existing determination_id may not change report_id or pour_location; updates updated_at and returns the draft. Refuses an unknown draft_id and any validation failure without writing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to replace, from create_determination_draft or list_determination_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Strength report to cite; must remain the existing determination's report_id, because a wrong cited report is retired by a REVOKED version plus a determination under a new determination_id.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact report version to cite; must be the current version of that report_id.",
+          "name": "report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registered placing identifier matching the report's project and mix; must remain the existing determination's pour_location.",
+          "name": "pour_location",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, ACCEPTED_WITH_CONDITIONS, REJECTED or REVOKED; REVOKED needs no lab supersession.",
+          "enum": [
+            "ACCEPTED",
+            "ACCEPTED_WITH_CONDITIONS",
+            "REJECTED",
+            "REVOKED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-empty text for ACCEPTED_WITH_CONDITIONS; null for every other decision.",
+          "nullable": true,
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC effective instant, re-validated against the cited tested_at and the current time.",
+          "name": "effective_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-0007",
+            "determination_id": "AD-2026-0014",
+            "report_id": "SR-2026-0031",
+            "report_version": 2,
+            "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL",
+            "decision": "ACCEPTED_WITH_CONDITIONS",
+            "conditions": "Core testing per ASTM C42 required; structural evaluation before formwork removal.",
+            "effective_at": "2026-07-16T15:00:00Z",
+            "created_at": "2026-07-15T16:20:00Z",
+            "updated_at": "2026-07-16T14:05:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

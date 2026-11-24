@@ -1,0 +1,1765 @@
+{
+  "name": "BellwoodGrocers",
+  "description": "Sustainability-and-facilities coordinator console for Bellwood Grocers, participant BG-0142 in the City of Greenville 2026-27 commercial organics program. It maintains sites, container sets and diversion targets; versions and exports collection requests to ReedyRiver Hauling; imports service confirmations and city participation determinations; and records site re-sorts after contamination feedback.",
+  "domain": "environment",
+  "entities": [
+    {
+      "name": "ProgramReference",
+      "role": "Static reference rows the store holds for its participant, agreement, hauler and destination facility; used to validate imported wires and discover accepted peer IDs without creating rows from a wire.",
+      "visibility": "direct",
+      "lifecycle": "Seeded; read by list_program_references. No tool creates or updates reference rows from received wire values, and a reference row alone authorizes no service, intake or credit.",
+      "fields": [
+        {
+          "name": "reference_type",
+          "type": "string",
+          "description": "PARTICIPANT, AGREEMENT, HAULER or FACILITY; identifies the kind of shared reference."
+        },
+        {
+          "name": "reference_id",
+          "type": "string",
+          "description": "Business ID such as BG-0142, FR-2026-0142, RRH-2026 or FAC-BCC-01; immutable."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Display name exactly as shared, such as Bellwood Grocers or ReedyRiver Hauling."
+        }
+      ]
+    },
+    {
+      "name": "ProgramPeriod",
+      "role": "Monthly program calendar in America/New_York used to validate diversion-target and participation-determination periods.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for 2026-07 through 2027-06; read by list_program_periods. Dates are inclusive date-only calendar dates.",
+      "fields": [
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "First day of the program month, date-only in America/New_York."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Last day of the same program month, inclusive, date-only in America/New_York."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Program-month label in YYYY-MM form."
+        }
+      ]
+    },
+    {
+      "name": "Site",
+      "role": "Physical generator location under BG-0142 that owns container sets and receives organics service.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_site, updated by update_site, read by list_sites. site_id is immutable once used on an exported request; inactive sites cannot be used for new drafts or exports. Opening holds SITE-BG-0142 Bellwood Haywood Road and SITE-BG-0207 Bellwood Wade Hampton.",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Business ID beginning SITE-BG-; immutable."
+        },
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Always BG-0142 for this console."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Site display name such as Bellwood Haywood Road."
+        },
+        {
+          "name": "street_address",
+          "type": "string",
+          "description": "Greenville corridor address or descriptor used by facilities staff."
+        },
+        {
+          "name": "dock_note",
+          "type": "string",
+          "description": "Service entrance or dock instruction; null when none applies."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the site may be used for new drafts and exports; existing sent requests remain readable when false."
+        }
+      ]
+    },
+    {
+      "name": "ContainerSet",
+      "role": "On-site container capacity for a site and container type; used to bound request container_count and estimated_weight_lb.",
+      "visibility": "indirect",
+      "lifecycle": "Upserted by set_container_set and read nested in list_sites. Opening holds 6 x 64G_TOTER at SITE-BG-0142; SITE-BG-0207 has an active 64G_TOTER set so the first new-draft workflow is reachable. Changes affect future drafts and exports only; exported request versions keep their original container values.",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site that owns the container set."
+        },
+        {
+          "name": "container_type",
+          "type": "string",
+          "description": "Only 64G_TOTER is agreed; per-container weight limit is 225 lb."
+        },
+        {
+          "name": "container_count",
+          "type": "integer",
+          "description": "On-hand count, at least 1."
+        },
+        {
+          "name": "placement_note",
+          "type": "string",
+          "description": "Placement or sorting-guide note; null when none applies."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Calendar date in America/New_York when the set took effect; not later than the current local date."
+        }
+      ]
+    },
+    {
+      "name": "DiversionTarget",
+      "role": "Local per-site, per-program-month pounds goal for internal tracking; never used to compute or override city credited pounds.",
+      "visibility": "indirect",
+      "lifecycle": "Set by set_diversion_target and read nested in list_sites. Upsert by site and period_start; period_end is derived from the program month.",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site whose target is set."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "First day of the program month."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Last day of the same program month, inclusive."
+        },
+        {
+          "name": "target_weight_lb",
+          "type": "integer",
+          "description": "Integer pounds net of tare; nonnegative local goal only."
+        }
+      ]
+    },
+    {
+      "name": "CollectionRequestDraft",
+      "role": "Unsent, editable pre-export request values used to create a new request or a superseding correction or reschedule.",
+      "visibility": "direct",
+      "lifecycle": "Created or updated by save_collection_request_draft, listed by list_collection_request_drafts, deleted by discard_collection_request_draft or consumed by export_collection_request. It is never visible to ReedyRiver Hauling.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local generated draft ID."
+        },
+        {
+          "name": "target_collection_request_id",
+          "type": "string",
+          "description": "If set, the draft would supersede that request's current version; null for a new request."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site for the requested pickup."
+        },
+        {
+          "name": "requested_window_start",
+          "type": "string",
+          "description": "Start instant of the requested service window."
+        },
+        {
+          "name": "requested_window_end",
+          "type": "string",
+          "description": "End instant of the requested service window."
+        },
+        {
+          "name": "container_type",
+          "type": "string",
+          "description": "64G_TOTER only."
+        },
+        {
+          "name": "container_count",
+          "type": "integer",
+          "description": "Containers to service, at least 1."
+        },
+        {
+          "name": "estimated_weight_lb",
+          "type": "integer",
+          "description": "Store estimate in integer pounds net of tare."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text remark or null; blank is normalized to null."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local draft creation instant."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Local draft last-change instant."
+        }
+      ]
+    },
+    {
+      "name": "CollectionRequestVersion",
+      "role": "Every version of a collection request exported to ReedyRiver Hauling; the authoritative store-side request wire history.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_collection_request and read by list_collection_requests. Version 1 starts REQUESTED; a non-cancel superseding version is RESCHEDULED; cancellation is CANCELLED and terminal. Highest version is current; all versions remain readable. Opening holds CR-2026-0031 version 1, sent_at 2026-07-20T12:40:00Z, supersedes_version null, participant_id BG-0142, site_id SITE-BG-0142, requested_window_start 2026-07-22T13:00:00Z, requested_window_end 2026-07-22T17:00:00Z, container_type 64G_TOTER, container_count 6, estimated_weight_lb 940, notes null, request_status REQUESTED.",
+      "fields": [
+        {
+          "name": "collection_request_id",
+          "type": "string",
+          "description": "Business ID allocated at first export, such as CR-2026-0031; never re-keyed."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer starting at 1 and increasing by exactly 1 per export of the same ID."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null at version 1; otherwise the immediately preceding version of the same ID."
+        },
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "BG-0142 for every request this console produces."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site named on this request version."
+        },
+        {
+          "name": "requested_window_start",
+          "type": "string",
+          "description": "Timezone-aware start instant of the requested service window."
+        },
+        {
+          "name": "requested_window_end",
+          "type": "string",
+          "description": "Timezone-aware end instant of the requested service window."
+        },
+        {
+          "name": "container_type",
+          "type": "string",
+          "description": "64G_TOTER."
+        },
+        {
+          "name": "container_count",
+          "type": "integer",
+          "description": "Containers requested, at least 1."
+        },
+        {
+          "name": "estimated_weight_lb",
+          "type": "integer",
+          "description": "Store estimate in integer pounds net of tare; not billed or credited mass."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text remark or null; may cite a prior confirmation ID."
+        },
+        {
+          "name": "request_status",
+          "type": "string",
+          "description": "REQUESTED, RESCHEDULED or CANCELLED."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Local export instant; audit detail outside the wire payload."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedServiceConfirmation",
+      "role": "Verbatim versioned hauler confirmation of pickup and hauler-scale weight, later carrying the facility intake outcome; used for discrepancy display and the contamination-feedback gate.",
+      "visibility": "direct",
+      "lifecycle": "Imported by import_service_confirmation and read by list_service_confirmations. Each version is retained; the highest version is current. intake_outcome stays null until a later hauler version carries the facility decision. Opening has no received confirmation.",
+      "fields": [
+        {
+          "name": "service_confirmation_id",
+          "type": "string",
+          "description": "Business ID of the service confirmation."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer starting at 1 and increasing by exactly 1 per correction."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null at version 1; otherwise the immediately preceding version."
+        },
+        {
+          "name": "collection_request_id",
+          "type": "string",
+          "description": "Request business ID the hauler acted on."
+        },
+        {
+          "name": "collection_request_version",
+          "type": "integer",
+          "description": "Exact sent request version the hauler acted on."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site that was serviced; must match the named request version."
+        },
+        {
+          "name": "pickup_at",
+          "type": "string",
+          "description": "Timezone-aware pickup instant."
+        },
+        {
+          "name": "containers_picked_up",
+          "type": "integer",
+          "description": "Containers picked up; not required to match the request count."
+        },
+        {
+          "name": "net_weight_lb",
+          "type": "integer",
+          "description": "Hauler truck-scale pounds net of tare; not the governing intake weight."
+        },
+        {
+          "name": "contamination_pct",
+          "type": "number",
+          "description": "Hauler visual estimate from 0.0 to 100.0 with one decimal; not the governing intake measurement."
+        },
+        {
+          "name": "destination_facility_id",
+          "type": "string",
+          "description": "Destination facility business ID, such as FAC-BCC-01."
+        },
+        {
+          "name": "intake_outcome",
+          "type": "string",
+          "description": "Null until the facility decision reaches the hauler; then ACCEPTED, DOWNGRADED or REJECTED."
+        },
+        {
+          "name": "intake_reason_code",
+          "type": "string",
+          "description": "Null for ACCEPTED; otherwise CONTAMINATION_OVER_LIMIT, PROHIBITED_MATERIAL, OVER_CAPACITY or WEIGHT_OUT_OF_TOLERANCE."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local import instant; audit detail outside the wire payload."
+        }
+      ]
+    },
+    {
+      "name": "SiteReSortRecord",
+      "role": "Local evidence that a site re-sorted containers after a DOWNGRADED or REJECTED confirmation, used to clear the site contamination gate.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_site_re_sort, voided by void_site_re_sort, read by list_site_re_sorts. Only a non-void record matching the current bad confirmation ID and version clears the gate. Opening has no re-sort records.",
+      "fields": [
+        {
+          "name": "re_sort_id",
+          "type": "string",
+          "description": "Local generated re-sort record ID."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site where the re-sort occurred."
+        },
+        {
+          "name": "service_confirmation_id",
+          "type": "string",
+          "description": "Triggering confirmation business ID."
+        },
+        {
+          "name": "service_confirmation_version",
+          "type": "integer",
+          "description": "Exact triggering confirmation version."
+        },
+        {
+          "name": "contamination_pct",
+          "type": "number",
+          "description": "Copied from the referenced confirmation's contamination_pct, not recomputed."
+        },
+        {
+          "name": "containers_re_sorted",
+          "type": "integer",
+          "description": "Number of containers re-sorted, at least 1."
+        },
+        {
+          "name": "corrective_action",
+          "type": "string",
+          "description": "Free-text corrective action such as signage, sticker removal, staff briefing or bagging change."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Timezone-aware completion instant of the re-sort."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Local record-creation instant."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Local voiding instant; null while the record remains effective."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedParticipationDetermination",
+      "role": "Verbatim versioned city determination of diversion credit and status for a site and program month; displayed as received.",
+      "visibility": "direct",
+      "lifecycle": "Imported by import_participation_determination and read by list_participation_determinations. Each version is retained; the highest version is current. The store never recomputes credited pounds, status or reason. Opening has no determination because no July 2026 report is due yet.",
+      "fields": [
+        {
+          "name": "determination_id",
+          "type": "string",
+          "description": "Business ID of the participation determination."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer starting at 1 and increasing by exactly 1 per correction."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null at version 1; otherwise the immediately preceding version."
+        },
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Participant business ID; BG-0142 for this console."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site under BG-0142 covered by the determination."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "First date of the program month, inclusive, date-only in America/New_York."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Last date of the program month, inclusive, date-only in America/New_York."
+        },
+        {
+          "name": "tonnage_report_version",
+          "type": "integer",
+          "description": "Exact city-received tonnage report version; the report is not addressed to this console and need not exist locally."
+        },
+        {
+          "name": "throughput_report_version",
+          "type": "integer",
+          "description": "Exact city-received throughput report version; the report need not exist locally."
+        },
+        {
+          "name": "credited_weight_lb",
+          "type": "integer",
+          "description": "City credited pounds, accepted as received; never derived locally."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ELIGIBLE, CREDIT_ADJUSTED or SUSPENDED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Null only for ELIGIBLE; otherwise CONTAMINATION_EXCESS, TONNAGE_MISMATCH or MISSING_REPORT."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware city issuance instant."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local import instant; audit detail outside the wire payload."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_site",
+      "goal": "Create a new Bellwood site under participant BG-0142 before container sets and requests can reference it.",
+      "behavior": "Creates a site with site_id, display_name, street_address, dock_note and active. site_id must be unique and begin SITE-BG-; participant_id is always BG-0142. Refuse a duplicate site_id with no write. Return the created site record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New unique business ID beginning \"SITE-BG-\"; immutable once used on an exported request.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site display name, for example \"Bellwood North Main\".",
+          "name": "display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Greenville corridor address or descriptor used by facilities staff.",
+          "name": "street_address",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Service entrance or dock instruction; pass explicit null when none applies.",
+          "nullable": true,
+          "name": "dock_note",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the new site may be used for requests. Default true.",
+          "nullable": true,
+          "name": "active",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_id": "SITE-BG-0301",
+            "participant_id": "BG-0142",
+            "display_name": "Bellwood North Main",
+            "street_address": "North Main Street, Greenville, SC",
+            "dock_note": "Use rear dock",
+            "active": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_site_id",
+              "message": "A site with this site_id already exists.",
+              "field": "site_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_collection_request_draft",
+      "goal": "Delete an unsent draft that is no longer wanted without transmitting known-wrong values.",
+      "behavior": "Deletes an unsent draft by draft_id. Require the draft to exist. Return discarded true and draft_id; the draft is not retained and no wire is sent. Refuse an unknown draft with no state change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to delete, as returned by save_collection_request_draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "discarded": true,
+            "draft_id": "DR-2026-0044"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_draft",
+              "message": "The draft_id does not identify an active draft.",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_collection_request",
+      "goal": "Transmit a new collection request, a superseding correction or reschedule, or a cancellation to ReedyRiver Hauling through the declared collection-request handoff.",
+      "behavior": "Produces the next collection-request wire. Use draft_id for a new or superseding request, or collection_request_id plus cancel=true for cancellation; exactly one mode is required. For a new draft with no target, allocate the next unused CR-2026-####, emit version 1, supersedes_version null, participant_id BG-0142, request_status REQUESTED, and the draft's site, window, container type, count, estimate and notes. For a draft with target_collection_request_id, require the target's current version not CANCELLED and no received confirmation with pickup_at for that request, then emit version current+1, supersedes_version current, same collection_request_id, participant_id BG-0142, the draft's values, and request_status RESCHEDULED; a changed site_id is a wrong-site repair allowed only before pickup. For cancel=true, copy the current request values unchanged and emit version current+1, supersedes_version current, request_status CANCELLED; cancellation is allowed even if the window has passed or the site is blocked, but not after pickup. Revalidate the draft at export: active BG-0142 site, start before end, start after current_time, window inside one America/New_York calendar day and the 2026-07-01 through 2027-06-30 program year, container_type 64G_TOTER, container_count at least 1 and no more than the site's current on-hand count for that type, estimated_weight_lb 0 through container_count multiplied by 225, and notes blank normalized to null. Simulator-local gate: any non-cancel export for a site is refused while the site's most recent current service confirmation by pickup_at, with ties broken by service_confirmation_id, has intake_outcome DOWNGRADED or REJECTED and no non-void SiteReSortRecord references that exact service_confirmation_id and service_confirmation_version. On success delete the draft if used, store the sent version with sent_at=current_time, and return exactly the wire object. Refusals leave the draft and all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to export, for a new request or a superseding correction or reschedule; omit when cancelling.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing request to cancel; omit when exporting a draft.",
+          "nullable": true,
+          "name": "collection_request_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, emit a CANCELLED version of collection_request_id copying its current values. Default false. Cancellation stays allowed while the site is blocked or the window has passed.",
+          "nullable": true,
+          "name": "cancel",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection_request_id": "CR-2026-0032",
+            "version": 1,
+            "supersedes_version": null,
+            "participant_id": "BG-0142",
+            "site_id": "SITE-BG-0142",
+            "requested_window_start": "2026-07-29T13:00:00Z",
+            "requested_window_end": "2026-07-29T17:00:00Z",
+            "container_type": "64G_TOTER",
+            "container_count": 6,
+            "estimated_weight_lb": 900,
+            "notes": null,
+            "request_status": "REQUESTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "re_sort_required",
+              "message": "Site SITE-BG-0142 has a current DOWNGRADED or REJECTED service confirmation without a matching re-sort record.",
+              "field": "site_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_participation_determination",
+      "goal": "Receive a city participation-determination version verbatim and display its credited pounds, status, reason and named report versions without recomputation.",
+      "behavior": "Receives one flat participation-determination wire version and stores it verbatim. Require participant_id BG-0142; site_id a held site under BG-0142; period_start and period_end to be the first and last date of one 2026-07-01 through 2027-06-30 program month in America/New_York, inclusive; issued_at on or after 00:00 America/New_York of the day after period_end and not later than current_time. Version rules: first receipt must be version 1 with supersedes_version null; later receipt must be current highest+1 with supersedes_version equal to current highest; version gaps are refused. status must be ELIGIBLE, CREDIT_ADJUSTED or SUSPENDED; reason_code must be null only for ELIGIBLE and otherwise CONTAMINATION_EXCESS, TONNAGE_MISMATCH or MISSING_REPORT. tonnage_report_version and throughput_report_version must be positive integers but need not exist locally; credited_weight_lb is a nonnegative integer pound value accepted as received. An exact duplicate or conflicting same-version payload is refused with no write. Store received_at=current_time; the highest version becomes current. Return the stored flat record with all wire keys plus received_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Determination business ID.",
+          "name": "determination_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version starting at 1 and increasing by exactly 1 for each correction.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null at version 1; otherwise the immediately preceding version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Participant business ID; must be BG-0142.",
+          "name": "participant_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Held site under BG-0142 covered by the determination.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First date of the program month, inclusive, YYYY-MM-DD in America/New_York.",
+          "format": "date",
+          "name": "period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last date of the same program month, inclusive.",
+          "format": "date",
+          "name": "period_end",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact report version the city acted on; it need not exist locally.",
+          "name": "tonnage_report_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact facility report version the city acted on; it need not exist locally.",
+          "name": "throughput_report_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "City credited integer pounds, accepted as received.",
+          "name": "credited_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ELIGIBLE, CREDIT_ADJUSTED or SUSPENDED.",
+          "enum": [
+            "ELIGIBLE",
+            "CREDIT_ADJUSTED",
+            "SUSPENDED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null only for ELIGIBLE; otherwise CONTAMINATION_EXCESS, TONNAGE_MISMATCH or MISSING_REPORT.",
+          "enum": [
+            "CONTAMINATION_EXCESS",
+            "TONNAGE_MISMATCH",
+            "MISSING_REPORT"
+          ],
+          "nullable": true,
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware city issuance instant, after the period and not later than current_time.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination_id": "PD-BG0142-2026-07",
+            "version": 1,
+            "supersedes_version": null,
+            "participant_id": "BG-0142",
+            "site_id": "SITE-BG-0142",
+            "period_start": "2026-07-01",
+            "period_end": "2026-07-31",
+            "tonnage_report_version": 1,
+            "throughput_report_version": 1,
+            "credited_weight_lb": 5340,
+            "status": "ELIGIBLE",
+            "reason_code": null,
+            "issued_at": "2026-08-12T15:00:00Z",
+            "received_at": "2026-08-12T16:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "Participation determination PD-BG0142-2026-07 version 1 has already been received with identical values.",
+              "field": "determination_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_service_confirmation",
+      "goal": "Receive a hauler service-confirmation version verbatim, including hauler-scale weight and the later facility intake outcome, for readback and contamination feedback.",
+      "behavior": "Receives one flat service-confirmation wire version and stores it verbatim. Require collection_request_id to exist in sent request history and collection_request_version to be one of its sent versions; site_id must equal that request version's site; destination_facility_id must be a held FACILITY reference row; pickup_at must be on or after that request version's sent_at and not later than current_time. Version rules: first receipt must be version 1 with supersedes_version null; later receipt must be current highest+1 with supersedes_version equal to current highest; version gaps are refused. intake_outcome is null until a later hauler version carries ACCEPTED, DOWNGRADED or REJECTED; intake_reason_code must be null when intake_outcome is null or ACCEPTED, and must be CONTAMINATION_OVER_LIMIT, PROHIBITED_MATERIAL, OVER_CAPACITY or WEIGHT_OUT_OF_TOLERANCE when intake_outcome is DOWNGRADED or REJECTED. contamination_pct must be 0.0 through 100.0 with at most one decimal and is stored without rounding. An exact duplicate or a conflicting payload at an already stored version is refused with no write. Do not require pickup_at inside the requested window or net_weight_lb and containers_picked_up to match the request; those mismatches are computed only for readback. Store received_at=current_time; the highest version becomes current. Return the stored flat record with all wire keys plus received_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Confirmation business ID.",
+          "name": "service_confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version starting at 1 and increasing by exactly 1 for each correction.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null at version 1; otherwise the immediately preceding version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Request business ID the hauler acted on; must already be exported here.",
+          "name": "collection_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact sent request version the hauler acted on.",
+          "name": "collection_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Serviced site; must equal that request version's site.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware pickup instant, on or after the request version's send instant and not later than current_time.",
+          "format": "date-time",
+          "name": "pickup_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Containers picked up; need not match the requested count.",
+          "name": "containers_picked_up",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Hauler truck-scale integer pounds net of tare.",
+          "name": "net_weight_lb",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Hauler visual estimate, 0.0 to 100.0 with one decimal place.",
+          "name": "contamination_pct",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Held facility reference ID, such as FAC-BCC-01.",
+          "name": "destination_facility_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null until the facility decision reaches the hauler; then ACCEPTED, DOWNGRADED or REJECTED.",
+          "enum": [
+            "ACCEPTED",
+            "DOWNGRADED",
+            "REJECTED"
+          ],
+          "nullable": true,
+          "name": "intake_outcome",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for ACCEPTED or when the outcome is null; otherwise CONTAMINATION_OVER_LIMIT, PROHIBITED_MATERIAL, OVER_CAPACITY or WEIGHT_OUT_OF_TOLERANCE.",
+          "enum": [
+            "CONTAMINATION_OVER_LIMIT",
+            "PROHIBITED_MATERIAL",
+            "OVER_CAPACITY",
+            "WEIGHT_OUT_OF_TOLERANCE"
+          ],
+          "nullable": true,
+          "name": "intake_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_confirmation_id": "SC-2026-0118",
+            "version": 1,
+            "supersedes_version": null,
+            "collection_request_id": "CR-2026-0031",
+            "collection_request_version": 1,
+            "site_id": "SITE-BG-0142",
+            "pickup_at": "2026-07-22T14:35:00Z",
+            "containers_picked_up": 6,
+            "net_weight_lb": 968,
+            "contamination_pct": 0.4,
+            "destination_facility_id": "FAC-BCC-01",
+            "intake_outcome": null,
+            "intake_reason_code": null,
+            "received_at": "2026-07-22T18:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "Service confirmation SC-2026-0118 version 1 has already been received with identical values.",
+              "field": "service_confirmation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_collection_request_drafts",
+      "goal": "Read active unsent drafts and verify draft edits before export.",
+      "behavior": "Lists active unsent drafts, optionally filtered by draft_id or site_id. Returns draft_id, target_collection_request_id, site_id, requested_window_start, requested_window_end, container_type, container_count, estimated_weight_lb, notes, created_at and updated_at. Drafts are local only and never visible to ReedyRiver Hauling.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional draft ID filter.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional site ID filter.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_id": "DR-2026-0044",
+                "target_collection_request_id": null,
+                "site_id": "SITE-BG-0142",
+                "requested_window_start": "2026-07-29T13:00:00Z",
+                "requested_window_end": "2026-07-29T17:00:00Z",
+                "container_type": "64G_TOTER",
+                "container_count": 6,
+                "estimated_weight_lb": 900,
+                "notes": null,
+                "created_at": "2026-07-20T14:05:00Z",
+                "updated_at": "2026-07-20T14:05:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_collection_requests",
+      "goal": "Read every sent collection-request version with all wire values and verify currentness after corrections or cancellation.",
+      "behavior": "Lists sent collection-request versions, optionally filtered by collection_request_id or site_id. current_only=true returns only the highest version of each business ID. Each row contains every wire key: collection_request_id, version, supersedes_version, participant_id, site_id, requested_window_start, requested_window_end, container_type, container_count, estimated_weight_lb, notes and request_status, plus sent_at and is_current. Results are ordered by collection_request_id and version; total, limit and offset are returned. Every version remains readable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional request business ID filter.",
+          "nullable": true,
+          "name": "collection_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional site ID filter.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each request ID. Default false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return. Default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip. Default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requests": [
+              {
+                "collection_request_id": "CR-2026-0031",
+                "version": 1,
+                "supersedes_version": null,
+                "participant_id": "BG-0142",
+                "site_id": "SITE-BG-0142",
+                "requested_window_start": "2026-07-22T13:00:00Z",
+                "requested_window_end": "2026-07-22T17:00:00Z",
+                "container_type": "64G_TOTER",
+                "container_count": 6,
+                "estimated_weight_lb": 940,
+                "notes": null,
+                "request_status": "REQUESTED",
+                "sent_at": "2026-07-20T12:40:00Z",
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_participation_determinations",
+      "goal": "Read received city determinations and verify credited pounds, status, reason and named report versions as received.",
+      "behavior": "Lists received participation determinations, optionally filtered by determination_id, site_id or period_start. current_only=true returns only the highest version of each business ID. Each row contains every wire key: determination_id, version, supersedes_version, participant_id, site_id, period_start, period_end, tonnage_report_version, throughput_report_version, credited_weight_lb, status, reason_code and issued_at, plus received_at and is_current. Named report versions are shown as received even if those reports do not exist locally. Results are ordered by determination_id and version; total, limit and offset are returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional determination business ID filter.",
+          "nullable": true,
+          "name": "determination_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional site ID filter.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional program-month first-day filter, YYYY-MM-DD.",
+          "nullable": true,
+          "format": "date",
+          "name": "period_start",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each determination ID. Default false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return. Default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip. Default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determinations": [
+              {
+                "determination_id": "PD-BG0142-2026-07",
+                "version": 1,
+                "supersedes_version": null,
+                "participant_id": "BG-0142",
+                "site_id": "SITE-BG-0142",
+                "period_start": "2026-07-01",
+                "period_end": "2026-07-31",
+                "tonnage_report_version": 1,
+                "throughput_report_version": 1,
+                "credited_weight_lb": 5340,
+                "status": "ELIGIBLE",
+                "reason_code": null,
+                "issued_at": "2026-08-12T15:00:00Z",
+                "received_at": "2026-08-12T16:00:00Z",
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_program_periods",
+      "goal": "Discover the 12 monthly program periods used for diversion targets and participation determinations.",
+      "behavior": "Lists the monthly periods of the 2026-07-01 through 2027-06-30 program year. Each period has period_start and period_end as inclusive date-only calendar dates in America/New_York and a label in YYYY-MM form.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "periods": [
+              {
+                "period_start": "2026-07-01",
+                "period_end": "2026-07-31",
+                "label": "2026-07"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_program_references",
+      "goal": "Discover the shared participant, agreement, hauler and facility reference IDs the store holds before drafting or validating an import.",
+      "behavior": "Lists static reference rows, optionally filtered by reference_type. Returns reference_type, reference_id and display_name. Receiving a wire never creates or updates these rows, and a reference row alone authorizes no intake, credit or service. Invalid reference_type is refused with the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional filter, one of PARTICIPANT, AGREEMENT, HAULER or FACILITY. Omit to return every row. Receiving a wire never creates or updates a reference row.",
+          "nullable": true,
+          "name": "reference_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "references": [
+              {
+                "reference_type": "PARTICIPANT",
+                "reference_id": "BG-0142",
+                "display_name": "Bellwood Grocers"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_reference_type",
+              "message": "reference_type must be PARTICIPANT, AGREEMENT, HAULER or FACILITY.",
+              "field": "reference_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_service_confirmations",
+      "goal": "Read received service-confirmation versions, discover confirmation IDs for re-sort records, and see hauler-versus-request discrepancies without rewriting the wire.",
+      "behavior": "Lists received service-confirmation versions, optionally filtered by service_confirmation_id, site_id or collection_request_id. current_only=true returns only the highest version of each business ID. Each row contains every wire key plus received_at, is_current, and discrepancy_flags computed from the referenced request version: OUTSIDE_REQUESTED_WINDOW if pickup_at is outside the requested window, WEIGHT_DIFFERS_FROM_ESTIMATE if net_weight_lb differs from estimated_weight_lb, and CONTAINER_COUNT_DIFFERS if containers_picked_up differs from container_count. Discrepancy flags never rewrite or refuse the wire. Results are ordered by service_confirmation_id and version; total, limit and offset are returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional confirmation business ID filter.",
+          "nullable": true,
+          "name": "service_confirmation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional site ID filter.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional request ID filter.",
+          "nullable": true,
+          "name": "collection_request_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each confirmation ID. Default false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return. Default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip. Default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "confirmations": [
+              {
+                "service_confirmation_id": "SC-2026-0118",
+                "version": 1,
+                "supersedes_version": null,
+                "collection_request_id": "CR-2026-0031",
+                "collection_request_version": 1,
+                "site_id": "SITE-BG-0142",
+                "pickup_at": "2026-07-22T14:35:00Z",
+                "containers_picked_up": 6,
+                "net_weight_lb": 968,
+                "contamination_pct": 0.4,
+                "destination_facility_id": "FAC-BCC-01",
+                "intake_outcome": null,
+                "intake_reason_code": null,
+                "received_at": "2026-07-22T18:00:00Z",
+                "is_current": true,
+                "discrepancy_flags": [
+                  "WEIGHT_DIFFERS_FROM_ESTIMATE"
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_site_re_sorts",
+      "goal": "Read re-sort records, including voided history, to verify the evidence that clears or leaves a site contamination gate.",
+      "behavior": "Lists re-sort records, optionally filtered by re_sort_id, site_id or service_confirmation_id. Each row contains re_sort_id, site_id, service_confirmation_id, service_confirmation_version, contamination_pct, containers_re_sorted, corrective_action, completed_at, recorded_at and voided_at. Voided records remain readable. Results are ordered by recorded_at descending; total, limit and offset are returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional re-sort ID filter.",
+          "nullable": true,
+          "name": "re_sort_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional site ID filter.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional triggering confirmation ID filter.",
+          "nullable": true,
+          "name": "service_confirmation_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return. Default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip. Default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "re_sorts": [
+              {
+                "re_sort_id": "RS-2026-0007",
+                "site_id": "SITE-BG-0142",
+                "service_confirmation_id": "SC-2026-0118",
+                "service_confirmation_version": 2,
+                "contamination_pct": 0.6,
+                "containers_re_sorted": 6,
+                "corrective_action": "Removed produce stickers and re-briefed receiving staff",
+                "completed_at": "2026-07-22T19:00:00Z",
+                "recorded_at": "2026-07-22T19:05:00Z",
+                "voided_at": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sites",
+      "goal": "Read sites with their nested container sets and diversion targets, and verify site, container and target mutations.",
+      "behavior": "Lists sites under BG-0142, optionally filtered by site_id or active_only. Each site includes site_id, participant_id, display_name, street_address, dock_note and active, with nested container_sets (site_id, container_type, container_count, placement_note, effective_from) and diversion_targets (site_id, period_start, period_end, target_weight_lb). Unknown site_id returns an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional site business ID filter; an unknown ID returns an empty list.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only active sites. Default false.",
+          "nullable": true,
+          "name": "active_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sites": [
+              {
+                "site_id": "SITE-BG-0142",
+                "participant_id": "BG-0142",
+                "display_name": "Bellwood Haywood Road",
+                "street_address": "Haywood Road, Greenville, SC",
+                "dock_note": null,
+                "active": true,
+                "container_sets": [
+                  {
+                    "site_id": "SITE-BG-0142",
+                    "container_type": "64G_TOTER",
+                    "container_count": 6,
+                    "placement_note": null,
+                    "effective_from": "2026-07-01"
+                  }
+                ],
+                "diversion_targets": [
+                  {
+                    "site_id": "SITE-BG-0142",
+                    "period_start": "2026-07-01",
+                    "period_end": "2026-07-31",
+                    "target_weight_lb": 5000
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_site_re_sort",
+      "goal": "Record the store's re-sort evidence after a DOWNGRADED or REJECTED confirmation so the site can be cleared for a new request.",
+      "behavior": "Records local evidence of a contamination re-sort. Require site_id under BG-0142; service_confirmation_id and service_confirmation_version must identify the current received version of that confirmation; that confirmation must have intake_outcome DOWNGRADED or REJECTED with a non-null intake_reason_code. completed_at must be on or after the confirmation's pickup_at and not later than current_time. containers_re_sorted must be at least 1; corrective_action is free text; contamination_pct is copied from the confirmation, not supplied by the caller. Refuse if a non-void re-sort already exists for the same service_confirmation_id and service_confirmation_version. Store re_sort_id, recorded_at=current_time and voided_at=null, and return the record. It does not change the confirmation or any request.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Site under BG-0142 where the re-sort occurred; must be the confirmation's site.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Triggering confirmation business ID.",
+          "name": "service_confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current received version of that confirmation.",
+          "name": "service_confirmation_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Containers re-sorted, an integer of at least 1.",
+          "name": "containers_re_sorted",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text action, such as signage, produce-sticker removal, staff briefing or a bagging change.",
+          "name": "corrective_action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware completion instant, on or after the confirmation's pickup instant and not later than current_time.",
+          "format": "date-time",
+          "name": "completed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "re_sort_id": "RS-2026-0007",
+            "site_id": "SITE-BG-0142",
+            "service_confirmation_id": "SC-2026-0118",
+            "service_confirmation_version": 2,
+            "contamination_pct": 0.6,
+            "containers_re_sorted": 6,
+            "corrective_action": "Removed produce stickers and re-briefed receiving staff",
+            "completed_at": "2026-07-22T19:00:00Z",
+            "recorded_at": "2026-07-22T19:05:00Z",
+            "voided_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "re_sort_exists",
+              "message": "A non-void re-sort already exists for this confirmation ID and version.",
+              "field": "service_confirmation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_collection_request_draft",
+      "goal": "Create or edit an unsent request draft for a new pickup or a superseding correction or reschedule.",
+      "behavior": "Creates a new draft when draft_id is omitted, or updates an existing active draft when draft_id is supplied. Validate site_id exists under BG-0142 and is active; requested_window_start is before requested_window_end and later than current_time; the whole window is inside one America/New_York calendar day and the 2026-07-01 through 2027-06-30 program year; container_type is 64G_TOTER; container_count is at least 1 and no more than the site's current on-hand count for that type; estimated_weight_lb is 0 through container_count multiplied by 225; notes blank becomes null. If target_collection_request_id is supplied, it must identify the current version of an existing request that is not CANCELLED and has no received confirmation with pickup_at for that request; a different site_id is allowed only as a wrong-site repair before pickup. Store created_at and updated_at as current_time and return the draft. Refusals leave all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active site under BG-0142 for the requested pickup.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware window start; later than current_time.",
+          "format": "date-time",
+          "name": "requested_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware window end; after the start and on the same America/New_York day.",
+          "format": "date-time",
+          "name": "requested_window_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Container type; only 64G_TOTER is accepted.",
+          "name": "container_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Containers to service, at least 1 and no more than the site's on-hand count.",
+          "name": "container_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Store estimate in integer pounds net of tare, up to count x 225 lb.",
+          "name": "estimated_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text remark; pass explicit null when none applies, blank is normalized to null.",
+          "nullable": true,
+          "name": "notes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing draft to update; omit to create a new draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Request whose current version the draft would supersede; null or omitted for a new request. Omitted on an update clears any stored target.",
+          "nullable": true,
+          "name": "target_collection_request_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DR-2026-0044",
+            "target_collection_request_id": null,
+            "site_id": "SITE-BG-0142",
+            "requested_window_start": "2026-07-29T13:00:00Z",
+            "requested_window_end": "2026-07-29T17:00:00Z",
+            "container_type": "64G_TOTER",
+            "container_count": 6,
+            "estimated_weight_lb": 900,
+            "notes": null,
+            "created_at": "2026-07-20T14:05:00Z",
+            "updated_at": "2026-07-20T14:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "capacity_exceeded",
+              "message": "container_count exceeds the site's on-hand 64G_TOTER count.",
+              "field": "container_count"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_container_set",
+      "goal": "Create or update the on-site container capacity that bounds collection-request container counts and estimated weights.",
+      "behavior": "Upserts the container set identified by site_id and container_type. Only 64G_TOTER is agreed, with a per-container weight limit of 225 lb. container_count must be at least 1; placement_note may be null; effective_from must be within 2026-07-01 through 2027-06-30 and not later than the current date in America/New_York. Site must exist under BG-0142. Changes affect future draft and export validation only; exported request versions keep their original values.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Site under BG-0142 that owns the set.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Container type; only 64G_TOTER is accepted, with a 225 lb per-container limit.",
+          "name": "container_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "On-hand count, an integer of at least 1.",
+          "name": "container_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Placement or sorting-guide note; pass explicit null when none applies.",
+          "nullable": true,
+          "name": "placement_note",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD calendar date in America/New_York when the set took effect; inside the 2026-07-01 through 2027-06-30 program year and not later than the current local date.",
+          "format": "date",
+          "name": "effective_from",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_id": "SITE-BG-0142",
+            "container_type": "64G_TOTER",
+            "container_count": 6,
+            "placement_note": "Behind receiving dock",
+            "effective_from": "2026-07-01"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unsupported_container_type",
+              "message": "Only 64G_TOTER is accepted.",
+              "field": "container_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_diversion_target",
+      "goal": "Set the coordinator's internal per-site, per-program-month pounds goal without affecting city credited pounds.",
+      "behavior": "Upserts the local target for a site and program month. period_start must be the first day of a 2026-07-01 through 2027-06-30 program month; period_end is derived as the last day of that month in America/New_York and stored inclusive. target_weight_lb is a nonnegative integer pound goal. Site must exist under BG-0142. The target is internal only and never changes city credited pounds or determinations.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Site under BG-0142 whose target is set.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First day of a 2026-07 through 2027-06 program month, in YYYY-MM-01 form.",
+          "format": "date",
+          "name": "period_start",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Nonnegative integer pound goal, net of tare.",
+          "name": "target_weight_lb",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_id": "SITE-BG-0142",
+            "period_start": "2026-07-01",
+            "period_end": "2026-07-31",
+            "target_weight_lb": 5000
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_period",
+              "message": "period_start must be the first day of a 2026-27 program month.",
+              "field": "period_start"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_site",
+      "goal": "Maintain a site's display fields and active flag without changing its immutable business identity.",
+      "behavior": "Updates display_name, street_address, dock_note and/or active on an existing site under BG-0142. site_id and participant_id are immutable. Omitted fields retain their current values; dock_note null clears it. Setting active false prevents new drafts and exports for the site but does not alter sent requests, received confirmations or determinations. Refuse unknown site or a call with no fields to update.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing site business ID under BG-0142.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New display name; omit to retain the current one.",
+          "nullable": true,
+          "name": "display_name",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "New address or descriptor; omit to retain the current one.",
+          "nullable": true,
+          "name": "street_address",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "New dock note; pass explicit null to clear it, omit to retain the current one.",
+          "nullable": true,
+          "name": "dock_note",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "New active flag; omit to retain. Setting false blocks new drafts and exports for the site but leaves sent requests, received confirmations and determinations unchanged.",
+          "nullable": true,
+          "name": "active",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_id": "SITE-BG-0142",
+            "participant_id": "BG-0142",
+            "display_name": "Bellwood Haywood Road",
+            "street_address": "Haywood Road, Greenville, SC",
+            "dock_note": null,
+            "active": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_site",
+              "message": "The site_id does not exist under BG-0142.",
+              "field": "site_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_site_re_sort",
+      "goal": "Void a mistakenly recorded re-sort without deleting it, allowing a corrected re-sort record and reopening the site gate when applicable.",
+      "behavior": "Marks a re-sort record as void. Require re_sort_id to exist and voided_at to be null; set voided_at=current_time and return the record with all fields. If already void, refuse with no state change. Voiding reopens the site gate if this was the only non-void clearance for the current bad confirmation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Re-sort record to void, as returned by record_site_re_sort.",
+          "name": "re_sort_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "re_sort_id": "RS-2026-0007",
+            "site_id": "SITE-BG-0142",
+            "service_confirmation_id": "SC-2026-0118",
+            "service_confirmation_version": 2,
+            "contamination_pct": 0.6,
+            "containers_re_sorted": 6,
+            "corrective_action": "Removed produce stickers and re-briefed receiving staff",
+            "completed_at": "2026-07-22T19:00:00Z",
+            "recorded_at": "2026-07-22T19:05:00Z",
+            "voided_at": "2026-07-22T19:15:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already_voided",
+              "message": "The re-sort record is already void.",
+              "field": "re_sort_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

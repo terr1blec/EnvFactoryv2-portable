@@ -1,0 +1,1563 @@
+{
+  "name": "RedForkReadyMix",
+  "description": "Ready-mix dispatch desk for RedFork's Tulsa batch plant on the Crosstown Arena foundation. The dispatcher imports contractor concrete orders, schedules trucks, issues versioned delivery tickets to the contractor and testing lab, and corrects or voids tickets by new version.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ReceivedConcreteOrder",
+      "role": "Peer-owned contractor authorization to supply a quantity of a named mix; RedFork preserves every received order version verbatim.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_concrete_order; read by list_concrete_orders; consumed by schedule_truck_load, prepare_delivery_ticket, and export_delivery_ticket. Opening state contains CO-2026-0042 v1 exactly as in the shared order handoff. RedFork never edits, cancels, reprices, or reissues an order.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Peer-owned business ID; RedFork never allocates it."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Positive integer version; immutable and never reused. Highest received version for an order_id is current."
+        },
+        {
+          "name": "order_status",
+          "type": "string",
+          "description": "ACTIVE or CANCELLED. The current version's status controls whether new scheduling and ticket exports are allowed against that version."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Must match a seeded project reference; TUL-ARENA-2026."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Carried as order metadata only; RedFork has no permit authority and does not gate dispatch on it."
+        },
+        {
+          "name": "mix_id",
+          "type": "string",
+          "description": "Must match a seeded mix reference; MD-17-2500."
+        },
+        {
+          "name": "pour_location",
+          "type": "string",
+          "description": "Carried on the order only; the fixed ticket wire does not contain it."
+        },
+        {
+          "name": "quantity",
+          "type": "number",
+          "description": "Authorized volume in cubic yards; decimal, not rounded or converted."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Literal yd3; no other unit is accepted."
+        },
+        {
+          "name": "specified_slump_in",
+          "type": "number",
+          "description": "Contractor-specified slump in inches; not repeated on the ticket wire."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "Contractor requested timing as ISO 8601 UTC; not used to derive a hard scheduling rule."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local receipt timestamp in ISO 8601 UTC; response-only local metadata."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest order_version actually received for this order_id."
+        }
+      ]
+    },
+    {
+      "name": "DispatchSchedule",
+      "role": "Local operational reservation of a truck and planned batch time for an order version; not a peer record.",
+      "visibility": "direct",
+      "lifecycle": "Created by schedule_truck_load; updated by update_dispatch_schedule; cancelled by cancel_dispatch_schedule; marked TICKETED when a linked ticket draft exports; read by list_dispatch_schedules. A schedule may produce at most one exported ticket. A SCHEDULED schedule occupies its truck at planned_batch_time for the local 90-minute truck-exclusivity check; a TICKETED schedule is represented only by its linked current FINAL ticket and no longer occupies separately.",
+      "fields": [
+        {
+          "name": "schedule_id",
+          "type": "string",
+          "description": "Local schedule identifier allocated by RedFork."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Exact order_id reserved by this schedule."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact order_version reserved by this schedule."
+        },
+        {
+          "name": "truck_id",
+          "type": "string",
+          "description": "Reserved truck from the local fleet reference. While SCHEDULED, this truck is an effective allocation at planned_batch_time."
+        },
+        {
+          "name": "planned_batch_time",
+          "type": "string",
+          "description": "Planned batching/loading time in ISO 8601 UTC; used directly in the 90-minute truck-exclusivity check."
+        },
+        {
+          "name": "planned_quantity",
+          "type": "number",
+          "description": "Planned load volume in cubic yards; must be positive and within truck capacity."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Literal yd3."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SCHEDULED, CANCELLED, or TICKETED. CANCELLED and TICKETED are terminal local states. SCHEDULED occupies the truck; TICKETED is represented by the linked current FINAL ticket; CANCELLED and a TICKETED schedule whose current ticket is VOID do not occupy."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Ticket business ID linked after export; null before a linked ticket exports."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local creation timestamp in ISO 8601 UTC."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Local last-change timestamp in ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "TicketDraft",
+      "role": "Unsent local draft for a new ticket, a correction, or a void; invisible to peers.",
+      "visibility": "direct",
+      "lifecycle": "Created by prepare_delivery_ticket, prepare_ticket_correction, or prepare_ticket_void; edited by update_delivery_ticket_draft; deleted by discard_delivery_ticket_draft or export_delivery_ticket. A draft never affects ticket currentness or truck occupancy until exported.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier allocated by RedFork."
+        },
+        {
+          "name": "draft_kind",
+          "type": "string",
+          "description": "NEW, CORRECTION, or VOID."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Existing ticket ID for CORRECTION or VOID drafts; null for NEW drafts until export allocates it."
+        },
+        {
+          "name": "base_ticket_version",
+          "type": "integer",
+          "description": "Exported version the correction or void draft is based on; null for NEW drafts."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Exact order reference copied from the order or exported ticket."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact order version copied from the order or exported ticket."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Copied from the referenced order version; not independently caller-asserted."
+        },
+        {
+          "name": "mix_id",
+          "type": "string",
+          "description": "Copied from the referenced order version; not independently caller-asserted."
+        },
+        {
+          "name": "truck_id",
+          "type": "string",
+          "description": "Truck intended for the physical load; validated against the local fleet."
+        },
+        {
+          "name": "batch_time",
+          "type": "string",
+          "description": "Actual batching/loading time in ISO 8601 UTC; not a discharge timestamp. A draft does not reserve the truck; export enforces the 90-minute exclusivity rule."
+        },
+        {
+          "name": "quantity",
+          "type": "number",
+          "description": "Load volume in cubic yards; decimal, not rounded or converted."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Literal yd3."
+        },
+        {
+          "name": "slump_in",
+          "type": "number",
+          "description": "RedFork-recorded slump for the load in inches; not the laboratory acceptance test."
+        },
+        {
+          "name": "concrete_temp_f",
+          "type": "number",
+          "description": "RedFork-recorded concrete temperature in degrees Fahrenheit."
+        },
+        {
+          "name": "schedule_id",
+          "type": "string",
+          "description": "Optional local schedule link; null when the load is not tied to a reservation."
+        },
+        {
+          "name": "planned_ticket_status",
+          "type": "string",
+          "description": "FINAL for NEW or CORRECTION drafts; VOID for VOID drafts."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local creation timestamp in ISO 8601 UTC."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Local last-change timestamp in ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryTicketVersion",
+      "role": "RedFork-owned exported ticket version and exact wire record; the handoff to the contractor and testing lab.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_delivery_ticket for a NEW draft as version 1, or for a CORRECTION or VOID draft as the next version of the same ticket_id. No ticket exists at opening. Immutable once exported; highest exported version is current; prior versions remain readable. While current and FINAL, a ticket is an effective truck allocation at batch_time; a current VOID consumes no truck occupancy.",
+      "fields": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "RedFork-allocated business ID identifying the physical load/batch; allocated at export for NEW drafts."
+        },
+        {
+          "name": "ticket_version",
+          "type": "integer",
+          "description": "Positive integer version; strictly increasing for a ticket_id, never reused."
+        },
+        {
+          "name": "ticket_status",
+          "type": "string",
+          "description": "FINAL or VOID. VOID is terminal for that ticket_id. A current FINAL version occupies its truck at batch_time for the 90-minute exclusivity check; a current VOID and superseded versions do not."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Exact order reference; never silently changed by a correction."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact order version in force for the load; never silently changed by a correction."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Exact project copied from the referenced order version."
+        },
+        {
+          "name": "mix_id",
+          "type": "string",
+          "description": "Exact mix copied from the referenced order version."
+        },
+        {
+          "name": "batch_time",
+          "type": "string",
+          "description": "Actual batching/loading time in ISO 8601 UTC; not a discharge timestamp. While this version is current FINAL, it is the truck allocation instant for the 90-minute exclusivity check."
+        },
+        {
+          "name": "quantity",
+          "type": "number",
+          "description": "Actual load volume in cubic yards; decimal, not rounded or converted."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Literal yd3."
+        },
+        {
+          "name": "slump_in",
+          "type": "number",
+          "description": "RedFork-recorded slump for the load in inches."
+        },
+        {
+          "name": "concrete_temp_f",
+          "type": "number",
+          "description": "RedFork-recorded concrete temperature in degrees Fahrenheit."
+        },
+        {
+          "name": "truck_id",
+          "type": "string",
+          "description": "Actual truck carrying the load; while this version is current FINAL, this truck is an effective allocation at batch_time."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest exported ticket_version for this ticket_id."
+        },
+        {
+          "name": "schedule_id",
+          "type": "string",
+          "description": "Local schedule link retained for audit; null when the ticket was not tied to a schedule."
+        }
+      ]
+    },
+    {
+      "name": "TicketExport",
+      "role": "Local audit of one exported ticket version sent to one recipient; evidence of what RedFork sent, not proof of peer receipt.",
+      "visibility": "indirect",
+      "lifecycle": "Created by export_delivery_ticket per recipient; read as sent_to by list_delivery_tickets; never updated or deleted.",
+      "fields": [
+        {
+          "name": "export_id",
+          "type": "string",
+          "description": "Local export record identifier."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Exported ticket business ID."
+        },
+        {
+          "name": "ticket_version",
+          "type": "integer",
+          "description": "Exported ticket version."
+        },
+        {
+          "name": "recipient",
+          "type": "string",
+          "description": "CROSSTOWN_BUILDERS or SOONER_MATERIALS_LAB."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Local send timestamp in ISO 8601 UTC."
+        },
+        {
+          "name": "payload_snapshot",
+          "type": "object",
+          "description": "Exact ticket wire payload sent to this recipient, containing every fixed ticket key."
+        }
+      ]
+    },
+    {
+      "name": "Truck",
+      "role": "Local fleet reference used for scheduling and ticket capacity checks.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data; read by list_reference_data; consumed by schedule_truck_load, update_dispatch_schedule, prepare_delivery_ticket, update_delivery_ticket_draft, prepare_ticket_correction, and export_delivery_ticket. Effective occupancy for the 90-minute exclusivity window is derived from all SCHEDULED DispatchSchedules at planned_batch_time and all current FINAL DeliveryTicketVersions at batch_time; a TICKETED schedule is represented only by its linked current FINAL ticket, and VOID or superseded ticket versions do not occupy.",
+      "fields": [
+        {
+          "name": "truck_id",
+          "type": "string",
+          "description": "Local fleet identifier, for example TRK-11."
+        },
+        {
+          "name": "capacity_yd3",
+          "type": "number",
+          "description": "Nominal capacity in cubic yards."
+        },
+        {
+          "name": "serviceable",
+          "type": "boolean",
+          "description": "Whether the truck may be used for a new dispatch or ticket."
+        }
+      ]
+    },
+    {
+      "name": "ProjectReference",
+      "role": "Local reference for the project, permit metadata, time zone, and pour location.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data; read by list_reference_data; used to validate project_id and carry permit and pour-location metadata.",
+      "fields": [
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "TUL-ARENA-2026."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Crosstown Arena Foundation."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Tulsa, Oklahoma, United States."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/Chicago, used for local calendar dates and deadlines."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "TUL-BP-2026-0451, City of Tulsa foundation permit; metadata only."
+        },
+        {
+          "name": "permit_name",
+          "type": "string",
+          "description": "City of Tulsa foundation permit."
+        },
+        {
+          "name": "pour_location",
+          "type": "string",
+          "description": "FOUNDATION-ZONE-B-TEST-PANEL; order metadata only."
+        }
+      ]
+    },
+    {
+      "name": "MixDesign",
+      "role": "Local reference for the supplied concrete mix design.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data; read by list_reference_data; used to validate mix_id. RedFork does not evaluate strength.",
+      "fields": [
+        {
+          "name": "mix_id",
+          "type": "string",
+          "description": "MD-17-2500."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "4000 psi foundation mix."
+        },
+        {
+          "name": "required_strength_psi",
+          "type": "number",
+          "description": "4000 psi at 28 days; reference only, not evaluated by RedFork."
+        },
+        {
+          "name": "break_age_days",
+          "type": "integer",
+          "description": "28-day reference age; reference only."
+        }
+      ]
+    },
+    {
+      "name": "BatchPlant",
+      "role": "Local plant reference used for internal ticket rendering and audit; not a ticket wire field.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data; read by list_reference_data.",
+      "fields": [
+        {
+          "name": "plant_id",
+          "type": "string",
+          "description": "PLANT-TUL-01."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "RedFork Ready Mix — Tulsa plant."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Tulsa, Oklahoma, United States."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_dispatch_schedule",
+      "goal": "Cancel a local truck reservation before any linked ticket is exported, releasing its SCHEDULED truck allocation and leaving all peer records unchanged.",
+      "behavior": "Sets a SCHEDULED schedule to CANCELLED, releasing its planned_batch_time allocation. Refuses if the schedule is TICKETED or already CANCELLED, or if an open NEW draft is linked to it; discard that draft first. Cancellation is local only and creates no peer wire. Returns the cancelled schedule; no order or ticket is changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Schedule ID from list_dispatch_schedules.",
+          "name": "schedule_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schedule_id": "DS-2026-0001",
+            "order_id": "CO-2026-0042",
+            "order_version": 1,
+            "truck_id": "TRK-11",
+            "planned_batch_time": "2026-06-16T12:45:00Z",
+            "planned_quantity": 10.0,
+            "unit": "yd3",
+            "status": "CANCELLED",
+            "ticket_id": null,
+            "created_at": "2026-06-15T13:05:00Z",
+            "updated_at": "2026-06-15T13:07:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "schedule_not_cancellable",
+              "message": "The schedule cannot be cancelled in its current state.",
+              "field": "schedule_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_delivery_ticket_draft",
+      "goal": "Delete an unsent draft so known-wrong data is never sent and a linked schedule becomes available again.",
+      "behavior": "Deletes an unsent draft. If the draft is linked to a SCHEDULED schedule, the schedule remains SCHEDULED and its truck allocation remains effective. Returns draft_id and discarded=true. Refuses if draft_id is not an open draft; exported versions are not drafts and cannot be discarded.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft ID from list_ticket_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "TD-2026-0001",
+            "discarded": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_found",
+              "message": "No open draft exists with this identifier.",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_delivery_ticket",
+      "goal": "Commit a draft as an immutable delivery-ticket version and send the exact fixed payload to the contractor and testing lab; also retry the missing recipient of an existing version.",
+      "behavior": "Two modes. Draft export: draft_id is required and ticket_id and ticket_version are omitted; commits the draft as the next immutable version, allocates ticket_id and version 1 for NEW, uses the next version for CORRECTION or VOID, enforces batch_time <= current_time, and validates truck capacity and quantity authorization, counting a correction's new quantity in place of that ticket's current quantity. For NEW, the order version must be current and ACTIVE. For CORRECTION, a quantity increase requires the order version still current and ACTIVE, while a same-or-decreased quantity and all VOID exports are allowed after order supersession or cancellation. For CORRECTION or VOID, base_ticket_version must still be the current exported version or the draft is stale. For a FINAL NEW or CORRECTION export, re-check 90-minute truck exclusivity against all other effective allocations for the draft truck and batch_time, excluding the draft's linked SCHEDULED schedule and, for a correction, the same ticket_id's current version; a conflict exists when allocation instants differ by less than 90 minutes, including identical instants, with exactly 90 minutes allowed. A VOID export skips truck-exclusivity because it releases occupancy. If the draft links a schedule, the schedule must still be SCHEDULED and becomes TICKETED; the exported current FINAL ticket then represents the truck allocation at batch_time. Sends the exact wire payload to both recipients by default; a single recipient creates a partial delivery that must be completed before a later version of that ticket can be prepared. Retry mode: ticket_id plus ticket_version and a single recipient, with no draft_id; sends the same stored payload only to that missing recipient and does not create a version. A repeat to an already-sent recipient is duplicate_recipient_send with no write. Returns exactly the ticket wire payload. Refuses stale draft, future batch_time, over-capacity, over-authorization, truck conflict, or invalid recipient selection.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft ID for a first export; omit for a recipient retry.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing ticket ID for a recipient retry.",
+          "nullable": true,
+          "name": "ticket_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Existing ticket version for a recipient retry.",
+          "nullable": true,
+          "name": "ticket_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "BOTH (default) or one of CROSSTOWN_BUILDERS, SOONER_MATERIALS_LAB; a retry requires exactly one recipient.",
+          "enum": [
+            "BOTH",
+            "CROSSTOWN_BUILDERS",
+            "SOONER_MATERIALS_LAB"
+          ],
+          "name": "recipient",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket_id": "DT-2026-0188",
+            "ticket_version": 1,
+            "ticket_status": "FINAL",
+            "order_id": "CO-2026-0042",
+            "order_version": 1,
+            "project_id": "TUL-ARENA-2026",
+            "mix_id": "MD-17-2500",
+            "batch_time": "2026-06-16T12:45:00Z",
+            "quantity": 10.0,
+            "unit": "yd3",
+            "slump_in": 4.0,
+            "concrete_temp_f": 78.0,
+            "truck_id": "TRK-11"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_recipient_send",
+              "message": "This ticket version has already been sent to the selected recipient.",
+              "field": "recipient"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_concrete_order",
+      "goal": "Receive and preserve a contractor concrete order version exactly as sent; this is RedFork's only inbound order handoff.",
+      "behavior": "Accepts exactly the fixed order wire as flat parameters; all fields are required and no extra keys are allowed. Reject unknown project_id or mix_id, unit other than yd3, quantity <= 0, invalid order_status, or invalid requested_at. If order_id plus order_version already exists with identical wire values, return duplicate_order_version with no write; if any wire value differs, return version_conflict with no write. Otherwise store the version immutably, set is_current true only when its order_version is the highest actually received for that order_id, and leave older received versions current=false. Does not create a schedule or ticket. Returns the stored record with all wire keys plus is_current and received_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Contractor-owned order business ID, e.g. CO-2026-0042.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; immutable and never reused.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE or CANCELLED.",
+          "enum": [
+            "ACTIVE",
+            "CANCELLED"
+          ],
+          "name": "order_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Project reference ID from list_reference_data.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Permit metadata carried with the order; never validated as a gate.",
+          "name": "permit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mix reference ID from list_reference_data.",
+          "name": "mix_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Order pour location; never part of the ticket wire.",
+          "name": "pour_location",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Authorized volume in cubic yards (yd3); must be greater than zero.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fixed unit literal yd3.",
+          "enum": [
+            "yd3"
+          ],
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Contractor-specified slump in inches.",
+          "name": "specified_slump_in",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contractor requested timing as ISO 8601 UTC date-time.",
+          "name": "requested_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "CO-2026-0043",
+            "order_version": 1,
+            "order_status": "ACTIVE",
+            "project_id": "TUL-ARENA-2026",
+            "permit_id": "TUL-BP-2026-0451",
+            "mix_id": "MD-17-2500",
+            "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL",
+            "quantity": 8.0,
+            "unit": "yd3",
+            "specified_slump_in": 4.0,
+            "requested_at": "2026-06-17T12:30:00Z",
+            "is_current": true,
+            "received_at": "2026-06-15T13:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_order_version",
+              "message": "This order version has already been received with identical values.",
+              "field": "order_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_concrete_orders",
+      "goal": "Discover and read every received concrete order version, including superseded versions, with exact wire values and currentness.",
+      "behavior": "Pure read; never mutates. Filters are ANDed. current_only=true returns only the highest received version per order_id. Returns an object with an orders array; each row includes every wire key plus is_current and received_at. Superseded versions remain visible unless current_only=true. Returns an empty array when none match.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact order business ID filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "order_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact project ID filter.",
+          "nullable": true,
+          "name": "project_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional ACTIVE or CANCELLED filter.",
+          "enum": [
+            "ACTIVE",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "order_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest received version per order_id; defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "orders": [
+              {
+                "order_id": "CO-2026-0042",
+                "order_version": 1,
+                "order_status": "ACTIVE",
+                "project_id": "TUL-ARENA-2026",
+                "permit_id": "TUL-BP-2026-0451",
+                "mix_id": "MD-17-2500",
+                "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL",
+                "quantity": 10.0,
+                "unit": "yd3",
+                "specified_slump_in": 4.0,
+                "requested_at": "2026-06-16T12:30:00Z",
+                "is_current": true,
+                "received_at": "2026-06-15T13:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_tickets",
+      "goal": "Read every exported ticket version, including superseded and VOID versions, with exact wire values and per-recipient send history.",
+      "behavior": "Pure read; never mutates. Filters are ANDed. current_only=true returns only the highest exported version per ticket_id. Returns an object with a tickets array; every row retains all wire keys plus is_current, schedule_id, and sent_to array of objects with recipient and sent_at. VOID and superseded versions remain visible unless filtered. Returns an empty array when none match.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact ticket business ID filter.",
+          "nullable": true,
+          "name": "ticket_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact ticket version filter.",
+          "nullable": true,
+          "name": "ticket_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact order ID filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact order version filter.",
+          "nullable": true,
+          "name": "order_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional FINAL or VOID filter.",
+          "enum": [
+            "FINAL",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "ticket_status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact project ID filter.",
+          "nullable": true,
+          "name": "project_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest exported version per ticket_id; defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tickets": [
+              {
+                "ticket_id": "DT-2026-0188",
+                "ticket_version": 1,
+                "ticket_status": "FINAL",
+                "order_id": "CO-2026-0042",
+                "order_version": 1,
+                "project_id": "TUL-ARENA-2026",
+                "mix_id": "MD-17-2500",
+                "batch_time": "2026-06-16T12:45:00Z",
+                "quantity": 10.0,
+                "unit": "yd3",
+                "slump_in": 4.0,
+                "concrete_temp_f": 78.0,
+                "truck_id": "TRK-11",
+                "is_current": true,
+                "schedule_id": "DS-2026-0001",
+                "sent_to": [
+                  {
+                    "recipient": "CROSSTOWN_BUILDERS",
+                    "sent_at": "2026-06-16T12:46:00Z"
+                  },
+                  {
+                    "recipient": "SOONER_MATERIALS_LAB",
+                    "sent_at": "2026-06-16T12:46:00Z"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_dispatch_schedules",
+      "goal": "Discover and read local truck reservations, including cancelled and ticketed schedules.",
+      "behavior": "Pure read; never mutates. Filters are ANDed. Returns an object with a schedules array. Rows include schedule_id, order_id, order_version, truck_id, planned_batch_time, planned_quantity, unit, status, ticket_id (null until a linked ticket exports), created_at, and updated_at. Cancelled and ticketed schedules remain visible; a TICKETED schedule's current truck occupancy is read through list_delivery_tickets.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact schedule ID filter.",
+          "nullable": true,
+          "name": "schedule_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact order ID filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact truck ID filter.",
+          "nullable": true,
+          "name": "truck_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional SCHEDULED, CANCELLED, or TICKETED filter.",
+          "enum": [
+            "SCHEDULED",
+            "CANCELLED",
+            "TICKETED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schedules": [
+              {
+                "schedule_id": "DS-2026-0001",
+                "order_id": "CO-2026-0042",
+                "order_version": 1,
+                "truck_id": "TRK-11",
+                "planned_batch_time": "2026-06-16T12:45:00Z",
+                "planned_quantity": 10.0,
+                "unit": "yd3",
+                "status": "TICKETED",
+                "ticket_id": "DT-2026-0188",
+                "created_at": "2026-06-15T13:05:00Z",
+                "updated_at": "2026-06-16T12:46:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Read the local project, mix, plant, truck, and slump-tolerance reference data needed to schedule trucks and prepare tickets; effective truck allocations are read through list_dispatch_schedules and list_delivery_tickets.",
+      "behavior": "Pure read; never mutates. Returns projects with permit metadata and pour location, mixes, plants, serviceable trucks with capacity_yd3, and the ASTM C94 nominal and maximum slump-tolerance lookup. The slump table is dispatch and quality-control context only; no tool rejects a ticket solely for falling outside it.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "projects": [
+              {
+                "project_id": "TUL-ARENA-2026",
+                "name": "Crosstown Arena Foundation",
+                "location": "Tulsa, Oklahoma, United States",
+                "time_zone": "America/Chicago",
+                "permit_id": "TUL-BP-2026-0451",
+                "permit_name": "City of Tulsa foundation permit",
+                "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL"
+              }
+            ],
+            "mixes": [
+              {
+                "mix_id": "MD-17-2500",
+                "name": "4000 psi foundation mix",
+                "required_strength_psi": 4000,
+                "break_age_days": 28
+              }
+            ],
+            "plants": [
+              {
+                "plant_id": "PLANT-TUL-01",
+                "name": "RedFork Ready Mix — Tulsa plant",
+                "location": "Tulsa, Oklahoma, United States"
+              }
+            ],
+            "trucks": [
+              {
+                "truck_id": "TRK-11",
+                "capacity_yd3": 10.5,
+                "serviceable": true
+              },
+              {
+                "truck_id": "TRK-14",
+                "capacity_yd3": 10.5,
+                "serviceable": true
+              },
+              {
+                "truck_id": "TRK-09",
+                "capacity_yd3": 8.0,
+                "serviceable": true
+              }
+            ],
+            "slump_tolerances": [
+              {
+                "kind": "NOMINAL",
+                "specified_slump_range": "below 2 in",
+                "tolerance_low_in": -0.5,
+                "tolerance_high_in": 0.5
+              },
+              {
+                "kind": "NOMINAL",
+                "specified_slump_range": "2-4 in",
+                "tolerance_low_in": -1.0,
+                "tolerance_high_in": 1.0
+              },
+              {
+                "kind": "NOMINAL",
+                "specified_slump_range": "above 4 in",
+                "tolerance_low_in": -1.5,
+                "tolerance_high_in": 1.5
+              },
+              {
+                "kind": "MAXIMUM",
+                "specified_slump_range": "below 3 in",
+                "tolerance_low_in": 0.0,
+                "tolerance_high_in": 1.5
+              },
+              {
+                "kind": "MAXIMUM",
+                "specified_slump_range": "above 3 in",
+                "tolerance_low_in": 0.0,
+                "tolerance_high_in": 2.5
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_ticket_drafts",
+      "goal": "Discover and read open unsent ticket drafts separately from exported versions.",
+      "behavior": "Pure read; never mutates. Filters are ANDed. Returns an object with a drafts array. Each row includes draft_id, draft_kind, ticket_id (null for NEW), base_ticket_version, order_id, order_version, project_id, mix_id, truck_id, batch_time, quantity, unit, slump_in, concrete_temp_f, schedule_id, planned_ticket_status, created_at, and updated_at. Exported or discarded drafts are absent.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact draft ID filter.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact ticket ID filter; matches CORRECTION or VOID drafts.",
+          "nullable": true,
+          "name": "ticket_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional NEW, CORRECTION, or VOID filter.",
+          "enum": [
+            "NEW",
+            "CORRECTION",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "draft_kind",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact order ID filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_id": "TD-2026-0002",
+                "draft_kind": "CORRECTION",
+                "ticket_id": "DT-2026-0188",
+                "base_ticket_version": 1,
+                "order_id": "CO-2026-0042",
+                "order_version": 1,
+                "project_id": "TUL-ARENA-2026",
+                "mix_id": "MD-17-2500",
+                "truck_id": "TRK-11",
+                "batch_time": "2026-06-16T12:45:00Z",
+                "quantity": 10.0,
+                "unit": "yd3",
+                "slump_in": 4.5,
+                "concrete_temp_f": 78.0,
+                "schedule_id": "DS-2026-0001",
+                "planned_ticket_status": "FINAL",
+                "created_at": "2026-06-16T13:00:00Z",
+                "updated_at": "2026-06-16T13:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_delivery_ticket",
+      "goal": "Create an unsent NEW delivery-ticket draft for one physical load so it can be reviewed and later exported.",
+      "behavior": "Creates an unsent NEW version-1 draft. Requires order_id and order_version to be the current received version and ACTIVE; truck_id to exist and be serviceable; quantity > 0 and <= truck capacity_yd3; and quantity not exceeding the order quantity minus the sum of current FINAL ticket versions already exported against that order version. If schedule_id is supplied, it must exist, be SCHEDULED, have no exported ticket, and match the order_id, order_version, and truck_id; otherwise omit it. Copies project_id and mix_id from the order; stores unit yd3 and planned_ticket_status FINAL; leaves ticket_id null until export. Batch_time may be a future planned time in a draft, but export enforces the clock and the 90-minute truck-exclusivity rule. A draft does not reserve the truck; a linked SCHEDULED schedule does. Returns the draft. Refuses stale or non-ACTIVE order, over-capacity, over-authorization, or invalid or mismatched schedule.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order business ID from list_concrete_orders.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current ACTIVE order version to ticket against.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Actual truck ID from list_reference_data.",
+          "name": "truck_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Actual batching time as ISO 8601 UTC date-time.",
+          "name": "batch_time",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Actual load volume in cubic yards; positive and within truck capacity.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "RedFork-recorded slump in inches; not a lab acceptance result.",
+          "name": "slump_in",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "RedFork-recorded concrete temperature in degrees Fahrenheit.",
+          "name": "concrete_temp_f",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional schedule ID; if supplied it must be SCHEDULED, unlinked and match the order version and truck.",
+          "nullable": true,
+          "name": "schedule_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "TD-2026-0001",
+            "draft_kind": "NEW",
+            "ticket_id": null,
+            "base_ticket_version": null,
+            "order_id": "CO-2026-0042",
+            "order_version": 1,
+            "project_id": "TUL-ARENA-2026",
+            "mix_id": "MD-17-2500",
+            "truck_id": "TRK-11",
+            "batch_time": "2026-06-16T12:45:00Z",
+            "quantity": 10.0,
+            "unit": "yd3",
+            "slump_in": 4.0,
+            "concrete_temp_f": 78.0,
+            "schedule_id": "DS-2026-0001",
+            "planned_ticket_status": "FINAL",
+            "created_at": "2026-06-16T12:46:00Z",
+            "updated_at": "2026-06-16T12:46:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ticket_draft_refused",
+              "message": "The delivery-ticket draft was refused and no state was changed.",
+              "field": "quantity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_ticket_correction",
+      "goal": "Create an unsent correction draft for the next version of an existing physical-load ticket.",
+      "behavior": "Creates an unsent CORRECTION draft for the next version of an existing ticket. Requires a current exported FINAL version and no open draft for that ticket_id; the current version must already be sent to both recipients. At least one of slump_in, concrete_temp_f, quantity, truck_id, batch_time must be supplied; omitted fields copy the current exported values. The order reference, project_id, and mix_id cannot change. Revalidates quantity > 0, truck serviceability, truck capacity, and, if batch_time is supplied, batch_time <= current_time. The draft does not reserve the truck; export checks 90-minute exclusivity against other effective allocations while excluding the same ticket_id's current version. Returns the draft with ticket_id and base_ticket_version set. Refuses a VOID current version, incomplete delivery, or no exported FINAL version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exported ticket ID from list_delivery_tickets.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Optional corrected recorded slump in inches.",
+          "nullable": true,
+          "name": "slump_in",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Optional corrected recorded concrete temperature in F.",
+          "nullable": true,
+          "name": "concrete_temp_f",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Optional corrected load volume in cubic yards; positive, within capacity.",
+          "nullable": true,
+          "name": "quantity",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected actual truck ID from list_reference_data.",
+          "nullable": true,
+          "name": "truck_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected batching transcription, ISO 8601 UTC, not future.",
+          "nullable": true,
+          "name": "batch_time",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "TD-2026-0002",
+            "draft_kind": "CORRECTION",
+            "ticket_id": "DT-2026-0188",
+            "base_ticket_version": 1,
+            "order_id": "CO-2026-0042",
+            "order_version": 1,
+            "project_id": "TUL-ARENA-2026",
+            "mix_id": "MD-17-2500",
+            "truck_id": "TRK-11",
+            "batch_time": "2026-06-16T12:45:00Z",
+            "quantity": 10.0,
+            "unit": "yd3",
+            "slump_in": 4.5,
+            "concrete_temp_f": 78.0,
+            "schedule_id": "DS-2026-0001",
+            "planned_ticket_status": "FINAL",
+            "created_at": "2026-06-16T13:00:00Z",
+            "updated_at": "2026-06-16T13:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "correction_not_preparable",
+              "message": "No correction draft can be prepared for this ticket in its current state.",
+              "field": "ticket_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_ticket_void",
+      "goal": "Create an unsent void draft for the next version of an existing ticket so a wrong ticket can be retired through the same handoff.",
+      "behavior": "Creates an unsent VOID draft for the next version of an existing ticket. Requires a current exported FINAL version, no open draft for that ticket_id, and both recipients already sent the current version. Copies all wire values, sets planned_ticket_status VOID and base_ticket_version. A VOID draft does not check truck exclusivity because exporting it will release the ticket's current FINAL truck allocation. Returns the draft. Refuses if the current version is already VOID, no exported FINAL exists, delivery is incomplete, or a draft is already open.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exported ticket ID from list_delivery_tickets.",
+          "name": "ticket_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "TD-2026-0003",
+            "draft_kind": "VOID",
+            "ticket_id": "DT-2026-0188",
+            "base_ticket_version": 1,
+            "order_id": "CO-2026-0042",
+            "order_version": 1,
+            "project_id": "TUL-ARENA-2026",
+            "mix_id": "MD-17-2500",
+            "truck_id": "TRK-11",
+            "batch_time": "2026-06-16T12:45:00Z",
+            "quantity": 10.0,
+            "unit": "yd3",
+            "slump_in": 4.0,
+            "concrete_temp_f": 78.0,
+            "schedule_id": "DS-2026-0001",
+            "planned_ticket_status": "VOID",
+            "created_at": "2026-06-16T13:05:00Z",
+            "updated_at": "2026-06-16T13:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "void_not_preparable",
+              "message": "No void draft can be prepared for this ticket in its current state.",
+              "field": "ticket_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_truck_load",
+      "goal": "Reserve a serviceable truck and planned batch time for the current ACTIVE order version without creating any peer record.",
+      "behavior": "Creates a local reservation only. Requires order_id and order_version to be the current received version and ACTIVE; truck_id to exist and be serviceable; planned_quantity > 0 and <= truck capacity_yd3; planned_batch_time >= current_time; and no 90-minute truck conflict. Effective allocations for this check are every SCHEDULED schedule at its planned_batch_time and every current FINAL delivery-ticket version at its batch_time for the same truck; a TICKETED schedule is represented only by its linked current FINAL ticket, and VOID or superseded versions do not occupy. A conflict exists when two allocation instants differ by less than 90 minutes, including identical instants; exactly 90 minutes apart is allowed. Stores status SCHEDULED and unit yd3. Returns the schedule record. Refuses unknown, not-current, or non-ACTIVE order; unknown or unserviceable truck; over-capacity; past time; or an overlapping truck allocation. No order or ticket is changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order business ID from list_concrete_orders.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current ACTIVE order version to reserve against.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Truck ID from list_reference_data.",
+          "name": "truck_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Planned batching time as ISO 8601 UTC date-time.",
+          "name": "planned_batch_time",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Planned load volume in cubic yards; positive and within capacity.",
+          "name": "planned_quantity",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schedule_id": "DS-2026-0001",
+            "order_id": "CO-2026-0042",
+            "order_version": 1,
+            "truck_id": "TRK-11",
+            "planned_batch_time": "2026-06-16T12:45:00Z",
+            "planned_quantity": 10.0,
+            "unit": "yd3",
+            "status": "SCHEDULED",
+            "ticket_id": null,
+            "created_at": "2026-06-15T13:05:00Z",
+            "updated_at": "2026-06-15T13:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "validation_error",
+              "message": "The schedule request was refused and no state was changed.",
+              "field": "planned_batch_time"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_delivery_ticket_draft",
+      "goal": "Edit an unsent NEW or CORRECTION draft before export without creating a peer version.",
+      "behavior": "Edits an existing unsent NEW or CORRECTION draft; VOID drafts are fixed. At least one of truck_id, batch_time, quantity, slump_in, concrete_temp_f must be supplied. Revalidates quantity > 0, truck serviceability and capacity, and, for a NEW draft with a linked schedule, refuses a truck_id change because that breaks the reservation; discard and recreate instead. Does not create a peer version and does not reserve a truck; export enforces the 90-minute truck-exclusivity rule. Returns the updated draft. A draft that has already been exported is no longer a draft and returns draft_not_found.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft ID from list_ticket_drafts or a prepare tool.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement actual truck ID from list_reference_data.",
+          "nullable": true,
+          "name": "truck_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement batching time as ISO 8601 UTC date-time.",
+          "nullable": true,
+          "name": "batch_time",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Optional replacement load volume in cubic yards.",
+          "nullable": true,
+          "name": "quantity",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Optional replacement recorded slump in inches.",
+          "nullable": true,
+          "name": "slump_in",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Optional replacement recorded concrete temperature in F.",
+          "nullable": true,
+          "name": "concrete_temp_f",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "TD-2026-0001",
+            "draft_kind": "NEW",
+            "ticket_id": null,
+            "base_ticket_version": null,
+            "order_id": "CO-2026-0042",
+            "order_version": 1,
+            "project_id": "TUL-ARENA-2026",
+            "mix_id": "MD-17-2500",
+            "truck_id": "TRK-11",
+            "batch_time": "2026-06-16T12:45:00Z",
+            "quantity": 10.0,
+            "unit": "yd3",
+            "slump_in": 4.5,
+            "concrete_temp_f": 78.0,
+            "schedule_id": "DS-2026-0001",
+            "planned_ticket_status": "FINAL",
+            "created_at": "2026-06-16T12:46:00Z",
+            "updated_at": "2026-06-16T12:50:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_editable",
+              "message": "The draft cannot be edited in its current state.",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_dispatch_schedule",
+      "goal": "Change a local truck reservation before any linked ticket is exported, keeping the same truck-exclusivity rule used by new reservations.",
+      "behavior": "Changes truck_id, planned_batch_time, or planned_quantity on a SCHEDULED schedule that has no exported ticket and no open NEW draft linked to it. At least one of those fields is required. Revalidates order current and ACTIVE, truck serviceability, truck capacity, planned time not in the past, and the same 90-minute truck-exclusivity rule against every other effective allocation: current FINAL ticket versions and other SCHEDULED schedules. This schedule itself is excluded; a TICKETED schedule is represented by its current FINAL ticket. Conflict means the proposed truck and planned_batch_time differ by less than 90 minutes from another effective allocation, including identical instants; exactly 90 minutes apart is allowed. Returns the updated schedule. Refuses TICKETED or CANCELLED schedules, a schedule with an open linked draft, or a proposed truck and time overlapping any other effective allocation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Schedule ID from list_dispatch_schedules.",
+          "name": "schedule_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement truck ID from list_reference_data.",
+          "nullable": true,
+          "name": "truck_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement planned batching time, ISO 8601 UTC.",
+          "nullable": true,
+          "name": "planned_batch_time",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Optional replacement planned volume in cubic yards.",
+          "nullable": true,
+          "name": "planned_quantity",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schedule_id": "DS-2026-0001",
+            "order_id": "CO-2026-0042",
+            "order_version": 1,
+            "truck_id": "TRK-14",
+            "planned_batch_time": "2026-06-16T12:50:00Z",
+            "planned_quantity": 10.0,
+            "unit": "yd3",
+            "status": "SCHEDULED",
+            "ticket_id": null,
+            "created_at": "2026-06-15T13:05:00Z",
+            "updated_at": "2026-06-15T13:06:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "schedule_not_updatable",
+              "message": "The schedule is not open for local update.",
+              "field": "schedule_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

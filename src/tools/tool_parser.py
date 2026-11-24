@@ -1,6 +1,7 @@
 import ast
 import json
 import logging
+import math
 import os
 
 import re
@@ -20,7 +21,45 @@ _JSON_SCALARS = (str, int, float, bool)
 _CHATML_MARKUP_RE = re.compile(r"<\|endoftext\|>|<\|im_end\|>|<\|im_start\|>(?:system|user|assistant)\n?")
 _DEEPSEEK_MARKUP_RE = re.compile(r"<｜begin▁of▁sentence｜>|<｜end▁of▁sentence｜>|<｜User｜>|<｜Assistant｜>")
 
+_GLM_MARKUP_RE = re.compile(
+    r"\[gMASK\]|<sop>|<\|(?:system|user|assistant|observation)\|>"
+    r"|<\|(?:begin|end)_of_(?:image|video|audio)\|>|<\|image\|>"
+)
+
 _DSML_TOKEN = r"[｜|]{1,2}DSML[｜|]{1,2}"
+
+
+def _assistant_action_bounds(text: str, start_token: str, end_token: str) -> tuple[int, int]:
+    """Exclude reasoning while preserving literal think tags in call arguments."""
+    wrappers = [
+        (start, end)
+        for start, end, _, _ in _tool_call_blocks(text, start_token, end_token)
+        if text.endswith(end_token, start, end)
+    ]
+    reasoning = [
+        match for match in re.finditer(r"</?think>", text)
+        if not any(start <= match.start() < end for start, end in wrappers)
+    ]
+    start = max((match.end() for match in reasoning if match.group() == "</think>"), default=0)
+    end = next((match.start() for match in reasoning if match.group() == "<think>" and match.start() >= start), len(text))
+    return start, end
+
+
+def _tool_call_blocks(text: str, start_token: str, end_token: str):
+    """Yield non-overlapping wrapper spans, including unfinished wrappers."""
+    if not start_token or not end_token:
+        return
+    start, end = 0, len(text)
+    while start < end:
+        begin = text.find(start_token, start, end)
+        if begin < 0:
+            return
+        content_start = begin + len(start_token)
+        close = text.find(end_token, content_start, end)
+        content_end = close if close >= 0 else end
+        block_end = close + len(end_token) if close >= 0 else end
+        yield begin, block_end, content_start, content_end
+        start = block_end
 
 
 def _to_jsonable(value):
@@ -88,6 +127,15 @@ class ToolParser(ABC):
     def count_tool_call_attempts(self, text: str) -> int:
         """Count tool-call attempts in text, parseable or not."""
         return text.count(self.tool_call_start_token)
+
+    def malformed_call_spans(self, text: str, tools: list = None) -> list[tuple[int, int]]:
+        """Character spans rejected by this parser, on assistant output only."""
+        action_start, action_end = _assistant_action_bounds(text, self.tool_call_start_token, self.tool_call_end_token)
+        return [
+            (start, end)
+            for start, end, _, _ in _tool_call_blocks(text, self.tool_call_start_token, self.tool_call_end_token)
+            if action_start <= start < end <= action_end and not self.extract_tool_calls(text[start:end], tools)
+        ]
 
     def reconstruct_trajectory(self, text: str, tools: list = None) -> list:
         """Reconstruct the tool-calling trajectory from text."""
@@ -175,6 +223,116 @@ class Qwen3ToolParser(ToolParser):
         )
 
 
+class NativeToolCall(ToolCall):
+    call_id: str
+
+
+RESPONSES_TOOL_FORMATS = (
+    "responses", "gpt6", "gpt-6", "gpt6_luna", "gpt-6-luna", "gpt6_sol", "gpt-6-sol", "gpt-6.1-sol",
+)
+
+
+class ResponsesToolParser(ToolParser):
+    """Read native function calls; SDK sessions retain the original Responses items."""
+
+    tool_call_start_token = ""
+    tool_call_end_token = ""
+    tool_response_start_token = ""
+    tool_response_end_token = ""
+
+    @staticmethod
+    def items(output) -> list:
+        if isinstance(output, str) or output is None:
+            return []
+        items = getattr(output, "new_items", getattr(output, "output", output))
+        if not isinstance(items, list):
+            raise TypeError("Expected structured Responses output items")
+        return [
+            raw if isinstance(raw, dict) else raw.model_dump()
+            for item in items
+            for raw in [getattr(item, "raw_item", item)]
+        ]
+
+    def extract_tool_calls(self, output, tools=None) -> list:
+        return [
+            NativeToolCall.model_validate(item)
+            for item in self.items(output)
+            if item.get("type") == "function_call"
+        ]
+
+    def format_tool_responses(self, responses: list) -> list:
+        return [
+            {
+                "type": "function_call_output",
+                "call_id": response["call_id"],
+                "output": response["result"] if isinstance(response["result"], str)
+                else json.dumps(response["result"], ensure_ascii=False, allow_nan=False),
+            }
+            for response in responses
+        ]
+
+    def count_tool_call_attempts(self, output) -> int:
+        return sum(item.get("type") == "function_call" for item in self.items(output))
+
+    def is_tool_call_attempt(self, output) -> bool:
+        return bool(self.count_tool_call_attempts(output))
+
+    def reconstruct_trajectory(self, output, tools=None) -> list:
+        if isinstance(output, str):
+            raise TypeError("Expected structured Responses output items, not a text transcript")
+        trajectory = []
+        pending = {}
+        seen = set()
+
+        def assistant_step():
+            if not trajectory or trajectory[-1]["role"] != "assistant":
+                trajectory.append({"role": "assistant", "content": "", "reasoning_content": "", "tools": []})
+            return trajectory[-1]
+
+        for item in self.items(output):
+            kind = item.get("type")
+            if kind == "function_call":
+                call = NativeToolCall.model_validate(item).model_dump()
+                if call["call_id"] in seen:
+                    raise ValueError(f"Duplicate native tool call id: {call['call_id']}")
+                seen.add(call["call_id"])
+                pending[call["call_id"]] = call["name"]
+                assistant_step()["tools"].append(call)
+            elif kind == "function_call_output":
+                if item["call_id"] not in pending:
+                    raise ValueError(f"Unmatched native tool result: {item['call_id']}")
+                if not trajectory or trajectory[-1]["role"] != "tool":
+                    trajectory.append({"role": "tool", "content": "", "tools": []})
+                trajectory[-1]["tools"].append({
+                    "name": pending.pop(item["call_id"]),
+                    "call_id": item["call_id"], "result": item["output"],
+                })
+            elif kind == "message" and item.get("role") == "assistant":
+                content = "\n".join(
+                    part["text"] for part in item.get("content", [])
+                    if part.get("type") == "output_text"
+                )
+                step = assistant_step()
+                step["content"] = "\n".join(text for text in (step["content"], content) if text)
+            elif kind == "reasoning":
+                summary = "\n".join(part["text"] for part in item.get("summary", []) if part.get("type") == "summary_text")
+                if summary:
+                    step = assistant_step()
+                    step["reasoning_content"] = "\n".join(text for text in (step["reasoning_content"], summary) if text)
+        if pending:
+            raise ValueError("Native trajectory has tool calls without results")
+        # Host replay pairs results positionally, so restore call order.
+        for index, step in enumerate(trajectory):
+            if step["role"] != "tool":
+                continue
+            calls = trajectory[index - 1]["tools"]
+            results = {result["call_id"]: result for result in step["tools"]}
+            if set(results) != {call["call_id"] for call in calls}:
+                raise ValueError("Native trajectory has an incomplete tool batch")
+            step["tools"] = [results[call["call_id"]] for call in calls]
+        return trajectory
+
+
 class DeepSeek_V4ToolParser(ToolParser):
     """Tool call support for DeepSeek-V4.
     Adapted from https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/blob/main/encoding/README.md
@@ -234,8 +392,9 @@ class DeepSeek_V4ToolParser(ToolParser):
         self._dsml_keyword_re = re.compile(
             rf"<{_DSML_TOKEN}\s*(?:(?!(?:tool_calls|invoke|parameter)\b)[A-Za-z_]+\s+)?(name=\"[^\"]*\"[^<>]*)>"
         )
-        self._dsml_prefix_re = re.compile(
-            rf"(</?){_DSML_TOKEN}(?=(?:tool_calls|invoke|parameter)\b)"
+        self._dsml_tag_prefix_re = re.compile(
+            rf"(?P<open></?){_DSML_TOKEN}\s*"
+            rf"(?P<tag>tool_calls|calls|invoke|parameter)\b"
         )
         self._dsml_splice_re = re.compile(rf"(?<=[A-Za-z_]){_DSML_TOKEN}(?=[A-Za-z_])")
         # Bare `</｜DSML｜>` and corrupted-word closers (`</｜｜DSML｜｜alue>`, matching the
@@ -262,7 +421,12 @@ class DeepSeek_V4ToolParser(ToolParser):
             return f"<{'parameter' if 'string=' in attrs else 'invoke'} {attrs}>"
 
         text = self._dsml_keyword_re.sub(_keyword, text)
-        text = self._dsml_prefix_re.sub(r"\1", text)
+        text = self._dsml_tag_prefix_re.sub(
+            lambda m: m.group("open") + (
+                "tool_calls" if m.group("tag") == "calls" else m.group("tag")
+            ),
+            text,
+        )
         text = self._dsml_splice_re.sub("", text)
         if self._dsml_bare_close_re.search(text):
             # A bare </｜DSML｜> closes the innermost open tag.
@@ -285,8 +449,35 @@ class DeepSeek_V4ToolParser(ToolParser):
             text = "".join(parts)
         return text
 
+    @staticmethod
+    def _load_strict_json(text: str):
+        def unique_object(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError(f"Duplicate JSON key: {key!r}")
+                result[key] = value
+            return result
+
+        def reject_constant(value):
+            raise ValueError(f"Invalid JSON constant: {value}")
+
+        def finite_float(value):
+            number = float(value)
+            if not math.isfinite(number):
+                reject_constant(value)
+            return number
+
+        return json.loads(text, object_pairs_hook=unique_object, parse_constant=reject_constant,
+                          parse_float=finite_float)
+
     def extract_tool_calls(self, text, tools=None) -> list:
         text = self._normalize_dsml(text)
+        # Complete invoke spans include literal markup in their argument values.
+        residue = self.invoke_regex.sub("", text)
+        if re.search(r"</?(?:invoke|parameter)\b", residue) or self._dsml_residue_re.search(residue):
+            logger.warning("Malformed invoke/parameter markup, rejecting tool call batch")
+            return []
         tool_calls = []
         for invoke in self.invoke_regex.finditer(text):
             name = invoke.group("name")
@@ -294,45 +485,47 @@ class DeepSeek_V4ToolParser(ToolParser):
             arguments = {}
             params = list(self.parameter_regex.finditer(body))
             if params:
+                if self.parameter_regex.sub("", body).strip():
+                    logger.warning("⚠️ Malformed parameter markup, rejecting tool call batch")
+                    return []
                 for param in params:
                     key = param.group("key")
-                    if not key:
-                        # <parameter name=""> — drop the malformed parameter but
-                        # keep the surrounding call.
-                        continue
+                    if not key or key in arguments:
+                        logger.warning("Empty or duplicate parameter name, rejecting tool call batch")
+                        return []
                     raw = param.group("value")
                     is_str = param.group("is_str")
                     if is_str == "true":
                         # string="true" -> value is a raw string, kept verbatim.
                         arguments[key] = raw
                     else:
-                        # string="false" -> value is JSON; attribute omitted ->
-                        # best-effort JSON. Fall back to the raw string on
-                        # invalid JSON so one bad parameter does not discard the
-                        # whole tool call.
+                        # Explicit non-string values must be valid JSON. Reject
+                        # the whole batch before any calls can execute; an
+                        # omitted attribute retains best-effort decoding.
                         try:
-                            arguments[key] = json.loads(raw)
+                            arguments[key] = self._load_strict_json(raw) if is_str == "false" else json.loads(raw)
                         except Exception:
                             if is_str == "false":
-                                logger.error(f"⚠️ Parameter '{key}' is not valid JSON, keeping raw string")
+                                logger.warning("⚠️ Parameter '%s' is not valid JSON, rejecting tool call batch", key)
+                                return []
                             arguments[key] = raw
             else:
                 # No <parameter> tags: either a parameter-less call (empty body
                 # -> {}) or the direct-JSON body variant <invoke ...>{...}</...>.
-                # Orphan <parameter>/</parameter> fragments (broken markup with
-                # no recoverable key/value) are junk, not JSON.
-                stripped = re.sub(r"</?parameter[^<>]*>", "", body).strip()
+                # Other content must be a complete JSON object; never discard
+                # malformed parameter fragments and dispatch an altered call.
+                stripped = body.strip()
                 if not stripped:
                     arguments = {}
                 else:
                     try:
-                        parsed = json.loads(stripped)
+                        parsed = self._load_strict_json(stripped)
                         if not isinstance(parsed, dict):
                             raise ValueError("Tool call body is not a JSON object")
                         arguments = parsed
                     except Exception as e:
                         logger.error(f"⚠️ Failed to parse tool call: {e}")
-                        continue
+                        return []
             tool_calls.append(ToolCall(name=name, arguments=json.dumps(arguments, ensure_ascii=False)))
 
         return tool_calls
@@ -356,13 +549,11 @@ class DeepSeek_V4ToolParser(ToolParser):
         return len(re.findall(r"<invoke[\s>]", self._normalize_dsml(text)))
 
     def is_tool_call_attempt(self, text: str) -> bool:
+        # Any DSML residue, or a stray canonical tag left after normalization, signals an (unparseable) attempt.
+        if self._dsml_any_re.search(text):
+            return True
         text = self._normalize_dsml(text)
-        # Leftover DSML tag residue still signals an (unparseable) attempt.
-        return (
-            self.tool_call_start_token in text
-            or 'invoke name="' in text
-            or bool(self._dsml_any_re.search(text))
-        )
+        return self.tool_call_start_token in text or bool(self._dsml_tag_scan_re.search(text))
 
 
 class Qwen35ToolParser(ToolParser):
@@ -406,8 +597,24 @@ class Qwen35ToolParser(ToolParser):
             name = fn.get("name")
             props = (fn.get("parameters") or {}).get("properties") or {}
             if name:
-                types[name] = {k: v.get("type") for k, v in props.items()}
+                types[name] = {k: Qwen35ToolParser._schema_type(v) for k, v in props.items()}
         return types
+
+    @staticmethod
+    def _schema_type(schema: dict):
+        """A property's ``type``, or its ``anyOf``/``oneOf`` member types as a union.
+
+        Pydantic renders ``Optional[str]`` as ``anyOf: [{type: string}, {type: null}]``
+        with no top-level ``type``; without this the value would be JSON-decoded.
+        """
+        if schema.get("type") is not None:
+            return schema["type"]
+        members = schema.get("anyOf") or schema.get("oneOf") or []
+        types = []
+        for member in members:
+            member_type = member.get("type") if isinstance(member, dict) else None
+            types.extend(member_type if isinstance(member_type, list) else [member_type] if member_type else [])
+        return types or None
 
     @staticmethod
     def _strip_newlines(value: str) -> str:
@@ -524,17 +731,130 @@ class Qwen35ToolParser(ToolParser):
     def count_tool_call_attempts(self, text: str) -> int:
         return text.count("<function=")
 
+    def malformed_call_spans(self, text: str, tools: list = None) -> list[tuple[int, int]]:
+        """Find bad individual calls without blaming valid parallel calls.
+
+        Keep the execution parser's recovery of missing closing tags. A bare
+        function outside a tool_call wrapper remains an unparseable attempt.
+        """
+        spans = []
+        bounds = _assistant_action_bounds(text, self.tool_call_start_token, self.tool_call_end_token)
+        blocks = list(_tool_call_blocks(text, self.tool_call_start_token, self.tool_call_end_token))
+        covered = [(start, end) for start, end, _, _ in blocks]
+        for start, end, content_start, content_end in blocks:
+            if start < bounds[0] or end > bounds[1]:
+                continue
+            # Match exactly what execution parses. A literal <function= inside
+            # an argument is part of its enclosing call, not another attempt.
+            functions = list(self.function_regex.finditer(text, content_start, content_end))
+            if not functions:
+                spans.append((start, end))
+                continue
+            for function in functions:
+                begin, finish = function.span()
+                fragment = function.group()
+                wrapped = self.tool_call_start_token + fragment + self.tool_call_end_token
+                if not self.extract_tool_calls(wrapped, tools):
+                    spans.append((begin, finish))
+
+        start, end = bounds
+        for function in re.finditer(r"<function=", text[start:end]):
+            begin = start + function.start()
+            if any(left <= begin < right for left, right in covered):
+                continue
+            close = text.find("</function>", begin, end)
+            next_function = text.find("<function=", begin + len("<function="), end)
+            next_wrapper = text.find(self.tool_call_start_token, begin, end)
+            limits = [value for value in (next_function, next_wrapper) if value >= 0]
+            limit = min(limits, default=end)
+            finish = close + len("</function>") if 0 <= close < limit else limit
+            spans.append((begin, finish))
+        return sorted(spans)
+
     def is_tool_call_attempt(self, text: str) -> bool:
         # A bare <function= block with a broken <tool_call> wrapper is still an attempt.
         return self.tool_call_start_token in text or "<function=" in text
 
 
+class GLM53ToolParser(ToolParser):
+    """Tool-call support for GLM-5.3-Flash's native GLM XML dialect.
+
+    GLM-5.3-Flash uses the same compact tool-call wire format as GLM-4.7::
+
+        <tool_call>get_weather<arg_key>city</arg_key><arg_value>Beijing</arg_value></tool_call>
+
+    The function name may be adjacent to the first ``<arg_key>`` tag, calls with
+    no arguments contain only the function name, and parallel calls may be
+    adjacent. Argument values are untyped on the wire, so a supplied tool schema
+    is used to recover JSON types; without one, values are decoded best-effort.
+
+    Adapted from the official GLM-5.3-Flash chat template and the vLLM/SGLang
+    ``glm47`` parser family.
+    """
+
+    def __init__(self):
+        self.tool_call_start_token: str = "<tool_call>"
+        self.tool_call_end_token: str = "</tool_call>"
+        self.tool_response_start_token: str = "<tool_response>"
+        self.tool_response_end_token: str = "</tool_response>"
+        self.chat_markup_regex = _GLM_MARKUP_RE
+        self.tool_call_regex = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
+        self.argument_regex = re.compile(
+            r"<arg_key>(?P<key>.*?)</arg_key>\s*"
+            # A skipped opening <arg_value> token has been observed in real GLM
+            # generations; the unambiguous closing tag still lets us recover it.
+            r"(?:<arg_value>)?(?P<value>.*?)</arg_value>",
+            re.DOTALL,
+        )
+
+    def extract_tool_calls(self, text, tools=None) -> list:
+        param_types = Qwen35ToolParser._param_types(tools)
+        tool_calls = []
+        for match in self.tool_call_regex.finditer(text):
+            body = match.group(1)
+            first_arg = body.find("<arg_key>")
+            name = (body if first_arg == -1 else body[:first_arg]).strip()
+            if not name:
+                logger.error("⚠️ Failed to parse GLM tool call: missing function name")
+                continue
+
+            arguments = {}
+            schema = param_types.get(name, {})
+            args_body = "" if first_arg == -1 else body[first_arg:]
+            for argument in self.argument_regex.finditer(args_body):
+                key = argument.group("key").strip()
+                if not key:
+                    continue
+                value = argument.group("value")
+                arguments[key] = Qwen35ToolParser._coerce(value, schema.get(key))
+
+            # A call with no argument tags is a valid zero-argument call. If an
+            # argument tag was attempted, however, require every remaining byte
+            # to belong to a complete key/value pair rather than silently
+            # executing a call with missing required arguments.
+            residue = self.argument_regex.sub("", args_body).strip()
+            if residue:
+                logger.error("⚠️ Failed to parse GLM tool call '%s': malformed argument markup", name)
+                continue
+
+            tool_calls.append(ToolCall(name=name, arguments=json.dumps(arguments, ensure_ascii=False)))
+        return tool_calls
+
+    def format_tool_responses(self, responses: list) -> str:
+        return "\n".join(
+            f"<tool_response>{result}</tool_response>"
+            for result in self._normalize_responses(responses)
+        )
 TOOL_PARSERS_MAPPING: dict[str, type[ToolParser]] = {
     "qwen3": Qwen3ToolParser,
     "hermes": Qwen3ToolParser,
     "qwen35": Qwen35ToolParser,
     "qwen3_coder": Qwen35ToolParser,
+    "mimo": Qwen35ToolParser,
+    "mimo_v26": Qwen35ToolParser,
     "deepseek_v4": DeepSeek_V4ToolParser,
+    "glm53": GLM53ToolParser,
+    **dict.fromkeys(RESPONSES_TOOL_FORMATS, ResponsesToolParser),
 }
 
 
@@ -545,5 +865,3 @@ def get_tool_parser(name: str) -> ToolParser:
     if key not in TOOL_PARSERS_MAPPING:
         raise ValueError(f"❌ Unknown tool parser '{name}'. Available: {sorted(TOOL_PARSERS_MAPPING)}.")
     return TOOL_PARSERS_MAPPING[key]()
-
-

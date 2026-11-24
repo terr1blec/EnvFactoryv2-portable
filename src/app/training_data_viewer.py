@@ -1,4 +1,4 @@
-"""Training-data viewer app: swift SFT rows at /sft, verl RL rows at /rl.
+"""Training-data viewer app: swift SFT rows at /sft, slime RL rows at /rl.
 
 Shows what ``src/data/process_data.py`` made of the generated corpus — one row per
 training example, rendered as the message stream the trainer sees, along two axes:
@@ -6,8 +6,7 @@ training example, rendered as the message stream the trainer sees, along two axe
 and *supervision* (frozen vs. trainable, per message).
 
 * ``/sft`` — MS-Swift agent format (``messages`` + ``tools``), from ``data/sft``.
-* ``/rl``  — verl rollout rows (``prompt`` / ``envs`` / ``reward_model`` /
-  ``extra_info``), from ``data/rl``.
+* ``/rl``  — slime rollout rows (``prompt`` / ``label`` / ``metadata``), from ``data/rl``.
 
 Dataset files run to hundreds of MB, so the render path never reads one whole: a
 byte-offset index gives random access, a page parses only the rows it shows, and a
@@ -52,14 +51,14 @@ FORMATS = {
     'rl': {
         'key': 'rl',
         'label': 'RL',
-        'title': 'verl RL',
+        'title': 'slime RL',
         'icon': 'fa-dice',
         'folder': 'rl',
         'enabled': True,
-        'note': ('verl rollout rows: a frozen prompt, plus the gold tool calls, states '
+        'note': ('slime rollout rows: a frozen prompt, plus the gold tool calls, states '
                  'and grade function the reward is computed from.'),
-        'build_flag': '--rl_output_train_path',
-        'build_name': 'toolagent_train.jsonl',
+        'build_flag': '--slime_output_train_path',
+        'build_name': 'toolagent_slime_train.jsonl',
     },
 }
 DEFAULT_FORMAT = 'sft'
@@ -478,13 +477,9 @@ def normalize_sft_row(raw, index):
     }
 
 
-# ---------- RL (verl) ----------
+# ---------- RL (slime) ----------
 def _rl_json(value, default):
-    """Parse a verl column carried as a JSON string, tolerating an already-parsed one.
-
-    The converter serializes these so HF ``datasets`` infers a flat string column
-    rather than unifying one struct schema across every environment.
-    """
+    """A row value as an object; frozen history may still carry JSON-string arguments."""
     if isinstance(value, str):
         try:
             return json.loads(value)
@@ -495,13 +490,13 @@ def _rl_json(value, default):
 
 def _rl_envs(raw):
     """The environment names a row's tools are drawn from."""
-    envs = _rl_json(raw.get('envs'), [])
-    return [str(e) for e in envs] if isinstance(envs, list) else []
+    envs = (raw.get('metadata') or {}).get('envs') or []
+    return [str(e) for e in envs] if isinstance(envs, (list, dict)) else []
 
 
 def _rl_gold_calls(raw):
     """The gold tool-call sequence the trace reward matches a rollout against."""
-    calls = _rl_json((raw.get('reward_model') or {}).get('ground_truth'), [])
+    calls = (raw.get('label') or {}).get('ground_truth') or []
     return calls if isinstance(calls, list) else []
 
 
@@ -522,12 +517,12 @@ def _rl_call_name(call):
     return call.get('name') or (call.get('function') or {}).get('name') or ''
 
 
-def validate_rl_row(raw, prompt, envs, gold_calls, extra_info):
+def validate_rl_row(raw, prompt, envs, gold_calls, metadata):
     """Structural problems that would make a row bad RL data.
 
-    The invariants ``convert_to_verl_format`` holds, plus those ``RLHFDataset`` and
-    ``ToolAgentLoop`` rely on — a row whose gold calls are not namespaced to its
-    envs trains against a reward that can never fire.
+    The invariants ``convert_to_slime_format`` holds, plus those the slime rollout
+    relies on — a row whose gold calls are not namespaced to its envs trains against
+    a reward that can never fire.
     """
     warnings = []
     if not prompt:
@@ -539,8 +534,6 @@ def validate_rl_row(raw, prompt, envs, gold_calls, extra_info):
     if any(not _text_of(m).strip() and not m.get('tool_calls') for m in prompt):
         warnings.append('prompt contains a blank-content message')
 
-    if not isinstance(raw.get('envs'), str):
-        warnings.append('envs is not a JSON string — the dataset loader parses it as one')
     if not envs:
         warnings.append('no environments listed — every row is dropped by the tool-config filter')
 
@@ -559,14 +552,14 @@ def validate_rl_row(raw, prompt, envs, gold_calls, extra_info):
         if warnings and warnings[-1].startswith(('gold call', 'a gold tool call')):
             break
 
-    initial = _rl_json(extra_info.get('initial_state'), None)
+    initial = metadata.get('initial_state')
     if not isinstance(initial, dict) or not initial:
         warnings.append('initial_state is not a non-empty JSON object')
-    elif envs and set(initial) != set(envs):
+    elif envs and not set(envs).issubset(initial):
         warnings.append('envs and initial_state disagree on which environments are present')
-    if not isinstance(_rl_json(extra_info.get('final_state'), None), dict):
+    if not isinstance(metadata.get('final_state'), dict):
         warnings.append('final_state is not a JSON object — the state reward has nothing to compare')
-    if not extra_info.get('grade_fcn'):
+    if not metadata.get('grade_fcn'):
         warnings.append('no grade function — this row is scored by the trace reward alone')
 
     # The converter stringifies arguments when freezing history and the chat
@@ -578,13 +571,13 @@ def validate_rl_row(raw, prompt, envs, gold_calls, extra_info):
 
 
 def summarize_rl_row(raw, index):
-    """Compact header for one verl RL row.
+    """Compact header for one slime RL row.
 
     With no trainable messages to count, this measures the reward inputs instead.
     """
     prompt = raw.get('prompt') or []
-    extra_info = raw.get('extra_info') or {}
-    metrics = extra_info.get('metrics') or {}
+    metadata = raw.get('metadata') or {}
+    metrics = metadata.get('metrics') or {}
     envs = _rl_envs(raw)
     gold_calls = _rl_gold_calls(raw)
 
@@ -599,15 +592,14 @@ def summarize_rl_row(raw, index):
     if query is not None and query.get('role') != 'user':
         query = None
 
-    judge_acc = float(metrics.get('judge_acc') or 0.0)
-    grade_acc = float(metrics.get('grade_acc') or 0.0)
     grade_reward = float(metrics.get('grade_score') or 0.0)
+    difficulty = str((metadata.get('difficulty') or {}).get('level') or 'unrated')
 
     pills = [_pill('pill-ok' if gold_calls else 'pill-bad', 'fa-bullseye',
                    f'{len(gold_calls)} gold calls')]
     if history:
         pills.append(_pill('pill-muted', 'fa-clock-rotate-left', f'{history} history'))
-    pills.append(_pill('pill-mode', 'fa-gavel', f'judge {judge_acc:.2f}'))
+    pills.append(_pill('pill-mode', 'fa-gauge-high', difficulty))
     pills.append(_pill('pill-mode', 'fa-star', f'grade {grade_reward:.2f}'))
     pills.extend(_pill('pill-env', 'fa-cube', env) for env in envs)
 
@@ -618,25 +610,24 @@ def summarize_rl_row(raw, index):
         'n_envs': len(envs),
         'n_history': history,
         'has_history': history > 0,
-        'n_graded': 1 if extra_info.get('grade_fcn') else 0,
-        'judge_acc': judge_acc,
-        'grade_acc': grade_acc,
+        'n_graded': 1 if metadata.get('grade_fcn') else 0,
         'grade_reward': grade_reward,
+        'difficulty': difficulty,
         'headline': (f'{len(gold_calls)} gold calls · {len(prompt)} prompt messages · '
                      f"{len(envs)} env{'' if len(envs) == 1 else 's'}"),
         'pills': pills,
         'query': _truncate(_text_of(query) if query else ''),
-        'warnings': validate_rl_row(raw, prompt, envs, gold_calls, extra_info),
+        'warnings': validate_rl_row(raw, prompt, envs, gold_calls, metadata),
     }
 
 
 def normalize_rl_row(raw, index):
-    """Full render payload for one verl RL row: the prompt, then the reward inputs.
+    """Full render payload for one slime RL row: the prompt, then the reward inputs.
 
     The prompt uses the same message stream as SFT, minus the loss flags.
     """
     prompt = raw.get('prompt') or []
-    extra_info = raw.get('extra_info') or {}
+    metadata = raw.get('metadata') or {}
     history_end = _rl_history_end(prompt)
 
     messages = []
@@ -668,8 +659,8 @@ def normalize_rl_row(raw, index):
             add(role or 'message', text, history=history)
 
     gold_calls = _rl_gold_calls(raw)
-    initial_state = _rl_json(extra_info.get('initial_state'), {})
-    final_state = _rl_json(extra_info.get('final_state'), {})
+    initial_state = metadata.get('initial_state') or {}
+    final_state = metadata.get('final_state') or {}
 
     extras = []
     if gold_calls:
@@ -685,10 +676,10 @@ def normalize_rl_row(raw, index):
         extras.append(_extra_block(
             'state', 'fa-database', f'{label} ({_human_size(len(body))}{": " + keys if keys else ""})',
             body, position='after'))
-    if extra_info.get('grade_fcn'):
+    if metadata.get('grade_fcn'):
         extras.append(_extra_block(
             'grade', 'fa-scale-balanced', 'Grade Function',
-            extra_info['grade_fcn'], position='after'))
+            metadata['grade_fcn'], position='after'))
 
     return {
         'index': index,
@@ -724,8 +715,6 @@ def _rl_derived(totals, n_rows):
         'avg_gold_calls': totals['n_gold_calls'] / n_rows,
         'avg_envs': totals['n_envs'] / n_rows,
         'avg_history': totals['n_history'] / n_rows,
-        'avg_judge_acc': totals['judge_acc'] / n_rows,
-        'avg_grade_acc': totals['grade_acc'] / n_rows,
         'avg_grade_reward': totals['grade_reward'] / n_rows,
     }
 
@@ -753,7 +742,7 @@ _STATS_SPECS = {
     },
     'rl': {
         'totals': ('n_gold_calls', 'n_envs', 'n_history', 'n_graded',
-                   'judge_acc', 'grade_acc', 'grade_reward'),
+                   'grade_reward'),
         'derive': _rl_derived,
         'columns': [
             {'key': 'n_rows', 'label': 'Rows', 'fmt': 'int',
@@ -764,10 +753,6 @@ _STATS_SPECS = {
              'tip': "The average number of environments a row's tools are drawn from. Rows naming an environment absent from the tool config are dropped by the dataset loader."},
             {'key': 'avg_history', 'label': 'Avg history', 'fmt': 'avg',
              'tip': 'The average number of replayed blocks per prompt — the earlier turns of the same conversation, frozen ahead of the query. Zero on first turns.'},
-            {'key': 'avg_judge_acc', 'label': 'Judge acc', 'fmt': 'avg',
-             'tip': "The average judge pass rate across the task's attempts during generation. Low means the task was hard for the generator, which is what makes it worth training on."},
-            {'key': 'avg_grade_acc', 'label': 'Grade acc', 'fmt': 'avg',
-             'tip': "The average grade reward across the task's attempts during generation."},
             {'key': 'avg_grade_reward', 'label': 'Grade reward', 'fmt': 'avg',
              'tip': 'The average grade reward of the gold attempt each row was built from. Near 1.00 by construction, since the gold attempt is the one that passed.'},
             {'key': 'n_graded', 'label': 'Graded', 'fmt': 'int',
@@ -792,7 +777,8 @@ def aggregate_row_stats(format_key, summaries):
     for summary in summaries:
         n_rows += 1
         for key in spec['totals']:
-            totals[key] += summary.get(key, 0)
+            value = summary.get(key)
+            totals[key] += value or 0
         n_warnings += 1 if summary.get('warnings') else 0
 
     if not n_rows:

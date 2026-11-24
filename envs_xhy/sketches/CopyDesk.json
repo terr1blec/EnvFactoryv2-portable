@@ -1,0 +1,1917 @@
+{
+  "name": "CopyDesk",
+  "description": "The Arden Falls assigning editor's review and publication desk: reads submitted story revisions against current source quote checks, returns or approves each edition with a reasoned decision, plans and orders English and Spanish editions for scheduled publication, mirrors the public post's per-edition history, and approves edition-bound correction wording.",
+  "domain": "general",
+  "entities": [
+    {
+      "name": "ReviewSubmission",
+      "role": "CopyDesk's immutable mirror of one StoryDesk revision submitted for review; the unit the assigning editor reads and decides on.",
+      "visibility": "direct",
+      "lifecycle": "Created only by record_review_submission (once per revision_reference), read by list_review_queue and get_review_packet, and moved from submitted to returned by return_revision or to approved by approve_revision; approved and returned are terminal and never rewritten.",
+      "fields": [
+        {
+          "name": "revision_reference",
+          "type": "string",
+          "description": "StoryDesk's identity for the submitted revision, e.g. eastside-lead-lines-r2; unique, fixed input, re-recording refused."
+        },
+        {
+          "name": "story_reference",
+          "type": "string",
+          "description": "StoryDesk story case reference, e.g. eastside-lead-lines; links this submission to the edition plan, decisions, orders and post records."
+        },
+        {
+          "name": "assignment_reference",
+          "type": "string",
+          "description": "TipLine assignment the story case was opened from, carried through from StoryDesk."
+        },
+        {
+          "name": "slug",
+          "type": "string",
+          "description": "Story slug inherited from the TipLine assignment."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Numbered revision within the story, as submitted by StoryDesk."
+        },
+        {
+          "name": "edition",
+          "type": "string",
+          "description": "Closed edition label: en (English, primary) or es (Spanish)."
+        },
+        {
+          "name": "language_tag",
+          "type": "string",
+          "description": "Derived from edition: en-US for en, es-US for es."
+        },
+        {
+          "name": "byline",
+          "type": "string",
+          "description": "Reporter byline as submitted; usable as a review-queue filter and shown on the publication order readback."
+        },
+        {
+          "name": "headline",
+          "type": "string",
+          "description": "Headline of this revision, frozen at submission."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Body text of this revision, frozen at submission; never edited in CopyDesk."
+        },
+        {
+          "name": "translated_by",
+          "type": "string",
+          "description": "Translator identity; null for en, required for es."
+        },
+        {
+          "name": "derived_from_revision_reference",
+          "type": "string",
+          "description": "The approved English revision an es submission was translated from; null for en, required for es."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "RFC 3339 instant StoryDesk submitted the revision; the review-queue time window filter uses it."
+        },
+        {
+          "name": "filing_due_at",
+          "type": "string",
+          "description": "Filing deadline inherited from the assignment's filing window."
+        },
+        {
+          "name": "late_submission",
+          "type": "boolean",
+          "description": "Lateness as asserted by StoryDesk; CopyDesk stores it and does not recompute it."
+        },
+        {
+          "name": "verification_questions",
+          "type": "array",
+          "description": "Frozen open questions submitted with the revision; never citations and never satisfy the approval gate."
+        },
+        {
+          "name": "citations",
+          "type": "array",
+          "description": "One entry per attribution: quote_check_reference, source_reference, source_revision_id, anchor_type (page|timecode), page_anchor {page,line_start,line_end} or timecode_range {start,end}, checked_wording, check_language, quoted_wording (this edition's wording, translated for es), claim_summary, standing_at_submission."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "submitted while awaiting a decision; returned or approved once decided; immutable after approved."
+        }
+      ]
+    },
+    {
+      "name": "QuoteCheckStanding",
+      "role": "Append-only mirror of SourceIndex's citable status per quote check, so a superseded or withdrawn source turns a citation stale here without CopyDesk re-reading the library.",
+      "visibility": "indirect",
+      "lifecycle": "Rows appended by record_quote_check_standing only; each call makes its row the governing one and demotes earlier rows. Read inside get_review_packet citations and as the stale_citation flag in get_story_publication_state. A check with no row at all is treated as citable.",
+      "fields": [
+        {
+          "name": "quote_check_reference",
+          "type": "string",
+          "description": "SourceIndex quote-check identity cited by a submission, e.g. qc_0001."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "citable, stale, withdrawn or superseded; only citable permits approval."
+        },
+        {
+          "name": "source_revision_id",
+          "type": "string",
+          "description": "SourceIndex document or transcript revision the check was recorded against; a reissue creates a new revision id."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "RFC 3339 instant the standing takes effect, supplied by SourceIndex."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "RFC 3339 instant CopyDesk mirrored the row (current clock)."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "SourceIndex's short reason, e.g. utility notice reissued at 1,450 service lines."
+        },
+        {
+          "name": "governing",
+          "type": "boolean",
+          "description": "True only for the latest effective row per quote check; the governing row, not a submission snapshot, decides approvability and the stale_citation flag."
+        }
+      ]
+    },
+    {
+      "name": "ReviewDecision",
+      "role": "The editor's reasoned decision on exactly one submission and one edition; append-only so a later revision gets its own decision and an approval of one edition never implies the other.",
+      "visibility": "direct",
+      "lifecycle": "Created by return_revision or approve_revision; read in get_review_packet (prior decisions on the story's earlier revisions) and in get_story_publication_state as the decision behind each approved edition. Never edited or deleted; a wrong approval is handled by withdrawing its order and approving the correct revision.",
+      "fields": [
+        {
+          "name": "decision_reference",
+          "type": "string",
+          "description": "CopyDesk-minted identity, e.g. dec_0001, carried onto the publication order."
+        },
+        {
+          "name": "revision_reference",
+          "type": "string",
+          "description": "The submission decided."
+        },
+        {
+          "name": "edition",
+          "type": "string",
+          "description": "Edition label of the decided submission: en or es."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "returned or approved."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "From the decision reason catalog: return codes (STALE_SOURCE, UNCITED_ATTRIBUTION, TRANSLATION_BASIS_MISSING, CITATION_SET_MISMATCH, QUOTE_WORDING_MISMATCH, FIGURE_ERROR, FACTUAL_ERROR, STYLE, HEADLINE, BYLINE, LATE_FILING) or approval codes (SOURCES_CURRENT, TRANSLATION_CURRENT)."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Editor's reasoning; required for a return, optional for an approval."
+        },
+        {
+          "name": "required_fixes",
+          "type": "array",
+          "description": "Return only: the fixes the reporter or translator must make; empty on approval."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "RFC 3339 instant of the decision (current clock)."
+        },
+        {
+          "name": "decided_by",
+          "type": "string",
+          "description": "The signed-in assigning editor."
+        }
+      ]
+    },
+    {
+      "name": "EditionPlan",
+      "role": "Per-story edition plan: which editions the editor requires, which revision each approved edition came from, and each edition's status through decision, order and publication.",
+      "visibility": "direct",
+      "lifecycle": "Created or advanced by approve_revision (marks the decided edition revision_approved, keeps en primary, records the other edition as required with translation_required=true) and by order_translated_edition (records the es requirement and its translation basis revision); advanced to ordered by issue_publication_order and to published by record_post_edition_state. Read in get_review_packet and get_story_publication_state. Status is always derived from decisions, live orders and post receipts, never set directly by a caller.",
+      "fields": [
+        {
+          "name": "story_reference",
+          "type": "string",
+          "description": "Story the plan belongs to; one plan per story."
+        },
+        {
+          "name": "primary_edition",
+          "type": "string",
+          "description": "Always en; English is the primary edition."
+        },
+        {
+          "name": "required_editions",
+          "type": "array",
+          "description": "Per edition: edition label, language_tag, translation_required (boolean), status (required | revision_approved | ordered | published), approved_revision_reference (null until approved), translation_basis_revision_reference (the approved en revision a translation must derive from; null for en), updated_at."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "RFC 3339 instant of the last plan change."
+        }
+      ]
+    },
+    {
+      "name": "PublicationOrder",
+      "role": "The handoff to FrontPage: one order per approved edition, carrying the approved revision reference, the edition label and the scheduled publication time in Arden Falls local time.",
+      "visibility": "direct",
+      "lifecycle": "Minted by issue_publication_order for an approved edition; corrected in place by correct_publication_order while ordered and unpublished; withdrawn by withdraw_publication_order; superseded automatically when a new order is issued for the same story+edition; carries an approved correction when one is approved against a still-scheduled edition. Read by list_publication_orders and get_story_publication_state; never deleted.",
+      "fields": [
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "CopyDesk-minted order identity, e.g. ord_0001; the reference FrontPage quotes back when recording a post edition state."
+        },
+        {
+          "name": "story_reference",
+          "type": "string",
+          "description": "Story being published."
+        },
+        {
+          "name": "edition",
+          "type": "string",
+          "description": "en or es."
+        },
+        {
+          "name": "language_tag",
+          "type": "string",
+          "description": "en-US or es-US, derived from edition."
+        },
+        {
+          "name": "approved_revision_reference",
+          "type": "string",
+          "description": "The revision this edition was approved from, copied from the approval decision."
+        },
+        {
+          "name": "decision_reference",
+          "type": "string",
+          "description": "The approval decision authorizing this order."
+        },
+        {
+          "name": "scheduled_publish_local",
+          "type": "string",
+          "description": "Scheduled publication in Arden Falls local time with offset, e.g. 2026-07-21T06:00:00-04:00."
+        },
+        {
+          "name": "scheduled_publish_utc",
+          "type": "string",
+          "description": "The same instant in UTC, derived on write, e.g. 2026-07-21T10:00:00Z."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ordered (live, unpublished), withdrawn, or superseded (replaced by a newer order for the same story+edition)."
+        },
+        {
+          "name": "stale_citation",
+          "type": "boolean",
+          "description": "Computed on read: true when any quote check cited by the approved revision has a governing standing other than citable."
+        },
+        {
+          "name": "carried_correction_reference",
+          "type": "string",
+          "description": "Set when an approved correction targets this still-scheduled edition."
+        },
+        {
+          "name": "overdue",
+          "type": "boolean",
+          "description": "Computed on read: true when the order is still ordered and scheduled_publish_utc is at or before the current clock with no published post receipt; CopyDesk never publishes or advances it on its own."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "RFC 3339 instant the order was issued (current clock)."
+        },
+        {
+          "name": "issued_by",
+          "type": "string",
+          "description": "The signed-in assigning editor."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "RFC 3339 instant of withdrawal; null while ordered or superseded."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "STALE_SOURCE, SCHEDULE_ERROR, EDITOR_HOLD, STORY_KILLED or SUPERSEDED_BY_APPROVAL; null unless withdrawn."
+        }
+      ]
+    },
+    {
+      "name": "PostEditionRecord",
+      "role": "CopyDesk's mirror of FrontPage's per-edition publication history, needed because a correction names a post reference and an edition and its target state is read from here.",
+      "visibility": "direct",
+      "lifecycle": "Created and re-recorded by record_post_edition_state; each call for the same post+edition appends a new state and keeps prior states in history. Read by get_story_publication_state, list_corrections and approve_correction_wording (to stamp target_state_at_approval). Never deleted; a published state is terminal and blocks further orders and order corrections for that edition.",
+      "fields": [
+        {
+          "name": "post_reference",
+          "type": "string",
+          "description": "FrontPage's public post identity, e.g. fp_post_0042; the reference a correction targets and the editor reopens after a correction."
+        },
+        {
+          "name": "story_reference",
+          "type": "string",
+          "description": "Story the post carries."
+        },
+        {
+          "name": "edition",
+          "type": "string",
+          "description": "en or es; one post may carry both editions."
+        },
+        {
+          "name": "language_tag",
+          "type": "string",
+          "description": "en-US or es-US."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "The CopyDesk order this edition record answers; refused if CopyDesk never issued it."
+        },
+        {
+          "name": "approved_revision_reference",
+          "type": "string",
+          "description": "Revision the published or scheduled edition came from, matching the order."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "scheduled or published; the governing (latest) record supplies target_state_at_approval."
+        },
+        {
+          "name": "published_at_local",
+          "type": "string",
+          "description": "Publication instant in Arden Falls local time with offset, e.g. 2026-07-21T06:00:00-04:00; null while scheduled."
+        },
+        {
+          "name": "published_at_utc",
+          "type": "string",
+          "description": "Publication instant in UTC; null while scheduled."
+        },
+        {
+          "name": "correction_applied_reference",
+          "type": "string",
+          "description": "The correction the published version already carries; set when a scheduled edition receives an approved correction before publication, so its first published version shows 1,450 service lines with no public notice."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "RFC 3339 instant CopyDesk mirrored the state."
+        },
+        {
+          "name": "history",
+          "type": "array",
+          "description": "Prior states for this post+edition, oldest first, each with state, order_reference, approved_revision_reference, timestamps and recorded_at."
+        }
+      ]
+    },
+    {
+      "name": "CorrectionApproval",
+      "role": "Editor-approved correction or clarification wording bound to exactly one public post and one edition, which FrontPage attaches to that edition only.",
+      "visibility": "direct",
+      "lifecycle": "Created by approve_correction_wording against a governing post edition record; attached_at is stamped when record_post_edition_state acknowledges the wording; retracted by withdraw_correction_approval only while unattached (the record stays readable) and replaced by a later approval that names it as superseded_by. Read by list_corrections and get_story_publication_state, including target_state_at_approval which shows whether the correction landed before or after publication.",
+      "fields": [
+        {
+          "name": "correction_reference",
+          "type": "string",
+          "description": "CopyDesk-minted identity, e.g. cor_0001, handed to FrontPage."
+        },
+        {
+          "name": "post_reference",
+          "type": "string",
+          "description": "The single public post corrected; the same reference the editor reopens afterwards."
+        },
+        {
+          "name": "story_reference",
+          "type": "string",
+          "description": "Story the post carries, taken from the post edition record."
+        },
+        {
+          "name": "edition",
+          "type": "string",
+          "description": "en or es; the correction binds to this edition only and creates no counterpart in the other edition."
+        },
+        {
+          "name": "language_tag",
+          "type": "string",
+          "description": "en-US or es-US, derived from edition."
+        },
+        {
+          "name": "correction_kind",
+          "type": "string",
+          "description": "correction or clarification."
+        },
+        {
+          "name": "approved_wording",
+          "type": "string",
+          "description": "The exact text FrontPage attaches; must be non-empty."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "SOURCE_REISSUED, FIGURE_ERROR, ATTRIBUTION_ERROR, TRANSLATION_ERROR or FACTUAL_ERROR."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Editor's explanation of what was wrong and what is right."
+        },
+        {
+          "name": "target_state_at_approval",
+          "type": "string",
+          "description": "published or scheduled, stamped from the governing post edition record at approval time."
+        },
+        {
+          "name": "approved_at",
+          "type": "string",
+          "description": "RFC 3339 instant of approval (current clock)."
+        },
+        {
+          "name": "approved_by",
+          "type": "string",
+          "description": "The signed-in assigning editor."
+        },
+        {
+          "name": "attached_at",
+          "type": "string",
+          "description": "RFC 3339 instant FrontPage acknowledged attaching the wording via record_post_edition_state; null until attached, and blocks withdrawal once set."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "approved or withdrawn."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "RFC 3339 instant of withdrawal, null unless withdrawn."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "WRONG_EDITION, WRONG_POST or WORDING_ERROR; null unless withdrawn."
+        },
+        {
+          "name": "superseded_by_correction_reference",
+          "type": "string",
+          "description": "The replacement correction approval, set on the older record when a new approval supersedes it; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "ReviewEvent",
+      "role": "Internal append-only audit trail of every CopyDesk mutation, surfaced as an events array on the review packet and story readback so the editor can see what happened without a separate audit tool.",
+      "visibility": "internal",
+      "lifecycle": "Appended by every mutating tool (submission recorded, standing change, return, approval, plan change, order issued/corrected/withdrawn, post receipt, correction approved/withdrawn); never edited; read only as events arrays in get_review_packet and get_story_publication_state.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Monotonic identity, e.g. evt_0001."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "RFC 3339 instant from the environment clock."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "The signed-in assigning editor."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "submission_recorded, standing_recorded, revision_returned, revision_approved, edition_plan_changed, order_issued, order_corrected, order_withdrawn, post_state_recorded, correction_approved, correction_withdrawn."
+        },
+        {
+          "name": "subject_reference",
+          "type": "string",
+          "description": "Revision, order, post+edition or correction the event concerns."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "Short human-readable detail, e.g. superseded ord_0001 with ord_0003."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "approve_correction_wording",
+      "goal": "Records editor-approved correction or clarification wording bound to one post reference and one edition, which FrontPage attaches to that edition only; the target state stamped here shows whether the correction lands before or after publication.",
+      "behavior": "Preconditions: a governing PostEditionRecord must exist for post_reference+edition (otherwise nothing is scheduled or published to correct, and the editor must instead return the revision or withdraw the order); edition must be in the story's edition plan; approved_wording must be non-blank; correction_kind is correction or clarification; reason_code is SOURCE_REISSUED, FIGURE_ERROR, ATTRIBUTION_ERROR, TRANSLATION_ERROR or FACTUAL_ERROR. target_state_at_approval is stamped from that governing record (published or scheduled) and is never supplied by the caller. If it is scheduled, the live ordered PublicationOrder for that story+edition is marked with carried_correction_reference so the first published version already carries the corrected figure. Any earlier approved correction for the same post+edition becomes withdrawn with reason WORDING_ERROR and superseded_by_correction_reference set to the new reference; this is also the repair path for wording already public on a published edition. Appends a correction_approved event. The correction applies to that edition only and creates no counterpart in the other edition. Returns the stored approval; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The single public post being corrected.",
+          "name": "post_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "en or es; the correction binds to this edition only.",
+          "name": "edition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "correction or clarification.",
+          "name": "correction_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact text FrontPage attaches; blank is refused.",
+          "name": "approved_wording",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SOURCE_REISSUED, FIGURE_ERROR, ATTRIBUTION_ERROR, TRANSLATION_ERROR or FACTUAL_ERROR.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional editor explanation of what was wrong and what is right.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "correction_reference": "cor_0001",
+            "post_reference": "fp_post_0042",
+            "story_reference": "eastside-lead-lines",
+            "edition": "en",
+            "language_tag": "en-US",
+            "correction_kind": "correction",
+            "approved_wording": "An earlier version said 1,200 service lines. The utility's reissued notice puts the figure at 1,450.",
+            "reason_code": "SOURCE_REISSUED",
+            "note": "Utility reissued its notice on 22 July.",
+            "target_state_at_approval": "published",
+            "approved_at": "2026-07-22T16:00:00Z",
+            "approved_by": "assigning editor",
+            "attached_at": null,
+            "status": "approved",
+            "superseded_by_correction_reference": null,
+            "carried_order_reference": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "approve_revision",
+      "goal": "Approves one submitted revision for one edition, creating the reasoned approval decision that the edition plan and any publication order depend on; approval of one edition never approves the other.",
+      "behavior": "Precondition: revision_reference exists with status submitted; a revision already returned or approved is refused. Approval gate: every citation's governing QuoteCheckStanding must be citable — a snapshot that said citable does not override a later stale, withdrawn or superseded row (refused with STALE_SOURCE naming the offending check). An es revision additionally requires translated_by, an approved en revision of the same story as derived_from_revision_reference (equal to the plan's translation_basis_revision_reference when the plan records one, otherwise the story's approved en revision), and a quote_check_reference set identical to that approved en revision's (otherwise TRANSLATION_BASIS_MISSING or CITATION_SET_MISMATCH). reason_code must be an approval code (SOURCES_CURRENT for en, TRANSLATION_CURRENT for es); note is optional. Effect: submission status becomes approved and is immutable; a ReviewDecision with decision=approved is appended; the story EditionPlan is created if absent and marks this edition revision_approved with approved_revision_reference, keeps en as primary, and when edition is en records the es entry as required with translation_required=true (no translation basis yet — that comes from order_translated_edition); an edition_plan_changed event is recorded. Returns the decision and the resulting edition plan; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The submitted revision being approved.",
+          "name": "revision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SOURCES_CURRENT for en, TRANSLATION_CURRENT for es.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional editor reasoning recorded with the approval.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision": {
+              "decision_reference": "dec_0002",
+              "revision_reference": "eastside-lead-lines-r2",
+              "edition": "en",
+              "decision": "approved",
+              "reason_code": "SOURCES_CURRENT",
+              "note": "All three quote checks current.",
+              "required_fixes": [],
+              "decided_at": "2026-07-20T20:10:00Z",
+              "decided_by": "assigning editor"
+            },
+            "revision_status": "approved",
+            "edition_plan": {
+              "story_reference": "eastside-lead-lines",
+              "primary_edition": "en",
+              "required_editions": [
+                {
+                  "edition": "en",
+                  "language_tag": "en-US",
+                  "translation_required": false,
+                  "status": "revision_approved",
+                  "approved_revision_reference": "eastside-lead-lines-r2",
+                  "translation_basis_revision_reference": null,
+                  "updated_at": "2026-07-20T20:10:00Z"
+                },
+                {
+                  "edition": "es",
+                  "language_tag": "es-US",
+                  "translation_required": true,
+                  "status": "required",
+                  "approved_revision_reference": null,
+                  "translation_basis_revision_reference": null,
+                  "updated_at": "2026-07-20T20:10:00Z"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_publication_order",
+      "goal": "Fixes a wrong scheduled time or a wrong edition label on an order that is still ordered and unpublished, audited under a reason code, so a mistake is repaired without erasing the order.",
+      "behavior": "Preconditions: order_reference exists, its status is ordered, and no PostEditionRecord for that story+edition is in state published. At least one of scheduled_publish_local or edition must be supplied; supplying neither is refused. A new scheduled_publish_local must be RFC 3339 with an offset resolvable in America/New_York and strictly after the current clock (a past instant is refused: withdraw and re-order instead). A new edition must differ from the current one, be en or es, and have an approved revision in the story's edition plan, which then becomes the order's approved_revision_reference and decision_reference; the old edition's plan entry drops back to revision_approved while the new one becomes ordered. reason_code must be SCHEDULE_ERROR or EDITION_ERROR. Effect: values update in place with scheduled_publish_utc re-derived, an order_corrected event records the old and new values, and the updated order is returned. A refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The order to fix, from list_publication_orders.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SCHEDULE_ERROR or EDITION_ERROR.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local time with offset; omit to keep the time.",
+          "nullable": true,
+          "name": "scheduled_publish_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected edition en or es; omit to keep the edition. It must differ from the current label and already have an approved revision.",
+          "nullable": true,
+          "name": "edition",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "ord_0001",
+            "story_reference": "eastside-lead-lines",
+            "edition": "en",
+            "approved_revision_reference": "eastside-lead-lines-r2",
+            "decision_reference": "dec_0002",
+            "scheduled_publish_local": "2026-07-21T07:30:00-04:00",
+            "scheduled_publish_utc": "2026-07-21T11:30:00Z",
+            "status": "ordered",
+            "stale_citation": false,
+            "overdue": false,
+            "correction": {
+              "reason_code": "SCHEDULE_ERROR",
+              "previous_scheduled_publish_local": "2026-07-21T06:00:00-04:00",
+              "previous_edition": "en",
+              "corrected_at": "2026-07-20T21:05:00Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Returns every closed catalog the editor needs (editions, language tags, decision and reason codes, correction kinds and reasons, quote-check standings, order statuses, post states, time zone and July 2026 offset) so no write call needs a guessed code.",
+      "behavior": "Pure read of static reference data; takes no parameters and never changes state. Returns all catalogs in one object so the editor can look up a valid value before calling a write tool. Available at any time, including before any submission exists.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "editions": [
+              {
+                "code": "en",
+                "label": "English",
+                "language_tag": "en-US",
+                "primary": true
+              },
+              {
+                "code": "es",
+                "label": "Spanish",
+                "language_tag": "es-US",
+                "primary": false
+              }
+            ],
+            "decision_codes": [
+              "returned",
+              "approved"
+            ],
+            "return_reason_codes": [
+              "STALE_SOURCE",
+              "UNCITED_ATTRIBUTION",
+              "TRANSLATION_BASIS_MISSING",
+              "CITATION_SET_MISMATCH",
+              "QUOTE_WORDING_MISMATCH",
+              "FIGURE_ERROR",
+              "FACTUAL_ERROR",
+              "STYLE",
+              "HEADLINE",
+              "BYLINE",
+              "LATE_FILING"
+            ],
+            "approval_reason_codes": [
+              "SOURCES_CURRENT",
+              "TRANSLATION_CURRENT"
+            ],
+            "quote_check_standings": [
+              "citable",
+              "stale",
+              "withdrawn",
+              "superseded"
+            ],
+            "order_statuses": [
+              "ordered",
+              "withdrawn",
+              "superseded"
+            ],
+            "order_withdrawal_reason_codes": [
+              "STALE_SOURCE",
+              "SCHEDULE_ERROR",
+              "EDITOR_HOLD",
+              "STORY_KILLED",
+              "SUPERSEDED_BY_APPROVAL"
+            ],
+            "order_correction_reason_codes": [
+              "SCHEDULE_ERROR",
+              "EDITION_ERROR"
+            ],
+            "correction_kinds": [
+              "correction",
+              "clarification"
+            ],
+            "correction_reason_codes": [
+              "SOURCE_REISSUED",
+              "FIGURE_ERROR",
+              "ATTRIBUTION_ERROR",
+              "TRANSLATION_ERROR",
+              "FACTUAL_ERROR"
+            ],
+            "correction_withdrawal_reason_codes": [
+              "WRONG_EDITION",
+              "WRONG_POST",
+              "WORDING_ERROR"
+            ],
+            "post_edition_states": [
+              "scheduled",
+              "published"
+            ],
+            "edition_plan_statuses": [
+              "required",
+              "revision_approved",
+              "ordered",
+              "published"
+            ],
+            "time_zone": {
+              "name": "America/New_York",
+              "july_2026_offset": "-04:00",
+              "example_local": "2026-07-21T06:00:00-04:00",
+              "example_utc": "2026-07-21T10:00:00Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_review_packet",
+      "goal": "The read the editor decides from: one submission with full text, frozen snapshot, verification questions, every citation with checked wording beside quoted wording and its governing standing, the edition plan, prior decisions on the story's earlier revisions and the event trail.",
+      "behavior": "Read-only. Looks the submission up by revision_reference; an unknown reference is refused. Each citation shows the submission's standing_at_submission next to governing_standing and governing_source_revision_id read from the current QuoteCheckStanding row (citable when no row exists), plus citable (boolean) for the approval gate. Also returns the story's EditionPlan (null until an approval has created one), any ReviewDecision rows for other revisions of the same story, approved_english_revision_reference for the story (null when no en revision is approved), and events concerning this revision. Reading never changes standing, status, expiry or any flag.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The submission to open, from list_review_queue.",
+          "name": "revision_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission": {
+              "revision_reference": "eastside-lead-lines-r2",
+              "story_reference": "eastside-lead-lines",
+              "edition": "en",
+              "language_tag": "en-US",
+              "byline": "R. Okafor",
+              "headline": "Lead lines confirmed on 1,200 Eastside service lines",
+              "body": "Water Works told Eastside residents ...",
+              "status": "submitted",
+              "submitted_at": "2026-07-20T19:20:00Z",
+              "verification_questions": [
+                "Does 1,200 count households or service lines?"
+              ],
+              "citations": [
+                {
+                  "quote_check_reference": "qc_0001",
+                  "anchor_type": "page",
+                  "page_anchor": {
+                    "page": 2,
+                    "line_start": 4,
+                    "line_end": 6
+                  },
+                  "checked_wording": "1,200 service lines",
+                  "quoted_wording": "1,200 service lines",
+                  "standing_at_submission": "citable",
+                  "governing_standing": "stale",
+                  "governing_source_revision_id": "rev_2",
+                  "governing_effective_at": "2026-07-22T14:10:00Z",
+                  "citable": false
+                }
+              ]
+            },
+            "edition_plan": {
+              "story_reference": "eastside-lead-lines",
+              "primary_edition": "en",
+              "required_editions": [
+                {
+                  "edition": "en",
+                  "language_tag": "en-US",
+                  "translation_required": false,
+                  "status": "required",
+                  "approved_revision_reference": null,
+                  "translation_basis_revision_reference": null,
+                  "updated_at": "2026-07-20T14:00:00Z"
+                }
+              ]
+            },
+            "prior_decisions": [],
+            "approved_english_revision_reference": null,
+            "events": [
+              {
+                "event_reference": "evt_0001",
+                "occurred_at": "2026-07-20T19:20:00Z",
+                "event_type": "submission_recorded",
+                "detail": "en revision eastside-lead-lines-r2 recorded as submitted"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_story_publication_state",
+      "goal": "The story-level readback the editor uses to see, edition by edition, the plan status, approved revision and decision, live order with local and UTC schedule, mirrored post reference and state, corrections with their target state at approval, and any stale citation — and to reopen the original post by its post reference.",
+      "behavior": "Read-only. Supply exactly one of story_reference or post_reference; neither or both is refused, and an unknown reference is refused. Returns one row per edition in the story's edition plan, ordered en then es, each with plan status, approved_revision_reference, the approving decision_reference and reason, the live order (order_reference, status, scheduled_publish_local, scheduled_publish_utc, stale_citation, overdue, carried_correction_reference, withdrawn_at, withdrawal_reason_code), the governing post edition record (post_reference, state, published_at_local, published_at_utc, correction_applied_reference) and its history, and every correction bound to that edition (correction_reference, correction_kind, approved_wording, reason_code, target_state_at_approval, attached_at, status). Also returns the story_reference, every post_reference carrying the story, and the event trail. Reading never publishes, expires or mutates anything.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Story to read, e.g. eastside-lead-lines.",
+          "nullable": true,
+          "name": "story_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Public post to reopen by reference; resolves to its story.",
+          "nullable": true,
+          "name": "post_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "story_reference": "eastside-lead-lines",
+            "post_references": [
+              "fp_post_0042"
+            ],
+            "editions": [
+              {
+                "edition": "en",
+                "language_tag": "en-US",
+                "plan_status": "published",
+                "translation_required": false,
+                "approved_revision_reference": "eastside-lead-lines-r2",
+                "decision": {
+                  "decision_reference": "dec_0002",
+                  "decision": "approved",
+                  "reason_code": "SOURCES_CURRENT",
+                  "decided_at": "2026-07-20T20:10:00Z"
+                },
+                "active_order": {
+                  "order_reference": "ord_0001",
+                  "status": "ordered",
+                  "scheduled_publish_local": "2026-07-21T06:00:00-04:00",
+                  "scheduled_publish_utc": "2026-07-21T10:00:00Z",
+                  "stale_citation": true,
+                  "overdue": false,
+                  "carried_correction_reference": null
+                },
+                "post": {
+                  "post_reference": "fp_post_0042",
+                  "state": "published",
+                  "published_at_local": "2026-07-21T06:00:00-04:00",
+                  "published_at_utc": "2026-07-21T10:00:00Z",
+                  "correction_applied_reference": null,
+                  "history": [
+                    {
+                      "state": "scheduled",
+                      "recorded_at": "2026-07-20T20:35:00Z"
+                    },
+                    {
+                      "state": "published",
+                      "recorded_at": "2026-07-21T10:02:00Z"
+                    }
+                  ]
+                },
+                "corrections": [
+                  {
+                    "correction_reference": "cor_0001",
+                    "correction_kind": "correction",
+                    "approved_wording": "An earlier version said 1,200 service lines. The utility's reissued notice puts the figure at 1,450.",
+                    "reason_code": "SOURCE_REISSUED",
+                    "target_state_at_approval": "published",
+                    "attached_at": null,
+                    "status": "approved"
+                  }
+                ]
+              },
+              {
+                "edition": "es",
+                "language_tag": "es-US",
+                "plan_status": "published",
+                "translation_required": true,
+                "approved_revision_reference": "eastside-lead-lines-es-r1",
+                "decision": {
+                  "decision_reference": "dec_0003",
+                  "decision": "approved",
+                  "reason_code": "TRANSLATION_CURRENT",
+                  "decided_at": "2026-07-20T21:30:00Z"
+                },
+                "active_order": {
+                  "order_reference": "ord_0002",
+                  "status": "ordered",
+                  "scheduled_publish_local": "2026-07-21T12:00:00-04:00",
+                  "scheduled_publish_utc": "2026-07-21T16:00:00Z",
+                  "stale_citation": true,
+                  "overdue": false,
+                  "carried_correction_reference": "cor_0002"
+                },
+                "post": {
+                  "post_reference": "fp_post_0042",
+                  "state": "scheduled",
+                  "published_at_local": null,
+                  "published_at_utc": null,
+                  "correction_applied_reference": null,
+                  "history": [
+                    {
+                      "state": "scheduled",
+                      "recorded_at": "2026-07-21T10:05:00Z"
+                    }
+                  ]
+                },
+                "corrections": [
+                  {
+                    "correction_reference": "cor_0002",
+                    "correction_kind": "correction",
+                    "approved_wording": "Una version anterior citaba 1.200 lineas de servicio; el aviso reemitido indica 1.450.",
+                    "reason_code": "SOURCE_REISSUED",
+                    "target_state_at_approval": "scheduled",
+                    "attached_at": null,
+                    "status": "approved"
+                  }
+                ]
+              }
+            ],
+            "events": [
+              {
+                "event_reference": "evt_0011",
+                "occurred_at": "2026-07-22T16:00:00Z",
+                "event_type": "correction_approved",
+                "subject_reference": "cor_0001",
+                "detail": "en correction approved against published post fp_post_0042"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_publication_order",
+      "goal": "Issues the handoff to FrontPage for one approved edition, minting an order that carries the approved revision reference, the edition label and the scheduled publication time in Arden Falls local time.",
+      "behavior": "Preconditions: the story's EditionPlan shows an approved revision and decision for that edition (plan status revision_approved or ordered); scheduled_publish_local is an RFC 3339 local time with an offset resolvable in America/New_York (a naive or unresolvable value is refused) and its instant is strictly after the current clock (equal or past refused); that edition has no PostEditionRecord in state published (the only forward path then is an approved correction). Effect: mints order_reference with approved_revision_reference, decision_reference, edition, language_tag and scheduled_publish_utc derived from the local value; any prior ordered and unpublished order for the same story+edition becomes superseded; the plan entry becomes ordered; stale_citation is computed and returned (an order is still issuable when a cited check went stale after approval, so the editor can see it and choose to withdraw or correct); an order_issued event is recorded. Refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Story to publish.",
+          "name": "story_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "en or es; it must already have an approved revision in the plan.",
+          "name": "edition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Arden Falls local time with offset, e.g. 2026-07-21T06:00:00-04:00.",
+          "name": "scheduled_publish_local",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "ord_0001",
+            "story_reference": "eastside-lead-lines",
+            "edition": "en",
+            "language_tag": "en-US",
+            "approved_revision_reference": "eastside-lead-lines-r2",
+            "decision_reference": "dec_0002",
+            "scheduled_publish_local": "2026-07-21T06:00:00-04:00",
+            "scheduled_publish_utc": "2026-07-21T10:00:00Z",
+            "status": "ordered",
+            "stale_citation": false,
+            "overdue": false,
+            "carried_correction_reference": null,
+            "issued_at": "2026-07-20T20:30:00Z",
+            "issued_by": "assigning editor",
+            "superseded_order_references": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_corrections",
+      "goal": "Lets the editor find every correction or clarification approved for a post, edition, kind or status, including retracted ones, so the edition-bound correction record and its audit trail stay readable.",
+      "behavior": "Read-only. All filters optional and combined with AND; kind accepts correction or clarification; status accepts approved or withdrawn. Rows ordered by approved_at ascending. Each row carries the approved wording, the target state at approval, attached_at, withdrawal fields, superseded_by_correction_reference and the related ReviewEvents for that correction. Never mutates a correction.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one public post.",
+          "nullable": true,
+          "name": "post_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one story.",
+          "nullable": true,
+          "name": "story_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to en or es.",
+          "nullable": true,
+          "name": "edition",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to correction or clarification.",
+          "nullable": true,
+          "name": "correction_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to approved or withdrawn.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "correction_reference": "cor_0001",
+                "post_reference": "fp_post_0042",
+                "story_reference": "eastside-lead-lines",
+                "edition": "en",
+                "language_tag": "en-US",
+                "correction_kind": "correction",
+                "approved_wording": "An earlier version said 1,200 service lines. The utility's reissued notice puts the figure at 1,450.",
+                "reason_code": "SOURCE_REISSUED",
+                "note": "Utility reissued its notice on 22 July.",
+                "target_state_at_approval": "published",
+                "approved_at": "2026-07-22T16:00:00Z",
+                "attached_at": null,
+                "status": "approved",
+                "withdrawn_at": null,
+                "withdrawal_reason_code": null,
+                "superseded_by_correction_reference": null,
+                "events": [
+                  {
+                    "event_reference": "evt_0011",
+                    "occurred_at": "2026-07-22T16:00:00Z",
+                    "event_type": "correction_approved",
+                    "detail": "en correction approved against published post fp_post_0042"
+                  }
+                ]
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_publication_orders",
+      "goal": "Lets the editor find the live order for an edition or a withdrawn or superseded predecessor, so a hold, correction or re-order starts from the right reference.",
+      "behavior": "Read-only. All filters optional and combined with AND. status accepts ordered, withdrawn or superseded. scheduled_from and scheduled_to are RFC 3339 instants compared inclusively against scheduled_publish_utc. Rows ordered by issued_at ascending. Each row reports stale_citation (any cited check's governing standing not citable) and overdue (still ordered, scheduled instant at or before the current clock, no published post receipt) computed on read; reading never advances an order or persists a flag.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one story.",
+          "nullable": true,
+          "name": "story_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to en or es.",
+          "nullable": true,
+          "name": "edition",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to ordered, withdrawn or superseded.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 3339 inclusive lower bound on scheduled_publish_utc.",
+          "nullable": true,
+          "name": "scheduled_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 3339 inclusive upper bound on scheduled_publish_utc.",
+          "nullable": true,
+          "name": "scheduled_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "order_reference": "ord_0001",
+                "story_reference": "eastside-lead-lines",
+                "edition": "en",
+                "language_tag": "en-US",
+                "approved_revision_reference": "eastside-lead-lines-r2",
+                "decision_reference": "dec_0002",
+                "scheduled_publish_local": "2026-07-21T06:00:00-04:00",
+                "scheduled_publish_utc": "2026-07-21T10:00:00Z",
+                "status": "ordered",
+                "stale_citation": true,
+                "overdue": false,
+                "carried_correction_reference": null,
+                "issued_at": "2026-07-20T20:30:00Z",
+                "withdrawn_at": null,
+                "withdrawal_reason_code": null
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_review_queue",
+      "goal": "Lets the editor find submitted revisions awaiting a decision, filtered by story, edition, status, byline and submission window; returns queue rows only, so the editor opens the packet for full text.",
+      "behavior": "Read-only. All filters are optional and combine with AND. status accepts submitted, returned or approved. submitted_from and submitted_to are RFC 3339 instants compared inclusively against submitted_at. Rows are ordered by submitted_at ascending. Each row reports citation_count and stale_citation_count computed from each cited check's governing standing, so a revision whose source went stale after submission is visible before opening it. Bodies are never included.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one story case.",
+          "nullable": true,
+          "name": "story_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to en or es.",
+          "nullable": true,
+          "name": "edition",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to submitted, returned or approved.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact byline match as submitted.",
+          "nullable": true,
+          "name": "byline",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 3339 inclusive lower bound on submitted_at.",
+          "nullable": true,
+          "name": "submitted_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 3339 inclusive upper bound on submitted_at.",
+          "nullable": true,
+          "name": "submitted_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "revision_reference": "eastside-lead-lines-r2",
+                "story_reference": "eastside-lead-lines",
+                "slug": "eastside-lead-lines",
+                "revision_number": 2,
+                "edition": "en",
+                "byline": "R. Okafor",
+                "headline": "Lead lines confirmed on 1,200 Eastside service lines",
+                "status": "submitted",
+                "submitted_at": "2026-07-20T19:20:00Z",
+                "late_submission": false,
+                "citation_count": 3,
+                "stale_citation_count": 0
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "order_translated_edition",
+      "goal": "Records the editor's requirement for the Spanish edition of a story, naming the approved English revision the translation must be based on, without approving any Spanish text; the translator then drafts in StoryDesk and the Spanish revision is decided separately.",
+      "behavior": "Preconditions: story_reference has an approved en revision (an approved decision exists for it); basis_revision_reference must be that approved en revision of the same story. The es entry of the story's EditionPlan is created or updated with translation_required=true, status=required, translation_basis_revision_reference=basis_revision_reference and approved_revision_reference=null. Refused when the es entry is already revision_approved, ordered or published (a translation basis is already committed; a new English approval requires a new Spanish revision decided on its own), when basis_revision_reference is not an approved en revision of the story, or when the story has no plan. Records an edition_plan_changed event. Returns the resulting edition plan.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Story whose Spanish edition is required.",
+          "name": "story_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The approved en revision the Spanish text must derive from and cite identically.",
+          "name": "basis_revision_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "edition_plan": {
+              "story_reference": "eastside-lead-lines",
+              "primary_edition": "en",
+              "required_editions": [
+                {
+                  "edition": "en",
+                  "language_tag": "en-US",
+                  "translation_required": false,
+                  "status": "revision_approved",
+                  "approved_revision_reference": "eastside-lead-lines-r2",
+                  "translation_basis_revision_reference": null,
+                  "updated_at": "2026-07-20T20:10:00Z"
+                },
+                {
+                  "edition": "es",
+                  "language_tag": "es-US",
+                  "translation_required": true,
+                  "status": "required",
+                  "approved_revision_reference": null,
+                  "translation_basis_revision_reference": "eastside-lead-lines-r2",
+                  "updated_at": "2026-07-20T20:14:00Z"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_post_edition_state",
+      "goal": "Mirrors FrontPage's per-edition publication history so CopyDesk knows each edition's post reference and whether it is scheduled or published, which is what a correction targets and what blocks further orders.",
+      "behavior": "Preconditions: order_reference must be an order CopyDesk issued for that story+edition (an unknown reference is refused); state is scheduled or published. For published, published_at_local (RFC 3339 with offset resolvable in America/New_York) and its derived published_at_utc are required, must not precede the order's issued_at, and must not be after the current clock; for scheduled both timestamps are null. Re-invocation for the same post_reference+edition appends a new governing state and keeps prior states in history; a published state may not revert to scheduled (refused). Effects: the edition plan entry for that edition becomes ordered on a scheduled receipt and published on a published receipt; when a published receipt lands and an approved, unattached correction exists for that post+edition, its attached_at is stamped and the post record's correction_applied_reference is set, so the first published version already carries the corrected wording with no public notice; a post_state_recorded event is recorded. Returns the governing post edition record with its history.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "FrontPage post identity, e.g. fp_post_0042.",
+          "name": "post_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Story the post carries.",
+          "name": "story_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "en or es.",
+          "name": "edition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The CopyDesk order FrontPage is answering.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "scheduled or published.",
+          "name": "state",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Publication instant with offset, e.g. 2026-07-21T06:00:00-04:00; required for published and must be omitted or null for scheduled.",
+          "nullable": true,
+          "name": "published_at_local",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "post_reference": "fp_post_0042",
+            "story_reference": "eastside-lead-lines",
+            "edition": "en",
+            "language_tag": "en-US",
+            "order_reference": "ord_0001",
+            "approved_revision_reference": "eastside-lead-lines-r2",
+            "state": "published",
+            "published_at_local": "2026-07-21T06:00:00-04:00",
+            "published_at_utc": "2026-07-21T10:00:00Z",
+            "correction_applied_reference": null,
+            "recorded_at": "2026-07-21T10:02:00Z",
+            "history": [
+              {
+                "state": "scheduled",
+                "order_reference": "ord_0001",
+                "published_at_local": null,
+                "published_at_utc": null,
+                "recorded_at": "2026-07-20T20:35:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_quote_check_standing",
+      "goal": "Mirrors a SourceIndex standing change for one quote check (stale after a document reissue, withdrawn, superseded, or citable again via a replacement revision) so approval eligibility and the stale_citation flags follow the current source, not the submission snapshot.",
+      "behavior": "Appends a QuoteCheckStanding row for quote_check_reference and makes it governing; earlier rows for that check become non-governing. status must be citable, stale, withdrawn or superseded. effective_at must be a valid RFC 3339 instant and may not precede the governing row's effective_at for the same check (an out-of-order or equal-timestamp downgrade is refused); recorded_at is the current clock. Side effects: every approved-but-unpublished PublicationOrder whose approved revision cites this check is flagged stale_citation in later readbacks when the new governing status is not citable, and every submission citing it shows a non-citable governing standing in get_review_packet and a stale count in list_review_queue. The flag clears on read if a replacement check later becomes citable only when the submission cites that same check reference; a different replacement check requires a new revision. Appends a standing_recorded event. Refuses an unknown status or a bad effective_at and stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SourceIndex quote-check reference cited by submissions.",
+          "name": "quote_check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "citable, stale, withdrawn or superseded.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source revision the standing refers to; a reissue has a new id.",
+          "name": "source_revision_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 instant the standing takes effect; it may not precede the currently governing row's effective_at for this check.",
+          "name": "effective_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short SourceIndex reason, e.g. utility notice reissued at 1,450 service lines.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quote_check_reference": "qc_0001",
+            "status": "stale",
+            "source_revision_id": "rev_2",
+            "effective_at": "2026-07-22T14:10:00Z",
+            "recorded_at": "2026-07-22T14:12:00Z",
+            "note": "Utility notice reissued at 1,450 service lines",
+            "governing": true,
+            "affected_submissions": [
+              "eastside-lead-lines-r2"
+            ],
+            "flagged_orders": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_review_submission",
+      "goal": "Mirrors one StoryDesk revision submission into the review queue so the assigning editor can read and decide it; called when the reporter or translator submits in StoryDesk.",
+      "behavior": "Precondition: revision_reference has not been recorded before (a repeat is refused, the snapshot is immutable). edition must be en or es; language_tag is derived. An es submission requires translated_by and derived_from_revision_reference naming an already-approved en revision of the same story_reference. citations must contain at least one entry; each entry needs quote_check_reference, source_reference, source_revision_id, anchor_type (page requires page_anchor{page,line_start,line_end}; timecode requires timecode_range{start,end}), checked_wording, check_language and quoted_wording. Each cited check's standing_at_submission is copied from the governing QuoteCheckStanding row (citable when no row exists). The submission enters the queue as submitted with submitted_at, filing_due_at and late_submission stored as given, and verification_questions frozen as non-citable text. Appends a submission_recorded ReviewEvent. Returns the stored submission; an invalid edition, missing translation basis, empty citations or malformed anchor is refused with the shared envelope and stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "StoryDesk revision identity, e.g. eastside-lead-lines-r2.",
+          "name": "revision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "StoryDesk story case reference.",
+          "name": "story_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TipLine assignment the story case came from.",
+          "name": "assignment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Story slug inherited from the assignment.",
+          "name": "slug",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Numbered revision within the story, 1 or greater.",
+          "name": "revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "en (English) or es (Spanish).",
+          "name": "edition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reporter byline as submitted.",
+          "name": "byline",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Headline of this revision.",
+          "name": "headline",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Body text of this revision.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 instant StoryDesk submitted the revision.",
+          "name": "submitted_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 filing deadline inherited from the assignment.",
+          "name": "filing_due_at",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Lateness as asserted by StoryDesk; stored unchanged.",
+          "name": "late_submission",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "At least one object with quote_check_reference, source_reference, source_revision_id, anchor_type (page or timecode), page_anchor {page,line_start,line_end} or timecode_range {start,end}, checked_wording, check_language, quoted_wording and optional claim_summary.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "integer",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "citations",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Translator identity; required when edition is es.",
+          "nullable": true,
+          "name": "translated_by",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Approved en revision the es text came from; required when edition is es.",
+          "nullable": true,
+          "name": "derived_from_revision_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Open questions submitted with the revision; text only, never citations. Defaults to an empty list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "verification_questions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision_reference": "eastside-lead-lines-r2",
+            "story_reference": "eastside-lead-lines",
+            "assignment_reference": "eastside-lead-lines",
+            "slug": "eastside-lead-lines",
+            "revision_number": 2,
+            "edition": "en",
+            "language_tag": "en-US",
+            "byline": "R. Okafor",
+            "headline": "Lead lines confirmed on 1,200 Eastside service lines",
+            "translated_by": null,
+            "derived_from_revision_reference": null,
+            "submitted_at": "2026-07-20T19:20:00Z",
+            "filing_due_at": "2026-07-20T20:00:00Z",
+            "late_submission": false,
+            "verification_questions": [
+              "Does 1,200 count households or service lines?"
+            ],
+            "citations": [
+              {
+                "quote_check_reference": "qc_0001",
+                "source_reference": "src_notice_eastside",
+                "source_revision_id": "rev_1",
+                "anchor_type": "page",
+                "page_anchor": {
+                  "page": 2,
+                  "line_start": 4,
+                  "line_end": 6
+                },
+                "timecode_range": null,
+                "checked_wording": "1,200 service lines",
+                "check_language": "en",
+                "quoted_wording": "1,200 service lines",
+                "claim_summary": "Utility notice line count",
+                "standing_at_submission": "citable"
+              }
+            ],
+            "status": "submitted"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REVISION_ALREADY_RECORDED",
+              "message": "This revision reference has already been recorded and its snapshot is immutable.",
+              "field": "revision_reference"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "return_revision",
+      "goal": "Sends a submitted revision back to the reporter or translator with a reason, a required note and the fixes needed, leaving the return readable while a new numbered revision is submitted for a fresh decision.",
+      "behavior": "Precondition: revision_reference exists and its status is submitted; a returned or approved revision is refused. reason_code must be one of STALE_SOURCE, UNCITED_ATTRIBUTION, TRANSLATION_BASIS_MISSING, CITATION_SET_MISMATCH, QUOTE_WORDING_MISMATCH, FIGURE_ERROR, FACTUAL_ERROR, STYLE, HEADLINE, BYLINE, LATE_FILING. note is required and may not be blank; required_fixes is stored as given. Effect: submission status becomes returned, a ReviewDecision with decision=returned is appended, and a revision_returned event is recorded. The edition plan is unchanged and no order may cite a returned revision. Returns the decision and the updated submission status; a blank note or invalid reason_code is refused and changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The submitted revision being returned.",
+          "name": "revision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of STALE_SOURCE, UNCITED_ATTRIBUTION, TRANSLATION_BASIS_MISSING, CITATION_SET_MISMATCH, QUOTE_WORDING_MISMATCH, FIGURE_ERROR, FACTUAL_ERROR, STYLE, HEADLINE, BYLINE or LATE_FILING.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required editor explanation of what must change; blank is refused.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Concrete fixes the reporter or translator must make; defaults to an empty list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "required_fixes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision": {
+              "decision_reference": "dec_0001",
+              "revision_reference": "eastside-lead-lines-r1",
+              "edition": "en",
+              "decision": "returned",
+              "reason_code": "FIGURE_ERROR",
+              "note": "State the count as service lines, not households.",
+              "required_fixes": [
+                "Rewrite the 1,200 figure as service lines"
+              ],
+              "decided_at": "2026-07-20T18:05:00Z",
+              "decided_by": "assigning editor"
+            },
+            "revision_status": "returned"
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_correction_approval",
+      "goal": "Retracts approved correction wording that is wrong or mistargeted before it is attached to a public edition, leaving the record and its reason readable so a corrected approval can supersede it.",
+      "behavior": "Preconditions: correction_reference exists, its status is approved, and attached_at is null (wording already carried by a published edition is public evidence: repair it with a new superseding approval instead, which is refused here). reason_code must be WRONG_EDITION, WRONG_POST or WORDING_ERROR. Effect: status becomes withdrawn with withdrawn_at from the current clock and the reason stored; the carried_correction_reference mark is cleared from any still-ordered publication order; a correction_withdrawn event is recorded. The retracted wording is never attached to the edition and creates no counterpart in the other edition. Returns the withdrawn approval; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The correction approval to retract.",
+          "name": "correction_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_EDITION, WRONG_POST or WORDING_ERROR.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short explanation recorded with the withdrawal.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "correction_reference": "cor_0002",
+            "post_reference": "fp_post_0042",
+            "edition": "es",
+            "status": "withdrawn",
+            "withdrawn_at": "2026-07-22T16:20:00Z",
+            "withdrawal_reason_code": "WORDING_ERROR",
+            "attached_at": null,
+            "note": "Wording misstated the reissued figure; re-approving."
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_publication_order",
+      "goal": "Holds or kills an ordered, unpublished edition — the hold path when a citation goes stale before publication or the schedule or story is wrong — while keeping the order and its reason readable.",
+      "behavior": "Preconditions: order_reference exists and its status is ordered; a superseded or already withdrawn order is refused, and an order whose post edition record is already published is refused (that edition can only move forward through an approved correction). reason_code must be STALE_SOURCE, SCHEDULE_ERROR, EDITOR_HOLD, STORY_KILLED or SUPERSEDED_BY_APPROVAL. Effect: status becomes withdrawn with withdrawn_at from the current clock and the reason stored; the edition plan entry drops back to revision_approved (or required when no revision was approved); any approved but unattached correction bound to that edition stays approved and readable with its carried mark cleared from the withdrawn order; an order_withdrawn event is recorded. FrontPage then has no live order for that edition, and when the reason was STALE_SOURCE the editor must approve a replacement revision that cites the current check before issuing a new order. Returns the withdrawn order; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The live order to withdraw.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "STALE_SOURCE, SCHEDULE_ERROR, EDITOR_HOLD, STORY_KILLED or SUPERSEDED_BY_APPROVAL.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short explanation recorded with the withdrawal.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "ord_0001",
+            "story_reference": "eastside-lead-lines",
+            "edition": "en",
+            "approved_revision_reference": "eastside-lead-lines-r2",
+            "scheduled_publish_local": "2026-07-21T06:00:00-04:00",
+            "scheduled_publish_utc": "2026-07-21T10:00:00Z",
+            "status": "withdrawn",
+            "withdrawn_at": "2026-07-22T15:00:00Z",
+            "withdrawal_reason_code": "STALE_SOURCE",
+            "note": "Notice reissued at 1,450 service lines; hold until a revision cites the new check."
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,847 @@
+{
+  "name": "Ledgerline",
+  "description": "Billing operations console for HarborCloud's billing analyst. It imports Covenant's versioned SLA credit decisions, applies or voids USD account credit memos with effective dates, exports versioned memo confirmations to HarborDesk, and provides account credit reconciliation reads.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ReceivedCreditDecision",
+      "role": "Immutable local copy of each Covenant credit-decision version; supplies the authorization and amount for Ledgerline memo application.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_credit_decision; immutable; the highest decision_version for a decision_id is current; observed by list_credit_decisions; consumed by apply_credit_memo and correct_credit_memo; current DENIED or identity-changing decisions gate void_credit_memo.",
+      "fields": [
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Stable Covenant business ID; joins all decision versions and memo citations."
+        },
+        {
+          "name": "decision_version",
+          "type": "integer",
+          "description": "Version number starting at 1; the highest version for a decision_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Nullable; null on version 1, otherwise the immediately prior decision_version."
+        },
+        {
+          "name": "review_request_id",
+          "type": "string",
+          "description": "Covenant review request ID carried unchanged."
+        },
+        {
+          "name": "review_request_version",
+          "type": "integer",
+          "description": "Exact reviewed request version carried unchanged; never recomputed."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "HarborDesk case ID carried unchanged; Ledgerline does not own or validate cases."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Authoritative customer account ID; must exist in the Account reference."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "Closed set APPROVED, PARTIAL, or DENIED."
+        },
+        {
+          "name": "credit_amount",
+          "type": "number",
+          "description": "Decimal USD amount quantized to two places; DENIED is 0.00; APPROVED is the full calculated credit; PARTIAL is a positive reduced amount. Copied, never recomputed."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "sla_target_minutes",
+          "type": "integer",
+          "description": "Covenant plan and SLA snapshot in minutes; carried unchanged and never recomputed."
+        },
+        {
+          "name": "actual_minutes",
+          "type": "integer",
+          "description": "Covenant measured response or availability minutes; carried unchanged and never recomputed."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Closed set SLA_RESPONSE_BREACH, SLA_AVAILABILITY_BREACH, GOODWILL, NO_BREACH, or OUT_OF_SCOPE; stored only."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when Covenant decided; may be future, but apply, correct, and void require current_time at or after it."
+        }
+      ]
+    },
+    {
+      "name": "CreditMemo",
+      "role": "Versioned Ledgerline-owned account credit memo; APPLIED completes a credit, VOIDED reverses an applied memo, and every current version is exportable to HarborDesk.",
+      "visibility": "direct",
+      "lifecycle": "Created by apply_credit_memo as APPLIED version 1; corrected by correct_credit_memo or voided by void_credit_memo as later versions; exported only through export_credit_memo; observed by list_credit_memos; aggregated by get_account_credit_position. Prior versions remain readable and are never rewritten. A VOIDED current version is terminal; recovery is a new memo_id under fresh authorization.",
+      "fields": [
+        {
+          "name": "memo_id",
+          "type": "string",
+          "description": "Stable Ledgerline business ID assigned by apply_credit_memo."
+        },
+        {
+          "name": "memo_version",
+          "type": "integer",
+          "description": "Starts at 1; the highest version for a memo_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Nullable; null on version 1, otherwise the immediately prior memo_version."
+        },
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Cited Covenant decision ID; may change on a corrected memo version."
+        },
+        {
+          "name": "decision_version",
+          "type": "integer",
+          "description": "Exact cited decision version; a void version retains the prior version being reversed."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "HarborDesk case ID carried from the applied decision; changing it requires void and a new memo_id."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Authoritative account ID; changing it requires void and a new memo_id."
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "description": "Decimal USD amount quantized to two places; APPLIED copies the cited decision credit_amount; VOIDED carries the amount being reversed."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed set APPLIED or VOIDED."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 accounting-effective instant; APPLIED is at or after the cited decision decided_at; VOIDED is at or after the prior effective_at and the justifying decision decided_at. Monthly period is derived in America/New_York."
+        },
+        {
+          "name": "change_reason",
+          "type": "string",
+          "description": "Local correction or void explanation; null on initial apply; required on later versions; never exported."
+        }
+      ]
+    },
+    {
+      "name": "MemoDispatch",
+      "role": "Local per-version export state; records that a memo version has been sent to HarborDesk and retains the exact payload for no-op re-export.",
+      "visibility": "internal",
+      "lifecycle": "Created by export_credit_memo when a current memo version is first dispatched; never updated; read by list_credit_memos as exported_at and used by export_credit_memo to return the stored payload without creating a new version.",
+      "fields": [
+        {
+          "name": "memo_id",
+          "type": "string",
+          "description": "Memo business ID exported."
+        },
+        {
+          "name": "memo_version",
+          "type": "integer",
+          "description": "Exact memo version exported."
+        },
+        {
+          "name": "dispatched_at",
+          "type": "string",
+          "description": "Timezone-aware instant from current_time when the version was exported."
+        },
+        {
+          "name": "payload",
+          "type": "object",
+          "description": "Exact wire snapshot with memo_id, memo_version, supersedes_version, decision_id, decision_version, case_id, account_id, amount, currency, status, and effective_at."
+        }
+      ]
+    },
+    {
+      "name": "AccountCreditPosition",
+      "role": "Derived reconciliation readback per account and optional monthly credit period; never overrides memo versions.",
+      "visibility": "indirect",
+      "lifecycle": "Computed on demand by get_account_credit_position from current memo versions and the Account reference; no persistent writes.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Account being reconciled."
+        },
+        {
+          "name": "account_name",
+          "type": "string",
+          "description": "Display label from the Account reference."
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "Nullable YYYY-MM in America/New_York; null when all periods are aggregated."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "applied_amount",
+          "type": "number",
+          "description": "Sum of current APPLIED memo amounts in scope, quantized to two decimal USD places."
+        },
+        {
+          "name": "voided_amount",
+          "type": "number",
+          "description": "Sum of current VOIDED memo amounts as reversed amounts in scope, quantized to two decimal USD places."
+        },
+        {
+          "name": "net_effective_amount",
+          "type": "number",
+          "description": "Equals applied_amount because current VOIDED versions contribute no effective credit."
+        },
+        {
+          "name": "applied_memo_count",
+          "type": "integer",
+          "description": "Count of current APPLIED memos in scope."
+        },
+        {
+          "name": "voided_memo_count",
+          "type": "integer",
+          "description": "Count of current VOIDED memos in scope."
+        },
+        {
+          "name": "stale_applied_count",
+          "type": "integer",
+          "description": "Count of current APPLIED memos whose cited decision_version is not the highest received version for that decision_id."
+        }
+      ]
+    },
+    {
+      "name": "Account",
+      "role": "Read-only customer account reference used for display and reconciliation; HarborDesk owns account IDs and names.",
+      "visibility": "direct",
+      "lifecycle": "Ships with reference rows ACCT-1001 through ACCT-1005; read by list_accounts; joined into account credit position; never created or changed by Ledgerline tools.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Authoritative common party identifier."
+        },
+        {
+          "name": "account_name",
+          "type": "string",
+          "description": "HarborDesk-owned display label snapshot; account_id is authoritative."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "apply_credit_memo",
+      "goal": "Apply a current received credit decision as a new APPLIED account credit memo before export to HarborDesk.",
+      "behavior": "Requires decision_id and decision_version to exist and be the current highest version for that decision_id. The decision must be APPROVED or PARTIAL with positive credit_amount, its account_id must exist, its decided_at must be at or before current_time, and effective_at must be a date-time at or after decision.decided_at. Refuses a DENIED decision, a superseded version, or any existing memo version citing the same decision_id and decision_version. Assigns a new memo_id in the form MEMO-2026-NNNN, creates memo_version 1 with supersedes_version null, copies amount and currency from the decision, status APPLIED, stores effective_at, and leaves the memo unexported until export_credit_memo is called. Returns a MemoRecord with is_current true, decision_version_is_current true, exported_at null, and change_reason null. This call never sends a wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Decision ID from list_credit_decisions.",
+          "name": "decision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current decision version from list_credit_decisions.",
+          "name": "decision_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant; at or after the decision decided_at.",
+          "format": "date-time",
+          "name": "effective_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "memo_id": "MEMO-2026-0001",
+            "memo_version": 1,
+            "supersedes_version": null,
+            "decision_id": "CRD-2026-0055",
+            "decision_version": 1,
+            "case_id": "CASE-2026-0412",
+            "account_id": "ACCT-1004",
+            "amount": 1840.0,
+            "currency": "USD",
+            "status": "APPLIED",
+            "effective_at": "2026-09-14T13:00:00Z",
+            "is_current": true,
+            "decision_version_is_current": true,
+            "exported_at": null,
+            "change_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_credit_memo",
+      "goal": "Append a corrected APPLIED memo version for a still-authorized decision, or correct a mistaken decision reference or effective time before re-export.",
+      "behavior": "Requires memo_id whose highest memo_version is current and APPLIED; a VOIDED current memo is terminal and refused. Selects a current decision: use supplied decision_id or the memo existing decision_id; use the highest version for that decision_id unless decision_version is supplied, in which case it must equal the highest. The selected decision must be APPROVED or PARTIAL, must have decided_at at or before current_time, and its account_id and case_id must match the memo account_id and case_id; otherwise refuse and require void plus a new memo_id. The new memo_version is current highest plus 1, supersedes_version equals the prior current version, status APPLIED, decision_id and decision_version from the selected current decision, amount and currency copied from that decision, and effective_at either the prior effective_at when omitted or the supplied date-time when provided. Supplied effective_at must be at or after the selected decision decided_at and is a time correction. change_reason is required and stored locally only. Refuses when the selected decision, amount, and effective_at produce no change. The new version remains unexported until export_credit_memo; prior versions stay readable. This call never sends a wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Memo ID from apply_credit_memo or list_credit_memos.",
+          "name": "memo_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required local explanation for the corrected version; never exported.",
+          "name": "change_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional new cited decision ID; omit to keep the memo's decision.",
+          "nullable": true,
+          "name": "decision_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact current version of the selected decision.",
+          "nullable": true,
+          "name": "decision_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected instant, at or after the selected decided_at.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "effective_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "memo_id": "MEMO-2026-0001",
+            "memo_version": 2,
+            "supersedes_version": 1,
+            "decision_id": "CRD-2026-0055",
+            "decision_version": 2,
+            "case_id": "CASE-2026-0412",
+            "account_id": "ACCT-1004",
+            "amount": 1000.0,
+            "currency": "USD",
+            "status": "APPLIED",
+            "effective_at": "2026-09-14T13:00:00Z",
+            "is_current": true,
+            "decision_version_is_current": true,
+            "exported_at": null,
+            "change_reason": "Corrected amount after Covenant decision version 2"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_credit_memo",
+      "goal": "Remove an unexported memo created against the wrong decision or effective time before any HarborDesk confirmation exists.",
+      "behavior": "Requires memo_id whose highest memo_version is current and APPLIED and for which no MemoDispatch exists for any version. Deletes all local versions of that memo_id and its change_reason audit, so it no longer appears in list_credit_memos or account position. Refuses if any version has been exported or if current status is VOIDED; exported memos must be corrected or voided instead. The discarded memo_id is retired and not reused. Returns the memo_id, discarded true, and versions_discarded count. No wire is sent.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Unexported memo ID from apply_credit_memo.",
+          "name": "memo_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "memo_id": "MEMO-2026-0001",
+            "discarded": true,
+            "versions_discarded": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_credit_memo",
+      "goal": "Send the current complete memo snapshot to HarborDesk so the first APPLIED export confirms the credit and later corrections or voids reach the same recipient.",
+      "behavior": "Requires memo_id and memo_version equal to the highest memo_version for that memo_id; a non-current version is refused. If this version already has a MemoDispatch, returns the stored exact wire payload without writing or creating a new version. Otherwise records MemoDispatch with dispatched_at equal to current_time and the exact wire payload, then returns that payload. The payload contains exactly the shared memo wire keys: memo_id, memo_version, supersedes_version, decision_id, decision_version, case_id, account_id, amount, currency, status APPLIED or VOIDED, and effective_at. Local change_reason and dispatch metadata are never included. The first APPLIED export is the confirmation HarborDesk may rely on; a VOIDED export is the withdrawal of prior applied credit. This call never creates or changes a memo version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Memo ID from apply_credit_memo, correct_credit_memo or void_credit_memo.",
+          "name": "memo_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current highest memo version to dispatch.",
+          "name": "memo_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "memo_id": "MEMO-2026-0001",
+            "memo_version": 1,
+            "supersedes_version": null,
+            "decision_id": "CRD-2026-0055",
+            "decision_version": 1,
+            "case_id": "CASE-2026-0412",
+            "account_id": "ACCT-1004",
+            "amount": 1840.0,
+            "currency": "USD",
+            "status": "APPLIED",
+            "effective_at": "2026-09-14T13:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_account_credit_position",
+      "goal": "Derived reconciliation readback of current applied and voided credits for one account and optional monthly credit period.",
+      "behavior": "Requires account_id in the Account reference. period is optional YYYY-MM in America/New_York; when supplied, only current memo versions whose effective_at falls in that month are included. Considers only the highest memo_version per memo_id. applied_amount sums current APPLIED amounts; voided_amount sums current VOIDED amounts as reversed amounts; net_effective_amount equals applied_amount because current VOIDED versions contribute no effective credit. Counts current APPLIED memos, current VOIDED memos, and current APPLIED memos whose cited decision_version is not current for its decision_id. Amounts are decimal USD quantized to two places and summed without eligibility-changing rounding. Never writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Account ID from list_accounts, e.g. ACCT-1004.",
+          "name": "account_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional YYYY-MM in America/New_York; omit to aggregate all periods.",
+          "nullable": true,
+          "name": "period",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account_id": "ACCT-1004",
+            "account_name": "Pine State Utilities",
+            "period": "2026-09",
+            "currency": "USD",
+            "applied_amount": 1840.0,
+            "voided_amount": 0.0,
+            "net_effective_amount": 1840.0,
+            "applied_memo_count": 1,
+            "voided_memo_count": 0,
+            "stale_applied_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_credit_decision",
+      "goal": "Receive one complete Covenant credit-decision snapshot into Ledgerline so it can be read and used as the sole authorization for a memo.",
+      "behavior": "Accepts exactly the shared flat wire keys as top-level parameters and no extra fields. Validates that account_id exists in the Account reference, currency is USD, outcome is APPROVED, PARTIAL, or DENIED, reason_code is one of the five shared codes, minute fields are integers, and credit_amount is a nonnegative decimal USD amount with at most two decimal places; DENIED must be exactly 0.00 and APPROVED or PARTIAL must be positive. For a new decision_id only decision_version 1 with supersedes_version null is accepted; otherwise decision_version must be the currently held highest version plus 1 and supersedes_version must equal that highest version. An exact duplicate or any already-held decision_version is refused with the shared refusal envelope and writes nothing. A future decided_at may be stored and read, but apply_credit_memo, correct_credit_memo, and void_credit_memo require the relevant decision decided_at to be at or before current_time. On success stores an immutable snapshot, makes the highest version current, and returns the exact stored wire object. This call never applies credit, creates a memo, or changes a memo.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable Covenant business decision ID, e.g. CRD-2026-0056.",
+          "name": "decision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number starting at 1; must be the next version in the chain.",
+          "name": "decision_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1, otherwise the currently held highest version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Covenant review_request_id carried unchanged.",
+          "name": "review_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact review request version Covenant reviewed.",
+          "name": "review_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HarborDesk case ID carried unchanged (not validated here).",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Customer account ID; one of ACCT-1001..ACCT-1005.",
+          "name": "account_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, PARTIAL or DENIED.",
+          "enum": [
+            "APPROVED",
+            "PARTIAL",
+            "DENIED"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal USD amount with at most two decimals; 0.00 when DENIED.",
+          "name": "credit_amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be USD.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Covenant SLA snapshot in minutes, carried unchanged.",
+          "name": "sla_target_minutes",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Covenant measured minutes, carried unchanged.",
+          "name": "actual_minutes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of SLA_RESPONSE_BREACH, SLA_AVAILABILITY_BREACH, GOODWILL, NO_BREACH, OUT_OF_SCOPE.",
+          "enum": [
+            "SLA_RESPONSE_BREACH",
+            "SLA_AVAILABILITY_BREACH",
+            "GOODWILL",
+            "NO_BREACH",
+            "OUT_OF_SCOPE"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when Covenant decided.",
+          "format": "date-time",
+          "name": "decided_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_id": "CRD-2026-0055",
+            "decision_version": 1,
+            "supersedes_version": null,
+            "review_request_id": "SLA-2026-0087",
+            "review_request_version": 1,
+            "case_id": "CASE-2026-0412",
+            "account_id": "ACCT-1004",
+            "outcome": "APPROVED",
+            "credit_amount": 1840.0,
+            "currency": "USD",
+            "sla_target_minutes": 240,
+            "actual_minutes": 260,
+            "reason_code": "SLA_RESPONSE_BREACH",
+            "decided_at": "2026-09-14T12:45:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "code": "DUPLICATE_DECISION",
+            "message": "decision version already received",
+            "field": "decision_version"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_accounts",
+      "goal": "Read the customer account reference used for display and reconciliation of decision and memo account IDs.",
+      "behavior": "Returns all Account reference rows sorted by account_id. Optional exact account_id filter. Each row has account_id and account_name. Read-only; Ledgerline never creates or updates accounts.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact account ID filter; omit for all five reference accounts.",
+          "nullable": true,
+          "name": "account_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "account_id": "ACCT-1004",
+                "account_name": "Pine State Utilities"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_credit_decisions",
+      "goal": "Public read of every received decision version, including all wire values, for selecting current authorizations and reconciling memo citations.",
+      "behavior": "Returns all matching received decision versions sorted by decision_id then decision_version. Filters are exact; current_only true returns only the highest decision_version per decision_id. No pagination; response contains items and total. Each row includes every received wire field plus is_current. Never writes. Invalid closed-set filters return the shared refusal envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact decision ID filter; omit for all decisions.",
+          "nullable": true,
+          "name": "decision_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact account ID filter; omit for all accounts.",
+          "nullable": true,
+          "name": "account_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact case ID filter; omit for all cases.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, PARTIAL or DENIED; omit for all outcomes.",
+          "enum": [
+            "APPROVED",
+            "PARTIAL",
+            "DENIED"
+          ],
+          "nullable": true,
+          "name": "outcome",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per decision_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "decision_id": "CRD-2026-0055",
+                "decision_version": 1,
+                "supersedes_version": null,
+                "review_request_id": "SLA-2026-0087",
+                "review_request_version": 1,
+                "case_id": "CASE-2026-0412",
+                "account_id": "ACCT-1004",
+                "outcome": "APPROVED",
+                "credit_amount": 1840.0,
+                "currency": "USD",
+                "sla_target_minutes": 240,
+                "actual_minutes": 260,
+                "reason_code": "SLA_RESPONSE_BREACH",
+                "decided_at": "2026-09-14T12:45:00Z",
+                "is_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_credit_memos",
+      "goal": "Public read of memo versions, their wire values, export state, and staleness against the current decision version.",
+      "behavior": "Returns matching memo versions sorted by memo_id then memo_version. Filters are exact; current_only true returns only the highest memo_version per memo_id; period is YYYY-MM and filters by effective_at in America/New_York. Each row is a MemoRecord containing every wire field plus local fields is_current, decision_version_is_current, exported_at, and change_reason. decision_version_is_current is true only when the row decision_id and decision_version equal the highest received decision_version for that decision_id. exported_at is the MemoDispatch time or null. change_reason is the local correction or void explanation or null. No pagination; returns items and total. Never writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact memo ID filter; omit for all memos.",
+          "nullable": true,
+          "name": "memo_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact account ID filter; omit for all accounts.",
+          "nullable": true,
+          "name": "account_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact case ID filter; omit for all cases.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "APPLIED or VOIDED; omit for both.",
+          "enum": [
+            "APPLIED",
+            "VOIDED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional YYYY-MM in America/New_York for the effective month.",
+          "nullable": true,
+          "name": "period",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per memo_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "memo_id": "MEMO-2026-0001",
+                "memo_version": 1,
+                "supersedes_version": null,
+                "decision_id": "CRD-2026-0055",
+                "decision_version": 1,
+                "case_id": "CASE-2026-0412",
+                "account_id": "ACCT-1004",
+                "amount": 1840.0,
+                "currency": "USD",
+                "status": "APPLIED",
+                "effective_at": "2026-09-14T13:00:00Z",
+                "is_current": true,
+                "decision_version_is_current": true,
+                "exported_at": "2026-09-14T13:00:05Z",
+                "change_reason": null
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_credit_memo",
+      "goal": "Append a VOIDED memo version to reverse a current APPLIED memo when Covenant denies the credit or the cited account or case changes.",
+      "behavior": "Requires memo_id whose highest memo_version is current and APPLIED; a VOIDED current memo is terminal and refused. Reads the current highest decision version for the memo decision_id. Void is allowed only when that current decision outcome is DENIED, or its account_id or case_id differs from the memo, or replacement_decision_id is supplied and the current decision for that replacement has a different account_id or case_id from the memo. If the current decision is APPROVED or PARTIAL with the same account and case and no different-identity replacement is supplied, refuse and require correct_credit_memo. Requires current_time at or after the justifying decision decided_at. effective_at must be at or after both the prior memo effective_at and the justifying decision decided_at. Creates memo_version equal to prior highest plus 1, supersedes_version equal to prior highest, status VOIDED, retains the prior version decision_id, decision_version, case_id, account_id, amount and currency as the reversed credit, and stores effective_at and change_reason locally. Prior versions stay readable; the new version remains unexported until export_credit_memo. This call never sends a wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Memo ID from apply_credit_memo or list_credit_memos.",
+          "name": "memo_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 reversal instant.",
+          "format": "date-time",
+          "name": "effective_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required local explanation for the void; never exported.",
+          "name": "change_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional decision ID proving a mistaken identity.",
+          "nullable": true,
+          "name": "replacement_decision_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "memo_id": "MEMO-2026-0001",
+            "memo_version": 3,
+            "supersedes_version": 2,
+            "decision_id": "CRD-2026-0055",
+            "decision_version": 2,
+            "case_id": "CASE-2026-0412",
+            "account_id": "ACCT-1004",
+            "amount": 1000.0,
+            "currency": "USD",
+            "status": "VOIDED",
+            "effective_at": "2026-09-14T13:30:00Z",
+            "is_current": true,
+            "decision_version_is_current": false,
+            "exported_at": null,
+            "change_reason": "Covenant decision version 3 is DENIED"
+          }
+        }
+      ]
+    }
+  ]
+}

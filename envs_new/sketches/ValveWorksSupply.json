@@ -1,0 +1,741 @@
+{
+  "name": "ValveWorksSupply",
+  "description": "ValveWorksSupply is the backflow-parts counter for the BWD-CC-2026 commercial cross-connection cycle. The clerk imports SummitPlumbing part orders, reserves RV-2-RPZ stock, and exports versioned shipment confirmations with carrier and tracking evidence, plus readbacks for orders, shipments and stock.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PartCatalogItem",
+      "role": "Local stocked-part reference used to validate incoming part numbers and to identify the stock item to reserve and ship.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and read by import_part_order, reserve_stock, export_shipment_confirmation and list_stock. Catalog rows are not created or edited by operational tools.",
+      "fields": [
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Unique stocked-part identifier; the shared row is RV-2-RPZ."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Display description; the shared row is 2-inch RPZ relief valve cartridge."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Unit of measure for the catalog item; the shared row is each."
+        }
+      ]
+    },
+    {
+      "name": "StockPosition",
+      "role": "Local integer inventory balance per part; available quantity is quantity_on_hand minus quantity_reserved.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening with RV-2-RPZ on hand and no reservations as a labeled simulator choice. reserve_stock increases quantity_reserved, release_part_reservation decreases it, export_shipment_confirmation consumes the allocation by decrementing quantity_on_hand and quantity_reserved, shipment quantity corrections adjust quantity_on_hand by the delta, and an undispatched VOID restores both balances.",
+      "fields": [
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Catalog part this balance belongs to; unique per stock row."
+        },
+        {
+          "name": "quantity_on_hand",
+          "type": "integer",
+          "description": "Physical stock counted in integer each. Simulator opening seed for RV-2-RPZ is 5."
+        },
+        {
+          "name": "quantity_reserved",
+          "type": "integer",
+          "description": "Sum of ACTIVE reservation quantities in integer each; not custody and not deducted from on-hand."
+        }
+      ]
+    },
+    {
+      "name": "StockReservation",
+      "role": "Exclusive allocation of stock to one received part-order version so the same stock cannot be reserved twice.",
+      "visibility": "direct",
+      "lifecycle": "Created or reactivated ACTIVE by reserve_stock; returned idempotently for the same full quantity; released by release_part_reservation, a higher part-order version, or a VOID part order; CONSUMED by export_shipment_confirmation; updated in place for shipment quantity corrections; reactivated by a VOID with goods_not_dispatched true when the order version is still current.",
+      "fields": [
+        {
+          "name": "part_order_id",
+          "type": "string",
+          "description": "Source part-order business ID this reservation belongs to."
+        },
+        {
+          "name": "part_order_version",
+          "type": "integer",
+          "description": "Source part-order version this reservation belongs to; together with part_order_id this is the reservation identity."
+        },
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Stocked part being reserved; must match the cited part order."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Reserved integer each; core workflow reserves the full ordered quantity."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE while allocated, RELEASED after release, or CONSUMED after shipment export."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedPartOrderVersion",
+      "role": "Immutable local copy of SummitPlumbing's versioned part-order wire and the authority for reservation and shipping.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_part_order. A higher non-VOID version supersedes the prior current version, releases its active reservation, and inherits its dispatch lock. A VOID version supersedes the prior current version, retires the part-order ID, releases any active reservation, and prevents later versions. Read by list_part_orders and consumed by reserve_stock and export_shipment_confirmation.",
+      "fields": [
+        {
+          "name": "part_order_id",
+          "type": "string",
+          "description": "SummitPlumbing part-order business ID from the wire."
+        },
+        {
+          "name": "part_order_version",
+          "type": "integer",
+          "description": "Integer wire version starting at 1; higher versions are corrections."
+        },
+        {
+          "name": "repair_work_order_id",
+          "type": "string",
+          "description": "Source repair-work-order ID exactly as received; not validated against other members."
+        },
+        {
+          "name": "repair_work_order_version",
+          "type": "integer",
+          "description": "Source repair-work-order integer version exactly as received."
+        },
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Part identifier from the wire; must exist in PartCatalogItem."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Description exactly as received; stored verbatim and not used to reinterpret part_number."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Ordered quantity in integer each; no fractional each."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Wire unit of measure; must be each."
+        },
+        {
+          "name": "requested_ship_date",
+          "type": "string",
+          "description": "Requested ship date YYYY-MM-DD in America/New_York; requested date, not a hard deadline."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Wire status: ORDERED for a live order or VOID for a retirement version."
+        },
+        {
+          "name": "version_state",
+          "type": "string",
+          "description": "Local currentness: CURRENT for the highest non-VOID version, SUPERSEDED for an earlier version, or VOID for a retirement version."
+        },
+        {
+          "name": "dispatch_status",
+          "type": "string",
+          "description": "Local fulfillment lock: OPEN can reserve or ship, SHIPPED has already been dispatched through a shipment chain, and CLOSED cannot authorize another full shipment."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local receipt timestamp in ISO 8601 UTC."
+        },
+        {
+          "name": "supersedes_part_order_version",
+          "type": "integer",
+          "description": "Prior current version replaced by this version, or null for the first version."
+        }
+      ]
+    },
+    {
+      "name": "ShipmentConfirmationVersion",
+      "role": "Versioned outbound dispatch evidence produced by ValveWorksSupply and handed to SummitPlumbing; it is not proof of physical receipt.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_shipment_confirmation action CREATE as version 1 with status SHIPPED. CORRECT creates the next version and either supersedes the prior current version or, when ship_date changes, voids the prior version and creates a new SHIPPED version. VOID creates a terminal VOID version and supersedes the prior current version. Every version remains readable through list_shipments.",
+      "fields": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Shipment-confirmation business ID supplied by the clerk when creating a dispatch record."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Integer wire version starting at 1 and increasing by one for each correction or void."
+        },
+        {
+          "name": "part_order_id",
+          "type": "string",
+          "description": "Part-order business ID cited by this shipment."
+        },
+        {
+          "name": "part_order_version",
+          "type": "integer",
+          "description": "Part-order version cited by this shipment; must be the current non-VOID version at export or correction."
+        },
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Part number derived from the cited part order; never independently caller-set."
+        },
+        {
+          "name": "quantity_shipped",
+          "type": "integer",
+          "description": "Integer each derived from the cited part order's full ordered quantity."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Wire unit of measure derived as each."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Non-empty carrier display string from the clerk; no national carrier enum is asserted."
+        },
+        {
+          "name": "tracking_number",
+          "type": "string",
+          "description": "Non-empty tracking string from the clerk; no tracking-number grammar is asserted."
+        },
+        {
+          "name": "ship_date",
+          "type": "string",
+          "description": "Actual dispatch date YYYY-MM-DD in America/New_York; cannot be in the future at export."
+        },
+        {
+          "name": "estimated_delivery_date",
+          "type": "string",
+          "description": "Carrier estimate YYYY-MM-DD; must be on or after ship_date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Wire status: SHIPPED for the current dispatch, SUPERSEDED for a replaced prior version, or VOID for a terminal retirement."
+        },
+        {
+          "name": "replaces_shipment_version",
+          "type": "integer",
+          "description": "Prior current shipment version replaced by this correction or void, or null for version 1."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local export timestamp in ISO 8601 UTC."
+        },
+        {
+          "name": "stock_restored",
+          "type": "boolean",
+          "description": "Local audit flag true only when a VOID with goods_not_dispatched true returned stock to inventory; false otherwise."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_shipment_confirmation",
+      "goal": "Produce the flat versioned shipment-confirmation handoff for SummitPlumbing for initial dispatch, corrections, or terminal VOID, with the corresponding reservation and stock effects.",
+      "behavior": "Handoff producer for SummitPlumbing; payload_path is empty and the success response is exactly the twelve fixed wire keys. action CREATE requires a new shipment_id, a current non-VOID part_order_id and part_order_version with dispatch_status OPEN, an ACTIVE reservation for the full order quantity, non-empty carrier and tracking_number, and valid ship_date and estimated_delivery_date. part_number, unit and quantity_shipped are derived from the cited part order, with quantity_shipped equal to the order quantity. ship_date is actual dispatch and must not be after the current date in America/New_York; estimated_delivery_date must be on or after ship_date. On success create shipment_version 1 status SHIPPED, consume the reservation, decrement quantity_on_hand and quantity_reserved by quantity_shipped, set the part order dispatch_status SHIPPED, and return exactly the fixed wire. action CORRECT requires the current version of an existing shipment_id to be SHIPPED. Omitted part_order_id or part_order_version, carrier, tracking_number, ship_date, or estimated_delivery_date preserve the current values. A supplied part order must be the current non-VOID version with dispatch_status SHIPPED, and part_number, unit and quantity_shipped are re-derived from it. A supplied ship_date different from the current ship_date is an event-time correction: it must not be future, the prior current version becomes VOID, and the new version is SHIPPED; otherwise the prior current version becomes SUPERSEDED. estimated_delivery_date must be on or after the effective ship_date. A positive quantity change requires available stock for the delta; a negative change restores the delta to quantity_on_hand; the consumed reservation's quantity and part-order link update to match, never a second full decrement. action VOID requires the current version of shipment_id to be SHIPPED and creates the next version with the current wire values, status VOID, replaces_shipment_version set, and status_restored recorded locally. The prior current version becomes SUPERSEDED. If goods_not_dispatched is true, restore quantity_on_hand by the current quantity_shipped and, when the cited part-order version is still current and non-VOID, reactivate its consumed reservation and set dispatch_status OPEN; otherwise restore stock only. If goods_not_dispatched is false, do not restore stock or reservation and set the current part-order version dispatch_status CLOSED so it cannot authorize another full shipment. goods_not_dispatched is only meaningful for VOID; true on CREATE or CORRECT is refused. A CREATE with an existing shipment_id is refused without write, and every prior version remains readable through list_shipments.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CREATE for initial dispatch, CORRECT for a new shipment version, or VOID for terminal retirement.",
+          "enum": [
+            "CREATE",
+            "CORRECT",
+            "VOID"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shipment business ID; new for CREATE, existing with a current SHIPPED version otherwise.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for CREATE; optional on CORRECT to cite a corrected current part order.",
+          "nullable": true,
+          "name": "part_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Required for CREATE; optional on CORRECT integer version of that part order.",
+          "nullable": true,
+          "name": "part_order_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Non-empty carrier display string; required for CREATE, optional on CORRECT.",
+          "nullable": true,
+          "name": "carrier",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Non-empty tracking string; required for CREATE, optional on CORRECT.",
+          "nullable": true,
+          "name": "tracking_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Actual dispatch date YYYY-MM-DD in America/New_York; required for CREATE, never in the future.",
+          "nullable": true,
+          "name": "ship_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Carrier estimate YYYY-MM-DD; required for CREATE and on or after the effective ship date.",
+          "nullable": true,
+          "name": "estimated_delivery_date",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "VOID only, defaults to false; true asserts no physical dispatch and restores stock.",
+          "nullable": true,
+          "name": "goods_not_dispatched",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_id": "SH-2026-0188",
+            "shipment_version": 1,
+            "part_order_id": "PO-2026-0188",
+            "part_order_version": 1,
+            "part_number": "RV-2-RPZ",
+            "quantity_shipped": 1,
+            "unit": "each",
+            "carrier": "ValveWorksCourier",
+            "tracking_number": "VW-4471-0925",
+            "ship_date": "2026-09-24",
+            "estimated_delivery_date": "2026-09-25",
+            "status": "SHIPPED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FUTURE_SHIP_DATE",
+              "message": "ship_date cannot be after the current America/New_York date",
+              "field": "ship_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_part_order",
+      "goal": "Receive SummitPlumbing's flat part-order wire, preserve every wire value, enforce version currentness, and make the order available for reservation and shipping.",
+      "behavior": "Handoff receiver for SummitPlumbing; payload_path is empty and the wire keys are the top-level parameters. Validate part_order_version at least 1, quantity a positive integer, unit exactly each, requested_ship_date a valid YYYY-MM-DD date, status ORDERED or VOID, and part_number present in PartCatalogItem. If the same part_order_id and part_order_version already exists with identical wire values, refuse DUPLICATE_IMPORT with no write. If that identity exists with different values, refuse VERSION_CONFLICT and preserve the original. If the version is lower than the highest stored version, refuse NON_CURRENT_PART_ORDER. If a VOID version already exists for the part_order_id, refuse TERMINAL_PART_ORDER. On a higher non-VOID version, mark the prior current version SUPERSEDED, release any ACTIVE reservation on it, set the new version CURRENT, and inherit the prior dispatch_status. On a VOID version, mark the prior current version SUPERSEDED, set the new version VOID, release any ACTIVE reservation, set dispatch_status CLOSED, and retire the part-order ID. A higher version with identical values is a legal correction, not a duplicate. Store every wire field plus version_state, dispatch_status, received_at and supersedes_part_order_version. Returns the stored version with local lifecycle fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SummitPlumbing part-order business ID from the wire; public lookup key.",
+          "name": "part_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer wire version starting at 1; higher versions are corrections.",
+          "name": "part_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source repair-work-order ID exactly as received; not validated elsewhere.",
+          "name": "repair_work_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Source repair-work-order integer version exactly as received.",
+          "name": "repair_work_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Part identifier that must exist in the local catalog; RV-2-RPZ is the shared row.",
+          "name": "part_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Description exactly as received; stored verbatim.",
+          "name": "description",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer each.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be the literal each.",
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requested ship date YYYY-MM-DD in America/New_York.",
+          "name": "requested_ship_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ORDERED for a live order or VOID for a retirement version.",
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "part_order_id": "PO-2026-0188",
+            "part_order_version": 1,
+            "repair_work_order_id": "RW-2026-0071",
+            "repair_work_order_version": 1,
+            "part_number": "RV-2-RPZ",
+            "description": "2-inch RPZ relief valve cartridge",
+            "quantity": 1,
+            "unit": "each",
+            "requested_ship_date": "2026-09-24",
+            "status": "ORDERED",
+            "version_state": "CURRENT",
+            "dispatch_status": "OPEN",
+            "received_at": "2026-09-14T13:05:00Z",
+            "supersedes_part_order_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "part_order_id PO-2026-0188 version 1 already exists with identical values",
+              "field": "part_order_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_part_orders",
+      "goal": "Public discovery and readback of every received part-order version, preserving all wire fields and identifying the actionable current version.",
+      "behavior": "Filters by optional part_order_id, optional part_order_version requiring part_order_id, and optional current_only defaulting to false. Returns all matching versions newest first, each with every stored wire field plus version_state, dispatch_status, received_at and supersedes_part_order_version. A version is current only when version_state is CURRENT. An empty result returns an empty array and count 0, not an error. If part_order_version is supplied without part_order_id, refuse INVALID_FILTER.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional part-order business ID to filter; omit to list every received order.",
+          "nullable": true,
+          "name": "part_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional integer version to filter; requires part_order_id.",
+          "nullable": true,
+          "name": "part_order_version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the CURRENT version of each matching part order; defaults to false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "part_orders": [
+              {
+                "part_order_id": "PO-2026-0188",
+                "part_order_version": 1,
+                "repair_work_order_id": "RW-2026-0071",
+                "repair_work_order_version": 1,
+                "part_number": "RV-2-RPZ",
+                "description": "2-inch RPZ relief valve cartridge",
+                "quantity": 1,
+                "unit": "each",
+                "requested_ship_date": "2026-09-24",
+                "status": "ORDERED",
+                "version_state": "CURRENT",
+                "dispatch_status": "OPEN",
+                "received_at": "2026-09-14T13:05:00Z",
+                "supersedes_part_order_version": null
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "part_order_version requires part_order_id",
+              "field": "part_order_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipments",
+      "goal": "Public readback of every exported shipment version and discovery of shipment IDs, preserving all wire fields and identifying the current version.",
+      "behavior": "Filters by optional shipment_id, part_order_id, status, and exact ship_date. Returns matching versions newest first, each with every fixed wire field plus replaces_shipment_version, exported_at, stock_restored, and is_current. is_current is true only for a SHIPPED version that is the highest non-SUPERSEDED and non-VOID version for its shipment_id. A terminal VOID shipment has no current version but remains readable. No filter returns all versions. An empty result returns an empty array and count 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional shipment business ID to filter; omit to list every shipment version.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional part-order business ID to find shipments citing that order.",
+          "nullable": true,
+          "name": "part_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional wire status filter: SHIPPED, SUPERSEDED or VOID.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact dispatch date YYYY-MM-DD in America/New_York.",
+          "nullable": true,
+          "name": "ship_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipments": [
+              {
+                "shipment_id": "SH-2026-0188",
+                "shipment_version": 1,
+                "part_order_id": "PO-2026-0188",
+                "part_order_version": 1,
+                "part_number": "RV-2-RPZ",
+                "quantity_shipped": 1,
+                "unit": "each",
+                "carrier": "ValveWorksCourier",
+                "tracking_number": "VW-4471-0925",
+                "ship_date": "2026-09-24",
+                "estimated_delivery_date": "2026-09-25",
+                "status": "SHIPPED",
+                "replaces_shipment_version": null,
+                "exported_at": "2026-09-24T15:00:00Z",
+                "stock_restored": false,
+                "is_current": true
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "status must be SHIPPED, SUPERSEDED, or VOID",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_stock",
+      "goal": "Public readback of catalog, on-hand, reserved and available quantities plus active reservations so the clerk can decide whether to reserve or ship.",
+      "behavior": "Returns catalog rows for the optional part_number. For each row, includes part_number, description, unit, quantity_on_hand, quantity_reserved, quantity_available computed as quantity_on_hand minus quantity_reserved, and active_reservations containing only ACTIVE reservations with part_order_id, part_order_version and quantity. Consumed and released reservations are not shown. An unknown part_number returns an empty array and count 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional stocked part number to read, for example RV-2-RPZ; omit to list all stocked parts.",
+          "nullable": true,
+          "name": "part_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "stock": [
+              {
+                "part_number": "RV-2-RPZ",
+                "description": "2-inch RPZ relief valve cartridge",
+                "unit": "each",
+                "quantity_on_hand": 5,
+                "quantity_reserved": 0,
+                "quantity_available": 5,
+                "active_reservations": []
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "part_number must be a non-empty string when supplied",
+              "field": "part_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_part_reservation",
+      "goal": "Release an active stock reservation without moving on-hand stock, for abandoned orders or superseded allocations.",
+      "behavior": "Finds the reservation for part_order_id and part_order_version. If ACTIVE, set it RELEASED and decrease StockPosition.quantity_reserved by its quantity. If already RELEASED, return it without further write. If CONSUMED, refuse RELEASE_CONSUMED because the stock left on dispatch; use export_shipment_confirmation action VOID with goods_not_dispatched true for an erroneous undispatched record. If no reservation exists, refuse NO_RESERVATION. Does not alter the part order and does not produce a peer wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Part-order business ID whose reservation is being released.",
+          "name": "part_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Part-order integer version whose reservation is being released.",
+          "name": "part_order_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reservation": {
+              "part_order_id": "PO-2026-0188",
+              "part_order_version": 1,
+              "part_number": "RV-2-RPZ",
+              "quantity": 1,
+              "status": "RELEASED"
+            },
+            "stock": {
+              "part_number": "RV-2-RPZ",
+              "quantity_on_hand": 5,
+              "quantity_reserved": 0,
+              "quantity_available": 5
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_RESERVATION",
+              "message": "no reservation exists for this part-order version",
+              "field": "part_order_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reserve_stock",
+      "goal": "Reserve the full ordered quantity of a current part order so the stock is exclusively allocated before dispatch.",
+      "behavior": "Requires a CURRENT non-VOID part_order_id and part_order_version with dispatch_status OPEN. The optional quantity defaults to and must equal the order's full quantity; partial reservations are a labeled simulator exclusion. If an ACTIVE reservation already exists for that exact order version, a repeat with the same quantity returns it without incrementing stock, and a different quantity is refused. If available quantity, computed as quantity_on_hand minus quantity_reserved, is less than the full ordered quantity, refuse INSUFFICIENT_STOCK with no write. Otherwise set that order version's reservation to ACTIVE with the full quantity and increase StockPosition.quantity_reserved. Returns the reservation and resulting stock balances.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Part-order business ID of the current order, from import_part_order or list_part_orders.",
+          "name": "part_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current part-order integer version of that order.",
+          "name": "part_order_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional integer each; defaults to and must equal the current order's full quantity.",
+          "nullable": true,
+          "name": "quantity",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reservation": {
+              "part_order_id": "PO-2026-0188",
+              "part_order_version": 1,
+              "part_number": "RV-2-RPZ",
+              "quantity": 1,
+              "status": "ACTIVE"
+            },
+            "stock": {
+              "part_number": "RV-2-RPZ",
+              "quantity_on_hand": 5,
+              "quantity_reserved": 1,
+              "quantity_available": 4
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INSUFFICIENT_STOCK",
+              "message": "available quantity is less than the full ordered quantity",
+              "field": "quantity"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

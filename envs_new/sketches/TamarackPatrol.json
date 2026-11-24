@@ -1,0 +1,1091 @@
+{
+  "name": "TamarackPatrol",
+  "description": "TamarackPatrol is the ski patrol director's workspace for Tamarack Mountain Resort during the 2025-26 season. It imports peer-owned terrain-status versions, records and signs on-mountain incident drafts, and exports immutable versioned incident reports for corrections and cancellations.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ImportedTerrainStatus",
+      "role": "Verbatim per-version copy of Tamarack Mountain's terrain-status wire; peer-owned evidence for the patrol, never a patrol closure action.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_terrain_status; observed by list_terrain_statuses. Each terrain_status_id plus terrain_status_version is immutable; highest version is current regardless of arrival order. No tool changes terrain_state. Duplicate identity is refused without write. Contrast: importing TS-2026-0200 v2 with supersedes_version 1 before v1 makes v2 current; importing v1 later leaves v2 current, and re-importing v1 returns the duplicate error with no write.",
+      "fields": [
+        {
+          "name": "terrain_status_id",
+          "type": "string",
+          "description": "Peer business identifier for the terrain-status series, e.g. TS-2026-0115-01."
+        },
+        {
+          "name": "terrain_status_version",
+          "type": "integer",
+          "description": "Version number at least 1; highest version per terrain_status_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null for version 1; otherwise the immediately prior version, which may not have arrived yet."
+        },
+        {
+          "name": "area_id",
+          "type": "string",
+          "description": "Shared on-mountain area ID: NR-01 or SB-02."
+        },
+        {
+          "name": "terrain_state",
+          "type": "string",
+          "description": "Imported peer state: OPEN, CLOSED, or ON_HOLD."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Peer-supplied reason text, e.g. AVALANCHE_CONTROL."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant when the peer state takes effect; may be in the future."
+        },
+        {
+          "name": "expected_open_at",
+          "type": "string",
+          "description": "ISO 8601 UTC estimate or null when the peer gives no estimate; null does not mean open."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Imported peer status: ACTIVE or CANCELLED."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local receipt instant in ISO 8601 UTC; off the wire."
+        }
+      ]
+    },
+    {
+      "name": "IncidentDraft",
+      "role": "Unsent patrol working record for a new incident, correction, or cancellation; no peer sees it until signature and export.",
+      "visibility": "direct",
+      "lifecycle": "create_incident_draft creates NEW DRAFT; prepare_incident_correction creates CORRECTION DRAFT bound to the current incident version; prepare_incident_cancellation creates CANCELLATION DRAFT bound to the current incident version. edit_incident_draft updates DRAFT NEW or CORRECTION only; sign_incident_draft moves DRAFT to SIGNED and records signer; export_incident_report moves SIGNED to EXPORTED; discard_incident_draft moves DRAFT or SIGNED to DISCARDED. DISCARDED and EXPORTED remain readable. A signed stale draft is recovered by discard and a new prepare against the current version.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier allocated by the create or prepare tool."
+        },
+        {
+          "name": "draft_kind",
+          "type": "string",
+          "description": "NEW, CORRECTION, or CANCELLATION."
+        },
+        {
+          "name": "draft_status",
+          "type": "string",
+          "description": "DRAFT, SIGNED, EXPORTED, or DISCARDED."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Null for NEW until export; target incident business ID for CORRECTION or CANCELLATION."
+        },
+        {
+          "name": "target_incident_version",
+          "type": "integer",
+          "description": "Null for NEW; version being superseded for CORRECTION or CANCELLATION."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Incident occurrence instant in ISO 8601 UTC; may not be later than current_time."
+        },
+        {
+          "name": "area_id",
+          "type": "string",
+          "description": "On-mountain area ID: NR-01 or SB-02."
+        },
+        {
+          "name": "incident_type",
+          "type": "string",
+          "description": "AVALANCHE_INVOLVEMENT, INJURY, EQUIPMENT, or OTHER."
+        },
+        {
+          "name": "patient_count",
+          "type": "integer",
+          "description": "Non-negative integer count of patients on the report."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "MINOR, MODERATE, or SERIOUS; the most serious patient on the report."
+        },
+        {
+          "name": "transport",
+          "type": "string",
+          "description": "SKI_PATROL_SLED, AMBULANCE, HELICOPTER, or NONE."
+        },
+        {
+          "name": "narrative",
+          "type": "string",
+          "description": "Local-only incident description; may be omitted on create but must be non-empty before signature."
+        },
+        {
+          "name": "refusal_of_care_note",
+          "type": "string",
+          "description": "Local-only refusal or self-evacuation note; required when patient_count is at least 1 and transport is NONE."
+        },
+        {
+          "name": "signing_patroller_id",
+          "type": "string",
+          "description": "Local signer attribution set on sign; never on the wire."
+        },
+        {
+          "name": "signed_at",
+          "type": "string",
+          "description": "Local signature instant in ISO 8601 UTC; never on the wire."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local export instant in ISO 8601 UTC; never on the wire."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local draft creation instant in ISO 8601 UTC."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Local last-change instant in ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "IncidentReport",
+      "role": "Immutable signed incident version exported to Tamarack Mountain; the patrol's authoritative incident record after signature and export.",
+      "visibility": "direct",
+      "lifecycle": "Only export_incident_report creates it from a SIGNED draft. New incident gets version 1 and FINAL; correction gets prior plus 1 and FINAL with supersedes_version prior; cancellation gets prior plus 1 and CANCELLED with supersedes_version prior. Highest version per incident_id is current regardless of local order. CANCELLED is terminal for the series; all versions remain readable. Contrast: after INC-2026-0001 v1 is current, a correction draft edited to patient_count 2, signed, and exported yields v2 with supersedes_version 1 and FINAL; a second draft prepared against v1 is refused at sign or export as stale and must be discarded and re-prepared against v2. A cancellation prepared after v2 yields v3 with supersedes_version 2 and CANCELLED, after which further correction or cancellation is refused.",
+      "fields": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Business ID in INC-YYYY-NNNN form, allocated at export."
+        },
+        {
+          "name": "incident_version",
+          "type": "integer",
+          "description": "Version number at least 1; highest version per incident_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null for version 1; otherwise the immediately prior incident_version."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Incident occurrence instant in ISO 8601 UTC, preserved from the signed draft."
+        },
+        {
+          "name": "area_id",
+          "type": "string",
+          "description": "On-mountain area ID: NR-01 or SB-02."
+        },
+        {
+          "name": "incident_type",
+          "type": "string",
+          "description": "AVALANCHE_INVOLVEMENT, INJURY, EQUIPMENT, or OTHER."
+        },
+        {
+          "name": "patient_count",
+          "type": "integer",
+          "description": "Non-negative integer count of patients on the report."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "MINOR, MODERATE, or SERIOUS."
+        },
+        {
+          "name": "transport",
+          "type": "string",
+          "description": "SKI_PATROL_SLED, AMBULANCE, HELICOPTER, or NONE."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL for a normal or corrected report; CANCELLED for a cancellation version."
+        },
+        {
+          "name": "signed_by_patroller_id",
+          "type": "string",
+          "description": "Local audit attribution; never on the wire."
+        },
+        {
+          "name": "signed_at",
+          "type": "string",
+          "description": "Local audit signature instant in ISO 8601 UTC; never on the wire."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local audit export instant in ISO 8601 UTC; never on the wire."
+        },
+        {
+          "name": "source_draft_id",
+          "type": "string",
+          "description": "Local draft that produced this report; never on the wire."
+        }
+      ]
+    },
+    {
+      "name": "PatrolArea",
+      "role": "Shared on-mountain control areas the patrol may cite as incident area_id; display and validation reference.",
+      "visibility": "direct",
+      "lifecycle": "Observed by list_reference_data; consumed by create_incident_draft, edit_incident_draft, prepare_incident_correction, prepare_incident_cancellation, and list_terrain_statuses filters. No tool creates or edits areas.",
+      "fields": [
+        {
+          "name": "area_id",
+          "type": "string",
+          "description": "NR-01 or SB-02."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "North Ridge or South Bowl."
+        }
+      ]
+    },
+    {
+      "name": "Patroller",
+      "role": "Simulator-local signer roster used only to attribute the patrol signature on a draft or report; never on the wire.",
+      "visibility": "direct",
+      "lifecycle": "Observed by list_reference_data; consumed by sign_incident_draft. No tool creates or edits patrollers.",
+      "fields": [
+        {
+          "name": "patroller_id",
+          "type": "string",
+          "description": "Local signer identifier."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Local signer display name."
+        }
+      ]
+    },
+    {
+      "name": "SharedContext",
+      "role": "Display-only shared context records TAM-01 and BR-07 for the patrol's reference; not incident areas and not wire fields.",
+      "visibility": "direct",
+      "lifecycle": "Observed by list_reference_data only; no tool creates or edits.",
+      "fields": [
+        {
+          "name": "context_id",
+          "type": "string",
+          "description": "TAM-01 or BR-07."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Tamarack Mountain Resort or Tamarack Pass forecast zone."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "RESORT or FORECAST_ZONE."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_incident_draft",
+      "goal": "Create an unsent NEW incident draft from operator input so it can be edited, signed, and exported later.",
+      "behavior": "Allocates a local draft_id. Validates area_id in NR-01|SB-02, incident_type, severity, and transport against the closed vocabularies, patient_count as a non-negative integer, and occurred_at not later than current_time using exact instant comparison with equality allowed. If patient_count is 0, transport must be NONE; if patient_count is at least 1 and transport is NONE, refusal_of_care_note must be non-empty. narrative may be omitted but must be non-empty before signature. Does not consult terrain status, mission reports, or road records; a closed area does not block recording. Sets draft_kind NEW, draft_status DRAFT, incident_id null, target_incident_version null, and created_at and updated_at to current_time. No peer effect. Returns the full draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Incident occurrence instant in ISO 8601 UTC; may equal but not exceed the workspace clock.",
+          "name": "occurred_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "On-mountain area ID: 'NR-01' or 'SB-02'.",
+          "enum": [
+            "NR-01",
+            "SB-02"
+          ],
+          "name": "area_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'AVALANCHE_INVOLVEMENT', 'INJURY', 'EQUIPMENT' or 'OTHER'.",
+          "enum": [
+            "AVALANCHE_INVOLVEMENT",
+            "INJURY",
+            "EQUIPMENT",
+            "OTHER"
+          ],
+          "name": "incident_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative integer count of patients.",
+          "name": "patient_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'MINOR', 'MODERATE' or 'SERIOUS' for the most serious patient.",
+          "enum": [
+            "MINOR",
+            "MODERATE",
+            "SERIOUS"
+          ],
+          "name": "severity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'SKI_PATROL_SLED', 'AMBULANCE', 'HELICOPTER' or 'NONE'.",
+          "enum": [
+            "SKI_PATROL_SLED",
+            "AMBULANCE",
+            "HELICOPTER",
+            "NONE"
+          ],
+          "name": "transport",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local-only incident description; required before signature.",
+          "nullable": true,
+          "name": "narrative",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Local-only refusal or self-evacuation note; required when patient_count is at least 1 and transport is 'NONE'.",
+          "nullable": true,
+          "name": "refusal_of_care_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "draft_kind": "NEW",
+            "draft_status": "DRAFT",
+            "incident_id": null,
+            "target_incident_version": null,
+            "occurred_at": "2026-01-15T12:50:00Z",
+            "area_id": "NR-01",
+            "incident_type": "INJURY",
+            "patient_count": 1,
+            "severity": "MINOR",
+            "transport": "SKI_PATROL_SLED",
+            "narrative": "Skier fell on ice near the ridge gate.",
+            "refusal_of_care_note": null,
+            "signing_patroller_id": null,
+            "signed_at": null,
+            "exported_at": null,
+            "created_at": "2026-01-15T13:00:00Z",
+            "updated_at": "2026-01-15T13:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_incident_draft",
+      "goal": "Abandon an unexported draft, including a signed but stale draft, so mistaken or superseded work has no peer effect and can be replaced.",
+      "behavior": "Requires draft_id. If draft_status is DRAFT or SIGNED, sets draft_status DISCARDED and updated_at to current_time. If already DISCARDED or EXPORTED, refuses with no write. Discarding a SIGNED draft removes it from exportability but leaves it readable in list_incident_drafts. No wire record is created or changed. Returns the discarded draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft identifier to abandon.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "draft_kind": "NEW",
+            "draft_status": "DISCARDED",
+            "incident_id": null,
+            "target_incident_version": null,
+            "occurred_at": "2026-01-15T12:50:00Z",
+            "area_id": "NR-01",
+            "incident_type": "INJURY",
+            "patient_count": 2,
+            "severity": "MODERATE",
+            "transport": "SKI_PATROL_SLED",
+            "narrative": "Two skiers fell near the ridge gate.",
+            "refusal_of_care_note": null,
+            "signing_patroller_id": null,
+            "signed_at": null,
+            "exported_at": null,
+            "created_at": "2026-01-15T13:00:00Z",
+            "updated_at": "2026-01-15T13:05:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "edit_incident_draft",
+      "goal": "Correct any mistaken field on an unsent NEW or CORRECTION draft before signature without creating a wire version.",
+      "behavior": "Requires draft_id and at least one editable field. Draft must exist with draft_status DRAFT and draft_kind NEW or CORRECTION; CANCELLATION drafts are immutable. Applies only supplied fields, revalidates area, enums, patient_count, transport and refusal-note rule, and occurred_at not later than current_time using exact instants. Does not change draft_kind, target, or incident_id. Updates updated_at to current_time. Refuses with no write if no editable field is supplied or the draft is not editable. No peer effect. Returns the updated draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft identifier returned by create_incident_draft or prepare_incident_correction.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected occurrence instant in ISO 8601 UTC; may equal but not exceed the workspace clock.",
+          "nullable": true,
+          "name": "occurred_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected on-mountain area ID: 'NR-01' or 'SB-02'.",
+          "enum": [
+            "NR-01",
+            "SB-02"
+          ],
+          "nullable": true,
+          "name": "area_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected 'AVALANCHE_INVOLVEMENT', 'INJURY', 'EQUIPMENT' or 'OTHER'.",
+          "enum": [
+            "AVALANCHE_INVOLVEMENT",
+            "INJURY",
+            "EQUIPMENT",
+            "OTHER"
+          ],
+          "nullable": true,
+          "name": "incident_type",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Corrected non-negative patient count.",
+          "nullable": true,
+          "name": "patient_count",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected 'MINOR', 'MODERATE' or 'SERIOUS'.",
+          "enum": [
+            "MINOR",
+            "MODERATE",
+            "SERIOUS"
+          ],
+          "nullable": true,
+          "name": "severity",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected 'SKI_PATROL_SLED', 'AMBULANCE', 'HELICOPTER' or 'NONE'.",
+          "enum": [
+            "SKI_PATROL_SLED",
+            "AMBULANCE",
+            "HELICOPTER",
+            "NONE"
+          ],
+          "nullable": true,
+          "name": "transport",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected local-only incident description.",
+          "nullable": true,
+          "name": "narrative",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected local-only refusal or self-evacuation note.",
+          "nullable": true,
+          "name": "refusal_of_care_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "draft_kind": "NEW",
+            "draft_status": "DRAFT",
+            "incident_id": null,
+            "target_incident_version": null,
+            "occurred_at": "2026-01-15T12:50:00Z",
+            "area_id": "NR-01",
+            "incident_type": "INJURY",
+            "patient_count": 2,
+            "severity": "MODERATE",
+            "transport": "SKI_PATROL_SLED",
+            "narrative": "Two skiers fell near the ridge gate.",
+            "refusal_of_care_note": null,
+            "signing_patroller_id": null,
+            "signed_at": null,
+            "exported_at": null,
+            "created_at": "2026-01-15T13:00:00Z",
+            "updated_at": "2026-01-15T13:01:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_incident_report",
+      "goal": "Emit one signed draft as the next immutable incident wire version to Tamarack Mountain, covering initial reports, corrections, and cancellations through the same producing edge.",
+      "behavior": "Requires draft_id. Draft must be SIGNED. NEW: allocate incident_id INC-YYYY-NNNN from the next unused sequence for the America/Denver calendar year of current_time; incident_version 1, supersedes_version null, status FINAL. CORRECTION: target incident must exist and target_incident_version must be current; incident_version target plus 1, supersedes_version target, status FINAL. CANCELLATION: target must be current; incident_version target plus 1, supersedes_version target, status CANCELLED; the six business values are those copied into the draft. Writes the IncidentReport with only the fixed wire keys, marks the draft EXPORTED and exported_at to current_time, and returns the flat wire object. If the draft is not signed, already exported, or a correction or cancellation target is no longer current, refuses with no write; a stale SIGNED draft remains readable and can be discarded. No peer call is made.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local SIGNED draft identifier to export.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "incident_id": "INC-2026-0001",
+            "incident_version": 1,
+            "supersedes_version": null,
+            "occurred_at": "2026-01-15T12:50:00Z",
+            "area_id": "NR-01",
+            "incident_type": "INJURY",
+            "patient_count": 2,
+            "severity": "MODERATE",
+            "transport": "SKI_PATROL_SLED",
+            "status": "FINAL"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_terrain_status",
+      "goal": "Receive one Tamarack Mountain terrain-status wire version as peer-owned evidence, so list_terrain_statuses can show which shared area state the patrol has been told about.",
+      "behavior": "Accepts the flat wire keys as top-level parameters; no wrapper or extra fields. Validates terrain_status_version at least 1, version 1 has supersedes_version null and version greater than 1 has supersedes_version equal to version minus 1 (predecessor may be absent on out-of-order arrival), terrain_state in OPEN|CLOSED|ON_HOLD, status in ACTIVE|CANCELLED, area_id in NR-01|SB-02, and ISO 8601 UTC timestamps. Stores all wire values verbatim plus received_at set to current_time. If terrain_status_id plus terrain_status_version already exists, returns the shared error envelope with no write; this includes conflicting payloads. No peer call and no terrain change; importing is not required before incident recording. Returns the stored record with wire keys, received_at, and is_current computed as the highest version for that terrain_status_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Peer terrain-status series ID, e.g. 'TS-2026-0115-01'.",
+          "name": "terrain_status_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number, at least 1.",
+          "name": "terrain_status_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1, otherwise exactly terrain_status_version - 1; the predecessor may not have arrived yet.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared on-mountain area ID: 'NR-01' or 'SB-02'.",
+          "enum": [
+            "NR-01",
+            "SB-02"
+          ],
+          "name": "area_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Imported peer state: 'OPEN', 'CLOSED' or 'ON_HOLD'.",
+          "enum": [
+            "OPEN",
+            "CLOSED",
+            "ON_HOLD"
+          ],
+          "name": "terrain_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer-supplied reason text such as 'AVALANCHE_CONTROL'.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC instant the peer state takes effect; may lie in the future.",
+          "name": "effective_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC reopening estimate, or null when the peer gives none.",
+          "nullable": true,
+          "name": "expected_open_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer wire status: 'ACTIVE' or 'CANCELLED'.",
+          "enum": [
+            "ACTIVE",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "terrain_status_id": "TS-2026-0115-01",
+            "terrain_status_version": 1,
+            "supersedes_version": null,
+            "area_id": "NR-01",
+            "terrain_state": "CLOSED",
+            "reason": "AVALANCHE_CONTROL",
+            "effective_at": "2026-01-15T13:45:00Z",
+            "expected_open_at": "2026-01-15T15:00:00Z",
+            "status": "ACTIVE",
+            "received_at": "2026-01-15T13:00:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_TERRAIN_STATUS_VERSION",
+              "message": "terrain_status_id and terrain_status_version already exist",
+              "field": "terrain_status_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_incident_drafts",
+      "goal": "Read local drafts by draft status, kind, target incident, or draft_id to find editable, signable, discardable, or exportable work.",
+      "behavior": "Pure read. Returns an object with an items array and no pagination. Every item includes all draft fields. Filters combine with AND; target_incident_id matches incident_id. DISCARDED and EXPORTED drafts remain readable. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Keep only this local draft identifier.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Keep only drafts in 'DRAFT', 'SIGNED', 'EXPORTED' or 'DISCARDED'.",
+          "enum": [
+            "DRAFT",
+            "SIGNED",
+            "EXPORTED",
+            "DISCARDED"
+          ],
+          "nullable": true,
+          "name": "draft_status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Keep only 'NEW', 'CORRECTION' or 'CANCELLATION' drafts.",
+          "enum": [
+            "NEW",
+            "CORRECTION",
+            "CANCELLATION"
+          ],
+          "nullable": true,
+          "name": "draft_kind",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Keep only drafts whose incident_id equals this exported incident business ID.",
+          "nullable": true,
+          "name": "target_incident_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "draft_id": "DRF-2026-0001",
+                "draft_kind": "NEW",
+                "draft_status": "DRAFT",
+                "incident_id": null,
+                "target_incident_version": null,
+                "occurred_at": "2026-01-15T12:50:00Z",
+                "area_id": "NR-01",
+                "incident_type": "INJURY",
+                "patient_count": 2,
+                "severity": "MODERATE",
+                "transport": "SKI_PATROL_SLED",
+                "narrative": "Two skiers fell near the ridge gate.",
+                "refusal_of_care_note": null,
+                "signing_patroller_id": null,
+                "signed_at": null,
+                "exported_at": null,
+                "created_at": "2026-01-15T13:00:00Z",
+                "updated_at": "2026-01-15T13:01:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_incident_reports",
+      "goal": "Read every exported incident version or only the current one, retaining all wire values plus local signature audit metadata.",
+      "behavior": "Pure read. Returns an object with an items array and no pagination. Each item contains every incident wire key plus signed_by_patroller_id, signed_at, exported_at, source_draft_id, and is_current computed as the highest incident_version per incident_id regardless of local order. Filters combine with AND; current_only true keeps only that highest version before other filters. CANCELLED and superseded versions remain readable. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Keep only versions of this incident business ID in INC-YYYY-NNNN form.",
+          "nullable": true,
+          "name": "incident_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Keep only 'FINAL' or 'CANCELLED' wire versions.",
+          "enum": [
+            "FINAL",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, keep only the highest incident_version per incident_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "incident_id": "INC-2026-0001",
+                "incident_version": 1,
+                "supersedes_version": null,
+                "occurred_at": "2026-01-15T12:50:00Z",
+                "area_id": "NR-01",
+                "incident_type": "INJURY",
+                "patient_count": 2,
+                "severity": "MODERATE",
+                "transport": "SKI_PATROL_SLED",
+                "status": "FINAL",
+                "signed_by_patroller_id": "P-001",
+                "signed_at": "2026-01-15T13:03:00Z",
+                "exported_at": "2026-01-15T13:04:00Z",
+                "source_draft_id": "DRF-2026-0001",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Discover the allowed incident areas, local patrol signers, display-only shared context, and closed incident vocabularies needed before creating or signing a draft.",
+      "behavior": "Pure read. Returns areas with area_id and display_name, patrollers with patroller_id and display_name, context with context_id, display_name, and kind, and enums with incident_type, severity, transport, terrain_state, incident_status, and terrain_status_status. No writes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "areas": [
+              {
+                "area_id": "NR-01",
+                "display_name": "North Ridge"
+              }
+            ],
+            "patrollers": [
+              {
+                "patroller_id": "P-001",
+                "display_name": "Patrol Director"
+              }
+            ],
+            "context": [
+              {
+                "context_id": "TAM-01",
+                "display_name": "Tamarack Mountain Resort",
+                "kind": "RESORT"
+              }
+            ],
+            "enums": {
+              "incident_type": [
+                "AVALANCHE_INVOLVEMENT",
+                "INJURY",
+                "EQUIPMENT",
+                "OTHER"
+              ],
+              "severity": [
+                "MINOR",
+                "MODERATE",
+                "SERIOUS"
+              ],
+              "transport": [
+                "SKI_PATROL_SLED",
+                "AMBULANCE",
+                "HELICOPTER",
+                "NONE"
+              ],
+              "terrain_state": [
+                "OPEN",
+                "CLOSED",
+                "ON_HOLD"
+              ],
+              "incident_status": [
+                "FINAL",
+                "CANCELLED"
+              ],
+              "terrain_status_status": [
+                "ACTIVE",
+                "CANCELLED"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_terrain_statuses",
+      "goal": "Read imported terrain-status versions by area, state, ID, or current-only, so the director can see peer-owned closures without treating them as patrol actions.",
+      "behavior": "Pure read. Returns an object with an items array and no pagination. Each item retains every wire key plus received_at and is_current. current_only true first keeps only the highest terrain_status_version per terrain_status_id regardless of arrival order; other filters then combine with AND. The response does not apply effective_at; callers must not treat a future CLOSED as effective before that instant. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Keep only versions for this shared area ID: 'NR-01' or 'SB-02'.",
+          "enum": [
+            "NR-01",
+            "SB-02"
+          ],
+          "nullable": true,
+          "name": "area_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Keep only versions in this imported state: 'OPEN', 'CLOSED' or 'ON_HOLD'.",
+          "enum": [
+            "OPEN",
+            "CLOSED",
+            "ON_HOLD"
+          ],
+          "nullable": true,
+          "name": "terrain_state",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Keep only versions of this peer terrain-status series.",
+          "nullable": true,
+          "name": "terrain_status_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, keep only the highest version per terrain_status_id regardless of arrival order.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "terrain_status_id": "TS-2026-0115-01",
+                "terrain_status_version": 1,
+                "supersedes_version": null,
+                "area_id": "NR-01",
+                "terrain_state": "CLOSED",
+                "reason": "AVALANCHE_CONTROL",
+                "effective_at": "2026-01-15T13:45:00Z",
+                "expected_open_at": "2026-01-15T15:00:00Z",
+                "status": "ACTIVE",
+                "received_at": "2026-01-15T13:00:00Z",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_incident_cancellation",
+      "goal": "Open a CANCELLED-version draft for the current exported incident when the report should never have stood, carrying a local cancellation reason.",
+      "behavior": "Requires incident_id and narrative. Finds the current incident version; if none, refuses with INCIDENT_NOT_FOUND. If the current status is CANCELLED, refuses with TERMINAL_INCIDENT. Creates a DRAFT CANCELLATION draft with target_incident_version equal to the current version, copies the six wire business values from the current report, sets narrative from the required reason, sets refusal_of_care_note null and signing fields null. CANCELLATION drafts are not editable. The draft must be freshly signed and exported to add a CANCELLED version. Returns the full draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exported incident business ID in INC-YYYY-NNNN form.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required local-only reason the report should not stand, e.g. duplicate entry or wrong mountain.",
+          "name": "narrative",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0003",
+            "draft_kind": "CANCELLATION",
+            "draft_status": "DRAFT",
+            "incident_id": "INC-2026-0001",
+            "target_incident_version": 1,
+            "occurred_at": "2026-01-15T12:50:00Z",
+            "area_id": "NR-01",
+            "incident_type": "INJURY",
+            "patient_count": 2,
+            "severity": "MODERATE",
+            "transport": "SKI_PATROL_SLED",
+            "narrative": "Duplicate entry; not a separate incident.",
+            "refusal_of_care_note": null,
+            "signing_patroller_id": null,
+            "signed_at": null,
+            "exported_at": null,
+            "created_at": "2026-01-15T13:07:00Z",
+            "updated_at": "2026-01-15T13:07:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_incident_correction",
+      "goal": "Open a correction draft bound to the current exported incident version so mistaken wire values can be fixed by a superseding version.",
+      "behavior": "Requires incident_id. Finds the highest incident_version for that incident_id in IncidentReport; if none, refuses with INCIDENT_NOT_FOUND. If the current status is CANCELLED, refuses with TERMINAL_INCIDENT. Creates a DRAFT CORRECTION draft with target_incident_version equal to the current version and copies occurred_at, area_id, incident_type, patient_count, severity, and transport from the current report. narrative and refusal_of_care_note start null; signing fields start null. No wire version is created yet. The draft can be edited and must be freshly signed before export. Returns the full draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exported incident business ID in INC-YYYY-NNNN form.",
+          "name": "incident_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0002",
+            "draft_kind": "CORRECTION",
+            "draft_status": "DRAFT",
+            "incident_id": "INC-2026-0001",
+            "target_incident_version": 1,
+            "occurred_at": "2026-01-15T12:50:00Z",
+            "area_id": "NR-01",
+            "incident_type": "INJURY",
+            "patient_count": 2,
+            "severity": "MODERATE",
+            "transport": "SKI_PATROL_SLED",
+            "narrative": null,
+            "refusal_of_care_note": null,
+            "signing_patroller_id": null,
+            "signed_at": null,
+            "exported_at": null,
+            "created_at": "2026-01-15T13:06:00Z",
+            "updated_at": "2026-01-15T13:06:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "sign_incident_draft",
+      "goal": "Authorize a complete draft with a patroller signature so it becomes exportable and locked from editing.",
+      "behavior": "Requires draft_id and patroller_id. Draft must be DRAFT; patroller must exist in the local roster. All six wire business values must be present, narrative must be non-empty, and the patient_count, transport, refusal-note rule and occurred_at not later than current_time must still hold. For CORRECTION or CANCELLATION, the target incident must exist and target_incident_version must still be the highest version for incident_id; otherwise refuse with STALE_TARGET_VERSION and no write, leaving the draft DRAFT for discard. On success sets signing_patroller_id, signed_at to current_time, and draft_status SIGNED; no wire record is created. Returns the signed draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local DRAFT draft identifier to authorize.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local signer ID from list_reference_data.",
+          "name": "patroller_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "draft_kind": "NEW",
+            "draft_status": "SIGNED",
+            "incident_id": null,
+            "target_incident_version": null,
+            "occurred_at": "2026-01-15T12:50:00Z",
+            "area_id": "NR-01",
+            "incident_type": "INJURY",
+            "patient_count": 2,
+            "severity": "MODERATE",
+            "transport": "SKI_PATROL_SLED",
+            "narrative": "Two skiers fell near the ridge gate.",
+            "refusal_of_care_note": null,
+            "signing_patroller_id": "P-001",
+            "signed_at": "2026-01-15T13:03:00Z",
+            "exported_at": null,
+            "created_at": "2026-01-15T13:00:00Z",
+            "updated_at": "2026-01-15T13:03:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

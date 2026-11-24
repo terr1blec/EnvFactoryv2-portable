@@ -1,0 +1,1829 @@
+{
+  "name": "NorthStarCollision",
+  "description": "North Star Collision's estimator desk for a Rochester, Minnesota body shop: imports insurer assignments, drafts and versions estimates and supplements, records repair authorizations, orders parts, books rentals, exports completion wires, and reconciles payment advice.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ClaimAssignment",
+      "role": "Imported insurer claim assignment that establishes the claim, policy, vehicle, deductible and assigned shop for the estimator's work.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_claim_assignment as immutable received evidence; later versions of the same assignment_id are accepted only with predecessor_version equal to the current highest version and fixed subject/event fields. Exact duplicate or conflicting same ID+version is refused without write. Read via list_claim_records record_type assignments. The current assignment supplies claim_id, policy_id, vehicle_vin, assigned_shop_id and deductible_amount to estimate and rental workflows; this desk refuses assignments not assigned to SHOP-001.",
+      "fields": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Insurer-assigned assignment identifier, e.g. ASN-2026-0042."
+        },
+        {
+          "name": "assignment_version",
+          "type": "integer",
+          "description": "Version counter for this assignment_id; currentness is the highest version."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior assignment_version for this ID; null for version 1."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Insurer claim identifier, e.g. CLM-2026-0142."
+        },
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Policy identifier, e.g. POL-AUTO-7714."
+        },
+        {
+          "name": "insured_name",
+          "type": "string",
+          "description": "Named insured."
+        },
+        {
+          "name": "vehicle_vin",
+          "type": "string",
+          "description": "17-character VIN, e.g. 1FTFW1E50MFA12345."
+        },
+        {
+          "name": "vehicle_make",
+          "type": "string",
+          "description": "Vehicle make, e.g. Ford."
+        },
+        {
+          "name": "vehicle_model",
+          "type": "string",
+          "description": "Vehicle model, e.g. F-150."
+        },
+        {
+          "name": "vehicle_year",
+          "type": "integer",
+          "description": "Model year."
+        },
+        {
+          "name": "loss_date",
+          "type": "string",
+          "description": "America/Chicago calendar date of loss in YYYY-MM-DD form."
+        },
+        {
+          "name": "deductible_amount",
+          "type": "number",
+          "description": "Deductible in USD with two decimals."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Literal USD."
+        },
+        {
+          "name": "assigned_shop_id",
+          "type": "string",
+          "description": "Shop receiving the assignment; SHOP-001 for this desk."
+        },
+        {
+          "name": "assigned_at",
+          "type": "string",
+          "description": "ISO 8601 UTC assignment event time, fixed across versions."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SENT."
+        }
+      ]
+    },
+    {
+      "name": "EstimateDraft",
+      "role": "Shop-owned unsent estimate or supplement working record that can be edited or discarded without any peer effect.",
+      "visibility": "direct",
+      "lifecycle": "Opening at initial_time: EST-2026-0031 target_version 1, predecessor_version null, claim_id CLM-2026-0142, assignment_id ASN-2026-0042, shop_id SHOP-001, vehicle_vin 1FTFW1E50MFA12345, estimate_type INITIAL, supplement_reason null, one line FO-1042 front bumper cover replacement with 4.5 labor_hours at 85.00 labor_rate and 420.00 part_price, subtotal 802.50, tax_amount 56.18, total_amount 858.68, currency USD. Created or updated by save_estimate_draft, discarded by discard_estimate_draft, consumed by export_estimate which stores an EstimateVersion and deletes the draft. Never peer-visible until export.",
+      "fields": [
+        {
+          "name": "estimate_id",
+          "type": "string",
+          "description": "Shop-local estimate chain identifier, e.g. EST-2026-0031; opening draft uses EST-2026-0031."
+        },
+        {
+          "name": "target_version",
+          "type": "integer",
+          "description": "Estimate version that export_estimate will create from this draft; 1 for the opening draft."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Version that target_version will follow; null for target_version 1."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim copied from the current imported assignment."
+        },
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Current assignment supplying the claim and vehicle."
+        },
+        {
+          "name": "shop_id",
+          "type": "string",
+          "description": "SHOP-001, copied from the assignment's assigned_shop_id."
+        },
+        {
+          "name": "vehicle_vin",
+          "type": "string",
+          "description": "VIN copied from the assignment."
+        },
+        {
+          "name": "estimate_type",
+          "type": "string",
+          "description": "INITIAL or SUPPLEMENT."
+        },
+        {
+          "name": "supplement_reason",
+          "type": "string",
+          "description": "Null for INITIAL; non-empty reason for SUPPLEMENT."
+        },
+        {
+          "name": "line_items",
+          "type": "array",
+          "description": "Full current repair scope as objects with line_number (integer), description (string), part_number (string or null), labor_hours (decimal hours), labor_rate (USD/hour) and part_price (USD); not a delta."
+        },
+        {
+          "name": "subtotal",
+          "type": "number",
+          "description": "Sum of unrounded line extensions in USD, rounded half-up to 2 decimals."
+        },
+        {
+          "name": "tax_amount",
+          "type": "number",
+          "description": "Shop-local 7% presented-rate tax on the unrounded full subtotal, rounded half-up to 2 decimals; not a legal rule."
+        },
+        {
+          "name": "total_amount",
+          "type": "number",
+          "description": "2-decimal subtotal plus tax_amount in USD."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Literal USD."
+        }
+      ]
+    },
+    {
+      "name": "EstimateVersion",
+      "role": "Immutable exported estimate, supplement, correction or withdrawal version that is the shop's authoritative proposed repair scope and totals.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_estimate as an immutable versioned wire; currentness is the highest estimate_version for one estimate_id. Version 1 has predecessor_version null; every later version has predecessor_version equal to the prior highest and is a full restatement. submitted_at and claim_id/assignment_id/shop_id/vehicle_vin are fixed across versions. A current SUBMITTED version is required for new authorization, part order, rental request and completion; a current WITHDRAWN version cannot support new records and re-engagement requires a new estimate_id. Read via list_claim_records record_type estimates.",
+      "fields": [
+        {
+          "name": "estimate_id",
+          "type": "string",
+          "description": "Estimate chain identifier, fixed across versions."
+        },
+        {
+          "name": "estimate_version",
+          "type": "integer",
+          "description": "Version counter for this estimate_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior estimate_version for this ID; null for version 1."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim identifier."
+        },
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Source assignment identifier."
+        },
+        {
+          "name": "shop_id",
+          "type": "string",
+          "description": "SHOP-001."
+        },
+        {
+          "name": "vehicle_vin",
+          "type": "string",
+          "description": "VIN from the assignment."
+        },
+        {
+          "name": "estimate_type",
+          "type": "string",
+          "description": "INITIAL or SUPPLEMENT."
+        },
+        {
+          "name": "supplement_reason",
+          "type": "string",
+          "description": "Null for INITIAL; non-empty reason for SUPPLEMENT."
+        },
+        {
+          "name": "line_items",
+          "type": "array",
+          "description": "Full current repair scope as objects with line_number, description, part_number nullable, labor_hours, labor_rate and part_price; later versions restate the full scope, not a delta."
+        },
+        {
+          "name": "subtotal",
+          "type": "number",
+          "description": "USD subtotal, two decimals."
+        },
+        {
+          "name": "tax_amount",
+          "type": "number",
+          "description": "USD presented tax, two decimals."
+        },
+        {
+          "name": "total_amount",
+          "type": "number",
+          "description": "USD total, two decimals."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Literal USD."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC export time; fixed across all versions of this estimate_id."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN."
+        }
+      ]
+    },
+    {
+      "name": "RepairAuthorization",
+      "role": "Imported insurer decision on a specific estimate version; the only source of permission to start or continue repair.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_repair_authorization as immutable received evidence. Currentness is highest authorization_version for one authorization_id. A current ISSUED version with decision APPROVED or PARTIAL and exact estimate_id+estimate_version match to the claim's current SUBMITTED estimate permits repair; DENIED or REVOKED does not. Once a current version is REVOKED or status REVOKED, that authorization_id is terminal and clearance requires a new authorization_id; stale versions remain readable. Read via list_claim_records record_type repair_authorizations and check_repair_eligibility. Contrast: with EST-2026-0031 v1 SUBMITTED and AUTH-2026-0087 v1 APPROVED/858.68/ISSUED imported, check_repair_eligibility returns repair_allowed true, estimate_version 1, authorization_version 1, blocking_reasons []; after export_estimate produces supplement EST-2026-0031 v2 (SUPPLEMENT, total_amount 1100.00), the same read returns repair_allowed false with estimate_version 2, authorization_version 1 and blocking_reasons [\"no_matching_authorization\",\"estimate_version_mismatch\"], and export_repair_completion for the claim is refused; importing AUTH-2026-0088 v1 APPROVED 1100.00 on estimate_version 2 makes repair_allowed true again with authorization_version 1 of AUTH-2026-0088.",
+      "fields": [
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "Repair authorization chain identifier, e.g. AUTH-2026-0087."
+        },
+        {
+          "name": "authorization_version",
+          "type": "integer",
+          "description": "Version counter for this authorization_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior authorization_version; null for version 1."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim identifier."
+        },
+        {
+          "name": "estimate_id",
+          "type": "string",
+          "description": "Estimate chain being decided."
+        },
+        {
+          "name": "estimate_version",
+          "type": "integer",
+          "description": "Exact estimate version being decided; fixed for one authorization_id."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "APPROVED, PARTIAL, DENIED or REVOKED."
+        },
+        {
+          "name": "decision_reason",
+          "type": "string",
+          "description": "Null in the APPROVED example; otherwise carries the explanation."
+        },
+        {
+          "name": "approved_amount",
+          "type": "number",
+          "description": "USD amount approved; PARTIAL caps work and completion final_amount, DENIED/REVOKED permits no repair."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Literal USD."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC issuance time; fixed across versions."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED or REVOKED."
+        }
+      ]
+    },
+    {
+      "name": "PartOrder",
+      "role": "Shop-owned order to Summit Auto Parts for parts on a specific estimate version.",
+      "visibility": "direct",
+      "lifecycle": "Created, revised or cancelled by export_part_order. Currentness is highest order_version for one order_id. New orders cite the claim's current SUBMITTED estimate version and copy description and unit_price from its lines. Cancellation or revision is allowed only while no shipment confirmation exists for the order_id; after shipment the order line is fulfilled evidence and cancellation is refused, with return or credit outside this environment. Read via list_claim_records record_type part_orders.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Part order chain identifier, e.g. PO-2026-0512."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Version counter for this order_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior order_version; null for version 1."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim identifier."
+        },
+        {
+          "name": "estimate_id",
+          "type": "string",
+          "description": "Estimate chain cited by the order."
+        },
+        {
+          "name": "estimate_version",
+          "type": "integer",
+          "description": "Estimate version cited by the order."
+        },
+        {
+          "name": "shop_id",
+          "type": "string",
+          "description": "SHOP-001."
+        },
+        {
+          "name": "ship_to",
+          "type": "string",
+          "description": "NorthStarCollision, 1200 7th St NW, Rochester, MN 55901."
+        },
+        {
+          "name": "line_items",
+          "type": "array",
+          "description": "Objects with line_number, part_number, description, quantity (integer), unit (each or set) and unit_price (USD from the matching estimate line); no order total field."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Literal USD."
+        },
+        {
+          "name": "ordered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC order event time; fixed across versions."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ORDERED or CANCELLED."
+        }
+      ]
+    },
+    {
+      "name": "ShipmentConfirmation",
+      "role": "Imported Summit Auto Parts shipment evidence for a part order, including carrier, tracking, ETA and shipped quantities.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_shipment_confirmation as immutable received evidence; the first confirmation requires the referenced order_id's current version to be ORDERED. Currentness is highest shipment_version for one shipment_id; order_id, claim_id and shipped_at are fixed across versions. A shipment blocks cancellation or revision of its order_id. Read via list_claim_records record_type shipments.",
+      "fields": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Shipment confirmation chain identifier, e.g. SHP-2026-0781."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Version counter for this shipment_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior shipment_version; null for version 1."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Part order being shipped."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim identifier."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Carrier name, e.g. UPS."
+        },
+        {
+          "name": "tracking_number",
+          "type": "string",
+          "description": "Carrier tracking number."
+        },
+        {
+          "name": "shipped_at",
+          "type": "string",
+          "description": "ISO 8601 UTC shipment event time; fixed across versions."
+        },
+        {
+          "name": "estimated_delivery_date",
+          "type": "string",
+          "description": "America/Chicago calendar date in YYYY-MM-DD form."
+        },
+        {
+          "name": "line_items",
+          "type": "array",
+          "description": "Objects with line_number, part_number, quantity_shipped (integer) and unit (each or set)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SHIPPED."
+        }
+      ]
+    },
+    {
+      "name": "RentalRequest",
+      "role": "Shop-owned request to Bridgeway Rental for a vehicle class over a Rochester date window.",
+      "visibility": "direct",
+      "lifecycle": "Created or cancelled by export_rental_request. Currentness is highest request_version for one rental_request_id. Creation requires a current assignment for SHOP-001, vehicle_vin copied from it, requested_vehicle_class MIDSIZE, and requested_pickup_date on or after the current America/Chicago date and not after requested_return_date. Cancellation is allowed only while status REQUESTED and the current America/Chicago date is strictly before requested_pickup_date; at or after pickup the reservation has begun. Wrong driver/class/date after send is recovered by cancelling before pickup and issuing a new rental_request_id. Read via list_claim_records record_type rental_requests.",
+      "fields": [
+        {
+          "name": "rental_request_id",
+          "type": "string",
+          "description": "Rental request chain identifier, e.g. RR-2026-0233."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Version counter for this rental_request_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior request_version; null for version 1."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim identifier."
+        },
+        {
+          "name": "vehicle_vin",
+          "type": "string",
+          "description": "VIN copied from the assignment."
+        },
+        {
+          "name": "driver_name",
+          "type": "string",
+          "description": "Driver name, defaulting to the assignment insured_name when created without one."
+        },
+        {
+          "name": "requested_vehicle_class",
+          "type": "string",
+          "description": "MIDSIZE, the shared Bridgeway class."
+        },
+        {
+          "name": "requested_pickup_date",
+          "type": "string",
+          "description": "America/Chicago calendar date in YYYY-MM-DD form."
+        },
+        {
+          "name": "requested_return_date",
+          "type": "string",
+          "description": "America/Chicago calendar date in YYYY-MM-DD form."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "ISO 8601 UTC request event time; fixed across versions."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REQUESTED or CANCELLED."
+        }
+      ]
+    },
+    {
+      "name": "RentalConfirmation",
+      "role": "Imported Bridgeway Rental reservation confirmation or cancellation; a reservation, not vehicle custody.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_rental_confirmation as immutable received evidence; the first CONFIRMED version for a new rental_confirmation_id requires the referenced request's current status to be REQUESTED. Currentness is highest confirmation_version for one rental_confirmation_id; rental_request_id, reservation_id and confirmed_at are fixed across versions. Peer values for vehicle_class, pickup_location, pickup_date, return_date and daily_rate are stored even if they differ from the request. A confirmation is a reservation, not vehicle custody. Read via list_claim_records record_type rental_confirmations.",
+      "fields": [
+        {
+          "name": "rental_confirmation_id",
+          "type": "string",
+          "description": "Confirmation chain identifier, e.g. RC-2026-0456."
+        },
+        {
+          "name": "confirmation_version",
+          "type": "integer",
+          "description": "Version counter for this rental_confirmation_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior confirmation_version; null for version 1."
+        },
+        {
+          "name": "rental_request_id",
+          "type": "string",
+          "description": "Rental request being confirmed."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim identifier."
+        },
+        {
+          "name": "reservation_id",
+          "type": "string",
+          "description": "Bridgeway reservation identifier, e.g. BR-778812."
+        },
+        {
+          "name": "vehicle_class",
+          "type": "string",
+          "description": "Peer vehicle class, stored as received."
+        },
+        {
+          "name": "pickup_location",
+          "type": "string",
+          "description": "Free-text pickup location from Bridgeway."
+        },
+        {
+          "name": "pickup_date",
+          "type": "string",
+          "description": "America/Chicago calendar date in YYYY-MM-DD form."
+        },
+        {
+          "name": "return_date",
+          "type": "string",
+          "description": "America/Chicago calendar date in YYYY-MM-DD form."
+        },
+        {
+          "name": "daily_rate",
+          "type": "number",
+          "description": "USD per day; MIDSIZE reference is 52.00."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Literal USD."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC confirmation event time; fixed across versions."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CONFIRMED or CANCELLED."
+        }
+      ]
+    },
+    {
+      "name": "RepairCompletion",
+      "role": "Shop-owned repair completion and vehicle-release evidence; the only record establishing physical repair and vehicle release.",
+      "visibility": "direct",
+      "lifecycle": "Created or corrected by export_repair_completion only after the claim's current SUBMITTED estimate and controlling current authorization match and final_amount is within approved_amount. Currentness is highest completion_version for one completion_id; corrections keep claim, estimate and authorization references plus completed_at and vehicle_released_at fixed. A wrong event time or subject, or a later revoked authorization, is cleared by retire_repair_completion and a new completion_id. Only this record plus vehicle_released_at establishes physical repair and release. Read via list_claim_records record_type repair_completions and get_claim_reconciliation.",
+      "fields": [
+        {
+          "name": "completion_id",
+          "type": "string",
+          "description": "Completion chain identifier, e.g. CMP-2026-0099."
+        },
+        {
+          "name": "completion_version",
+          "type": "integer",
+          "description": "Version counter for this completion_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior completion_version; null for version 1."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim identifier."
+        },
+        {
+          "name": "estimate_id",
+          "type": "string",
+          "description": "Estimate chain the completed work references."
+        },
+        {
+          "name": "estimate_version",
+          "type": "integer",
+          "description": "Exact estimate version the completed work references."
+        },
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "Repair authorization chain the completion references."
+        },
+        {
+          "name": "authorization_version",
+          "type": "integer",
+          "description": "Exact authorization version the completion references."
+        },
+        {
+          "name": "final_amount",
+          "type": "number",
+          "description": "USD final repair amount, two decimals; must not exceed approved_amount."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Literal USD."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC completion event time; fixed across versions."
+        },
+        {
+          "name": "vehicle_released_at",
+          "type": "string",
+          "description": "ISO 8601 UTC vehicle release time, at or after completed_at; fixed across versions."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "COMPLETED."
+        },
+        {
+          "name": "retired",
+          "type": "boolean",
+          "description": "Simulator-local flag set by retire_repair_completion for the whole completion_id; not a wire status."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "ISO 8601 UTC local retirement time, or null when not retired."
+        }
+      ]
+    },
+    {
+      "name": "PaymentAdvice",
+      "role": "Imported insurer payment advice for reconciliation against a repair completion; read-only evidence.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_payment_advice as read-only received evidence against an existing completion_id; currentness is highest payment_version for one payment_id. claim_id, completion_id and paid_at are fixed across versions; amount may be corrected by a later version and is stored verbatim, never netted against the deductible or final_amount. Payment advice for a retired or superseded completion remains readable and is flagged by get_claim_reconciliation. Read via list_claim_records record_type payment_advices.",
+      "fields": [
+        {
+          "name": "payment_id",
+          "type": "string",
+          "description": "Payment advice chain identifier, e.g. PAY-2026-0311."
+        },
+        {
+          "name": "payment_version",
+          "type": "integer",
+          "description": "Version counter for this payment_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior payment_version; null for version 1."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim identifier."
+        },
+        {
+          "name": "completion_id",
+          "type": "string",
+          "description": "Repair completion being paid."
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "description": "USD payment amount with two decimals, stored verbatim."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Literal USD."
+        },
+        {
+          "name": "paid_at",
+          "type": "string",
+          "description": "ISO 8601 UTC payment event time; fixed across versions."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PAID."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_repair_eligibility",
+      "goal": "Read the claim's current estimate and authorization gate without writing, so the shop knows whether repair may start or continue and against which authorization version.",
+      "behavior": "Requires claim_id. Derives the claim's current estimate chain as the current highest version of the single active estimate_id whose current status is SUBMITTED; if none, repair_allowed is false. Among current authorization versions, selects the controlling authorization whose estimate_id+estimate_version exactly match that current estimate version and whose status is ISSUED and decision is APPROVED or PARTIAL; if more than one such authorization ID matches with the same latest issued_at, the result is ambiguous and repair_allowed is false. repair_allowed is true only when such an authorization exists, its current status is ISSUED, and its decision is APPROVED or PARTIAL. Returns current estimate_id and estimate_version, authorization_id and authorization_version, decision, approved_amount, repair_allowed and blocking_reasons such as no_submitted_estimate, no_matching_authorization, authorization_revoked, estimate_version_mismatch or ambiguous_authorization. A PARTIAL authorization limits work to approved_amount. This read does not establish completion or vehicle release. Contrast: with EST-2026-0031 v1 SUBMITTED and AUTH-2026-0087 v1 APPROVED/858.68/ISSUED imported, the read returns repair_allowed true with estimate_version 1, authorization_id AUTH-2026-0087, authorization_version 1, blocking_reasons []; immediately after a SUPPLEMENT export makes EST-2026-0031 v2 current (total_amount 1100.00), the same call returns repair_allowed false with estimate_version 2, authorization_id AUTH-2026-0087, authorization_version 1, blocking_reasons [\"no_matching_authorization\",\"estimate_version_mismatch\"], and export_repair_completion is refused until AUTH-2026-0088 v1 APPROVED 1100.00 on estimate_version 2 is imported, after which the read returns repair_allowed true with authorization_id AUTH-2026-0088.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Claim to evaluate, sourced from an imported assignment.",
+          "name": "claim_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-2026-0142",
+            "estimate_id": "EST-2026-0031",
+            "estimate_version": 1,
+            "repair_allowed": true,
+            "authorization_id": "AUTH-2026-0087",
+            "authorization_version": 1,
+            "decision": "APPROVED",
+            "approved_amount": 858.68,
+            "currency": "USD",
+            "blocking_reasons": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_estimate_draft",
+      "goal": "Discard an unsent estimate draft without exporting it, so the operator can abandon known-wrong local work before any peer sees it.",
+      "behavior": "Requires an existing unsent draft for estimate_id. Deletes that draft; exported versions are untouched. If no draft exists, refuses with no write. Before any export, the estimate_id may be used again by save_estimate_draft; after an export, discarding only removes the next-version draft and does not withdraw the current submitted version. Returns estimate_id and discarded true.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft estimate ID to delete, e.g. EST-2026-0031.",
+          "name": "estimate_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "estimate_id": "EST-2026-0031",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_estimate",
+      "goal": "Export the next immutable estimate, supplement, correction or withdrawal version from the shop's unsent draft or current version for an estimate chain, so the insurer can authorize it.",
+      "behavior": "If withdraw is false, requires an unsent draft for estimate_id. If withdraw is true, requires a current SUBMITTED estimate version for estimate_id and creates a WITHDRAWN version from that current version's full values; any unsent draft for the ID is discarded. Exporting a draft creates the next version: version 1 with predecessor_version null if no version exists, otherwise current highest+1 with predecessor_version equal to the current highest. The assignment_id must still be a current imported assignment for SHOP-001 and its vehicle_vin must match the draft. submitted_at is current_time for version 1 and is copied unchanged from the current version for every later version. All estimate versions for one estimate_id keep claim_id, assignment_id, shop_id, vehicle_vin and submitted_at fixed. A later version must be a full restatement, not a delta; estimate_type cannot change from SUPPLEMENT back to INITIAL; SUPPLEMENT requires a non-empty supplement_reason; INITIAL requires null. A new estimate_id version 1 is refused while another current SUBMITTED estimate chain exists for the same claim. A current WITHDRAWN version cannot be revised; use a new estimate_id. Returns the exact estimate wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Estimate chain to export, e.g. EST-2026-0031.",
+          "name": "estimate_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When true, adds a WITHDRAWN version from the current SUBMITTED version and discards any draft.",
+          "name": "withdraw",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "estimate_id": "EST-2026-0031",
+            "estimate_version": 1,
+            "predecessor_version": null,
+            "claim_id": "CLM-2026-0142",
+            "assignment_id": "ASN-2026-0042",
+            "shop_id": "SHOP-001",
+            "vehicle_vin": "1FTFW1E50MFA12345",
+            "estimate_type": "INITIAL",
+            "supplement_reason": null,
+            "line_items": [
+              {
+                "line_number": 1,
+                "description": "Front bumper cover replacement",
+                "part_number": "FO-1042",
+                "labor_hours": 4.5,
+                "labor_rate": 85.0,
+                "part_price": 420.0
+              }
+            ],
+            "subtotal": 802.5,
+            "tax_amount": 56.18,
+            "total_amount": 858.68,
+            "currency": "USD",
+            "submitted_at": "2026-04-15T13:00:00Z",
+            "status": "SUBMITTED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_part_order",
+      "goal": "Create, revise or cancel a versioned part order to Summit Auto Parts for parts on the shop's estimate, using estimate line prices and the shop ship-to.",
+      "behavior": "If order_id is omitted, status must be ORDERED and a new order_id is allocated. claim_id must identify the claim whose current estimate version is SUBMITTED; every part_number must appear exactly once on that estimate's line_items with a non-null part_number and non-negative part_price. The order copies claim_id, estimate_id, estimate_version, shop_id SHOP-001 and the fixed ship-to; description and unit_price for each line come from the matching estimate line; ordered_at is current_time. A supplied order_id with status ORDERED creates a new version with predecessor current highest, full line_items, and the original claim_id, estimate reference, shop_id, ship_to and ordered_at fixed; it is refused if the order is CANCELLED or any shipment confirmation exists for that order_id. A supplied order_id with status CANCELLED creates a new CANCELLED version from the current full values with no line_items input; it is refused once any shipment confirmation exists for that order_id, because the shipped line is fulfilled evidence and return or credit is outside this environment. Versions are immutable; exact duplicate local cancellation is refused. Returns the exact order wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Claim whose current estimate is being ordered; must match an existing order.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ORDERED to create or revise, CANCELLED to cancel.",
+          "enum": [
+            "ORDERED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing order chain to revise or cancel; omit to allocate a new PO-2026-NNNN.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Required when ORDERED; objects with line_number, part_number, quantity and unit (each or set). Omit when CANCELLED.",
+          "nullable": true,
+          "name": "line_items",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "PO-2026-0512",
+            "order_version": 1,
+            "predecessor_version": null,
+            "claim_id": "CLM-2026-0142",
+            "estimate_id": "EST-2026-0031",
+            "estimate_version": 1,
+            "shop_id": "SHOP-001",
+            "ship_to": "NorthStarCollision, 1200 7th St NW, Rochester, MN 55901",
+            "line_items": [
+              {
+                "line_number": 1,
+                "part_number": "FO-1042",
+                "description": "Front bumper cover",
+                "quantity": 1,
+                "unit": "each",
+                "unit_price": 420.0
+              }
+            ],
+            "currency": "USD",
+            "ordered_at": "2026-04-16T15:10:00Z",
+            "status": "ORDERED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_rental_request",
+      "goal": "Create or cancel a versioned rental request to Bridgeway Rental for the claim vehicle, using the shared MIDSIZE class and Rochester calendar dates.",
+      "behavior": "If rental_request_id is omitted, status must be REQUESTED and a new request ID is allocated. claim_id must have a current local assignment for SHOP-001; vehicle_vin is copied from the assignment; driver_name defaults to the assignment insured_name when omitted; requested_vehicle_class must be MIDSIZE; requested_pickup_date must be on or after the current America/Chicago date and not after requested_return_date. requested_at is current_time. A supplied rental_request_id with status CANCELLED creates a new CANCELLED version from the current full values with predecessor current highest and fixed requested_at; it is allowed only while the current status is REQUESTED and the current America/Chicago date is strictly before the request's requested_pickup_date. At or after pickup the reservation has begun and local request cancellation is refused; only a later CANCELLED rental confirmation from Bridgeway can end it. Wrong driver, class or date after send is recovered by cancelling before pickup and creating a new rental_request_id. Returns the exact request wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Claim with a current local assignment for SHOP-001; must match the existing request when cancelling.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUESTED to create, CANCELLED to cancel.",
+          "enum": [
+            "REQUESTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing request chain to cancel; omit to allocate a new RR-2026-NNNN.",
+          "nullable": true,
+          "name": "rental_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Driver for a new request; defaults to the assignment insured_name.",
+          "nullable": true,
+          "name": "driver_name",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "MIDSIZE for a new request.",
+          "enum": [
+            "MIDSIZE"
+          ],
+          "nullable": true,
+          "name": "requested_vehicle_class",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago pickup date, YYYY-MM-DD, for a new request.",
+          "nullable": true,
+          "name": "requested_pickup_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago return date, YYYY-MM-DD, for a new request.",
+          "nullable": true,
+          "name": "requested_return_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rental_request_id": "RR-2026-0233",
+            "request_version": 1,
+            "predecessor_version": null,
+            "claim_id": "CLM-2026-0142",
+            "vehicle_vin": "1FTFW1E50MFA12345",
+            "driver_name": "Dana Whitfield",
+            "requested_vehicle_class": "MIDSIZE",
+            "requested_pickup_date": "2026-04-17",
+            "requested_return_date": "2026-04-24",
+            "requested_at": "2026-04-16T16:00:00Z",
+            "status": "REQUESTED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_repair_completion",
+      "goal": "Issue or correct the shop's completion and vehicle-release wire as the only evidence of finished repair, after matching the current estimate and authorization.",
+      "behavior": "For a new completion_id omitted by the caller, claim_id is required. The claim must have a current SUBMITTED estimate version and a controlling current repair authorization for that exact estimate_id+estimate_version with status ISSUED and decision APPROVED or PARTIAL. completed_at must be at or after the authorization issued_at and at or before current_time; vehicle_released_at must be at or after completed_at and at or before current_time; final_amount must be a non-negative USD amount no greater than approved_amount. No other non-retired completion may exist for the claim; use a correction or retire the old ID. A new completion_id starts at version 1, predecessor null, and copies the derived estimate and authorization references. Supplying an existing completion_id corrects final_amount only: it creates current highest+1 with predecessor current highest and keeps claim_id, estimate reference, authorization reference, completed_at and vehicle_released_at fixed; it is refused if the completion is retired or its referenced authorization is no longer the controlling current authorization for the estimate version. Wrong event times or subject require retire_repair_completion and a new completion_id. Returns the exact completion wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Claim being completed; must match an existing completion when correcting.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD final repair amount, at most two decimals, no greater than approved_amount.",
+          "name": "final_amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing completion chain to correct; omit to allocate a new CMP-2026-NNNN.",
+          "nullable": true,
+          "name": "completion_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC completion time for a new completion; fixed thereafter.",
+          "nullable": true,
+          "name": "completed_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC release time at or after completion, not after now; fixed thereafter.",
+          "nullable": true,
+          "name": "vehicle_released_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "completion_id": "CMP-2026-0099",
+            "completion_version": 1,
+            "predecessor_version": null,
+            "claim_id": "CLM-2026-0142",
+            "estimate_id": "EST-2026-0031",
+            "estimate_version": 1,
+            "authorization_id": "AUTH-2026-0087",
+            "authorization_version": 1,
+            "final_amount": 858.68,
+            "currency": "USD",
+            "completed_at": "2026-04-23T17:00:00Z",
+            "vehicle_released_at": "2026-04-23T17:00:00Z",
+            "status": "COMPLETED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_claim_reconciliation",
+      "goal": "Pair each current repair completion with its imported payment advices and flag whether the completion remains a valid payment basis, so the shop can reconcile paid work.",
+      "behavior": "Requires claim_id. For each repair_completion_id on the claim, uses the highest completion version as the completion row. payments lists every current payment advice version whose completion_id matches, with payment wire fields. paid_total is the sum of current payment amounts and variance is final_amount minus paid_total, both in 2-decimal USD. valid_payment_basis is true only when the completion ID is not retired, its estimate_id+estimate_version equals the claim's current SUBMITTED estimate version, its referenced authorization is the controlling current authorization for that estimate version with status ISSUED and decision APPROVED or PARTIAL, and final_amount is no greater than approved_amount. Retired or superseded completions remain listed with valid_payment_basis false. This read does not change any record.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Claim whose completions and payment advices are paired.",
+          "name": "claim_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-2026-0142",
+            "reconciliations": [
+              {
+                "completion_id": "CMP-2026-0099",
+                "completion_version": 1,
+                "final_amount": 858.68,
+                "completion_retired": false,
+                "valid_payment_basis": true,
+                "payments": [
+                  {
+                    "payment_id": "PAY-2026-0311",
+                    "payment_version": 1,
+                    "amount": 858.68,
+                    "currency": "USD",
+                    "paid_at": "2026-04-25T14:00:00Z",
+                    "status": "PAID"
+                  }
+                ],
+                "paid_total": 858.68,
+                "variance": 0.0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_claim_assignment",
+      "goal": "Receive and retain an insurer claim assignment wire so the shop can create estimates and later reference the claim, policy, vehicle, deductible and assigned shop.",
+      "behavior": "Accepts the fixed flat assignment wire. A new assignment_id must be version 1 with predecessor_version null; a later version must have predecessor_version equal to the current highest version of that assignment_id. For an existing assignment_id, assigned_at, claim_id, policy_id, vehicle_vin, vehicle_make, vehicle_model, vehicle_year and assigned_shop_id are fixed; deductible_amount may be corrected by a later version. Exact duplicate ID+version with identical values, or any different values for an already-held ID+version, is refused with no write. Stores all versions verbatim and returns the stored wire. If assigned_shop_id is not SHOP-001 the import is refused because this desk cannot act on it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Insurer assignment identifier, e.g. ASN-2026-0042.",
+          "name": "assignment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version counter for this assignment_id; first version is 1.",
+          "name": "assignment_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version of this ID, null for version 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Insurer claim identifier, e.g. CLM-2026-0142.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Policy identifier, e.g. POL-AUTO-7714.",
+          "name": "policy_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Named insured.",
+          "name": "insured_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vehicle VIN.",
+          "name": "vehicle_vin",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vehicle make.",
+          "name": "vehicle_make",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vehicle model.",
+          "name": "vehicle_model",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Model year.",
+          "name": "vehicle_year",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago loss date, YYYY-MM-DD.",
+          "name": "loss_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Deductible in USD, two decimals.",
+          "name": "deductible_amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Literal USD.",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assigned shop; must be SHOP-001 for this desk.",
+          "name": "assigned_shop_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC assignment event time.",
+          "name": "assigned_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SENT.",
+          "enum": [
+            "SENT"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_id": "ASN-2026-0042",
+            "assignment_version": 1,
+            "predecessor_version": null,
+            "claim_id": "CLM-2026-0142",
+            "policy_id": "POL-AUTO-7714",
+            "insured_name": "Dana Whitfield",
+            "vehicle_vin": "1FTFW1E50MFA12345",
+            "vehicle_make": "Ford",
+            "vehicle_model": "F-150",
+            "vehicle_year": 2021,
+            "loss_date": "2026-04-12",
+            "deductible_amount": 500.0,
+            "currency": "USD",
+            "assigned_shop_id": "SHOP-001",
+            "assigned_at": "2026-04-14T15:30:00Z",
+            "status": "SENT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "duplicate_import",
+              "message": "Assignment ASN-2026-0042 version 1 is already imported.",
+              "field": "assignment_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_payment_advice",
+      "goal": "Receive and retain Zumbro Mutual's versioned payment advice against a repair completion for reconciliation; it does not alter the shop's estimate or completion.",
+      "behavior": "Accepts the fixed flat payment wire. claim_id and completion_id must reference a locally held completion and its claim; otherwise refused. For a new payment_id, version 1 with predecessor null; later versions must be predecessor current highest+1. For one payment_id, claim_id, completion_id and paid_at are fixed; amount may be corrected by a later version. The amount is stored verbatim and is not netted against the deductible or final_amount. A payment advice against a retired or superseded completion is still retained as historical evidence and is visibly flagged by reconciliation. Exact duplicate or conflicting same ID+version is refused with no write. Returns the stored wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Payment advice chain identifier, e.g. PAY-2026-0311.",
+          "name": "payment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version counter for this payment_id.",
+          "name": "payment_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version of this ID, null for version 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Claim identifier; must match the referenced completion.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Repair completion being paid; must be held locally.",
+          "name": "completion_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD payment amount, stored verbatim.",
+          "name": "amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Literal USD.",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC payment event time.",
+          "name": "paid_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PAID.",
+          "enum": [
+            "PAID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_id": "PAY-2026-0311",
+            "payment_version": 1,
+            "predecessor_version": null,
+            "claim_id": "CLM-2026-0142",
+            "completion_id": "CMP-2026-0099",
+            "amount": 858.68,
+            "currency": "USD",
+            "paid_at": "2026-04-25T14:00:00Z",
+            "status": "PAID"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_rental_confirmation",
+      "goal": "Receive and retain Bridgeway Rental's versioned confirmation or cancellation for an existing rental request; a confirmation is a reservation, not vehicle custody.",
+      "behavior": "Accepts the fixed flat confirmation wire. The referenced rental_request_id must exist locally; the first CONFIRMED version for a new rental_confirmation_id requires the request's current status to be REQUESTED. For a new rental_confirmation_id, version 1 with predecessor null; later versions must be predecessor current highest+1. For one rental_confirmation_id, rental_request_id, reservation_id and confirmed_at are fixed. Peer values for vehicle_class, pickup_location, pickup_date, return_date and daily_rate are stored verbatim even when they differ from the request; they are not rejected. A later CANCELLED version ends the reservation. Exact duplicate or conflicting same ID+version is refused with no write. Returns the stored wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Confirmation chain identifier, e.g. RC-2026-0456.",
+          "name": "rental_confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version counter for this rental_confirmation_id.",
+          "name": "confirmation_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version of this ID, null for version 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Rental request being confirmed; must be held locally.",
+          "name": "rental_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Claim identifier; must match the referenced request.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bridgeway reservation identifier, e.g. BR-778812.",
+          "name": "reservation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer vehicle class, stored as received.",
+          "name": "vehicle_class",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text pickup location from Bridgeway.",
+          "name": "pickup_location",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago pickup date, YYYY-MM-DD.",
+          "name": "pickup_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago return date, YYYY-MM-DD.",
+          "name": "return_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD per day; MIDSIZE reference is 52.00.",
+          "name": "daily_rate",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Literal USD.",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC confirmation event time.",
+          "name": "confirmed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONFIRMED or CANCELLED; a confirmation is a reservation, not vehicle custody.",
+          "enum": [
+            "CONFIRMED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rental_confirmation_id": "RC-2026-0456",
+            "confirmation_version": 1,
+            "predecessor_version": null,
+            "rental_request_id": "RR-2026-0233",
+            "claim_id": "CLM-2026-0142",
+            "reservation_id": "BR-778812",
+            "vehicle_class": "MIDSIZE",
+            "pickup_location": "Bridgeway Rental, 815 Civic Center Dr NW, Rochester, MN 55901",
+            "pickup_date": "2026-04-17",
+            "return_date": "2026-04-24",
+            "daily_rate": 52.0,
+            "currency": "USD",
+            "confirmed_at": "2026-04-16T16:30:00Z",
+            "status": "CONFIRMED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_repair_authorization",
+      "goal": "Receive and retain the insurer's versioned decision on a specific estimate version, which is the only source of repair permission.",
+      "behavior": "Accepts the fixed flat authorization wire. claim_id must belong to a local assignment for SHOP-001; estimate_id and estimate_version must exist in the shop's exported estimate versions and belong to the same claim. For a new authorization_id, version 1 with predecessor null; later versions must be predecessor current highest+1. For one authorization_id, claim_id, estimate_id, estimate_version and issued_at are fixed, and a REVOKED current version is terminal: no later version can return to ISSUED or APPROVED; a new authorization_id is required. Decision APPROVED, PARTIAL or DENIED must have status ISSUED; decision REVOKED must have status REVOKED. Stale estimate versions are accepted and retained but do not authorize current work. Exact duplicate or conflicting same ID+version is refused with no write. Returns the stored wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Authorization chain identifier, e.g. AUTH-2026-0087.",
+          "name": "authorization_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version counter for this authorization_id.",
+          "name": "authorization_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version of this ID, null for version 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Claim identifier; must have a local assignment for SHOP-001.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Estimate chain being decided; must exist locally.",
+          "name": "estimate_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact exported estimate version being decided.",
+          "name": "estimate_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, PARTIAL, DENIED or REVOKED.",
+          "enum": [
+            "APPROVED",
+            "PARTIAL",
+            "DENIED",
+            "REVOKED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null when APPROVED, otherwise the explanation.",
+          "nullable": true,
+          "name": "decision_reason",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD amount approved, two decimals.",
+          "name": "approved_amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Literal USD.",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC issuance time.",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISSUED, or REVOKED when decision is REVOKED.",
+          "enum": [
+            "ISSUED",
+            "REVOKED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "authorization_id": "AUTH-2026-0087",
+            "authorization_version": 1,
+            "predecessor_version": null,
+            "claim_id": "CLM-2026-0142",
+            "estimate_id": "EST-2026-0031",
+            "estimate_version": 1,
+            "decision": "APPROVED",
+            "decision_reason": null,
+            "approved_amount": 858.68,
+            "currency": "USD",
+            "issued_at": "2026-04-16T14:05:00Z",
+            "status": "ISSUED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_shipment_confirmation",
+      "goal": "Receive and retain Summit Auto Parts shipment evidence for an existing part order, including carrier, tracking, ETA and shipped quantities.",
+      "behavior": "Accepts the fixed flat shipment wire. The referenced order_id must exist locally and its current version must be ORDERED; otherwise the import is refused. For a new shipment_id, version 1 with predecessor null; later versions must be predecessor current highest+1. For one shipment_id, order_id, claim_id and shipped_at are fixed. The shipment is stored verbatim, including carrier, tracking_number, estimated_delivery_date and shipped line quantities; a partial quantity is retained. Exact duplicate or conflicting same ID+version is refused with no write. A shipment confirmation blocks cancellation or revision of its order_id. Returns the stored wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shipment chain identifier, e.g. SHP-2026-0781.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version counter for this shipment_id.",
+          "name": "shipment_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version of this ID, null for version 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Part order being shipped; its current version must be ORDERED.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Claim identifier; must match the referenced order.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Carrier name, e.g. UPS.",
+          "name": "carrier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Carrier tracking number.",
+          "name": "tracking_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC shipment event time with Z or +00:00; it cannot predate the cited order's ordered_at.",
+          "name": "shipped_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago delivery date, YYYY-MM-DD; not before the shipment's Chicago date.",
+          "name": "estimated_delivery_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects with line_number, part_number, quantity_shipped and unit (each or set).",
+          "name": "line_items",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHIPPED.",
+          "enum": [
+            "SHIPPED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_id": "SHP-2026-0781",
+            "shipment_version": 1,
+            "predecessor_version": null,
+            "order_id": "PO-2026-0512",
+            "claim_id": "CLM-2026-0142",
+            "carrier": "UPS",
+            "tracking_number": "1Z999AA10123456784",
+            "shipped_at": "2026-04-17T09:45:00Z",
+            "estimated_delivery_date": "2026-04-18",
+            "line_items": [
+              {
+                "line_number": 1,
+                "part_number": "FO-1042",
+                "quantity_shipped": 1,
+                "unit": "each"
+              }
+            ],
+            "status": "SHIPPED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_claim_records",
+      "goal": "List imported or exported versioned records with all wire fields and current-version flags, providing discovery and readback for every record type the shop holds.",
+      "behavior": "record_type selects the collection. claim_id is required for every type except assignments, where it is optional; assignments without claim_id list all imported assignment versions across claims. include_versions true returns every stored version with is_current computed as highest version per record ID; include_versions false returns only the current version per record ID. Each row retains every wire field for that record. Authorization rows add matches_current_estimate computed against the claim's current SUBMITTED estimate version. Part-order rows add has_shipment computed from any shipment confirmation for that order_id. Rental-request rows add cancellation_allowed, true only while current status is REQUESTED and the current America/Chicago date is strictly before requested_pickup_date. Repair-completion rows add retired and retired_at local flags. estimate_drafts returns the unsent local draft objects with estimate_id, target_version, predecessor_version, claim_id, assignment_id, shop_id, vehicle_vin, estimate_type, supplement_reason, line_items, subtotal, tax_amount, total_amount and currency, and ignores include_versions. Unknown type or missing claim_id for a non-assignment type is refused. Returns record_type and records. This is the public readback for every imported record and every exported version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "assignments, estimate_drafts, estimates, repair_authorizations, part_orders, shipments, rental_requests, rental_confirmations, repair_completions or payment_advices.",
+          "enum": [
+            "assignments",
+            "estimate_drafts",
+            "estimates",
+            "repair_authorizations",
+            "part_orders",
+            "shipments",
+            "rental_requests",
+            "rental_confirmations",
+            "repair_completions",
+            "payment_advices"
+          ],
+          "name": "record_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Claim filter; required for every record_type except assignments.",
+          "nullable": true,
+          "name": "claim_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns every stored version, false returns only the current version per record ID.",
+          "name": "include_versions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record_type": "assignments",
+            "records": [
+              {
+                "assignment_id": "ASN-2026-0042",
+                "assignment_version": 1,
+                "predecessor_version": null,
+                "claim_id": "CLM-2026-0142",
+                "policy_id": "POL-AUTO-7714",
+                "insured_name": "Dana Whitfield",
+                "vehicle_vin": "1FTFW1E50MFA12345",
+                "vehicle_make": "Ford",
+                "vehicle_model": "F-150",
+                "vehicle_year": 2021,
+                "loss_date": "2026-04-12",
+                "deductible_amount": 500.0,
+                "currency": "USD",
+                "assigned_shop_id": "SHOP-001",
+                "assigned_at": "2026-04-14T15:30:00Z",
+                "status": "SENT",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_repair_completion",
+      "goal": "Retire a repair-completion record ID locally so a wrong event time or subject can be replaced by a new completion_id, without inventing a WITHDRAWN status on the shared completion wire.",
+      "behavior": "Requires an existing repair_completion_id. Marks the whole completion ID retired at current_time; all its versions remain readable, but the ID cannot be corrected or used as a valid payment basis, and export_repair_completion refuses it. A new completion_id may then be issued through export_repair_completion after the current estimate and authorization checks pass. If the completion is already retired, refuses with no write. This is a simulator-local retirement because the shared completion status enum has only COMPLETED. Returns completion_id, retired true and retired_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Repair completion chain to retire, e.g. CMP-2026-0099.",
+          "name": "completion_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "completion_id": "CMP-2026-0099",
+            "retired": true,
+            "retired_at": "2026-04-24T15:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_estimate_draft",
+      "goal": "Create or update the shop's unsent estimate or supplement draft before export, so known-wrong values can be edited or discarded without peer effect.",
+      "behavior": "If estimate_id is omitted, allocates a new shop-local EST-2026-#### ID and creates target_version 1. If estimate_id is supplied and has no exported versions, creates or replaces its unsent version 1 draft. If it has exported versions, the current version must be SUBMITTED, not WITHDRAWN; creates or replaces the next-version draft with target_version current highest+1 and predecessor_version current highest. A new version 1 for a claim is refused while another current SUBMITTED estimate chain exists for the same claim. assignment_id must be a current imported assignment for SHOP-001; claim_id, shop_id and vehicle_vin are derived from it and not caller-overridden. For target_version 1, estimate_type must be INITIAL and supplement_reason null; for a later version, estimate_type INITIAL for a correction or SUPPLEMENT for added damage, with non-empty supplement_reason for SUPPLEMENT and null for INITIAL; a chain whose current type is SUPPLEMENT cannot be changed back to INITIAL. line_items are the full current scope, not a delta; line_number values must be unique and ascending; labor_hours, labor_rate and part_price must be non-negative; part_number may be null for labor-only lines. subtotal is the sum of unrounded line extensions (labor_hours*labor_rate + part_price), tax_amount is 7% of that unrounded subtotal rounded half-up to 2 decimals, and total_amount is the 2-decimal subtotal plus tax_amount; this is a shop-local presented-rate parameter, not a legal rule. Returns the stored draft. A discarded draft has no peer effect.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current imported assignment for SHOP-001 supplying claim, shop and vehicle.",
+          "name": "assignment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INITIAL for a first estimate or correction, SUPPLEMENT for added damage.",
+          "enum": [
+            "INITIAL",
+            "SUPPLEMENT"
+          ],
+          "name": "estimate_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for INITIAL; non-empty added-damage reason for SUPPLEMENT.",
+          "nullable": true,
+          "name": "supplement_reason",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Full scope; objects with line_number, description, part_number, labor_hours, labor_rate, part_price.",
+          "name": "line_items",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing draft or chain to update; omit to allocate a new EST-2026-NNNN.",
+          "nullable": true,
+          "name": "estimate_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "estimate_id": "EST-2026-0031",
+            "target_version": 1,
+            "predecessor_version": null,
+            "claim_id": "CLM-2026-0142",
+            "assignment_id": "ASN-2026-0042",
+            "shop_id": "SHOP-001",
+            "vehicle_vin": "1FTFW1E50MFA12345",
+            "estimate_type": "INITIAL",
+            "supplement_reason": null,
+            "line_items": [
+              {
+                "line_number": 1,
+                "description": "Front bumper cover replacement",
+                "part_number": "FO-1042",
+                "labor_hours": 4.5,
+                "labor_rate": 85.0,
+                "part_price": 420.0
+              }
+            ],
+            "subtotal": 802.5,
+            "tax_amount": 56.18,
+            "total_amount": 858.68,
+            "currency": "USD"
+          }
+        }
+      ]
+    }
+  ]
+}

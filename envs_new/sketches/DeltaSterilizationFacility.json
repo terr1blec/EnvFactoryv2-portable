@@ -1,0 +1,1210 @@
+{
+  "name": "DeltaSterilizationFacility",
+  "description": "The autoclave treatment facility manager's console for Delta Sterilization Facility (TREATMENT-DEL-311) in the 2026 Cypress Bend regulated-medical-waste program. It imports Pelican transport manifests, records receipt and treatment batches, exports versioned certificates to the hospital and batch reports to the state, and preserves every manifest version and treatment correction.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "ReceivedTransportManifest",
+      "role": "Verbatim Pelican-owned transport manifest copy; the only authority Delta holds for receipt and treatment.",
+      "visibility": "direct",
+      "lifecycle": "import_transport_manifest stores every version verbatim and marks the highest version current; list_transport_manifests reads all versions; record_manifest_receipt freezes the current version. At opening TM-2026-0031 v1 is stored as imported and unprocessed with no receipt.",
+      "fields": [
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Pelican business identifier TM-YYYY-NNNN; never edited by Delta."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1; the highest version for a manifest_id is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior version of the same manifest_id; null only on version 1."
+        },
+        {
+          "name": "pickup_request_id",
+          "type": "string",
+          "description": "Upstream hospital pickup request identifier PR-YYYY-NNNN named by Pelican."
+        },
+        {
+          "name": "pickup_request_version",
+          "type": "integer",
+          "description": "Version of the upstream pickup request named by Pelican."
+        },
+        {
+          "name": "transporter_permit_id",
+          "type": "string",
+          "description": "Pelican permit identity, for example TRANSPORTER-PEL-208."
+        },
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "description": "Transporter vehicle identifier."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Transporter driver identifier."
+        },
+        {
+          "name": "pickup_at",
+          "type": "string",
+          "description": "ISO 8601 UTC custody-transfer time."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "SITE-CBM-NT or SITE-CBM-ER."
+        },
+        {
+          "name": "waste_stream",
+          "type": "string",
+          "description": "SHARPS, RED_BAG, or PHARMACEUTICAL."
+        },
+        {
+          "name": "container_count",
+          "type": "integer",
+          "description": "Integer container count in this manifest."
+        },
+        {
+          "name": "gross_weight_lb",
+          "type": "number",
+          "description": "Decimal pounds to one decimal place; preserve verbatim."
+        },
+        {
+          "name": "tare_weight_lb",
+          "type": "number",
+          "description": "Decimal pounds to one decimal place; preserve verbatim."
+        },
+        {
+          "name": "net_weight_lb",
+          "type": "number",
+          "description": "Decimal pounds to one decimal place; preserve verbatim and do not recompute."
+        },
+        {
+          "name": "seal_numbers",
+          "type": "array",
+          "description": "Array of seal-number strings; empty when none."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PICKED_UP or VOID; VOID is terminal and cannot be received."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC Pelican recording time."
+        }
+      ]
+    },
+    {
+      "name": "ManifestReceipt",
+      "role": "Delta's signed acceptance of the physical shipment; it freezes the exact manifest version and starts treatment eligibility.",
+      "visibility": "indirect",
+      "lifecycle": "record_manifest_receipt creates one immutable receipt per manifest version; list_transport_manifests reads it nested; there is no update tool because the signed acceptance is the custody evidence.",
+      "fields": [
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Received manifest identifier."
+        },
+        {
+          "name": "manifest_version",
+          "type": "integer",
+          "description": "Exact manifest version accepted at receipt."
+        },
+        {
+          "name": "receipt_at",
+          "type": "string",
+          "description": "ISO 8601 UTC signed acceptance time; at or after pickup_at and no later than current_time."
+        },
+        {
+          "name": "received_container_count",
+          "type": "integer",
+          "description": "Nonnegative physically counted container count at receipt."
+        },
+        {
+          "name": "seals_intact",
+          "type": "boolean",
+          "description": "Local seal-check result at receipt; does not modify the manifest wire."
+        }
+      ]
+    },
+    {
+      "name": "TreatmentBatch",
+      "role": "Delta's versioned treatment event and the source snapshot for the state treatment_batch_report wire.",
+      "visibility": "direct",
+      "lifecycle": "record_treatment_batch creates version 1 FINAL; correct_treatment_batch creates the next FINAL version; retire_treatment_batch creates the next RETIRED version; export_treatment_batch_report exports an unexported current version and sets submitted_at; list_treatment_batches reads all versions.",
+      "fields": [
+        {
+          "name": "treatment_batch_id",
+          "type": "string",
+          "description": "Delta business identifier TB-YYYY-NNNN."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1; the highest version for a treatment_batch_id is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior version of the same treatment_batch_id; null only on version 1."
+        },
+        {
+          "name": "replaces_treatment_batch_id",
+          "type": "string",
+          "description": "Null unless this is a new treatment_batch_id replacing a retired batch."
+        },
+        {
+          "name": "facility_permit_id",
+          "type": "string",
+          "description": "Fixed to TREATMENT-DEL-311."
+        },
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Received manifest identifier treated by this batch."
+        },
+        {
+          "name": "manifest_version",
+          "type": "integer",
+          "description": "Exact received manifest version treated by this batch."
+        },
+        {
+          "name": "waste_stream",
+          "type": "string",
+          "description": "Copied from the manifest: SHARPS, RED_BAG, or PHARMACEUTICAL."
+        },
+        {
+          "name": "container_count",
+          "type": "integer",
+          "description": "Treated container count, greater than zero."
+        },
+        {
+          "name": "net_weight_lb",
+          "type": "number",
+          "description": "Treated net weight in decimal pounds to one decimal place, greater than zero."
+        },
+        {
+          "name": "treatment_method",
+          "type": "string",
+          "description": "AUTOCLAVE or INCINERATION on the wire; TREATMENT-DEL-311 can create only AUTOCLAVE batches."
+        },
+        {
+          "name": "treatment_started_at",
+          "type": "string",
+          "description": "ISO 8601 UTC treatment start; at or after receipt_at."
+        },
+        {
+          "name": "treatment_completed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC treatment completion; at or after start and no later than current_time."
+        },
+        {
+          "name": "treatment_result",
+          "type": "string",
+          "description": "PASS or FAIL; FAIL is a successful recorded batch outcome."
+        },
+        {
+          "name": "deviation_code",
+          "type": "string",
+          "description": "Null for no deviation, or TEMP_EXCURSION, CYCLE_ABORT, CONTAINER_DAMAGE; independent of PASS or FAIL."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL or RETIRED."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC batch-report export time; null until export_treatment_batch_report succeeds."
+        }
+      ]
+    },
+    {
+      "name": "AutoclaveRunLog",
+      "role": "Local operating evidence supporting an autoclave PASS and the SHARPS rendering requirement; it is not exported on either wire.",
+      "visibility": "indirect",
+      "lifecycle": "record_treatment_batch creates the log for batch version 1; correct_treatment_batch replaces it for the next version; retire_treatment_batch preserves it; list_treatment_batches reads it nested.",
+      "fields": [
+        {
+          "name": "treatment_batch_id",
+          "type": "string",
+          "description": "Batch whose result this log supports."
+        },
+        {
+          "name": "treatment_batch_version",
+          "type": "integer",
+          "description": "Batch version whose result this log supports."
+        },
+        {
+          "name": "temperature_c",
+          "type": "number",
+          "description": "Measured autoclave temperature in Celsius."
+        },
+        {
+          "name": "pressure_psi",
+          "type": "number",
+          "description": "Measured autoclave pressure in psi."
+        },
+        {
+          "name": "cycle_duration_minutes",
+          "type": "integer",
+          "description": "Derived from treatment_started_at and treatment_completed_at; not caller-supplied."
+        },
+        {
+          "name": "sharps_rendering_confirmed",
+          "type": "boolean",
+          "description": "True only when the SHARPS rendering or encapsulation step was completed."
+        }
+      ]
+    },
+    {
+      "name": "TreatmentCertificate",
+      "role": "Versioned hospital-facing evidence that a named manifest version and treatment batch were treated; exported by export_treatment_certificate.",
+      "visibility": "direct",
+      "lifecycle": "export_treatment_certificate creates and emits FINAL or RETIRED versions; list_treatment_certificates reads all versions and flags currentness and staleness; replacement uses a new certificate_id naming the retired certificate.",
+      "fields": [
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Delta business identifier TC-YYYY-NNNN."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1; the highest version for a certificate_id is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior version of the same certificate_id; null only on version 1."
+        },
+        {
+          "name": "replaces_certificate_id",
+          "type": "string",
+          "description": "Null unless this is a new certificate_id replacing a retired certificate."
+        },
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Received manifest identifier evidenced by this certificate."
+        },
+        {
+          "name": "manifest_version",
+          "type": "integer",
+          "description": "Exact received manifest version evidenced by this certificate."
+        },
+        {
+          "name": "treatment_batch_id",
+          "type": "string",
+          "description": "Treatment batch evidenced by this certificate."
+        },
+        {
+          "name": "treatment_method",
+          "type": "string",
+          "description": "AUTOCLAVE or INCINERATION, derived from the batch."
+        },
+        {
+          "name": "receipt_at",
+          "type": "string",
+          "description": "Facility receipt time for the named manifest version, copied from ManifestReceipt."
+        },
+        {
+          "name": "treated_at",
+          "type": "string",
+          "description": "Treatment completion time, copied from the named batch treatment_completed_at."
+        },
+        {
+          "name": "container_count",
+          "type": "integer",
+          "description": "Treated container count copied from the named batch."
+        },
+        {
+          "name": "net_weight_lb",
+          "type": "number",
+          "description": "Treated net weight in decimal pounds to one decimal place, copied from the named batch."
+        },
+        {
+          "name": "treatment_result",
+          "type": "string",
+          "description": "PASS or FAIL, copied from the named batch."
+        },
+        {
+          "name": "deviation_code",
+          "type": "string",
+          "description": "Null or TEMP_EXCURSION, CYCLE_ABORT, CONTAINER_DAMAGE, copied from the named batch."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL or RETIRED."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC certificate issue time; at or after treated_at."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_treatment_batch",
+      "goal": "Create the next FINAL version of the same treatment batch for corrected container count, net weight, result, deviation or autoclave log while preserving the subject and event times.",
+      "behavior": "Requires the current treatment_batch_id version to be FINAL; a RETIRED batch cannot be corrected. Creates version current plus 1, predecessor_version current, replaces_treatment_batch_id null, preserves manifest_id, manifest_version, waste_stream, treatment_method, treatment_started_at and treatment_completed_at, sets submitted_at null, and replaces the autoclave log. Revalidate PASS thresholds, SHARPS rendering, and manifest capacity excluding the current version of this batch. A wrong manifest, waste stream or treatment event is not corrected here; retire the batch and create a new treatment_batch_id with replaces_treatment_batch_id. Returns the new batch readback object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing TB-YYYY-NNNN whose current version is FINAL.",
+          "name": "treatment_batch_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected treated container count, greater than zero.",
+          "name": "container_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected net weight in decimal pounds to one decimal place, greater than zero.",
+          "name": "net_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected PASS or FAIL.",
+          "enum": [
+            "PASS",
+            "FAIL"
+          ],
+          "name": "treatment_result",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected null, or TEMP_EXCURSION, CYCLE_ABORT, CONTAINER_DAMAGE.",
+          "enum": [
+            "TEMP_EXCURSION",
+            "CYCLE_ABORT",
+            "CONTAINER_DAMAGE"
+          ],
+          "nullable": true,
+          "name": "deviation_code",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected measured autoclave temperature in Celsius.",
+          "name": "autoclave_temperature_c",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected measured autoclave pressure in psi.",
+          "name": "autoclave_pressure_psi",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Corrected SHARPS rendering or encapsulation confirmation.",
+          "name": "sharps_rendering_confirmed",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "treatment_batch_id": "TB-2026-0018",
+            "version": 2,
+            "predecessor_version": 1,
+            "replaces_treatment_batch_id": null,
+            "status": "FINAL",
+            "submitted_at": null,
+            "is_current": true,
+            "manifest_receipt_at": "2026-07-22T16:05:00Z",
+            "autoclave_run": {
+              "temperature_c": 121.0,
+              "pressure_psi": 15.5,
+              "cycle_duration_minutes": 40,
+              "sharps_rendering_confirmed": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_treatment_batch_report",
+      "goal": "Emit the exact versioned treatment_batch_report wire to Bayou Environmental Quality for an unexported current FINAL or RETIRED batch version and record its submitted_at.",
+      "behavior": "payload_path is empty and the return body is exactly the batch-report wire. Requires treatment_batch_id and version to be the current version of that batch, submitted_at null, a receipt for the named manifest version, submitted_at at or after treatment_completed_at, at or after any earlier exported version submitted_at for the same treatment_batch_id, and no later than current_time. A FINAL version is the normal report; a RETIRED version is the retirement notice. Refuse a non-current version, a version gap, a duplicate export, a missing receipt, or a future submitted_at with the shared error envelope. On success set the version submitted_at and return exactly the keys treatment_batch_id, version, predecessor_version, replaces_treatment_batch_id, facility_permit_id, manifest_id, manifest_version, waste_stream, container_count, net_weight_lb, treatment_method, treatment_started_at, treatment_completed_at, treatment_result, deviation_code, status, submitted_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Batch TB-YYYY-NNNN whose current version is being exported.",
+          "name": "treatment_batch_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current batch version to export; it must not have been exported already.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC export time, at or after treatment_completed_at and no later than current_time.",
+          "name": "submitted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "treatment_batch_id": "TB-2026-0018",
+            "version": 1,
+            "predecessor_version": null,
+            "replaces_treatment_batch_id": null,
+            "facility_permit_id": "TREATMENT-DEL-311",
+            "manifest_id": "TM-2026-0032",
+            "manifest_version": 1,
+            "waste_stream": "SHARPS",
+            "container_count": 12,
+            "net_weight_lb": 84.5,
+            "treatment_method": "AUTOCLAVE",
+            "treatment_started_at": "2026-07-22T18:00:00Z",
+            "treatment_completed_at": "2026-07-22T18:40:00Z",
+            "treatment_result": "PASS",
+            "deviation_code": "CONTAINER_DAMAGE",
+            "status": "FINAL",
+            "submitted_at": "2026-07-22T19:20:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_treatment_certificate",
+      "goal": "Create and emit the exact versioned treatment_certificate wire to Cypress Bend Medical Center as FINAL or RETIRED, deriving all evidence fields from the named receipt and current FINAL batch.",
+      "behavior": "payload_path is empty and the return body is exactly the certificate wire. For status FINAL: if version is 1 with replaces_certificate_id null, certificate_id must be new; if replaces_certificate_id is non-null, that certificate current version must be RETIRED, no other certificate may already replace it, and the new certificate is version 1; if version is greater than 1, it is a correction of the same certificate_id, predecessor_version must equal its current version, replaces_certificate_id must be null, and the current certificate must be FINAL with the same treatment_batch_id. A FINAL certificate requires a receipt for the batch manifest_version and a current FINAL treatment_batch_id; derive manifest_id, manifest_version, treatment_method, receipt_at, treated_at, container_count, net_weight_lb, treatment_result and deviation_code from that receipt and batch. issued_at must be at or after treated_at, at or after the prior certificate version issued_at when correcting, at or after the retired certificate current issued_at when replacing, and no later than current_time. For status RETIRED: certificate_id must exist, version must equal current plus 1, predecessor_version current, replaces_certificate_id null, treatment_batch_id must equal the current certificate treatment_batch_id, and issued_at must be at or after the current certificate issued_at and no later than current_time; preserve all other certificate fields from the current version. Refuse a RETIRED batch for FINAL issuance, a wrong manifest or batch, a duplicate version, a future issued_at, or a replacement of a non-retired certificate. Returns exactly the certificate wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delta business ID TC-YYYY-NNNN; new for issuance or replacement, existing for correction or retirement.",
+          "name": "certificate_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1 for new issuance or replacement; current plus 1 for a correction or retirement.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1; the current version for a correction or retirement.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null except a replacement version 1, which names the retired TC-YYYY-NNNN.",
+          "nullable": true,
+          "name": "replaces_certificate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current FINAL batch for issuance or correction; must equal the certificate's batch for retirement.",
+          "name": "treatment_batch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL for issuance, correction or replacement; RETIRED for retirement.",
+          "enum": [
+            "FINAL",
+            "RETIRED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC issue time, at or after treated_at and any prior certificate issued_at, and no later than current_time.",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificate_id": "TC-2026-0021",
+            "version": 1,
+            "predecessor_version": null,
+            "replaces_certificate_id": null,
+            "manifest_id": "TM-2026-0032",
+            "manifest_version": 1,
+            "treatment_batch_id": "TB-2026-0018",
+            "treatment_method": "AUTOCLAVE",
+            "receipt_at": "2026-07-22T16:05:00Z",
+            "treated_at": "2026-07-22T18:40:00Z",
+            "container_count": 12,
+            "net_weight_lb": 84.5,
+            "treatment_result": "PASS",
+            "deviation_code": "CONTAINER_DAMAGE",
+            "status": "FINAL",
+            "issued_at": "2026-07-22T19:15:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_transport_manifest",
+      "goal": "Receive Pelican Biohazard Transport's exact versioned transport_manifest wire into Delta's read-only copy; the stored version is the only evidence that can authorize receipt and treatment.",
+      "behavior": "payload_path is empty: the manifest wire keys are top-level parameters. Validate every wire value and store the version verbatim. An exact duplicate of a stored manifest_id and version returns DUPLICATE_IMPORT and writes nothing; the same version with different values returns VERSION_CONFLICT. Version 1 requires predecessor_version null; a version greater than 1 requires predecessor_version equal to version minus 1 and that predecessor already exists; lower, equal, or skipped versions are refused. For a later version, only vehicle_id, driver_id, pickup_at, gross_weight_lb, tare_weight_lb, net_weight_lb, seal_numbers, recorded_at, and a PICKED_UP-to-VOID status change may differ from the predecessor; pickup_request_id, pickup_request_version, transporter_permit_id, site_code, waste_stream, and container_count are immutable. Reject future pickup_at or recorded_at, pickup_at after recorded_at, negative weights or container_count, and malformed enums. If any receipt exists for the manifest_id, refuse every later version as MANIFEST_FROZEN. The highest stored version becomes current. Returns the stored wire fields plus is_current and receipt, where receipt is null or the nested ManifestReceipt object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pelican business ID TM-YYYY-NNNN.",
+          "name": "manifest_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Manifest version, starting at 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version of the same manifest_id; null only on version 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream hospital pickup request ID PR-YYYY-NNNN named by Pelican.",
+          "name": "pickup_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of that upstream pickup request.",
+          "name": "pickup_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Transporter permit ID such as TRANSPORTER-PEL-208.",
+          "name": "transporter_permit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Transporter vehicle ID.",
+          "name": "vehicle_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Transporter driver ID.",
+          "name": "driver_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC custody-transfer timestamp.",
+          "name": "pickup_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SITE-CBM-NT or SITE-CBM-ER.",
+          "enum": [
+            "SITE-CBM-NT",
+            "SITE-CBM-ER"
+          ],
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHARPS, RED_BAG or PHARMACEUTICAL.",
+          "enum": [
+            "SHARPS",
+            "RED_BAG",
+            "PHARMACEUTICAL"
+          ],
+          "name": "waste_stream",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer container count at or above zero.",
+          "name": "container_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Gross weight in decimal pounds to one decimal place.",
+          "name": "gross_weight_lb",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Tare weight in decimal pounds to one decimal place.",
+          "name": "tare_weight_lb",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Net weight in decimal pounds to one decimal place, preserved verbatim.",
+          "name": "net_weight_lb",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of seal-number strings, empty when none.",
+          "items": {
+            "type": "string"
+          },
+          "name": "seal_numbers",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PICKED_UP or VOID.",
+          "enum": [
+            "PICKED_UP",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC Pelican recording timestamp.",
+          "name": "recorded_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "manifest_id": "TM-2026-0032",
+            "version": 1,
+            "predecessor_version": null,
+            "pickup_request_id": "PR-2026-0043",
+            "pickup_request_version": 1,
+            "transporter_permit_id": "TRANSPORTER-PEL-208",
+            "vehicle_id": "VEH-12",
+            "driver_id": "DRV-047",
+            "pickup_at": "2026-07-22T13:20:00Z",
+            "site_code": "SITE-CBM-NT",
+            "waste_stream": "SHARPS",
+            "container_count": 12,
+            "gross_weight_lb": 201.7,
+            "tare_weight_lb": 117.2,
+            "net_weight_lb": 84.5,
+            "seal_numbers": [
+              "SL-88301",
+              "SL-88302"
+            ],
+            "status": "PICKED_UP",
+            "recorded_at": "2026-07-22T13:32:00Z",
+            "is_current": true,
+            "receipt": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Transport manifest TM-2026-0031 version 1 has already been imported with identical values.",
+              "field": "manifest_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_transport_manifests",
+      "goal": "Read every received transport-manifest version, its complete wire values, currentness and nested receipt so imported evidence can be verified.",
+      "behavior": "Filters by manifest_id and/or version; current_only defaults false. Returns manifests sorted by manifest_id then version. Each item contains every ReceivedTransportManifest wire field plus is_current and receipt, where receipt is null or the nested ManifestReceipt object. No write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional Pelican manifest ID TM-YYYY-NNNN filter.",
+          "nullable": true,
+          "name": "manifest_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact manifest version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per manifest_id; defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "manifests": [
+              {
+                "manifest_id": "TM-2026-0031",
+                "version": 1,
+                "predecessor_version": null,
+                "pickup_request_id": "PR-2026-0041",
+                "pickup_request_version": 1,
+                "transporter_permit_id": "TRANSPORTER-PEL-208",
+                "vehicle_id": "VEH-12",
+                "driver_id": "DRV-047",
+                "pickup_at": "2026-07-17T13:20:00Z",
+                "site_code": "SITE-CBM-ER",
+                "waste_stream": "RED_BAG",
+                "container_count": 9,
+                "gross_weight_lb": 214.6,
+                "tare_weight_lb": 82.2,
+                "net_weight_lb": 132.4,
+                "seal_numbers": [
+                  "SL-88214",
+                  "SL-88215"
+                ],
+                "status": "PICKED_UP",
+                "recorded_at": "2026-07-17T13:25:00Z",
+                "is_current": true,
+                "receipt": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_treatment_batch_reports",
+      "goal": "Read every exported treatment_batch_report version, retaining all wire values for audit and correction comparison.",
+      "behavior": "Filters by treatment_batch_id and/or version. Returns reports sorted by treatment_batch_id then version; only versions with non-null submitted_at are included. Each report is exactly the batch-report wire with keys treatment_batch_id, version, predecessor_version, replaces_treatment_batch_id, facility_permit_id, manifest_id, manifest_version, waste_stream, container_count, net_weight_lb, treatment_method, treatment_started_at, treatment_completed_at, treatment_result, deviation_code, status, submitted_at. No write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional TB-YYYY-NNNN filter.",
+          "nullable": true,
+          "name": "treatment_batch_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact batch-report version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reports": [
+              {
+                "treatment_batch_id": "TB-2026-0018",
+                "version": 1,
+                "predecessor_version": null,
+                "replaces_treatment_batch_id": null,
+                "facility_permit_id": "TREATMENT-DEL-311",
+                "manifest_id": "TM-2026-0032",
+                "manifest_version": 1,
+                "waste_stream": "SHARPS",
+                "container_count": 12,
+                "net_weight_lb": 84.5,
+                "treatment_method": "AUTOCLAVE",
+                "treatment_started_at": "2026-07-22T18:00:00Z",
+                "treatment_completed_at": "2026-07-22T18:40:00Z",
+                "treatment_result": "PASS",
+                "deviation_code": "CONTAINER_DAMAGE",
+                "status": "FINAL",
+                "submitted_at": "2026-07-22T19:20:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_treatment_batches",
+      "goal": "Read all local treatment-batch versions, currentness, manifest receipt time, report export state and nested autoclave run so corrections and exports can be verified.",
+      "behavior": "Filters by treatment_batch_id and/or version; current_only defaults false. Returns batches sorted by treatment_batch_id then version. Each item contains every TreatmentBatch wire field plus is_current, manifest_receipt_at, and autoclave_run with keys temperature_c, pressure_psi, cycle_duration_minutes, sharps_rendering_confirmed. No write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional TB-YYYY-NNNN filter.",
+          "nullable": true,
+          "name": "treatment_batch_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact batch version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per treatment_batch_id; defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batches": [
+              {
+                "treatment_batch_id": "TB-2026-0018",
+                "version": 1,
+                "predecessor_version": null,
+                "replaces_treatment_batch_id": null,
+                "facility_permit_id": "TREATMENT-DEL-311",
+                "manifest_id": "TM-2026-0032",
+                "manifest_version": 1,
+                "waste_stream": "SHARPS",
+                "container_count": 12,
+                "net_weight_lb": 84.5,
+                "treatment_method": "AUTOCLAVE",
+                "treatment_started_at": "2026-07-22T18:00:00Z",
+                "treatment_completed_at": "2026-07-22T18:40:00Z",
+                "treatment_result": "PASS",
+                "deviation_code": "CONTAINER_DAMAGE",
+                "status": "FINAL",
+                "submitted_at": "2026-07-22T19:20:00Z",
+                "is_current": true,
+                "manifest_receipt_at": "2026-07-22T16:05:00Z",
+                "autoclave_run": {
+                  "temperature_c": 121.0,
+                  "pressure_psi": 15.5,
+                  "cycle_duration_minutes": 40,
+                  "sharps_rendering_confirmed": true
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_treatment_certificates",
+      "goal": "Read every treatment-certificate version, currentness and staleness so hospital-facing evidence can be verified after batch corrections or retirement.",
+      "behavior": "Filters by certificate_id and/or version; current_only defaults false. Returns certificates sorted by certificate_id then version. Each item contains every TreatmentCertificate wire field plus is_current and is_stale. is_stale is true only for a current FINAL certificate whose named batch current version is missing or RETIRED, or whose manifest_id, manifest_version, treatment_method, receipt_at, treated_at, container_count, net_weight_lb, treatment_result or deviation_code differs from that current batch and receipt. No write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional TC-YYYY-NNNN filter.",
+          "nullable": true,
+          "name": "certificate_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact certificate version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per certificate_id; defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificates": [
+              {
+                "certificate_id": "TC-2026-0021",
+                "version": 1,
+                "predecessor_version": null,
+                "replaces_certificate_id": null,
+                "manifest_id": "TM-2026-0032",
+                "manifest_version": 1,
+                "treatment_batch_id": "TB-2026-0018",
+                "treatment_method": "AUTOCLAVE",
+                "receipt_at": "2026-07-22T16:05:00Z",
+                "treated_at": "2026-07-22T18:40:00Z",
+                "container_count": 12,
+                "net_weight_lb": 84.5,
+                "treatment_result": "PASS",
+                "deviation_code": "CONTAINER_DAMAGE",
+                "status": "FINAL",
+                "issued_at": "2026-07-22T19:15:00Z",
+                "is_current": true,
+                "is_stale": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_manifest_receipt",
+      "goal": "Record Delta's signed acceptance of the physical shipment against the exact current manifest version, freezing that version and opening treatment eligibility.",
+      "behavior": "Requires the exact manifest_id and manifest_version to exist and be current, status PICKED_UP, no receipt for the manifest_id, receipt_at at or after manifest.pickup_at and no later than current_time, received_container_count nonnegative, and seals_intact boolean. Creates one immutable receipt; later manifest versions for the same manifest_id are then refused. A VOID manifest, a non-current version, an already-received manifest, or a future or pre-pickup receipt_at is refused with the shared error envelope and leaves state unchanged. Returns the same manifest readback object as list_transport_manifests with receipt populated.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Imported Pelican manifest ID TM-YYYY-NNNN.",
+          "name": "manifest_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current manifest version being accepted.",
+          "name": "manifest_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC signed acceptance time, at or after pickup_at and no later than current_time.",
+          "name": "receipt_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Physically counted containers at receipt, at or above zero.",
+          "name": "received_container_count",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Local seal-check result; it does not modify the manifest wire.",
+          "name": "seals_intact",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "manifest_id": "TM-2026-0031",
+            "version": 1,
+            "is_current": true,
+            "receipt": {
+              "manifest_id": "TM-2026-0031",
+              "manifest_version": 1,
+              "receipt_at": "2026-07-20T14:00:00Z",
+              "received_container_count": 9,
+              "seals_intact": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_treatment_batch",
+      "goal": "Create a version 1 FINAL treatment batch and its local autoclave run against a received manifest version; the batch is the source for the state report and hospital certificate.",
+      "behavior": "Requires a new unused treatment_batch_id; a receipt for the exact manifest_id and manifest_version; treatment_method AUTOCLAVE only, because INCINERATION is a valid shared wire enum but unsupported for TREATMENT-DEL-311; treatment_started_at at or after receipt_at; treatment_completed_at at or after treatment_started_at; both no later than current_time; container_count greater than zero; net_weight_lb greater than zero in one-decimal pounds; treatment_result PASS or FAIL; deviation_code null or TEMP_EXCURSION, CYCLE_ABORT, CONTAINER_DAMAGE. For PASS with AUTOCLAVE require temperature_c at least 120.0, pressure_psi at least 15.0, and completed minus started at least 30 minutes; if manifest waste_stream is SHARPS also require sharps_rendering_confirmed true. A FAIL result is stored successfully; deviations are independent of PASS or FAIL. For each manifest_id and manifest_version, the sum of container_count and net_weight_lb across current FINAL batches plus this batch must not exceed the manifest values. If replaces_treatment_batch_id is provided, it must name a batch whose current version is RETIRED and no other batch may already replace it. Creates version 1 FINAL, predecessor null, replaces_treatment_batch_id as supplied, facility_permit_id TREATMENT-DEL-311, waste_stream from the manifest, submitted_at null, and the autoclave log. Returns the batch readback object defined by list_treatment_batches.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New Delta business ID TB-YYYY-NNNN.",
+          "name": "treatment_batch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Imported Pelican manifest ID being treated.",
+          "name": "manifest_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact received manifest version being treated.",
+          "name": "manifest_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Treated container count, greater than zero.",
+          "name": "container_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Treated net weight in decimal pounds to one decimal place, greater than zero.",
+          "name": "net_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AUTOCLAVE only; INCINERATION is a shared wire enum this facility cannot perform.",
+          "enum": [
+            "AUTOCLAVE",
+            "INCINERATION"
+          ],
+          "name": "treatment_method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC treatment start, at or after the manifest receipt.",
+          "name": "treatment_started_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC treatment completion, at or after the start and no later than current_time.",
+          "name": "treatment_completed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS or FAIL.",
+          "enum": [
+            "PASS",
+            "FAIL"
+          ],
+          "name": "treatment_result",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for no deviation, or TEMP_EXCURSION, CYCLE_ABORT, CONTAINER_DAMAGE.",
+          "enum": [
+            "TEMP_EXCURSION",
+            "CYCLE_ABORT",
+            "CONTAINER_DAMAGE"
+          ],
+          "nullable": true,
+          "name": "deviation_code",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Measured autoclave temperature in Celsius.",
+          "name": "autoclave_temperature_c",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Measured autoclave pressure in psi.",
+          "name": "autoclave_pressure_psi",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True only when the SHARPS rendering or encapsulation step ran.",
+          "name": "sharps_rendering_confirmed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null, or a retired TB-YYYY-NNNN this new batch ID replaces.",
+          "nullable": true,
+          "name": "replaces_treatment_batch_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "treatment_batch_id": "TB-2026-0018",
+            "version": 1,
+            "predecessor_version": null,
+            "replaces_treatment_batch_id": null,
+            "facility_permit_id": "TREATMENT-DEL-311",
+            "manifest_id": "TM-2026-0032",
+            "manifest_version": 1,
+            "waste_stream": "SHARPS",
+            "container_count": 12,
+            "net_weight_lb": 84.5,
+            "treatment_method": "AUTOCLAVE",
+            "treatment_started_at": "2026-07-22T18:00:00Z",
+            "treatment_completed_at": "2026-07-22T18:40:00Z",
+            "treatment_result": "PASS",
+            "deviation_code": "CONTAINER_DAMAGE",
+            "status": "FINAL",
+            "submitted_at": null,
+            "is_current": true,
+            "manifest_receipt_at": "2026-07-22T16:05:00Z",
+            "autoclave_run": {
+              "temperature_c": 121.0,
+              "pressure_psi": 15.5,
+              "cycle_duration_minutes": 40,
+              "sharps_rendering_confirmed": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_treatment_batch",
+      "goal": "Create the next RETIRED version of a current FINAL treatment batch, preserving all values and releasing its manifest capacity; export the retirement to the state through export_treatment_batch_report.",
+      "behavior": "Requires the current version FINAL. Refuse if already RETIRED, or if any current FINAL certificate names this treatment_batch_id; retire that certificate first. Creates version current plus 1, predecessor_version current, status RETIRED, submitted_at null, preserves all other wire fields and the autoclave log. The RETIRED version releases capacity immediately; the previous FINAL version remains readable. Returns the new batch readback object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing TB-YYYY-NNNN whose current version is FINAL.",
+          "name": "treatment_batch_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "treatment_batch_id": "TB-2026-0018",
+            "version": 2,
+            "predecessor_version": 1,
+            "replaces_treatment_batch_id": null,
+            "status": "RETIRED",
+            "submitted_at": null,
+            "is_current": true,
+            "manifest_receipt_at": "2026-07-22T16:05:00Z",
+            "autoclave_run": {
+              "temperature_c": 121.0,
+              "pressure_psi": 15.5,
+              "cycle_duration_minutes": 40,
+              "sharps_rendering_confirmed": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

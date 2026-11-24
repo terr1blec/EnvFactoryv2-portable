@@ -1,0 +1,1554 @@
+{
+  "name": "ClarkeCountyBuilding",
+  "description": "Clarke County Building Department's permit-review workspace for the Athens Solarize 2026 rooftop-solar program. The reviewer imports versioned structural reviews and permit applications, runs read-only preflight checks against site, scope and license references, and exports versioned permit decisions to the contractor, inspection agency and utility.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "StructuralReviewVersion",
+      "role": "Received, peer-owned structural review version; the department's only permitted structural evidence for a permit decision.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_structural_review and never edited afterwards; listed by list_structural_reviews; consumed by preview_permit_application_review and export_permit_decision. is_current is derived: true only for the highest review_version of a review_id when that highest version is not WITHDRAWN; older versions never revive. Corrections arrive as a new review_version naming the prior version; a changed project_id/site_id is accepted only when the prior version is terminally WITHDRAWN.",
+      "fields": [
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Shared project key (e.g. SOL-2026-0042); must equal the application's project_id for approval."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Shared site key (e.g. SITE-ATH-118); must equal the application's site_id and the site reference for approval."
+        },
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "PiedmontStructural's stable review identifier, preserved verbatim from the wire."
+        },
+        {
+          "name": "review_version",
+          "type": "integer",
+          "description": "Version of this review_id; starts at 1 and increases by exactly one."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior review_version of the same review_id; null only on version 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACCEPTED | REINFORCEMENT_REQUIRED | REJECTED | WITHDRAWN; WITHDRAWN is a terminal tombstone version."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Structural-review request identifier the engineer reviewed; recorded in the permit's local review_basis."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Version of that structural-review request."
+        },
+        {
+          "name": "roof_framing_result",
+          "type": "string",
+          "description": "ADEQUATE | REINFORCEMENT_REQUIRED | NOT_ASSESSABLE; approval requires ADEQUATE."
+        },
+        {
+          "name": "max_allowed_dead_load_psf",
+          "type": "number",
+          "description": "Engineer's published allowable dead load in psf; null when not assessed or rejected; approval requires non-null (the department never recomputes the load check)."
+        },
+        {
+          "name": "required_reinforcement",
+          "type": "string",
+          "description": "Engineer's reinforcement description, or null when none; stored and read back verbatim."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Engineer's conditions as a string, an array of strings, or null when none; stored verbatim and never copied onto the permit wire."
+        },
+        {
+          "name": "reviewed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC review event; refused if later than current_time; a permit issued_at must be on or after it."
+        },
+        {
+          "name": "engineer_license",
+          "type": "string",
+          "description": "Sealing professional-engineer license asserted on the review; read back verbatim, not re-verified against a licensing service."
+        },
+        {
+          "name": "expires_on",
+          "type": "string",
+          "description": "Reliance expiry date YYYY-MM-DD, or null when no date applies; reliance ends after this date in America/New_York."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived local flag: the highest review_version for the review_id and not WITHDRAWN."
+        }
+      ]
+    },
+    {
+      "name": "PermitApplicationVersion",
+      "role": "Received, contractor-owned permit application version that each permit decision binds to exactly one of.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_permit_application and never edited afterwards; listed by list_permit_applications; consumed by preview_permit_application_review and export_permit_decision. is_current is derived: true only for the highest application_version of an application_id when that highest version is not WITHDRAWN. An application may arrive before the structural review it cites and is still stored, but cannot be approved until that exact review version is present and usable. Corrections arrive as a new application_version naming the prior version; a changed project_id/site_id requires the prior version to be terminally WITHDRAWN.",
+      "fields": [
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Shared project key, preserved from the wire."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "AthensSolarWorks's stable application identifier, preserved verbatim."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "Version of this application_id; starts at 1 and increases by exactly one."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior application_version of the same application_id; null only on version 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED | WITHDRAWN; WITHDRAWN is a terminal tombstone version and blocks approval."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Shared site key; must exist in the local site reference and match the cited structural review."
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "ROOFTOP_SOLAR_PV | ROOFTOP_SOLAR_PV_WITH_STORAGE; both are locally eligible scopes under the same structural gate."
+        },
+        {
+          "name": "system_size_kw_dc",
+          "type": "number",
+          "description": "Applied DC size in decimal kilowatts; approval requires a positive value and approved DC size may not exceed it."
+        },
+        {
+          "name": "system_size_kw_ac",
+          "type": "number",
+          "description": "Applied AC size in decimal kilowatts; approval requires a positive value and approved AC size may not exceed it."
+        },
+        {
+          "name": "module_count",
+          "type": "integer",
+          "description": "Module count; approval requires a positive value."
+        },
+        {
+          "name": "inverter_model",
+          "type": "string",
+          "description": "Inverter model; approval requires a non-empty value."
+        },
+        {
+          "name": "structural_review_id",
+          "type": "string",
+          "description": "The exact structural review the applicant relies on."
+        },
+        {
+          "name": "structural_review_version",
+          "type": "integer",
+          "description": "The exact structural review version the applicant relies on; no other version may be substituted by the reviewer."
+        },
+        {
+          "name": "electrical_contractor_license",
+          "type": "string",
+          "description": "Georgia electrical-contractor license asserted by the applicant; approval requires an ACTIVE credential in the local snapshot that is unexpired on the decision local date."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC submission event; refused if later than current_time; a permit issued_at must be on or after it."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Permit contact email; approval requires a non-empty value."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Applicant notes or null; stored verbatim and read back."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived local flag: the highest application_version for the application_id and not WITHDRAWN."
+        }
+      ]
+    },
+    {
+      "name": "PermitDecisionVersion",
+      "role": "The department's own versioned permit decision; the only construction authorization, valid solely for the cited application version and approved size.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_permit_decision (which also allocates permit_version, derives supersedes_version, records review_basis and creates one PermitTransmission per recipient); read by list_permit_decisions; existing payloads re-sent by retransmit_permit_decision. The first decision on an application fixes its permit_id; every later version of that permit_id reuses it with the next permit_version. A permit_id may move to a different application_id only through a version that names a terminally WITHDRAWN prior version. is_current is derived: the highest permit_version for the permit_id and not WITHDRAWN or EXPIRED. EXPIRED is terminal and cannot be superseded; WITHDRAWN is terminal unless a replacement version names it and every gate passes against current evidence.",
+      "fields": [
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Derived from the cited application version; part of the shared wire."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "The cited application identifier."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "The exact cited application version."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Department case/permit identifier supplied by the reviewer on the first decision; stable across versions."
+        },
+        {
+          "name": "permit_version",
+          "type": "integer",
+          "description": "Sequential version of this permit_id, starting at 1 with no gaps."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior permit_version of the same permit_id; null only on version 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "APPROVED | APPROVED_WITH_CONDITIONS | DENIED | WITHDRAWN | EXPIRED."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Derived from the cited application version; part of the shared wire."
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "Derived from the cited application version."
+        },
+        {
+          "name": "approved_system_size_kw_dc",
+          "type": "number",
+          "description": "Approved DC size in kW: positive and not above the applied DC size for approvals; null for DENIED, WITHDRAWN and EXPIRED."
+        },
+        {
+          "name": "approved_system_size_kw_ac",
+          "type": "number",
+          "description": "Approved AC size in kW: positive and not above the applied AC size for approvals; null for DENIED, WITHDRAWN and EXPIRED."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Approval conditions as a string or array of strings, or null; null/empty for APPROVED, non-empty for APPROVED_WITH_CONDITIONS, optional short note for DENIED, null for WITHDRAWN and EXPIRED."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC decision event; not after current_time and not before the cited application's submitted_at, the cited review's reviewed_at or the prior permit version's issued_at."
+        },
+        {
+          "name": "expires_on",
+          "type": "string",
+          "description": "Permit expiry date YYYY-MM-DD, or null when no date applies; when present on an approval it is strictly after the issued_at local date and is valid through that date inclusive; required for EXPIRED and equal to the elapsed approval's own date."
+        },
+        {
+          "name": "denial_reason_code",
+          "type": "string",
+          "description": "Local, non-wire authoritative reason: required for DENIED (must match a blocking issue) and for WITHDRAWN (one of APPLICATION_WITHDRAWN_OR_SUPERSEDED, STRUCTURAL_REVIEW_NOT_CURRENT, STRUCTURAL_REVIEW_NOT_ACCEPTED); null otherwise."
+        },
+        {
+          "name": "review_basis",
+          "type": "object",
+          "description": "Local, non-wire basis: {review_id, review_version, request_id, request_version, application_payload_hash} of the exact evidence used."
+        },
+        {
+          "name": "authorization_state",
+          "type": "string",
+          "description": "Derived at read time, never stored stale: TERMINAL for WITHDRAWN/EXPIRED; NOT_AUTHORIZING for DENIED or an approval past its expires_on in America/New_York; BASIS_STALE when the cited application version or review version is no longer current; otherwise AUTHORIZING."
+        },
+        {
+          "name": "transmissions",
+          "type": "array",
+          "description": "Local per-recipient delivery rows (AthensSolarWorks, PiedmontElectricalInspection, NorthGeorgiaElectric), each {recipient, sent_at, retransmission_count, send_result, payload_hash}."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived local flag: highest permit_version for the permit_id and not WITHDRAWN or EXPIRED."
+        }
+      ]
+    },
+    {
+      "name": "PermitTransmission",
+      "role": "Internal delivery record proving which permit version left the department to which recipient.",
+      "visibility": "internal",
+      "lifecycle": "One row per permit version and recipient, created inside export_permit_decision, incremented by retransmit_permit_decision, and surfaced only through list_permit_decisions' transmissions array; routing identifiers (jurisdiction_id, utility_id, feeder_id) stay local and never enter the permit wire.",
+      "fields": [
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Permit identifier of the transmitted version."
+        },
+        {
+          "name": "permit_version",
+          "type": "integer",
+          "description": "Exact permit version transmitted."
+        },
+        {
+          "name": "recipient",
+          "type": "string",
+          "description": "AthensSolarWorks | PiedmontElectricalInspection | NorthGeorgiaElectric."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "ISO 8601 UTC time of the most recent send for this row."
+        },
+        {
+          "name": "retransmission_count",
+          "type": "integer",
+          "description": "Number of retransmits after the initial send; starts at 0."
+        },
+        {
+          "name": "send_result",
+          "type": "string",
+          "description": "DELIVERED on a successful send; FAILED when a recipient-side duplicate or delivery error was recorded (sender-side outcome only)."
+        },
+        {
+          "name": "payload_hash",
+          "type": "string",
+          "description": "Hash of the exact stored permit payload, proving an unchanged retransmit."
+        }
+      ]
+    },
+    {
+      "name": "SiteReference",
+      "role": "Local reference row for the site, jurisdiction, program, eligible scopes and routing counterparties used by review.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data, not peer-owned state; read by get_site_review_reference and consumed by preview_permit_application_review and export_permit_decision. Never changed by imports or exports.",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site key (SITE-ATH-118) that an application and cited review must carry."
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "Holly Hill Professional Center."
+        },
+        {
+          "name": "site_address",
+          "type": "string",
+          "description": "118 Holly Hill Drive, Athens, GA 30605."
+        },
+        {
+          "name": "jurisdiction_id",
+          "type": "string",
+          "description": "GA-CC-ATH, the issuing permit authority."
+        },
+        {
+          "name": "jurisdiction_name",
+          "type": "string",
+          "description": "Clarke County Building Department."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "ATH-SOLAR-2026, the program the site is enrolled in."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "America/New_York, used for every calendar-date comparison (expiry, license expiry, decision local date)."
+        },
+        {
+          "name": "building_type",
+          "type": "string",
+          "description": "COMMERCIAL_LOW_RISE | RESIDENTIAL | MIXED_USE; the site's recorded class."
+        },
+        {
+          "name": "roof_material",
+          "type": "string",
+          "description": "STANDING_SEAM_METAL | ASPHALT_SHINGLE | TPO_MEMBRANE | OTHER; the site's recorded roof."
+        },
+        {
+          "name": "allowed_scopes",
+          "type": "array",
+          "description": "Locally eligible scopes: ROOFTOP_SOLAR_PV and ROOFTOP_SOLAR_PV_WITH_STORAGE."
+        },
+        {
+          "name": "structural_firm_id",
+          "type": "string",
+          "description": "PS-GA-0031, Piedmont Structural Engineering."
+        },
+        {
+          "name": "inspection_agency_id",
+          "type": "string",
+          "description": "PEI-GA-0142, Piedmont Electrical Inspection, a permit-decision recipient."
+        },
+        {
+          "name": "utility_id",
+          "type": "string",
+          "description": "NGE-ATH-01, North Georgia Electric Membership Corporation, a permit-decision recipient."
+        },
+        {
+          "name": "feeder_id",
+          "type": "string",
+          "description": "ATH-FDR-12, local routing reference only."
+        }
+      ]
+    },
+    {
+      "name": "LicenseCredential",
+      "role": "Local credential snapshot used to check the applicant's electrical-contractor license at decision time.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data read by get_site_review_reference and consumed by preview_permit_application_review and export_permit_decision; a license update is a local reference-maintenance action and never arrives over a peer wire.",
+      "fields": [
+        {
+          "name": "license_id",
+          "type": "string",
+          "description": "License key, e.g. GA-EC-11842 (AthensSolarWorks) or GA-PE-041827 (engineer)."
+        },
+        {
+          "name": "holder",
+          "type": "string",
+          "description": "License holder name."
+        },
+        {
+          "name": "license_type",
+          "type": "string",
+          "description": "ELECTRICAL_CONTRACTOR | PROFESSIONAL_ENGINEER."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE | INACTIVE; only ACTIVE may support an approval."
+        },
+        {
+          "name": "expires_on",
+          "type": "string",
+          "description": "Local expiry date YYYY-MM-DD; a credential is unexpired through that date inclusive in America/New_York."
+        }
+      ]
+    },
+    {
+      "name": "DenialReasonCode",
+      "role": "Local closed set of reason codes that explains a DENIED or WITHDRAWN permit version without adding a wire field.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data returned by get_site_review_reference, required by export_permit_decision for DENIED and WITHDRAWN versions, and surfaced with each listed decision; never transmitted on the permit wire.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "STRUCTURAL_REVIEW_MISSING | STRUCTURAL_REVIEW_NOT_CURRENT | STRUCTURAL_REVIEW_NOT_ACCEPTED | STRUCTURAL_REVIEW_EXPIRED | ELECTRICAL_LICENSE_INACTIVE | SITE_OR_SCOPE_NOT_ALLOWED | APPLICATION_WITHDRAWN_OR_SUPERSEDED | SIZE_EXCEEDS_APPLICATION | INVALID_TIME_OR_EXPIRY | SUBJECT_CHANGE_WITHOUT_WITHDRAWAL."
+        },
+        {
+          "name": "applies_to",
+          "type": "array",
+          "description": "Permit statuses this code may accompany: DENIED for the evidence-refusal codes, WITHDRAWN only for APPLICATION_WITHDRAWN_OR_SUPERSEDED, STRUCTURAL_REVIEW_NOT_CURRENT and STRUCTURAL_REVIEW_NOT_ACCEPTED."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "What evidence condition the code names."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_permit_decision",
+      "goal": "Issue one versioned permit decision and transmit the identical fixed payload to AthensSolarWorks, PiedmontElectricalInspection and NorthGeorgiaElectric; also used for corrected, withdrawn and expired permit versions.",
+      "behavior": "Resolves the exact application version and its cited review version and re-runs every preview gate at issued_at; derives supersedes_version as the immediately prior permit_version (null on version 1) and derives project_id, site_id and scope from the application. First decision fixes permit_id for that application; a permit_id already carrying a non-WITHDRAWN decision for another application, or a second permit_id for an application that already has one, is refused (PERMIT_ID_REUSED / PERMIT_VERSION_CONFLICT), except that a version naming a terminally WITHDRAWN predecessor may switch the cited application_id and subject. A new application or review version alone never edits an existing permit. Status rules: APPROVED and APPROVED_WITH_CONDITIONS carry positive approved sizes not above the applied sizes (APPROVED_WITH_CONDITIONS and every ROOFTOP_SOLAR_PV_WITH_STORAGE approval need non-empty conditions); DENIED carries null sizes and a denial_reason_code matching a live blocking issue; WITHDRAWN applies only to an existing permit, carries null sizes and conditions and one of APPLICATION_WITHDRAWN_OR_SUPERSEDED, STRUCTURAL_REVIEW_NOT_CURRENT, STRUCTURAL_REVIEW_NOT_ACCEPTED, and is terminal unless a later version names it and every gate passes against current evidence; EXPIRED applies only to an existing approval whose expires_on has passed in America/New_York and must repeat that same expires_on with null sizes. Refusals with no write: missing application, review not present/current/ACCEPTED/ADEQUATE, null capacity, project or site mismatch, review or license expired at issued_at, site or scope not allowed, non-current or WITHDRAWN application, sizes missing/positive-violating/exceeding applied, missing conditions, future issued_at or bad ordering, invalid or non-later approval expiry, an EXPIRED permit being superseded, subject change without a WITHDRAWN predecessor, and an identical repeat of the current version (NO_CHANGE_DUPLICATE; use retransmit_permit_decision). On success stores the payload verbatim with local review_basis and denial_reason_code and creates one transmission row per recipient with sent_at = issued_at and retransmission_count 0; returns exactly the shared wire keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received application identifier to bind the decision to.",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact received application version cited by this permit version.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Department permit identifier; supplied on the first decision and reused for every later version of the same permit, e.g. BP-2026-0451.",
+          "name": "permit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, APPROVED_WITH_CONDITIONS, DENIED, WITHDRAWN or EXPIRED.",
+          "enum": [
+            "APPROVED",
+            "APPROVED_WITH_CONDITIONS",
+            "DENIED",
+            "WITHDRAWN",
+            "EXPIRED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 UTC decision event; not after current_time and not before the application submitted_at, the review reviewed_at or the prior permit version's issued_at.",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Approved DC size in kW; positive and not above the applied DC size for approvals, null otherwise.",
+          "nullable": true,
+          "name": "approved_system_size_kw_dc",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Approved AC size in kW; positive and not above the applied AC size for approvals, null otherwise.",
+          "nullable": true,
+          "name": "approved_system_size_kw_ac",
+          "required": false
+        },
+        {
+          "description": "Conditions as a string or array of strings, or null; required for APPROVED_WITH_CONDITIONS and storage-scope approvals, null for WITHDRAWN and EXPIRED.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "nullable": true,
+          "name": "conditions",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Permit expiry date YYYY-MM-DD, null when no date applies; strictly after the issued_at local date when present on an approval, and equal to the elapsed approval's date for EXPIRED.",
+          "nullable": true,
+          "name": "expires_on",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Local reason code; required for DENIED (must match a live blocking issue) and for WITHDRAWN (APPLICATION_WITHDRAWN_OR_SUPERSEDED, STRUCTURAL_REVIEW_NOT_CURRENT or STRUCTURAL_REVIEW_NOT_ACCEPTED), null otherwise.",
+          "nullable": true,
+          "name": "denial_reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "project_id": "SOL-2026-0042",
+            "application_id": "PA-2026-0091",
+            "application_version": 1,
+            "permit_id": "BP-2026-0451",
+            "permit_version": 1,
+            "supersedes_version": null,
+            "status": "APPROVED",
+            "site_id": "SITE-ATH-118",
+            "scope": "ROOFTOP_SOLAR_PV",
+            "approved_system_size_kw_dc": 84.6,
+            "approved_system_size_kw_ac": 72.0,
+            "conditions": null,
+            "issued_at": "2026-05-20T15:45:00Z",
+            "expires_on": "2027-05-20"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NO_CHANGE_DUPLICATE",
+              "message": "Permit BP-2026-0451 version 1 already carries these exact values; use retransmit_permit_decision for delivery recovery.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_site_review_reference",
+      "goal": "Read the local site, program, authority, credential, routing and reason-code reference the reviewer needs before preflighting an application.",
+      "behavior": "Requires at least one of site_id or jurisdiction_id; with site_id returns the matching site bundle, with jurisdiction_id returns every site enrolled in that jurisdiction. Returns the refusal envelope NOT_FOUND when no reference row matches. Pure read, no writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Site key, typically taken from a received application, e.g. SITE-ATH-118.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Jurisdiction key, e.g. GA-CC-ATH; returns every site in that jurisdiction.",
+          "nullable": true,
+          "name": "jurisdiction_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sites": [
+              {
+                "site_id": "SITE-ATH-118",
+                "site_name": "Holly Hill Professional Center",
+                "site_address": "118 Holly Hill Drive, Athens, GA 30605",
+                "jurisdiction_id": "GA-CC-ATH",
+                "jurisdiction_name": "Clarke County Building Department",
+                "program_id": "ATH-SOLAR-2026",
+                "timezone": "America/New_York",
+                "building_type": "COMMERCIAL_LOW_RISE",
+                "roof_material": "STANDING_SEAM_METAL",
+                "allowed_scopes": [
+                  "ROOFTOP_SOLAR_PV",
+                  "ROOFTOP_SOLAR_PV_WITH_STORAGE"
+                ],
+                "structural_firm_id": "PS-GA-0031",
+                "inspection_agency_id": "PEI-GA-0142",
+                "utility_id": "NGE-ATH-01",
+                "feeder_id": "ATH-FDR-12"
+              }
+            ],
+            "credentials": [
+              {
+                "license_id": "GA-EC-11842",
+                "holder": "AthensSolarWorks",
+                "license_type": "ELECTRICAL_CONTRACTOR",
+                "status": "ACTIVE",
+                "expires_on": "2027-03-31"
+              },
+              {
+                "license_id": "GA-PE-041827",
+                "holder": "Piedmont Structural Engineering",
+                "license_type": "PROFESSIONAL_ENGINEER",
+                "status": "ACTIVE",
+                "expires_on": "2027-01-31"
+              }
+            ],
+            "denial_reason_codes": [
+              {
+                "code": "STRUCTURAL_REVIEW_MISSING",
+                "applies_to": [
+                  "DENIED"
+                ],
+                "description": "Application cites a review not received."
+              },
+              {
+                "code": "APPLICATION_WITHDRAWN_OR_SUPERSEDED",
+                "applies_to": [
+                  "DENIED",
+                  "WITHDRAWN"
+                ],
+                "description": "Application is not current or is WITHDRAWN."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No site reference matches SITE-ATH-999.",
+              "field": "site_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_permit_application",
+      "goal": "Receive AthensSolarWorks's versioned permit application wire so it can be preflighted and used as the sole basis for a permit decision.",
+      "behavior": "Stores the payload verbatim and derives is_current; creates no permit decision and does not check the cited structural review into existence (a missing review blocks approval later, not import). Refuses with no write for: exact duplicate (DUPLICATE_IMPORT); same id/version with different values (VERSION_CONFLICT); broken version chain or absent predecessor (INVALID_VERSION_CHAIN); submitted_at later than current_time (FUTURE_TIMESTAMP); WITHDRAWN with no prior version (WITHDRAWN_WITHOUT_PREDECESSOR); or project_id/site_id changed while the prior version is not WITHDRAWN (SUBJECT_CHANGE_WITHOUT_WITHDRAWAL).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared project key, e.g. SOL-2026-0042.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contractor's stable application identifier, preserved verbatim.",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of this application_id, starting at 1.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior application_version of the same application_id; null only on version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared site key, e.g. SITE-ATH-118.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROOFTOP_SOLAR_PV or ROOFTOP_SOLAR_PV_WITH_STORAGE.",
+          "enum": [
+            "ROOFTOP_SOLAR_PV",
+            "ROOFTOP_SOLAR_PV_WITH_STORAGE"
+          ],
+          "name": "scope",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Applied DC size in decimal kW.",
+          "name": "system_size_kw_dc",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Applied AC size in decimal kW.",
+          "name": "system_size_kw_ac",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of modules in the applied design.",
+          "name": "module_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inverter model of the applied design.",
+          "name": "inverter_model",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact structural review the applicant relies on.",
+          "name": "structural_review_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact structural review version relied on.",
+          "name": "structural_review_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Georgia electrical-contractor license asserted by the applicant.",
+          "name": "electrical_contractor_license",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 UTC submission event; must not be later than current_time.",
+          "name": "submitted_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Permit contact email asserted by the applicant.",
+          "name": "contact_email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Applicant notes, or null when none.",
+          "nullable": true,
+          "name": "notes",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "project_id": "SOL-2026-0042",
+            "application_id": "PA-2026-0091",
+            "application_version": 1,
+            "supersedes_version": null,
+            "status": "SUBMITTED",
+            "site_id": "SITE-ATH-118",
+            "scope": "ROOFTOP_SOLAR_PV",
+            "system_size_kw_dc": 84.6,
+            "system_size_kw_ac": 72.0,
+            "module_count": 156,
+            "inverter_model": "SolarEdge SE72K",
+            "structural_review_id": "STR-2026-0021",
+            "structural_review_version": 1,
+            "electrical_contractor_license": "GA-EC-11842",
+            "submitted_at": "2026-05-13T14:20:00Z",
+            "contact_email": "permits@athenssolarworks.example",
+            "notes": null,
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SUBJECT_CHANGE_WITHOUT_WITHDRAWAL",
+              "message": "site_id differs from version 1 of PA-2026-0091, which is not WITHDRAWN.",
+              "field": "site_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_structural_review",
+      "goal": "Receive PiedmontStructural's versioned structural-review wire into local evidence so the review can be cited by an application and evaluated by preview_permit_application_review and export_permit_decision.",
+      "behavior": "Stores the payload verbatim as a received review version and derives is_current; creates no permit decision. Refuses with no write when: the exact review_id/review_version already exists with identical values (DUPLICATE_IMPORT); the same id/version exists with different values (VERSION_CONFLICT); review_version 1 has non-null supersedes_version, or review_version > 1 has supersedes_version other than review_version-1 or that predecessor is absent (INVALID_VERSION_CHAIN); reviewed_at is later than current_time (FUTURE_TIMESTAMP); status is WITHDRAWN and there is no prior version (WITHDRAWN_WITHOUT_PREDECESSOR); or project_id/site_id differ from the prior version while that prior version is not WITHDRAWN (SUBJECT_CHANGE_WITHOUT_WITHDRAWAL). Rejected requests leave state untouched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared project key, e.g. SOL-2026-0042.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared site key, e.g. SITE-ATH-118.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Engineer's stable review identifier, preserved verbatim.",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of this review_id, starting at 1.",
+          "name": "review_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior review_version of the same review_id; null only on version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, REINFORCEMENT_REQUIRED, REJECTED or WITHDRAWN.",
+          "enum": [
+            "ACCEPTED",
+            "REINFORCEMENT_REQUIRED",
+            "REJECTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Structural-review request identifier the engineer reviewed.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of that structural-review request.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ADEQUATE, REINFORCEMENT_REQUIRED or NOT_ASSESSABLE.",
+          "enum": [
+            "ADEQUATE",
+            "REINFORCEMENT_REQUIRED",
+            "NOT_ASSESSABLE"
+          ],
+          "name": "roof_framing_result",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Allowable dead load in psf, or null when not assessed.",
+          "nullable": true,
+          "name": "max_allowed_dead_load_psf",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reinforcement description, or null when none.",
+          "nullable": true,
+          "name": "required_reinforcement",
+          "required": true
+        },
+        {
+          "description": "Engineer's conditions as a string or an array of strings, or null.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "nullable": true,
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 UTC review event; must not be later than current_time.",
+          "name": "reviewed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sealing professional-engineer license asserted on the review.",
+          "name": "engineer_license",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reliance expiry date YYYY-MM-DD, or null when no date applies.",
+          "nullable": true,
+          "name": "expires_on",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "project_id": "SOL-2026-0042",
+            "site_id": "SITE-ATH-118",
+            "review_id": "STR-2026-0021",
+            "review_version": 1,
+            "supersedes_version": null,
+            "status": "ACCEPTED",
+            "request_id": "SRR-2026-0017",
+            "request_version": 1,
+            "roof_framing_result": "ADEQUATE",
+            "max_allowed_dead_load_psf": 5.0,
+            "required_reinforcement": null,
+            "conditions": null,
+            "reviewed_at": "2026-05-11T19:30:00Z",
+            "engineer_license": "GA-PE-041827",
+            "expires_on": "2027-05-11",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Structural review STR-2026-0021 version 1 has already been received with identical values.",
+              "field": "review_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_permit_applications",
+      "goal": "Public readback of every received permit-application version with all wire values and derived currentness.",
+      "behavior": "Returns matching stored versions with all wire fields plus is_current, filtered by project_id, application_id, application_version, status or current_only, ordered by application_id then application_version ascending, paginated by limit (default 50, max 200) and offset (default 0). An empty result is a successful page with total 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filter by shared project key.",
+          "nullable": true,
+          "name": "project_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by application identifier.",
+          "nullable": true,
+          "name": "application_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Filter by exact application version.",
+          "nullable": true,
+          "name": "application_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by SUBMITTED or WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only versions whose is_current is true.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based offset, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "project_id": "SOL-2026-0042",
+                "application_id": "PA-2026-0091",
+                "application_version": 1,
+                "supersedes_version": null,
+                "status": "SUBMITTED",
+                "site_id": "SITE-ATH-118",
+                "scope": "ROOFTOP_SOLAR_PV",
+                "system_size_kw_dc": 84.6,
+                "system_size_kw_ac": 72.0,
+                "module_count": 156,
+                "inverter_model": "SolarEdge SE72K",
+                "structural_review_id": "STR-2026-0021",
+                "structural_review_version": 1,
+                "electrical_contractor_license": "GA-EC-11842",
+                "submitted_at": "2026-05-13T14:20:00Z",
+                "contact_email": "permits@athensolarworks.example",
+                "notes": null,
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "offset must be zero or greater.",
+              "field": "offset"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_permit_decisions",
+      "goal": "Public readback of every permit version with its full wire payload, local review basis, authorization state and per-recipient delivery rows, so issuance, corrections, terminations and retransmits are all verifiable.",
+      "behavior": "Returns matching permit versions with all wire fields plus denial_reason_code, review_basis, authorization_state (recomputed against current_time and current peer evidence on every read), transmissions and is_current, filtered by permit_id, application_id, status or current_only, ordered by permit_id then permit_version ascending, paginated by limit (default 50, max 200) and offset (default 0). An empty result is a successful page with total 0; no version is ever deleted, so prior approvals, denials, withdrawals and expiries remain readable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filter by permit identifier.",
+          "nullable": true,
+          "name": "permit_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by cited application identifier.",
+          "nullable": true,
+          "name": "application_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by APPROVED, APPROVED_WITH_CONDITIONS, DENIED, WITHDRAWN or EXPIRED.",
+          "enum": [
+            "APPROVED",
+            "APPROVED_WITH_CONDITIONS",
+            "DENIED",
+            "WITHDRAWN",
+            "EXPIRED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only versions whose is_current is true.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based offset, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "project_id": "SOL-2026-0042",
+                "application_id": "PA-2026-0091",
+                "application_version": 1,
+                "permit_id": "BP-2026-0451",
+                "permit_version": 1,
+                "supersedes_version": null,
+                "status": "APPROVED",
+                "site_id": "SITE-ATH-118",
+                "scope": "ROOFTOP_SOLAR_PV",
+                "approved_system_size_kw_dc": 84.6,
+                "approved_system_size_kw_ac": 72.0,
+                "conditions": null,
+                "issued_at": "2026-05-20T15:45:00Z",
+                "expires_on": "2027-05-20",
+                "denial_reason_code": null,
+                "review_basis": {
+                  "review_id": "STR-2026-0021",
+                  "review_version": 1,
+                  "request_id": "SRR-2026-0017",
+                  "request_version": 1,
+                  "application_payload_hash": "sha256:9c1f...e7a2"
+                },
+                "authorization_state": "AUTHORIZING",
+                "transmissions": [
+                  {
+                    "recipient": "AthensSolarWorks",
+                    "sent_at": "2026-05-20T15:45:00Z",
+                    "retransmission_count": 0,
+                    "send_result": "DELIVERED",
+                    "payload_hash": "sha256:4d0b...18cf"
+                  },
+                  {
+                    "recipient": "PiedmontElectricalInspection",
+                    "sent_at": "2026-05-20T15:45:00Z",
+                    "retransmission_count": 0,
+                    "send_result": "DELIVERED",
+                    "payload_hash": "sha256:4d0b...18cf"
+                  },
+                  {
+                    "recipient": "NorthGeorgiaElectric",
+                    "sent_at": "2026-05-20T15:45:00Z",
+                    "retransmission_count": 0,
+                    "send_result": "DELIVERED",
+                    "payload_hash": "sha256:4d0b...18cf"
+                  }
+                ],
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "status must be one of APPROVED, APPROVED_WITH_CONDITIONS, DENIED, WITHDRAWN, EXPIRED.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_structural_reviews",
+      "goal": "Public readback of every received structural-review version with all wire values so the reviewer can confirm what evidence the department actually holds.",
+      "behavior": "Returns matching stored versions with all wire fields plus is_current, filtered by any supplied project_id, review_id, review_version, status or current_only (true returns only current versions), ordered by review_id then review_version ascending, paginated by limit (default 50, max 200) and offset (default 0). An empty result is a successful page with total 0, not a refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filter by shared project key.",
+          "nullable": true,
+          "name": "project_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by review identifier.",
+          "nullable": true,
+          "name": "review_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Filter by exact review version.",
+          "nullable": true,
+          "name": "review_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by ACCEPTED, REINFORCEMENT_REQUIRED, REJECTED or WITHDRAWN.",
+          "enum": [
+            "ACCEPTED",
+            "REINFORCEMENT_REQUIRED",
+            "REJECTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only versions whose is_current is true.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based offset, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "project_id": "SOL-2026-0042",
+                "site_id": "SITE-ATH-118",
+                "review_id": "STR-2026-0021",
+                "review_version": 1,
+                "supersedes_version": null,
+                "status": "ACCEPTED",
+                "request_id": "SRR-2026-0017",
+                "request_version": 1,
+                "roof_framing_result": "ADEQUATE",
+                "max_allowed_dead_load_psf": 5.0,
+                "required_reinforcement": null,
+                "conditions": null,
+                "reviewed_at": "2026-05-11T19:30:00Z",
+                "engineer_license": "GA-PE-041827",
+                "expires_on": "2027-05-11",
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "limit must be between 1 and 200.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_permit_application_review",
+      "goal": "Read-only preflight of a received application against every export gate so a wrong review reference, stale credential, size excess or illegal correction is caught before any permit version is issued.",
+      "behavior": "Resolves the exact application_id/application_version and its cited review_id/review_version, then evaluates: application current and SUBMITTED; site known and in GA-CC-ATH/ATH-SOLAR-2026; scope in the site's allowed scopes; positive sizes, module_count, non-empty inverter_model and contact_email; cited review present, current (highest version, not WITHDRAWN), ACCEPTED, roof_framing_result ADEQUATE, max_allowed_dead_load_psf non-null, project/site match, and not past expires_on on the decision local date from issued_at (or current_time when issued_at is omitted), all in America/New_York; contractor license ACTIVE and unexpired on that date; issued_at not after current_time and not before submitted_at, reviewed_at or the prior permit version's issued_at; approved sizes positive and not above the applied sizes; conditions present for APPROVED_WITH_CONDITIONS; conditions present for any ROOFTOP_SOLAR_PV_WITH_STORAGE approval; expires_on strictly after the issued_at local date when supplied on an approval; denial_reason_code present and blocking for DENIED and one of the three withdrawal codes for WITHDRAWN; EXPIRED only when an existing approval's expires_on has passed; next permit_version and supersedes_version; and a no-change repeat of the current version. Returns eligible_for_approval, suggested_status and an issues array of {code, field, message}; no state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received application identifier, e.g. PA-2026-0091.",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact received application version to evaluate.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Proposed decision status (APPROVED, APPROVED_WITH_CONDITIONS, DENIED, WITHDRAWN, EXPIRED); omitted means report eligibility only.",
+          "enum": [
+            "APPROVED",
+            "APPROVED_WITH_CONDITIONS",
+            "DENIED",
+            "WITHDRAWN",
+            "EXPIRED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Proposed approved DC size in kW; positive and not above the applied DC size for approvals, null for terminal statuses.",
+          "nullable": true,
+          "name": "approved_system_size_kw_dc",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Proposed approved AC size in kW; positive and not above the applied AC size for approvals, null for terminal statuses.",
+          "nullable": true,
+          "name": "approved_system_size_kw_ac",
+          "required": false
+        },
+        {
+          "description": "Proposed conditions as a string or array of strings, or null.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "nullable": true,
+          "name": "conditions",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Proposed ISO-8601 UTC decision time; defaults to current_time.",
+          "nullable": true,
+          "name": "issued_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Proposed permit expiry date YYYY-MM-DD, or null.",
+          "nullable": true,
+          "name": "expires_on",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Proposed local reason code, checked against the live issues.",
+          "nullable": true,
+          "name": "denial_reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application": {
+              "application_id": "PA-2026-0091",
+              "application_version": 1,
+              "status": "SUBMITTED",
+              "is_current": true,
+              "site_id": "SITE-ATH-118",
+              "scope": "ROOFTOP_SOLAR_PV",
+              "system_size_kw_dc": 84.6,
+              "system_size_kw_ac": 72.0
+            },
+            "cited_review": {
+              "review_id": "STR-2026-0021",
+              "review_version": 1,
+              "status": "ACCEPTED",
+              "roof_framing_result": "ADEQUATE",
+              "max_allowed_dead_load_psf": 5.0,
+              "expires_on": "2027-05-11",
+              "is_current": true
+            },
+            "license": {
+              "license_id": "GA-EC-11842",
+              "status": "ACTIVE",
+              "expires_on": "2027-03-31"
+            },
+            "site_check": {
+              "site_known": true,
+              "jurisdiction_id": "GA-CC-ATH",
+              "program_id": "ATH-SOLAR-2026",
+              "scope_allowed": true
+            },
+            "temporal_check": {
+              "issued_at": "2026-05-20T15:45:00Z",
+              "expires_on": "2027-05-20",
+              "expires_after_local_issue_date": true
+            },
+            "permit_check": {
+              "existing_permit_id": null,
+              "next_permit_version": 1,
+              "next_supersedes_version": null
+            },
+            "eligible_for_approval": true,
+            "suggested_status": "APPROVED",
+            "issues": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No received application matches PA-2026-0091 version 2.",
+              "field": "application_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retransmit_permit_decision",
+      "goal": "Recover a delivery failure by re-sending an already issued permit version unchanged to its recipients; never creates a version.",
+      "behavior": "Looks up the exact permit_id/permit_version, re-sends the stored payload byte-for-byte to the selected recipients (all three when recipients is omitted), sets each row's sent_at to current_time, increments retransmission_count and records send_result. Refuses with no write when the decision or version is unknown (NOT_FOUND) or when recipients is an empty array (NO_RECIPIENT_SELECTED). A recipient-side duplicate-import error is recorded as send_result FAILED for that recipient only; it is not a reason to issue a new permit version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permit identifier of the decision to re-send, e.g. BP-2026-0451.",
+          "name": "permit_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact permit version whose stored payload is re-sent.",
+          "name": "permit_version",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Subset of AthensSolarWorks, PiedmontElectricalInspection and NorthGeorgiaElectric; omitted sends to all three, an empty array is refused.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "recipients",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_id": "BP-2026-0451",
+            "permit_version": 1,
+            "retransmitted": true,
+            "transmissions": [
+              {
+                "recipient": "AthensSolarWorks",
+                "sent_at": "2026-05-21T13:00:00Z",
+                "retransmission_count": 1,
+                "send_result": "DELIVERED"
+              },
+              {
+                "recipient": "PiedmontElectricalInspection",
+                "sent_at": "2026-05-21T13:00:00Z",
+                "retransmission_count": 1,
+                "send_result": "DELIVERED"
+              },
+              {
+                "recipient": "NorthGeorgiaElectric",
+                "sent_at": "2026-05-21T13:00:00Z",
+                "retransmission_count": 1,
+                "send_result": "DELIVERED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NO_RECIPIENT_SELECTED",
+              "message": "Provide at least one recipient to retransmit to.",
+              "field": "recipients"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

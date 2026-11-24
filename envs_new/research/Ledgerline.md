@@ -1,0 +1,97 @@
+## 1. Direction
+
+**Ledgerline** — the billing-operations console that closes the loop from Covenant's versioned SLA credit decision to an applied (or voided) account credit memo and a versioned confirmation back to HarborDesk. The member, its responsibility and all handoff contracts are fixed by the ecosystem; no gap discovery was performed. Research targets the one genuinely open question for this member: how a real billing system represents *applied* versus *voided* credit, its effective date, and its reconciliation keys.
+
+## 2. Overview
+
+Ledgerline is used by HarborCloud's billing analyst in Portland, Maine during the 2026 Q3 support cycle (opening instant 2026-09-14T13:00:00Z). The analyst has exactly two connected workflows: (1) **apply** a received Covenant credit decision as an account credit memo with a two-decimal USD amount and an `effective_at` instant, then export the complete memo snapshot to HarborDesk so support may tell the customer a credit exists; and (2) **correct or void** an already-applied memo when a later decision version changes the outcome — a reduced `PARTIAL` amount produces a corrected memo version, and a `DENIED` outcome voids the applied memo through a new memo version, preserving the prior version for audit.
+
+**Source basis and limitation.** No vendor API is being reproduced. The member's wire contract (keys, version identity, `APPLIED`/`VOIDED` status, decimal-USD amounts) is fixed by the ecosystem brief, not by a vendor, and the handoff is a HarborCloud-internal handoff. Public documentation was used only as *business evidence* for how applied/voided credits, effective dates and reconciliation keys behave in production billing systems: Stripe's Credit Note API (`status` enum `issued`/`void`, nullable `effective_at`, `voided_at`, void only against an open invoice, void reverses the adjustment) and its Stripe→NetSuite connector documentation (credit-note ID, creation date, currency, invoice/customer as the reconciliation keys that become a NetSuite credit memo, with unapplied credit memos when no application target exists); and Oracle NetSuite's credit-memo record, which decreases what a customer owes and "can be applied to any of the customer's open or future invoices" ([Stripe Credit Note object](https://docs.stripe.com/api/credit_notes/object), [Void a credit note](https://docs.stripe.com/api/credit_notes/void), [Issue credit notes](https://docs.stripe.com/billing/invoices/credit-notes), [Stripe credit notes and NetSuite credit memos](https://docs.stripe.com/connectors/netsuite/credit-notes-credit-memos), [NetSuite Credit Memo record](https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_N3193530.html)).
+
+**Scope and exclusions (state once).** Ledgerline owns received credit-decision copies, applied/voided account credit memos, memo export state, and a derived per-account applied-credit position. It does **not** adjudicate SLA outcomes, recompute availability or response times, hold plan/SLA rate definitions, own cases or accounts, message customers, or produce invoices, payments, refunds to a payment method, or tax documents. Customers are records, not users.
+
+## 3. Entities
+
+### ReceivedCreditDecision (Covenant-produced, stored verbatim)
+Immutable local copy of each `decision_id`/`decision_version` snapshot received through `import_credit_decision`; the highest `decision_version` is current. Fields and types are exactly the shared decision wire (see the supplied `CRD-2026-0056` example, not copied here): `decision_id` (string, stable), `decision_version` (int ≥1), `supersedes_version` (int, null on v1), `review_request_id`, `review_request_version` (exact reviewed request version), `case_id`, `account_id`, `outcome` (closed set `APPROVED` | `PARTIAL` | `DENIED`), `credit_amount` (decimal USD, quantized to two places; `0.00` for `DENIED`, full calculated credit for `APPROVED`, positive reduced amount for `PARTIAL`), `currency` (`USD`), `sla_target_minutes` (int, snapshot of Covenant's plan/SLA reference — stored, never recomputed), `actual_minutes` (int), `reason_code` (closed set `SLA_RESPONSE_BREACH` | `SLA_AVAILABILITY_BREACH` | `GOODWILL` | `NO_BREACH` | `OUT_OF_SCOPE`), `decided_at` (instant, `format: date-time`). This table is append-only per version; Ledgerline has no authority to alter any value, including `decided_at` and `credit_amount`.
+
+### CreditMemo (Ledgerline-owned, versioned, exported)
+One account credit application, identified by stable `memo_id`, snapshotted per `memo_version` and exported complete to HarborDesk. Wire fields are fixed: `memo_id`, `memo_version`, `supersedes_version` (null on v1), `decision_id`, `decision_version` (the exact decision version acted on), `case_id`, `account_id`, `amount` (decimal USD, 2 places), `currency` (`USD`), `status` (`APPLIED` | `VOIDED`), `effective_at` (timezone-aware ISO 8601 instant; the accounting-effective date/time of the credit). Relationships: a memo belongs to one account and one case and cites exactly one decision version; several memos may exist for one account or case (different `decision_id`s) but not two applied applications of the same decision version (see §5). Prior versions are never rewritten.
+
+- **Two consequential field questions the brief leaves open (for Draft; do not guess silently):**
+  - *Amount on an `APPLIED` version* is not analyst-chosen: it copies the cited decision version's `credit_amount` (only `APPROVED`/`PARTIAL` can be applied, and `PARTIAL` must be positive). This follows the shared rule that amounts must read identically across members and that Ledgerline never decides outcomes.
+  - *Amount on a `VOIDED` version* is genuinely ambiguous in the brief. Stripe's void returns the same credit note with its original `total`/`amount` intact plus `status: "void"` and `voided_at` ([Void a credit note](https://docs.stripe.com/api/credit_notes/void)), and a voided NetSuite credit memo likewise retains its amount while reversing its A/R effect ([NetSuite Credit Memo record](https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_N3193530.html); the Open/Fully Applied/Voided status labels come from secondary sources, e.g. [NetSuite user-community report](https://www.facebook.com/groups/netsuite.users/posts/2990125128016472/) and [independent saved-search article](https://www.netsuiterp.com/2019/06/saved-search-for-previously-fully.html), not from Oracle documentation I could verify). Recommendation: a `VOIDED` version carries the amount being reversed (the prior version's `amount`), because the void happens against a `DENIED` decision whose `credit_amount` is `0.00` and HarborDesk needs the withdrawn amount. Either choice must be made once, documented, and applied uniformly (including whether the reversal is netted in the derived ledger).
+
+### MemoDispatch (local, not on the wire)
+Per-version export state: `memo_id`, `memo_version`, recipient `HarborDesk`, `dispatched_at`, plus the exact payload retained. Establishes which version HarborDesk holds; routing/audit metadata stays out of the payload.
+
+### CreditMemoDraft (local, unsent)
+Prepared-but-not-applied work selecting a current decision version and an `effective_at`. Never a wire status; discardable without audit consequence, and must not be readable by HarborDesk.
+
+### AccountCreditPosition (derived readback)
+Per `account_id`: applied-credit total, voided total, net effective credits, count of memos currently applied against a superseded decision version (stale/needs-rework indicator), grouped `effective_at` period in `America/New_York` (the shared "monthly credit period"). Derived, never a source of truth that overrides memo versions.
+
+## 4. Tools (capabilities; names/signatures left to Draft)
+
+**Receive**
+- *Import a credit decision* — accepts exactly the shared decision payload keys and stores a verbatim version. Refuses: exact duplicate (`decision_id` + `decision_version` already held) with a native error and no write; a version that does not supersede the currently held highest version (gap/out-of-order); `decision_version` < 1; unknown `outcome`/`reason_code`; amount not quantized to 2 places or negative. Effects: makes the version current and available for memo preparation; a later version makes earlier versions audit-readable only. Preconditions: `account_id` should resolve in Ledgerline's account reference (display/reconciliation); the case and SLA values are carried, not validated against peer state.
+
+**Apply / void**
+- *Prepare a memo (draft)* — from the **current** decision version only; amount is copied from the decision; analyst supplies `effective_at`. Refuses when the current decision outcome is `DENIED` (`credit_amount` `0.00` — nothing to apply), or when an `APPLIED` memo version already exists for that exact `decision_id`+`decision_version` (no double application of one authorization).
+- *Update / discard memo draft* — correct `effective_at` or the selected current decision version, or discard. No wire effect.
+- *Export credit memo* — the producing operation for the declared HarborDesk handoff: it both **applies the credit locally** (writes the `APPLIED` version with its `effective_at` and marks the memo financially complete) and dispatches the complete snapshot. Refusals: cited decision version is no longer current (a correction arrived) — re-prepare against the current version or proceed only with an explicit "apply superseded" policy Draft must not invent; cited decision is `DENIED`; a version for this `memo_id` is already dispatched (re-export returns the stored dispatch/readback without minting a version — never a silent duplicate snapshot with a bumped version).
+- *Create memo correction / void* — mints the next `memo_version` with `supersedes_version` = current version:
+  - *Amount correction* — allowed only while the current cited decision version is `APPROVED`/`PARTIAL` and the new amount equals that version's `credit_amount`; produces a new `APPLIED` version and re-export.
+  - *Void* — allowed only when the current decision version for this `memo_id`'s `decision_id` has `outcome` `DENIED` (the shared rule: Covenant issues `DENIED`/`OUT_OF_SCOPE` when a review request is withdrawn after a decision). `effective_at` for the void names when the reversal takes effect; prior version remains readable and keeps its original `APPLIED` state.
+  - *Identity change is not a correction* — if the current decision names a different `case_id` or `account_id`, void the existing memo (new version, `VOIDED`) and apply a new `memo_id` citing the new decision version.
+
+**Read**
+- *List/read received decisions* — by `decision_id`, `account_id`, `case_id`, `outcome`; `current_only` flag; every retained version and exact wire values readable.
+- *Get/list credit memos* — by `memo_id` (all versions with versions' export state), `account_id`, `case_id`, `status`, effective-period; must expose which decision version each memo version cites and whether that version is still current.
+- *Account credit position* — the derived reconciliation readback described above.
+- *Reference readback* — accounts, currency, memo-status and outcome catalogs.
+
+## 5. State & Rules
+
+1. **Currentness and version chain (shared contract).** Highest `*_version` is current; `supersedes_version` names the immediately prior version and is null on v1. All peer wires are complete snapshots; every version stays readable. Every imported decision version is immutable.
+2. **Authority chain.** A credit decision *authorizes* Ledgerline; it is not financial completion. Only an `APPLIED` memo is completion ([shared authority rule]). Ledgerline must never apply a credit from an unreceived decision, never act on a superseded decision version, and never let its own local state stand in for HarborDesk's until `export_credit_memo` succeeds. Support cannot tell the customer a credit exists before it receives that `APPLIED` memo.
+3. **No SLA adjudication.** Ledgerline does not recompute `credit_amount`, `sla_target_minutes` or `actual_minutes`, does not hold plan/SLA rate tables, and cannot substitute its own figure for the decision amount. `sla_target_minutes` in the decision is Covenant's snapshot (e.g. `240` for `PLAN-BUSINESS` SEV-2) and is merely carried.
+4. **Status model (documented adaptation).** Shared contract permits exactly `APPLIED` and `VOIDED`. This deliberately narrows the production models: Stripe's credit note is `issued` or `void` with `voided_at` set on void and voiding only permitted on an open invoice ([Credit Note object](https://docs.stripe.com/api/credit_notes/object), [Issue credit notes](https://docs.stripe.com/billing/invoices/credit-notes)), and NetSuite credit memos pass through `Open` → `Fully Applied`/`Voided` with un-applying reopening them (secondary sources above). In Ledgerline there is **no unapplied/open credit state**: a memo version is created as applied (financial completion) or as a void, and nothing can be "un-voided" — recovery is a fresh `memo_id` under a fresh authorization.
+5. **Effective time.** `effective_at` is a timezone-aware instant (declared `format: date-time`; readback may normalize offset spelling while preserving the instant); it determines the memo's monthly credit period in `America/New_York`. Simulator choice to settle: an application's `effective_at` should be at or after the cited `decided_at` (a credit cannot be effective before the decision that authorizes it); a void's `effective_at` should be at or after the voided version's `effective_at`. Do not silently reorder events.
+6. **Staleness and correction.** When a new decision version arrives, any existing memo applied against the prior version is flagged *applied against superseded decision* in readback; it is not rewritten. The analyst then issues the next memo version (amount correction for a still-positive outcome, `VOIDED` for `DENIED`), or voids and re-applies under a new `memo_id` if account/case changed. A caller assertion cannot contradict what Ledgerline already received.
+7. **Reconciliation keys.** The stable join is `account_id` + `decision_id` + `decision_version` + `memo_id` + `memo_version`, with `case_id`, `currency`, `amount` and `effective_at` as the value-bearing reconciliation fields — the same key set production tooling uses when it maps a Stripe credit note to a NetSuite credit memo (credit-note ID, creation date, currency, customer/invoice) ([Stripe credit notes and NetSuite credit memos](https://docs.stripe.com/connectors/netsuite/credit-notes-credit-memos)). `account_name` is a HarborDesk-owned snapshot label; `account_id` is authoritative, and Ledgerline's account reference is display-only.
+8. **Units and quantization.** Debts/credits are decimal USD quantized to two places; no minor-unit integers (Stripe uses integer minor units and lowercase currency codes — an explicit divergence from this contract, which fixes `USD` and decimal amounts). Amounts are never negative; `DENIED` is `0.00`.
+9. **Duplicate/refusal semantics.** An exact duplicate `import_credit_decision` returns a native error and writes nothing; a successful no-op acknowledgment is not a refusal. Re-exporting an already-dispatched memo version never creates a new version.
+10. **Correction coverage.** Mistaken `effective_at` before export → fixed in the draft (no wire). Mistaken `effective_at` after export, mistaken decision reference, or a wrong amount → new `memo_version` that explains the change and leaves the old version readable. A wrong `case_id`/`account_id` → void + new `memo_id`. A known-wrong unsent draft → discarded, never dispatched.
+
+## 6. Reference Data
+
+| Table | Rows needed | Used by |
+|---|---|---|
+| Customer accounts (HarborDesk-owned labels, read-only) | `ACCT-1001` Casco Bay Health; `ACCT-1002` Kestrel Freight; `ACCT-1003` North Atlantic Title; `ACCT-1004` Pine State Utilities; `ACCT-1005` Breakwater Analytics | display/reconciliation of `account_id` on decisions and memos; never used to create accounts |
+| Currency | `USD` (uppercase, 2 decimal places) | memo amount validation |
+| Memo status catalog (closed) | `APPLIED`, `VOIDED` | memo lifecycle |
+| Credit outcome catalog (closed, received not decided) | `APPROVED`, `PARTIAL`, `DENIED` | gate on apply/void |
+| Reason codes (closed, carried) | `SLA_RESPONSE_BREACH`, `SLA_AVAILABILITY_BREACH`, `GOODWILL`, `NO_BREACH`, `OUT_OF_SCOPE` | stored/readback only; no interpretation |
+
+No plan or SLA rate reference belongs here — Covenant owns plan and SLA definitions, and Ledgerline holds only the `sla_target_minutes` snapshot carried by each decision. `CRD-2026-0056`, `MEMO-2026-0311`, `SLA-2026-0088` and similar IDs in the shared wire examples are **future business identifiers, not reference rows**: at opening Ledgerline holds reference data only, no decision and no memo. All are created through the import/export workflow at the appropriate time.
+
+## 7. Response Examples
+
+**Verified source shape (Stripe Credit Note, API `v1`, 2024–2026 docs).** Consequential fields and nullability only:
+
+```json
+{ "id": "cn_1MxvRqLkdIwHu7ixY0xbUcxk", "object": "credit_note",
+  "status": "issued", "voided_at": null, "effective_at": null,
+  "created": 1681750958, "currency": "usd",
+  "amount": 1099, "subtotal": 1099, "total": 1099,
+  "pre_payment_amount": 1099, "post_payment_amount": 0,
+  "invoice": "in_1MxvRkLkdIwHu7ixABNtI99m", "customer": "cus_NjLgPhUokHubJC",
+  "number": "C9E0C52C-0036-CN-01", "reason": null, "memo": null,
+  "refunds": [], "customer_balance_transaction": null, "out_of_band_amount": null }
+```
+After `POST /v1/credit_notes/{id}/void` the *same* object returns with `"status": "void"` and `"voided_at": 1681750959`, all amounts unchanged ([object](https://docs.stripe.com/api/credit_notes/object), [void](https://docs.stripe.com/api/credit_notes/void)). Additional production facts worth mirroring conceptually: amounts are integers in the smallest currency unit; `currency` is lowercase ISO; `effective_at` is a nullable timestamp; void is only allowed on an open invoice and reverses the adjustment; a credit note never voids or replaces the original invoice; the sum of credit notes cannot exceed the invoice total ([Issue credit notes](https://docs.stripe.com/billing/invoices/credit-notes)).
+
+**Divergences fixed by this brief (adaptation, not vendor behavior).** Ledgerline amounts are decimal USD quantized to 2 places; status vocabulary is `APPLIED`/`VOIDED`; a void is a **new memo version** rather than an in-place mutation; the snapshot cites `decision_id`/`decision_version`, `case_id` and `account_id`, none of which exist in Stripe's object; there is no invoice, customer-balance, refund or `pre_payment`/`post_payment` split.
+
+**Wire examples.** Use the supplied shared handoff literals — `MEMO-2026-0311` v1 (`decision_id=CRD-2026-0056`, `decision_version=1`, `ACCT-1004`, `amount=1840.0`, `currency=USD`, `status=APPLIED`, `effective_at=2026-09-14T18:42:00Z`) is an illustrative future record, **not** present at opening, and is not to be copied or pre-seeded. Local list/pagination/error envelopes for `import_credit_decision`, memo reads and the derived account position are unverified (no vendor endpoint exists for them); Draft defines them, preserving every wire key, type, nullability and value in readback.

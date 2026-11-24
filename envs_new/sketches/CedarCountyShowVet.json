@@ -1,0 +1,1058 @@
+{
+  "name": "CedarCountyShowVet",
+  "description": "CedarCountyShowVet is the 2026 Cedar County Fair show veterinarian's inspection console at the Cedar County Fairgrounds. The licensed operator imports fair-board health inspection requests, records on-site examinations, and exports versioned health clearances to the fair board while retaining request, evidence and clearance history.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "Fair",
+      "role": "Shared fair reference used to validate the fair identity and the inspection window.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded reference row; read by list_reference_data; consumed by import_health_inspection_request, record_examination and export_health_clearance. No tool mutates it.",
+      "fields": [
+        {
+          "name": "fair_id",
+          "type": "string",
+          "description": "Exact fair identifier; only FAIR-2026-CEDAR is accepted."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Cedar County Fair 2026."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "First fair date, 2026-07-21, evaluated in America/Chicago."
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Last fair date, 2026-07-25, evaluated in America/Chicago."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA time zone America/Chicago used for all fair-date windows."
+        }
+      ]
+    },
+    {
+      "name": "Site",
+      "role": "Shared fairgrounds reference for readback and examination context.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded reference row; read by list_reference_data. No tool mutates it.",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Exact site identifier SITE-CEDAR-FAIRGROUNDS."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Cedar County Fairgrounds."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Hartington."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Nebraska, NE."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "United States, US."
+        }
+      ]
+    },
+    {
+      "name": "Location",
+      "role": "Reference list for arrival_location on received requests and exam_location on examinations.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded reference rows; read by list_reference_data; consumed by import_health_inspection_request and record_examination. No tool mutates it.",
+      "fields": [
+        {
+          "name": "location_id",
+          "type": "string",
+          "description": "Exact location identifier; seeded values are BARN-C and LOADING-DOCK."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Location display name, such as Beef Barn C or Fairgrounds Livestock Loading Dock."
+        }
+      ]
+    },
+    {
+      "name": "Species",
+      "role": "Reference list for request species and observed species.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded reference rows; read by list_reference_data; consumed by import_health_inspection_request and record_examination. No tool mutates it.",
+      "fields": [
+        {
+          "name": "species_code",
+          "type": "string",
+          "description": "Exact species code: BEEF, SWINE, SHEEP or GOAT."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name, such as Beef cattle or Meat goat."
+        }
+      ]
+    },
+    {
+      "name": "VeterinarianLicense",
+      "role": "Local licence register that authorises examinations and supplies the wire veterinarian_license_id.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded reference row; read by list_reference_data; consumed by record_examination and export_health_clearance. No tool mutates it.",
+      "fields": [
+        {
+          "name": "license_id",
+          "type": "string",
+          "description": "Exact licence identifier; seeded NE-VET-4481 is the acting veterinarian."
+        },
+        {
+          "name": "veterinarian_name",
+          "type": "string",
+          "description": "Licensed veterinarian name."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Issuing state abbreviation, NE."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "Licence expiry instant; examinations and exports require active true and expires_at later than current_time."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the licence may be used; false blocks new examinations and exports."
+        }
+      ]
+    },
+    {
+      "name": "ReasonCode",
+      "role": "Local catalogue for examination reason_codes and clearance reason_code values.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded reference rows; read by list_reference_data; consumed by record_examination and export_health_clearance. No tool mutates it.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Exact uppercase code, such as RESPIRATORY_SIGNS, LAMENESS, FEVER, ABSCESS, RINGWORM, EXTERNAL_PARASITES, IDENTIFICATION_MISMATCH, WITHDRAWAL_PERIOD_ACTIVE or OTHER."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human-readable label for the code."
+        }
+      ]
+    },
+    {
+      "name": "HealthInspectionRequestReceipt",
+      "role": "Peer-owned inspection request wire preserved verbatim for discovery, examination and clearance identity.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_health_inspection_request; immutable. receipt_sequence rises by one per accepted wire; the highest sequence is current. A CANCELLED receipt retires a prior REQUESTED receipt; no later REQUESTED for the same inspection_request_id. Read by list_health_inspection_requests and referenced by examinations and clearances.",
+      "fields": [
+        {
+          "name": "inspection_request_id",
+          "type": "string",
+          "description": "Immutable request business identifier."
+        },
+        {
+          "name": "receipt_sequence",
+          "type": "integer",
+          "description": "Local 1-based receipt order; highest sequence is the current request state."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local import instant."
+        },
+        {
+          "name": "fair_id",
+          "type": "string",
+          "description": "Received fair identifier; must be FAIR-2026-CEDAR."
+        },
+        {
+          "name": "roster_id",
+          "type": "string",
+          "description": "Received roster assertion; preserved as received and not verified by this console."
+        },
+        {
+          "name": "roster_version",
+          "type": "integer",
+          "description": "Received roster version assertion; preserved as received and not verified."
+        },
+        {
+          "name": "animal_id",
+          "type": "string",
+          "description": "Animal named by the request; examinations and clearances derive this value."
+        },
+        {
+          "name": "exhibitor_id",
+          "type": "string",
+          "description": "Exhibitor named by the request."
+        },
+        {
+          "name": "species",
+          "type": "string",
+          "description": "Species enum BEEF, SWINE, SHEEP or GOAT."
+        },
+        {
+          "name": "arrival_location",
+          "type": "string",
+          "description": "Reference location where the animal is available for inspection."
+        },
+        {
+          "name": "requested_inspection_at",
+          "type": "string",
+          "description": "Scheduled inspection instant, evaluated in America/Chicago."
+        },
+        {
+          "name": "request_status",
+          "type": "string",
+          "description": "REQUESTED or CANCELLED."
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Null when REQUESTED; non-empty when CANCELLED."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "Instant the request was sent; must not be later than current_time at import."
+        }
+      ]
+    },
+    {
+      "name": "Examination",
+      "role": "Local on-site examination evidence that supports clearance exports.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_examination against a current REQUESTED request; multiple live examinations per request are allowed. void_examination sets voided_at and void_reason; a voided examination remains readable but cannot support a new clearance. Read by list_examinations.",
+      "fields": [
+        {
+          "name": "examination_id",
+          "type": "string",
+          "description": "Generated local identifier, such as EXAM-2026-0001."
+        },
+        {
+          "name": "inspection_request_id",
+          "type": "string",
+          "description": "Request examined; exact business identifier."
+        },
+        {
+          "name": "animal_id",
+          "type": "string",
+          "description": "Derived from the request current receipt; the caller cannot re-key it."
+        },
+        {
+          "name": "examined_at",
+          "type": "string",
+          "description": "Actual examination instant; must be within the fair window and not later than current_time."
+        },
+        {
+          "name": "exam_location",
+          "type": "string",
+          "description": "Reference location where the examination occurred."
+        },
+        {
+          "name": "species_observed",
+          "type": "string",
+          "description": "Observed species enum; defaults to the request species when omitted."
+        },
+        {
+          "name": "findings",
+          "type": "string",
+          "description": "Free-text examination findings."
+        },
+        {
+          "name": "reason_codes",
+          "type": "array",
+          "description": "Array of local ReasonCode.code strings recorded at examination."
+        },
+        {
+          "name": "examiner_license_id",
+          "type": "string",
+          "description": "Active veterinarian licence id derived at creation."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Null while live; set to current_time when voided."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Null while live; non-empty reason after voiding."
+        }
+      ]
+    },
+    {
+      "name": "HealthClearanceVersion",
+      "role": "Versioned health-clearance wire exported to CedarCountyFairBoard; the only artifact this console produces.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_health_clearance; each version is immutable. Version 1 starts a new clearance_id; later versions use the same clearance_id, version = current highest + 1 and supersedes_version = current highest. Highest version is current. CLEARED may progress to CLEARED or WITHDRAWN; HOLD to CLEARED, REJECTED or WITHDRAWN; REJECTED and WITHDRAWN are terminal, and later examination requires a new clearance_id on the same REQUESTED request. Read by list_health_clearances. CLEARED is an exhibition health record only and does not authorize movement or sale.",
+      "fields": [
+        {
+          "name": "clearance_id",
+          "type": "string",
+          "description": "Business identifier shared by all versions of one clearance."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "1-based version; highest version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only on version 1; otherwise the immediate predecessor version."
+        },
+        {
+          "name": "inspection_request_id",
+          "type": "string",
+          "description": "Request this clearance covers; immutable for the clearance_id."
+        },
+        {
+          "name": "fair_id",
+          "type": "string",
+          "description": "Derived from the request; FAIR-2026-CEDAR."
+        },
+        {
+          "name": "animal_id",
+          "type": "string",
+          "description": "Derived from the request; cannot be changed by a version."
+        },
+        {
+          "name": "inspection_status",
+          "type": "string",
+          "description": "CLEARED, HOLD, REJECTED or WITHDRAWN."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Null when CLEARED; known code when HOLD or REJECTED; WITHDRAWN may be null or retain a known code."
+        },
+        {
+          "name": "inspected_at",
+          "type": "string",
+          "description": "Latest supporting live examination instant, except WITHDRAWN preserves the predecessor inspected_at."
+        },
+        {
+          "name": "valid_through",
+          "type": "string",
+          "description": "Present for CLEARED and HOLD and strictly later than inspected_at and current_time at export; null for REJECTED and WITHDRAWN. For HOLD it is a re-check deadline, not an authorization."
+        },
+        {
+          "name": "veterinarian_license_id",
+          "type": "string",
+          "description": "Active unexpired licence id derived at export."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Null unless WITHDRAWN; non-empty on WITHDRAWN and equal to the request cancellation_reason when the request is cancelled."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local export instant; stays outside the wire."
+        },
+        {
+          "name": "source_examination_ids",
+          "type": "array",
+          "description": "Local array of examination_id values supporting this version; used to compute evidence_live and stays outside the wire."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_health_clearance",
+      "goal": "Produce the declared CedarCountyShowVet to CedarCountyFairBoard health-clearance wire, including normal clearances and versioned corrections or withdrawals, using live examination evidence.",
+      "behavior": "Produces one immutable health-clearance version for the named request. The returned object is the payload at payload_path [] and contains exactly the 12 contract wire keys. The request must exist. If clearance_id is new, version is 1 and supersedes_version is null; the request must be REQUESTED, inspection_status cannot be WITHDRAWN, no other non-terminal clearance for that request may be current, and if any terminal clearance exists for the request the supporting live examination must be later than its inspected_at. If clearance_id exists, inspection_request_id must match its versions; version is current highest plus 1 and supersedes_version is that current highest; the current version must not be REJECTED or WITHDRAWN. If the request is currently CANCELLED, only WITHDRAWN is allowed and withdrawal_reason must equal the request cancellation_reason. Transition rules: CLEARED may become CLEARED or WITHDRAWN; HOLD may become CLEARED, REJECTED or WITHDRAWN; HOLD to CLEARED requires a live examination later than the HOLD inspected_at; a CLEARED correction requires a new live examination when the current valid_through is not later than current_time or any cited examination is voided. CLEARED, HOLD and REJECTED require at least one live examination on the request; WITHDRAWN may be exported without live evidence to retire invalid evidence. inspected_at is the latest supporting live examination examined_at, except WITHDRAWN preserves the predecessor inspected_at; source_examination_ids records the selected examination. fair_id and animal_id are derived from the request; veterinarian_license_id is the active unexpired licence. Field rules: CLEARED requires reason_code null, valid_through strictly later than inspected_at and current_time, and withdrawal_reason null; HOLD requires a known reason_code, valid_through strictly later than inspected_at and current_time, and withdrawal_reason null; REJECTED requires a known reason_code, valid_through null and withdrawal_reason null; WITHDRAWN requires valid_through null, non-empty withdrawal_reason, and reason_code null or a known code. Non-WITHDRAWN versions require withdrawal_reason null. REJECTED and WITHDRAWN are terminal for that clearance_id; later evidence requires a new clearance_id on the same REQUESTED request. All instants are exact and are not rounded. On success stores the version with exported_at equal to current_time and returns exactly the wire; refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Clearance business identifier; a new value starts version 1.",
+          "name": "clearance_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Request this clearance covers; immutable per clearance_id.",
+          "name": "inspection_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CLEARED, HOLD, REJECTED or WITHDRAWN.",
+          "enum": [
+            "CLEARED",
+            "HOLD",
+            "REJECTED",
+            "WITHDRAWN"
+          ],
+          "name": "inspection_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for CLEARED; known code for HOLD and REJECTED; null or known for WITHDRAWN.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required and future for CLEARED and HOLD (ISO 8601, re-check deadline for HOLD); null for REJECTED and WITHDRAWN.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "valid_through",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty only for WITHDRAWN; equals the request cancellation_reason when cancelled.",
+          "nullable": true,
+          "name": "withdrawal_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "clearance_id": "CLR-2026-0022",
+            "version": 1,
+            "supersedes_version": null,
+            "inspection_request_id": "HINSP-2026-0031",
+            "fair_id": "FAIR-2026-CEDAR",
+            "animal_id": "ANI-2087",
+            "inspection_status": "CLEARED",
+            "reason_code": null,
+            "inspected_at": "2026-07-21T14:18:00Z",
+            "valid_through": "2026-07-25T22:00:00Z",
+            "veterinarian_license_id": "NE-VET-4481",
+            "withdrawal_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_transition",
+            "message": "A CLEARED clearance may only become CLEARED or WITHDRAWN.",
+            "field": "inspection_status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_health_inspection_request",
+      "goal": "Receive one CedarCountyFairBoard health inspection request wire verbatim so the veterinarian can examine the named animal and export clearances; the wire values are preserved for later list readback.",
+      "behavior": "Receives the flat wire: all 12 contract keys are top-level parameters and no extra fields are required. Validates fair_id FAIR-2026-CEDAR, species BEEF/SWINE/SHEEP/GOAT, request_status REQUESTED/CANCELLED, arrival_location in the local location list, requested_at not later than current_time, and requested_inspection_at not earlier than requested_at and within the fair window from 2026-07-21T00:00:00-05:00 inclusive to 2026-07-26T00:00:00-05:00 exclusive America/Chicago. REQUESTED requires cancellation_reason null; CANCELLED requires a non-empty cancellation_reason. For a new inspection_request_id only REQUESTED is accepted. For an existing ID, an exact duplicate of any stored receipt is refused without a write; a CANCELLED wire is accepted only when the current receipt is REQUESTED and then retires it; a new REQUESTED wire, a second CANCELLED wire, or any conflicting wire is refused. The CANCELLED receipt is stored verbatim and both receipts remain readable. roster_id and roster_version are preserved as received assertions and are not verified here. On success appends receipt_sequence equal to the prior highest plus 1, sets received_at to current_time, and returns the stored receipt with all 12 wire fields plus receipt_sequence, received_at and is_current true. Refusals leave state unchanged. Timestamps are exact instants and may be read back with an equivalent UTC offset.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Immutable request business identifier from the wire.",
+          "name": "inspection_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fair identifier; must be FAIR-2026-CEDAR.",
+          "name": "fair_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Received roster assertion, preserved as received.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Received roster version assertion (integer >= 1).",
+          "name": "roster_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Animal named by the request.",
+          "name": "animal_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exhibitor named by the request.",
+          "name": "exhibitor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Species enum: BEEF, SWINE, SHEEP or GOAT.",
+          "enum": [
+            "BEEF",
+            "SWINE",
+            "SHEEP",
+            "GOAT"
+          ],
+          "name": "species",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference location: BARN-C or LOADING-DOCK.",
+          "enum": [
+            "BARN-C",
+            "LOADING-DOCK"
+          ],
+          "name": "arrival_location",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Scheduled inspection instant (ISO 8601 with offset) inside the 2026 fair window in America/Chicago.",
+          "format": "date-time",
+          "name": "requested_inspection_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUESTED or CANCELLED.",
+          "enum": [
+            "REQUESTED",
+            "CANCELLED"
+          ],
+          "name": "request_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null when REQUESTED; non-empty when CANCELLED.",
+          "nullable": true,
+          "name": "cancellation_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the fair board sent the request; not later than current_time.",
+          "format": "date-time",
+          "name": "requested_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_request_id": "HINSP-2026-0031",
+            "receipt_sequence": 1,
+            "received_at": "2026-07-20T18:00:00Z",
+            "is_current": true,
+            "fair_id": "FAIR-2026-CEDAR",
+            "roster_id": "ROST-2026-0014",
+            "roster_version": 1,
+            "animal_id": "ANI-2087",
+            "exhibitor_id": "EXH-1042",
+            "species": "BEEF",
+            "arrival_location": "BARN-C",
+            "requested_inspection_at": "2026-07-21T14:00:00Z",
+            "request_status": "REQUESTED",
+            "cancellation_reason": null,
+            "requested_at": "2026-07-20T18:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "duplicate_import",
+            "message": "An identical inspection request receipt already exists.",
+            "field": "inspection_request_id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_examinations",
+      "goal": "Read live and voided examination evidence, including every caller-supplied finding, location, time and reason code, so the veterinarian can verify support before exporting a clearance.",
+      "behavior": "Returns examinations matching the filters, ordered by examined_at and then examination_id. include_voided true returns live and voided examinations; false hides voided rows. Each row contains examination_id, inspection_request_id, animal_id, examined_at, exam_location, species_observed, findings, reason_codes, examiner_license_id, voided_at and void_reason. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact examination identifier filter; omit for all examinations.",
+          "nullable": true,
+          "name": "examination_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact request identifier filter; omit for all requests.",
+          "nullable": true,
+          "name": "inspection_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact animal identifier filter; omit for all animals.",
+          "nullable": true,
+          "name": "animal_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns live and voided examinations; default True.",
+          "name": "include_voided",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "examinations": [
+              {
+                "examination_id": "EXAM-2026-0001",
+                "inspection_request_id": "HINSP-2026-0031",
+                "animal_id": "ANI-2087",
+                "examined_at": "2026-07-21T14:18:00Z",
+                "exam_location": "BARN-C",
+                "species_observed": "BEEF",
+                "findings": "No respiratory, lameness or external parasite findings.",
+                "reason_codes": [],
+                "examiner_license_id": "NE-VET-4481",
+                "voided_at": null,
+                "void_reason": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_health_clearances",
+      "goal": "Read every clearance version, including drafts absent, superseded, withdrawn and terminal versions, so the veterinarian can see which version is current and whether its evidence or validity has gone stale.",
+      "behavior": "Returns versions matching the filters, ordered by clearance_id and version. current_only true returns only the highest version per clearance_id; false returns every version. Each row contains all 12 wire fields plus exported_at, source_examination_ids, computed is_current, computed evidence_live, computed valid_now, current request_status and current request_cancellation_reason. evidence_live is true only when source_examination_ids is non-empty and every cited examination exists and is not voided. valid_now is true only when the current request_status is REQUESTED, inspection_status is CLEARED, and valid_through is later than current_time; it is false for HOLD, REJECTED, WITHDRAWN and cancelled requests. Computed fields are for the response only and no state changes. Invalid enum filters are refused with no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact clearance identifier filter; omit for all clearances.",
+          "nullable": true,
+          "name": "clearance_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact request identifier filter; omit for all requests.",
+          "nullable": true,
+          "name": "inspection_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact animal identifier filter; omit for all animals.",
+          "nullable": true,
+          "name": "animal_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Version status filter: CLEARED, HOLD, REJECTED or WITHDRAWN.",
+          "enum": [
+            "CLEARED",
+            "HOLD",
+            "REJECTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "inspection_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns only the current version per clearance_id; default False.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "clearances": [
+              {
+                "clearance_id": "CLR-2026-0022",
+                "version": 1,
+                "supersedes_version": null,
+                "inspection_request_id": "HINSP-2026-0031",
+                "fair_id": "FAIR-2026-CEDAR",
+                "animal_id": "ANI-2087",
+                "inspection_status": "CLEARED",
+                "reason_code": null,
+                "inspected_at": "2026-07-21T14:18:00Z",
+                "valid_through": "2026-07-25T22:00:00Z",
+                "veterinarian_license_id": "NE-VET-4481",
+                "withdrawal_reason": null,
+                "exported_at": "2026-07-21T14:20:00Z",
+                "source_examination_ids": [
+                  "EXAM-2026-0001"
+                ],
+                "is_current": true,
+                "evidence_live": true,
+                "valid_now": true,
+                "request_status": "REQUESTED",
+                "request_cancellation_reason": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_filter",
+            "message": "inspection_status must be one of CLEARED, HOLD, REJECTED or WITHDRAWN.",
+            "field": "inspection_status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_health_inspection_requests",
+      "goal": "Discover and read every received inspection request receipt, including cancelled and already-cleared requests, so the veterinarian can choose a legal request for examination or clearance work.",
+      "behavior": "Returns receipts matching the filters, ordered by inspection_request_id and then receipt_sequence. current_only true returns only the highest receipt_sequence per inspection_request_id; false returns every receipt. Each row contains all 12 wire fields plus receipt_sequence, received_at and the computed is_current flag. No state changes. Invalid enum filters are refused with no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact request identifier filter; omit for all requests.",
+          "nullable": true,
+          "name": "inspection_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact animal identifier filter; omit for all animals.",
+          "nullable": true,
+          "name": "animal_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Species filter: BEEF, SWINE, SHEEP or GOAT.",
+          "enum": [
+            "BEEF",
+            "SWINE",
+            "SHEEP",
+            "GOAT"
+          ],
+          "nullable": true,
+          "name": "species",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Receipt status filter: REQUESTED or CANCELLED.",
+          "enum": [
+            "REQUESTED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "request_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns only the current receipt per request; default False.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "receipts": [
+              {
+                "inspection_request_id": "HINSP-2026-0031",
+                "receipt_sequence": 1,
+                "received_at": "2026-07-20T18:00:00Z",
+                "is_current": true,
+                "fair_id": "FAIR-2026-CEDAR",
+                "roster_id": "ROST-2026-0014",
+                "roster_version": 1,
+                "animal_id": "ANI-2087",
+                "exhibitor_id": "EXH-1042",
+                "species": "BEEF",
+                "arrival_location": "BARN-C",
+                "requested_inspection_at": "2026-07-21T14:00:00Z",
+                "request_status": "REQUESTED",
+                "cancellation_reason": null,
+                "requested_at": "2026-07-20T18:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "invalid_filter",
+            "message": "species must be one of BEEF, SWINE, SHEEP or GOAT.",
+            "field": "species"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Expose the seeded fair, site, locations, species, veterinarian licence and reason-code catalogue needed to form valid imports, examinations and clearance exports.",
+      "behavior": "Returns the single seeded Fair and Site, every Location and Species, every VeterinarianLicense, and every ReasonCode as arrays of objects. No parameters, no filtering, no state changes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fair": {
+              "fair_id": "FAIR-2026-CEDAR",
+              "name": "Cedar County Fair 2026",
+              "start_date": "2026-07-21",
+              "end_date": "2026-07-25",
+              "time_zone": "America/Chicago"
+            },
+            "site": {
+              "site_id": "SITE-CEDAR-FAIRGROUNDS",
+              "name": "Cedar County Fairgrounds",
+              "city": "Hartington",
+              "state": "NE",
+              "country": "US"
+            },
+            "locations": [
+              {
+                "location_id": "BARN-C",
+                "name": "Beef Barn C"
+              },
+              {
+                "location_id": "LOADING-DOCK",
+                "name": "Fairgrounds Livestock Loading Dock"
+              }
+            ],
+            "species": [
+              {
+                "species_code": "BEEF",
+                "name": "Beef cattle"
+              },
+              {
+                "species_code": "SWINE",
+                "name": "Swine"
+              },
+              {
+                "species_code": "SHEEP",
+                "name": "Sheep"
+              },
+              {
+                "species_code": "GOAT",
+                "name": "Meat goat"
+              }
+            ],
+            "veterinarian_licenses": [
+              {
+                "license_id": "NE-VET-4481",
+                "veterinarian_name": "Dr. Elena Vasquez",
+                "state": "NE",
+                "expires_at": "2026-12-31T23:59:59-06:00",
+                "active": true
+              }
+            ],
+            "reason_codes": [
+              {
+                "code": "RESPIRATORY_SIGNS",
+                "label": "Respiratory signs"
+              },
+              {
+                "code": "LAMENESS",
+                "label": "Lameness"
+              },
+              {
+                "code": "FEVER",
+                "label": "Fever"
+              },
+              {
+                "code": "ABSCESS",
+                "label": "Abscess"
+              },
+              {
+                "code": "RINGWORM",
+                "label": "Ringworm"
+              },
+              {
+                "code": "EXTERNAL_PARASITES",
+                "label": "External parasites"
+              },
+              {
+                "code": "IDENTIFICATION_MISMATCH",
+                "label": "Identification mismatch"
+              },
+              {
+                "code": "WITHDRAWAL_PERIOD_ACTIVE",
+                "label": "Withdrawal period active"
+              },
+              {
+                "code": "OTHER",
+                "label": "Other"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_examination",
+      "goal": "Record one on-site examination against a currently requested animal so live evidence exists for a later health-clearance export.",
+      "behavior": "Finds the current receipt for inspection_request_id; the request must exist and be REQUESTED. A CANCELLED request is refused and requires a new inspection request id from the fair board. examined_at must not be later than current_time, must not be earlier than the request requested_at, and must fall inside the fair window from 2026-07-21T00:00:00-05:00 inclusive to 2026-07-26T00:00:00-05:00 exclusive America/Chicago. exam_location must be a known Location. species_observed must be a known species; when omitted it defaults to the request species. findings must be non-empty. reason_codes must be unique known ReasonCode.code values; default is an empty array. An active unexpired VeterinarianLicense is required. On success creates an examination_id, derives animal_id from the request, derives examiner_license_id from the active licence, leaves voided_at and void_reason null, and returns the examination. No request or clearance changes. Refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current request identifier from list_health_inspection_requests.",
+          "name": "inspection_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Actual examination instant (ISO 8601 with offset) inside the fair window.",
+          "format": "date-time",
+          "name": "examined_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference location: BARN-C or LOADING-DOCK.",
+          "enum": [
+            "BARN-C",
+            "LOADING-DOCK"
+          ],
+          "name": "exam_location",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty free-text examination findings.",
+          "name": "findings",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Observed species: BEEF, SWINE, SHEEP or GOAT; defaults to the request species.",
+          "enum": [
+            "BEEF",
+            "SWINE",
+            "SHEEP",
+            "GOAT"
+          ],
+          "nullable": true,
+          "name": "species_observed",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Unique local reason codes; defaults to an empty list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "reason_codes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "examination_id": "EXAM-2026-0001",
+            "inspection_request_id": "HINSP-2026-0031",
+            "animal_id": "ANI-2087",
+            "examined_at": "2026-07-21T14:18:00Z",
+            "exam_location": "BARN-C",
+            "species_observed": "BEEF",
+            "findings": "No respiratory, lameness or external parasite findings.",
+            "reason_codes": [],
+            "examiner_license_id": "NE-VET-4481",
+            "voided_at": null,
+            "void_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "request_cancelled",
+            "message": "A cancelled inspection request cannot be examined; a new inspection request id is required.",
+            "field": "inspection_request_id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_examination",
+      "goal": "Retire wrong-animal, wrong-time or wrong-finding examination evidence while keeping it readable for audit and for visibly flagging any clearance that cited it.",
+      "behavior": "Finds the examination by examination_id. An unknown or already voided examination is refused. Sets voided_at to current_time and void_reason to the supplied non-empty reason. The examination becomes ineligible to support a new clearance, but exported clearance versions remain immutable; list_health_clearances computes evidence_live false for any current version that cited this examination. Returns the updated examination. No other records change. Refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact examination identifier from record_examination or list_examinations.",
+          "name": "examination_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason for retiring the evidence.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "examination_id": "EXAM-2026-0001",
+            "inspection_request_id": "HINSP-2026-0031",
+            "animal_id": "ANI-2087",
+            "examined_at": "2026-07-21T14:18:00Z",
+            "exam_location": "BARN-C",
+            "species_observed": "BEEF",
+            "findings": "No respiratory, lameness or external parasite findings.",
+            "reason_codes": [],
+            "examiner_license_id": "NE-VET-4481",
+            "voided_at": "2026-07-21T15:00:00Z",
+            "void_reason": "Wrong examination time recorded."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "examination_already_voided",
+            "message": "The examination is already voided.",
+            "field": "examination_id"
+          }
+        }
+      ]
+    }
+  ]
+}

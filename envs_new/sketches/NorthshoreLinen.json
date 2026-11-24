@@ -1,0 +1,2529 @@
+{
+  "name": "NorthshoreLinen",
+  "description": "Commercial laundry operations console for Northshore Textile Services' Duluth plant. It imports customer exchange requests, issues and corrects courier transport requests, records custody-gated soiled intake and wash-batch releases, and manages pretreatment reporting with SuperiorWaterQuality determinations.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ExchangeRequest",
+      "role": "Stores customer exchange-request wire versions received from HarborviewHospital and LakesideHotel; the plant's only authority for site, service date, pickup window, linen categories and requested clean carts.",
+      "visibility": "direct",
+      "lifecycle": "import_exchange_request creates immutable (exchange_id, version) rows and sets processing_state RECEIVED; a later current version supersedes prior versions for dispatch but all versions remain readable. export_transport_request reads the current REQUESTED version; record_soiled_intake sets INTAKE_RECORDED; record_wash_batch sets CLOSED; a transport cancellation before intake returns DISPATCHED to RECEIVED. CANCELLED status closes the request. Opening world: EXC-HARB-2026-0042 v1 is present as received at 2026-06-15T13:00:00Z with processing_state RECEIVED; no other business records exist.",
+      "fields": [
+        {
+          "name": "exchange_id",
+          "type": "string",
+          "description": "Immutable business key shared by all versions, e.g. EXC-HARB-2026-0042."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version integer >=1; current record is the highest version for the exchange_id."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on v1; otherwise the highest version already held for the same exchange_id."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "SITE-HARB-01 or SITE-LAKE-04; immutable across versions."
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "Harborview Regional Medical Center or Lakeside Hotel Duluth; immutable across versions."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "America/Chicago business date YYYY-MM-DD within 2026-06-01 through 2026-09-30."
+        },
+        {
+          "name": "pickup_window_start",
+          "type": "string",
+          "description": "ISO 8601 UTC instant inside the local service_date."
+        },
+        {
+          "name": "pickup_window_end",
+          "type": "string",
+          "description": "ISO 8601 UTC instant inside the local service_date and after pickup_window_start."
+        },
+        {
+          "name": "soiled_cart_count",
+          "type": "integer",
+          "description": "Positive integer cart count copied from the customer wire."
+        },
+        {
+          "name": "soiled_estimated_weight_lb",
+          "type": "number",
+          "description": "Decimal pounds estimated by the customer; positive."
+        },
+        {
+          "name": "linen_categories",
+          "type": "array",
+          "description": "Non-empty subset of BED_LINEN, TERRY, PATIENT_GOWNS, SCRUBS, TABLE_LINEN."
+        },
+        {
+          "name": "clean_cart_count_requested",
+          "type": "integer",
+          "description": "Positive integer clean carts requested by the customer."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REQUESTED or CANCELLED; CANCELLED is terminal for the exchange_id."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "ISO 8601 UTC customer request instant, not later than current_time."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC import instant."
+        },
+        {
+          "name": "processing_state",
+          "type": "string",
+          "description": "Local workflow state: RECEIVED, DISPATCHED, INTAKE_RECORDED, CLOSED; CANCELLED requests are CLOSED."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived true for the highest version of exchange_id and false for retired versions."
+        }
+      ]
+    },
+    {
+      "name": "TransportRequest",
+      "role": "Plant-owned versioned two-leg movement order exported to TwinPortsLinenCourier, copying the cited exchange version's site, date, window, categories and soiled counts and adding plant-computed clean cart count and weight.",
+      "visibility": "direct",
+      "lifecycle": "export_transport_request creates v1 SCHEDULED or a reissue/cancellation next version with supersedes_version equal to the current version. Current is highest version; CANCELLED is terminal. Reissue and cancellation are permitted only while no delivery confirmation exists for the movement. Every version remains readable via list_movements.",
+      "fields": [
+        {
+          "name": "movement_id",
+          "type": "string",
+          "description": "Plant-assigned immutable business key, e.g. MOV-NSL-2026-0318, shared by all versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version integer >=1; current record is the highest version for movement_id."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on v1; otherwise the highest version already held for movement_id."
+        },
+        {
+          "name": "plant_id",
+          "type": "string",
+          "description": "Fixed PLANT-NSL-01."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "SITE-HARB-01 or SITE-LAKE-04 copied from the cited exchange version."
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "Site name copied from the cited exchange version."
+        },
+        {
+          "name": "exchange_id",
+          "type": "string",
+          "description": "Exchange request business key relied on by this movement."
+        },
+        {
+          "name": "exchange_version",
+          "type": "integer",
+          "description": "Exact exchange-request version relied on; copied fields come from this version."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "America/Chicago service date copied from the cited exchange version."
+        },
+        {
+          "name": "pickup_window_start",
+          "type": "string",
+          "description": "ISO 8601 UTC pickup window start copied from the cited exchange version."
+        },
+        {
+          "name": "pickup_window_end",
+          "type": "string",
+          "description": "ISO 8601 UTC pickup window end copied from the cited exchange version."
+        },
+        {
+          "name": "soiled_cart_count",
+          "type": "integer",
+          "description": "Soiled cart count copied unchanged from the cited exchange version."
+        },
+        {
+          "name": "soiled_estimated_weight_lb",
+          "type": "number",
+          "description": "Soiled estimated pounds copied unchanged from the cited exchange version."
+        },
+        {
+          "name": "clean_cart_count",
+          "type": "integer",
+          "description": "Plant-selected clean cart count, from 1 through clean_cart_count_requested of the cited exchange version."
+        },
+        {
+          "name": "clean_weight_lb",
+          "type": "number",
+          "description": "Plant-computed clean weight: clean_cart_count multiplied by 66.0 lb and rounded to one decimal."
+        },
+        {
+          "name": "linen_categories",
+          "type": "array",
+          "description": "Category array copied unchanged from the cited exchange version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SCHEDULED or CANCELLED."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC issue or cancellation instant."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryConfirmation",
+      "role": "Courier-owned signed custody evidence imported verbatim from TwinPortsLinenCourier for either SOILED_TO_PLANT or CLEAN_TO_SITE legs; the plant never edits it, and its condition supplies the damage evidence that later gates wash release.",
+      "visibility": "indirect",
+      "lifecycle": "import_delivery_confirmation stores each version verbatim and marks the highest version current. A CLEAN_TO_SITE current version releases the movement's staging reservation; a SOILED_TO_PLANT current DELIVERED version permits dock intake. A later version of the same confirmation makes active intakes from prior versions stale. Duplicate or lower versions are native errors with no write.",
+      "fields": [
+        {
+          "name": "confirmation_id",
+          "type": "string",
+          "description": "Immutable business key shared by all versions, e.g. DC-TPLC-2026-0912."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version integer >=1; current record is the highest version for confirmation_id."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on v1; otherwise the highest version already held for confirmation_id."
+        },
+        {
+          "name": "movement_id",
+          "type": "string",
+          "description": "Movement business key; immutable across confirmation versions."
+        },
+        {
+          "name": "movement_version",
+          "type": "integer",
+          "description": "Exact current SCHEDULED transport-request version cited."
+        },
+        {
+          "name": "exchange_id",
+          "type": "string",
+          "description": "Exchange request business key; must match the cited movement version."
+        },
+        {
+          "name": "exchange_version",
+          "type": "integer",
+          "description": "Exchange version; must match the cited movement version."
+        },
+        {
+          "name": "leg",
+          "type": "string",
+          "description": "SOILED_TO_PLANT or CLEAN_TO_SITE."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "America/Chicago business date within the 2026 season."
+        },
+        {
+          "name": "pickup_site_id",
+          "type": "string",
+          "description": "Site ID at pickup: customer site for SOILED_TO_PLANT, PLANT-NSL-01 for CLEAN_TO_SITE."
+        },
+        {
+          "name": "pickup_site_name",
+          "type": "string",
+          "description": "Printed pickup site name."
+        },
+        {
+          "name": "delivery_site_id",
+          "type": "string",
+          "description": "Site ID at delivery: PLANT-NSL-01 for SOILED_TO_PLANT, customer site for CLEAN_TO_SITE."
+        },
+        {
+          "name": "delivery_site_name",
+          "type": "string",
+          "description": "Printed delivery site name."
+        },
+        {
+          "name": "cart_count",
+          "type": "integer",
+          "description": "Non-negative integer carts in custody."
+        },
+        {
+          "name": "pickup_event_time",
+          "type": "string",
+          "description": "ISO 8601 UTC pickup custody instant."
+        },
+        {
+          "name": "pickup_weight_lb",
+          "type": "number",
+          "description": "Non-negative decimal pounds at pickup."
+        },
+        {
+          "name": "delivery_event_time",
+          "type": "string",
+          "description": "ISO 8601 UTC delivery custody instant, not before pickup_event_time."
+        },
+        {
+          "name": "delivery_weight_lb",
+          "type": "number",
+          "description": "Non-negative decimal pounds at delivery; the reference weight for dock discrepancy."
+        },
+        {
+          "name": "signed_by",
+          "type": "string",
+          "description": "Printed name of the site representative who released or received custody."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "OK, DAMAGED, SHORT, OVER or EXCEPTION; a DAMAGED or EXCEPTION current version forces HOLD or REWASH on any wash batch built from its intake."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED or EXCEPTION; EXCEPTION requires condition other than OK."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC courier recording instant, not before delivery_event_time and not after current_time."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC import instant."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived true for the highest version of confirmation_id."
+        }
+      ]
+    },
+    {
+      "name": "SoiledIntake",
+      "role": "Plant dock measurement recorded against a delivered SOILED_TO_PLANT confirmation; the gated input to wash batches.",
+      "visibility": "direct",
+      "lifecycle": "record_soiled_intake creates ACTIVE rows only from a current SOILED_TO_PLANT DELIVERED confirmation and only with the condition the measurement evidence dictates. void_soiled_intake sets VOID when no current wash batch revision consumes it. A later confirmation version makes prior active intakes stale; stale intakes cannot be consumed until voided and re-recorded against the current confirmation. All rows remain readable in list_movements.",
+      "fields": [
+        {
+          "name": "intake_id",
+          "type": "string",
+          "description": "Plant-generated intake key."
+        },
+        {
+          "name": "confirmation_id",
+          "type": "string",
+          "description": "Confirmation business key used for intake."
+        },
+        {
+          "name": "confirmation_version",
+          "type": "integer",
+          "description": "Exact confirmation version measured."
+        },
+        {
+          "name": "movement_id",
+          "type": "string",
+          "description": "Movement business key derived from the confirmation."
+        },
+        {
+          "name": "movement_version",
+          "type": "integer",
+          "description": "Movement version derived from the confirmation."
+        },
+        {
+          "name": "exchange_id",
+          "type": "string",
+          "description": "Exchange request business key derived from the confirmation."
+        },
+        {
+          "name": "exchange_version",
+          "type": "integer",
+          "description": "Exchange version derived from the confirmation."
+        },
+        {
+          "name": "dock_weight_lb",
+          "type": "number",
+          "description": "Plant-measured decimal pounds."
+        },
+        {
+          "name": "cart_count_received",
+          "type": "integer",
+          "description": "Non-negative integer carts received at the dock."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "OK, SHORT, OVER or EXCEPTION, always equal to the condition derived from the cart and weight evidence; DAMAGED is carried on the courier confirmation, never at the dock."
+        },
+        {
+          "name": "discrepancy_lb",
+          "type": "number",
+          "description": "Derived dock_weight_lb minus confirmation delivery_weight_lb, rounded to one decimal for presentation only; tolerance tests use unrounded values."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Nullable local note; required when the condition is EXCEPTION or the absolute discrepancy exceeds the local tolerance."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or VOID."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC intake recording instant."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Nullable ISO 8601 UTC void instant."
+        },
+        {
+          "name": "stale",
+          "type": "boolean",
+          "description": "Derived true when ACTIVE and the cited confirmation version is no longer current."
+        }
+      ]
+    },
+    {
+      "name": "WashBatch",
+      "role": "Wash processing record that consumes active intake evidence and releases clean weight to the pool only when the current revision passes quality.",
+      "visibility": "direct",
+      "lifecycle": "record_wash_batch creates revision 1. correct_wash_batch creates the next revision for the same batch_id, retiring the prior revision and adjusting the pool by the exact delta. release_wash_batch creates a PASS revision from a HOLD revision. A REWASH batch is succeeded by a new batch that cites it in rewash_of_batch_id; the predecessor stays readable, contributes nothing, and may no longer become PASS. Only the current revision's PASS clean weight contributes to the pool; all revisions remain readable through list_wash_batches.",
+      "fields": [
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Plant-generated batch key shared by revisions."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Revision integer >=1; current is the highest revision for batch_id."
+        },
+        {
+          "name": "supersedes_revision",
+          "type": "integer",
+          "description": "Null on revision 1; otherwise the immediately prior revision."
+        },
+        {
+          "name": "batch_date",
+          "type": "string",
+          "description": "America/Chicago wash date YYYY-MM-DD within the season and not after the local current date; replaceable through correct_wash_batch under the same bounds."
+        },
+        {
+          "name": "source_intake_ids",
+          "type": "array",
+          "description": "Non-empty array of intake_id values consumed by this revision; shared with the successor batch when this revision is the rewash predecessor."
+        },
+        {
+          "name": "category_mix",
+          "type": "array",
+          "description": "Derived sorted union of linen_categories from the exchange versions cited by source intakes."
+        },
+        {
+          "name": "soiled_weight_in_lb",
+          "type": "number",
+          "description": "Derived sum of dock_weight_lb for source intakes, rounded to one decimal."
+        },
+        {
+          "name": "clean_weight_out_lb",
+          "type": "number",
+          "description": "Positive decimal pounds; not greater than soiled_weight_in_lb."
+        },
+        {
+          "name": "yield_pct",
+          "type": "number",
+          "description": "Derived clean_weight_out_lb divided by soiled_weight_in_lb times 100, rounded to one decimal."
+        },
+        {
+          "name": "formula_code",
+          "type": "string",
+          "description": "Validated wash formula code from the WashFormula catalog."
+        },
+        {
+          "name": "quality_result",
+          "type": "string",
+          "description": "PASS, REWASH or HOLD."
+        },
+        {
+          "name": "rewash_of_batch_id",
+          "type": "string",
+          "description": "Nullable batch_id of the current REWASH batch whose linen this batch rewash; that predecessor's intakes stay available to this batch and it can never later become PASS."
+        },
+        {
+          "name": "checker",
+          "type": "string",
+          "description": "Printed name of the operator checking quality."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "Nullable ISO 8601 UTC instant when a PASS revision released clean weight to the pool."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived true for the highest revision of batch_id."
+        },
+        {
+          "name": "evidence_stale",
+          "type": "boolean",
+          "description": "Derived true when any source intake is VOID or stale, or its confirmation version is no longer current."
+        }
+      ]
+    },
+    {
+      "name": "CleanLinenPoolPosition",
+      "role": "Per-category clean rental stock balance that prevents the same clean weight from being promised to multiple movements.",
+      "visibility": "direct",
+      "lifecycle": "Opening available weights are scenario reference par: BED_LINEN 5000.0, TERRY 3000.0, PATIENT_GOWNS 1500.0, SCRUBS 1000.0, TABLE_LINEN 1200.0 lb; reserved starts at 0. export_transport_request moves available to reserved for STAGED staging; reissue or cancellation returns reserved to available; import of a CLEAN_TO_SITE confirmation removes reserved weight when released; a current PASS wash batch revision adds clean weight to available and a batch correction subtracts the retired credit. get_pool_status reads the positions.",
+      "fields": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "BED_LINEN, TERRY, PATIENT_GOWNS, SCRUBS or TABLE_LINEN."
+        },
+        {
+          "name": "available_weight_lb",
+          "type": "number",
+          "description": "Decimal pounds of clean stock not reserved for a staged movement."
+        },
+        {
+          "name": "reserved_weight_lb",
+          "type": "number",
+          "description": "Decimal pounds reserved by active STAGED staging."
+        }
+      ]
+    },
+    {
+      "name": "CleanLinenStaging",
+      "role": "Per-movement reservation of clean pool weight across the cited exchange's linen categories.",
+      "visibility": "indirect",
+      "lifecycle": "export_transport_request creates STAGED staging and moves pool weight from available to reserved. Reissue or cancellation sets the prior staging RETURNED and returns its weight to available. Import of a current CLEAN_TO_SITE confirmation sets staging RELEASED and removes its weight from reserved. Staging rows remain readable in list_movements and get_pool_status.",
+      "fields": [
+        {
+          "name": "staging_id",
+          "type": "string",
+          "description": "Plant-generated staging key."
+        },
+        {
+          "name": "movement_id",
+          "type": "string",
+          "description": "Movement business key reserved for."
+        },
+        {
+          "name": "movement_version",
+          "type": "integer",
+          "description": "Exact transport-request version reserved against."
+        },
+        {
+          "name": "clean_cart_count",
+          "type": "integer",
+          "description": "Clean cart count copied from the movement version."
+        },
+        {
+          "name": "category_allocations",
+          "type": "array",
+          "description": "Objects with category string and weight_lb number; clean weight is equal-split across cited categories with one-decimal rounding and remainder assigned to the first category in wire order."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "STAGED, RELEASED or RETURNED."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC staging instant."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "Nullable ISO 8601 UTC instant when staging became RELEASED or RETURNED."
+        }
+      ]
+    },
+    {
+      "name": "PretreatmentReport",
+      "role": "Plant-owned monthly pretreatment monitoring report and its unsent draft for account ACCT-PRET-0142.",
+      "visibility": "direct",
+      "lifecycle": "save_pretreatment_draft creates or replaces one DRAFT per derived report_id. export_pretreatment_report converts the draft to SUBMITTED v1 or to the next corrected version when no ISSUED compliance determination cites any version of the report. discard_pretreatment_draft removes only the unsent draft. Submitted versions are never edited or retracted; all versions remain readable.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Derived PRET-NSL-YYYY-MM from the reporting period start; one business report per account per calendar month."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Null for a DRAFT; integer >=1 for a SUBMITTED version."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null for v1 or a draft; otherwise the highest submitted version for report_id."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Fixed ACCT-PRET-0142."
+        },
+        {
+          "name": "facility_name",
+          "type": "string",
+          "description": "Fixed Northshore Textile Services."
+        },
+        {
+          "name": "reporting_period_start",
+          "type": "string",
+          "description": "First day of one calendar month within 2026-06-01 through 2026-09-30."
+        },
+        {
+          "name": "reporting_period_end",
+          "type": "string",
+          "description": "Last day of the same calendar month."
+        },
+        {
+          "name": "sampled_at",
+          "type": "string",
+          "description": "ISO 8601 UTC grab-sample instant inside the reporting period and not after current_time."
+        },
+        {
+          "name": "flow_mgd",
+          "type": "number",
+          "description": "Decimal million gallons per day; non-negative."
+        },
+        {
+          "name": "ph",
+          "type": "number",
+          "description": "Decimal grab-sample pH from 0 through 14; never an average."
+        },
+        {
+          "name": "bod5_mg_l",
+          "type": "number",
+          "description": "Decimal milligrams per litre BOD5; non-negative."
+        },
+        {
+          "name": "tss_mg_l",
+          "type": "number",
+          "description": "Decimal milligrams per litre total suspended solids; non-negative."
+        },
+        {
+          "name": "oil_grease_mg_l",
+          "type": "number",
+          "description": "Decimal milligrams per litre oil and grease; non-negative."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT or SUBMITTED."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Nullable ISO 8601 UTC export instant; null for a draft."
+        },
+        {
+          "name": "submitted_by",
+          "type": "string",
+          "description": "Local printed submitting identity; set on export to Northshore Textile Services Operations Manager."
+        },
+        {
+          "name": "certification_acknowledged",
+          "type": "boolean",
+          "description": "Local certification acknowledgment stored outside the wire; true on submitted records."
+        },
+        {
+          "name": "drafted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the current draft was saved."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived true for the highest submitted version; false for drafts and retired versions."
+        }
+      ]
+    },
+    {
+      "name": "ComplianceDetermination",
+      "role": "Peer-owned versioned compliance determination imported from SuperiorWaterQuality; read-only evidence that never alters linen, staging or wash records.",
+      "visibility": "indirect",
+      "lifecycle": "import_compliance_determination stores every version verbatim and marks the highest version current. WITHDRAWN is terminal for the determination_id chain; a further decision uses a new determination_id. A determination may cite a superseded report version and remains readable with that fact surfaced.",
+      "fields": [
+        {
+          "name": "determination_id",
+          "type": "string",
+          "description": "Immutable business key shared by all versions, e.g. DET-SWQ-2026-0042."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version integer >=1; current record is the highest version for determination_id."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on v1; otherwise the highest version already held for determination_id."
+        },
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Report business key evaluated; the cited report version must already be held."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Exact submitted report version evaluated."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Fixed ACCT-PRET-0142; immutable across versions."
+        },
+        {
+          "name": "facility_name",
+          "type": "string",
+          "description": "Northshore Textile Services."
+        },
+        {
+          "name": "determination",
+          "type": "string",
+          "description": "COMPLIANT, NONCOMPLIANT or CONDITIONAL."
+        },
+        {
+          "name": "finding_codes",
+          "type": "array",
+          "description": "Empty when no finding; otherwise entries from OIL_GREASE_EXCEEDANCE, BOD5_EXCEEDANCE, TSS_EXCEEDANCE, PH_EXCEEDANCE."
+        },
+        {
+          "name": "corrective_action_due_date",
+          "type": "string",
+          "description": "Nullable YYYY-MM-DD; null unless a corrective action is required."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED or WITHDRAWN."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC issuance instant, not after current_time."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC import instant."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived true for the highest version of determination_id."
+        },
+        {
+          "name": "evaluates_superseded_report",
+          "type": "boolean",
+          "description": "Derived true when report_version is not the highest submitted version for report_id."
+        }
+      ]
+    },
+    {
+      "name": "WashFormula",
+      "role": "Fixed reference catalog of validated wash formulas used by record_wash_batch and correct_wash_batch to reject formulas that do not cover the batch category mix.",
+      "visibility": "internal",
+      "lifecycle": "Reference data only; never mutated. Rows: WF-HLTH-01 applies to BED_LINEN, TERRY, PATIENT_GOWNS and SCRUBS with high-temperature hygienic validation; WF-HTL-02 applies to TERRY and TABLE_LINEN; WF-HTL-03 applies to BED_LINEN, TERRY and TABLE_LINEN; WF-SCRUB-04 applies to SCRUBS with high-temperature hygienic validation.",
+      "fields": [
+        {
+          "name": "formula_code",
+          "type": "string",
+          "description": "WF-HLTH-01, WF-HTL-02, WF-HTL-03 or WF-SCRUB-04."
+        },
+        {
+          "name": "applicable_categories",
+          "type": "array",
+          "description": "Linen categories the formula is validated to process."
+        },
+        {
+          "name": "disinfection_method",
+          "type": "string",
+          "description": "Local process description, e.g. high-temperature hygienic or hotel thermal."
+        },
+        {
+          "name": "hygienic_validated",
+          "type": "boolean",
+          "description": "True for formulas valid for PATIENT_GOWNS or SCRUBS hygienic processing."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_wash_batch",
+      "goal": "Correct a current wash batch's date, source intake, clean weight, formula or quality result by creating the next revision and adjusting the clean pool by the exact delta.",
+      "behavior": "Finds the current revision by batch_id and builds the next revision from supplied replacements (batch_date, source_intake_ids, clean_weight_out_lb, formula_code, quality_result, rewash_of_batch_id) plus unchanged remaining fields, revalidating every record_wash_batch rule against the resulting record, including intake availability with the same rewash-predecessor exemption. A replaced batch_date must stay within season and not after the local current date. Refuses without write when quality_result would become PASS while the current revision is HOLD (release_wash_batch owns that transition), and when a current wash batch cites this batch_id in rewash_of_batch_id refuses any change to source_intake_ids or any change of quality_result to PASS, because that successor owns the shared intakes and the clean-weight claim. If the prior current revision was PASS, subtracts its per-category pool credit; if the new revision is PASS, adds its per-category credit; refuses without write when a subtraction would make any category available_weight_lb negative, meaning the weight is already staged or delivered. Sets supersedes_revision to the prior revision, released_at=current_time only for the new PASS revision, and re-evaluates affected exchange processing states. Old revisions remain readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Batch key from record_wash_batch or list_wash_batches.",
+          "name": "batch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Printed name of the operator making the correction.",
+          "name": "checker",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Optional replacement non-empty intake_id array.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "source_intake_ids",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Optional replacement positive decimal pounds.",
+          "nullable": true,
+          "name": "clean_weight_out_lb",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement formula code.",
+          "nullable": true,
+          "name": "formula_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement PASS, REWASH or HOLD.",
+          "enum": [
+            "PASS",
+            "REWASH",
+            "HOLD"
+          ],
+          "nullable": true,
+          "name": "quality_result",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement current REWASH predecessor batch_id.",
+          "nullable": true,
+          "name": "rewash_of_batch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement America/Chicago wash date YYYY-MM-DD within the season and not after the local current date.",
+          "nullable": true,
+          "name": "batch_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batch_id": "WB-NSL-2026-0001",
+            "revision": 2,
+            "supersedes_revision": 1,
+            "batch_date": "2026-06-17",
+            "source_intake_ids": [
+              "INT-NSL-2026-0001"
+            ],
+            "category_mix": [
+              "BED_LINEN",
+              "PATIENT_GOWNS",
+              "TERRY"
+            ],
+            "soiled_weight_in_lb": 839.0,
+            "clean_weight_out_lb": 775.0,
+            "yield_pct": 92.4,
+            "formula_code": "WF-HLTH-01",
+            "quality_result": "PASS",
+            "rewash_of_batch_id": null,
+            "checker": "A. Patel",
+            "released_at": "2026-06-16T18:00:00Z",
+            "is_current": true,
+            "evidence_stale": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "POOL_WOULD_GO_NEGATIVE",
+              "message": "Corrected clean weight is already staged or delivered; recall or return staged linen first. No state changed.",
+              "field": "clean_weight_out_lb"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_pretreatment_draft",
+      "goal": "Discard the unsent pretreatment draft before export, freeing the period for a fresh draft without affecting submitted report versions.",
+      "behavior": "Finds the DRAFT for report_id and deletes only that draft. Refuses when no draft exists. Submitted versions and determinations are unchanged. Returns report_id and discarded=true.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Derived report key from save_pretreatment_draft or list_pretreatment_reports.",
+          "name": "report_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "PRET-NSL-2026-06",
+            "discarded": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAFT_NOT_FOUND",
+              "message": "No unsent draft exists for this report; no state changed.",
+              "field": "report_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_pretreatment_report",
+      "goal": "Submit the unsent pretreatment draft to SuperiorWaterQuality as a SUBMITTED wire version, or submit a corrected version while the determination window permits.",
+      "behavior": "Requires an existing DRAFT for report_id and certification_acknowledged=true. Revalidates the draft period, sample instant and analyte bounds. If no submitted version exists, creates version 1 with supersedes_version null; otherwise creates the next version with supersedes_version equal to the highest submitted version. Refuses while any ISSUED (not WITHDRAWN) compliance determination cites any version of this report_id. Sets status SUBMITTED, submitted_at=current_time, submitted_by=Northshore Textile Services Operations Manager, certification_acknowledged=true, removes the draft, and returns the exact wire object. Local certification fields are read through list_pretreatment_reports, not added to the wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Derived report key for the draft to submit.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Must be true; records the authorized representative's certification locally, outside the wire.",
+          "name": "certification_acknowledged",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "PRET-NSL-2026-06",
+            "version": 1,
+            "supersedes_version": null,
+            "account_id": "ACCT-PRET-0142",
+            "facility_name": "Northshore Textile Services",
+            "reporting_period_start": "2026-06-01",
+            "reporting_period_end": "2026-06-30",
+            "sampled_at": "2026-06-10T14:20:00Z",
+            "flow_mgd": 0.045,
+            "ph": 7.8,
+            "bod5_mg_l": 210.0,
+            "tss_mg_l": 185.0,
+            "oil_grease_mg_l": 12.4,
+            "status": "SUBMITTED",
+            "submitted_at": "2026-06-15T16:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REPORT_CORRECTION_WINDOW_CLOSED",
+              "message": "An ISSUED determination cites this report; no corrected version may be submitted. No state changed.",
+              "field": "report_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_transport_request",
+      "goal": "Issue, reissue or cancel the plant's versioned two-leg transport request to TwinPortsLinenCourier; this is the declared producing tool for the transport-request handoff.",
+      "behavior": "For status SCHEDULED, exchange_id, exchange_version and clean_cart_count are required. The cited exchange version must be the current version and REQUESTED, within season, and its pickup_window_end must be after current_time. A new movement (movement_id omitted) is refused while any current non-CANCELLED movement exists for the same exchange_id; a reissue (movement_id supplied) must reference the existing current SCHEDULED movement and no delivery confirmation may exist for it. clean_cart_count must be 1 through the request's clean_cart_count_requested. clean_weight_lb is computed as clean_cart_count times 66.0 lb, rounded to one decimal; clean weight is equal-split across the cited linen_categories with one-decimal rounding and remainder to the first category. Every category must have enough available pool weight. The tool copies site_id, site_name, exchange_id, exchange_version, service_date, pickup_window_start, pickup_window_end, soiled_cart_count, soiled_estimated_weight_lb and linen_categories unchanged from the cited exchange version; plant_id is PLANT-NSL-01. It creates v1 or the next version with supersedes_version equal to the current movement version, status SCHEDULED, issued_at=current_time, generates a movement_id in the form MOV-NSL-2026-#### for v1, returns prior staging to available on reissue, creates a new STAGED staging reservation, and sets the exchange processing_state to DISPATCHED. For status CANCELLED, only movement_id and status may be supplied; the movement must have a current non-CANCELLED version and no delivery confirmation may exist for it. The tool creates the next version with copied fields and status CANCELLED, issued_at=current_time, returns the current staging reservation to available, and sets the cited exchange processing_state back to RECEIVED when no intake exists. Returns the exact wire object for the new version; local staging and processing state are read through list_movements, get_pool_status and list_exchange_requests.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SCHEDULED to issue or reissue; CANCELLED to withdraw the movement.",
+          "enum": [
+            "SCHEDULED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for reissue or cancellation; omit to create a new movement.",
+          "nullable": true,
+          "name": "movement_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required for SCHEDULED; exchange business key relied on.",
+          "nullable": true,
+          "name": "exchange_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Required for SCHEDULED; exact current exchange version relied on.",
+          "nullable": true,
+          "name": "exchange_version",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Required for SCHEDULED; clean cart count from 1 through the requested count.",
+          "nullable": true,
+          "name": "clean_cart_count",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "movement_id": "MOV-NSL-2026-0318",
+            "version": 1,
+            "supersedes_version": null,
+            "plant_id": "PLANT-NSL-01",
+            "site_id": "SITE-HARB-01",
+            "site_name": "Harborview Regional Medical Center",
+            "exchange_id": "EXC-HARB-2026-0042",
+            "exchange_version": 1,
+            "service_date": "2026-06-16",
+            "pickup_window_start": "2026-06-16T13:00:00Z",
+            "pickup_window_end": "2026-06-16T15:00:00Z",
+            "soiled_cart_count": 12,
+            "soiled_estimated_weight_lb": 840.5,
+            "clean_cart_count": 12,
+            "clean_weight_lb": 792.0,
+            "linen_categories": [
+              "BED_LINEN",
+              "TERRY",
+              "PATIENT_GOWNS"
+            ],
+            "status": "SCHEDULED",
+            "issued_at": "2026-06-15T16:40:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INSUFFICIENT_POOL",
+              "message": "Clean pool weight is insufficient for at least one category; no state changed.",
+              "field": "clean_cart_count"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_pool_status",
+      "goal": "Read clean rental pool balances by category and active staging reservations so operators can see what clean weight is genuinely available.",
+      "behavior": "Returns all pool positions or one category's position, each with category, available_weight_lb and reserved_weight_lb, plus active STAGED staging rows with staging_id, movement_id, movement_version, clean_cart_count, category_allocations and status. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional single linen category filter.",
+          "enum": [
+            "BED_LINEN",
+            "TERRY",
+            "PATIENT_GOWNS",
+            "SCRUBS",
+            "TABLE_LINEN"
+          ],
+          "nullable": true,
+          "name": "category",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "positions": [
+              {
+                "category": "BED_LINEN",
+                "available_weight_lb": 4736.0,
+                "reserved_weight_lb": 264.0
+              },
+              {
+                "category": "TERRY",
+                "available_weight_lb": 2736.0,
+                "reserved_weight_lb": 264.0
+              },
+              {
+                "category": "PATIENT_GOWNS",
+                "available_weight_lb": 1236.0,
+                "reserved_weight_lb": 264.0
+              },
+              {
+                "category": "SCRUBS",
+                "available_weight_lb": 1000.0,
+                "reserved_weight_lb": 0.0
+              },
+              {
+                "category": "TABLE_LINEN",
+                "available_weight_lb": 1200.0,
+                "reserved_weight_lb": 0.0
+              }
+            ],
+            "active_staging": [
+              {
+                "staging_id": "STG-NSL-2026-0001",
+                "movement_id": "MOV-NSL-2026-0318",
+                "movement_version": 1,
+                "clean_cart_count": 12,
+                "category_allocations": [
+                  {
+                    "category": "BED_LINEN",
+                    "weight_lb": 264.0
+                  },
+                  {
+                    "category": "TERRY",
+                    "weight_lb": 264.0
+                  },
+                  {
+                    "category": "PATIENT_GOWNS",
+                    "weight_lb": 264.0
+                  }
+                ],
+                "status": "STAGED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "Invalid pool category; no state changed.",
+              "field": "category"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_compliance_determination",
+      "goal": "Receive SuperiorWaterQuality's versioned compliance determination for a held pretreatment report and store it verbatim for readback and correction-window decisions.",
+      "behavior": "Validates every flat wire key. report_id and report_version must identify a SUBMITTED report version already held. account_id must be ACCT-PRET-0142 and facility_name Northshore Textile Services. determination is COMPLIANT, NONCOMPLIANT or CONDITIONAL; finding_codes entries are OIL_GREASE_EXCEEDANCE, BOD5_EXCEEDANCE, TSS_EXCEEDANCE or PH_EXCEEDANCE. Local consistency: COMPLIANT requires an empty finding_codes array and null corrective_action_due_date; NONCOMPLIANT or CONDITIONAL requires at least one finding code and a non-null due date. status is ISSUED or WITHDRAWN; issued_at is not after current_time. Version policy: v1 null supersedes_version; later version greater than highest held with supersedes_version equal to that highest, gaps accepted, duplicate or lower/equal version native error with no write; account_id immutable; a current WITHDRAWN chain is terminal and later versions are refused. Stores verbatim with received_at=current_time and is_current true. Returns the record; no linen or wash state changes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Authority business key, e.g. DET-SWQ-2026-0042.",
+          "name": "determination_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version integer >= 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on a first version; otherwise the highest version already held.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Held report business key evaluated.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact held SUBMITTED report version evaluated.",
+          "name": "report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fixed ACCT-PRET-0142.",
+          "name": "account_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Northshore Textile Services.",
+          "name": "facility_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "COMPLIANT, NONCOMPLIANT or CONDITIONAL.",
+          "enum": [
+            "COMPLIANT",
+            "NONCOMPLIANT",
+            "CONDITIONAL"
+          ],
+          "name": "determination",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Empty when no finding; otherwise OIL_GREASE_EXCEEDANCE, BOD5_EXCEEDANCE, TSS_EXCEEDANCE or PH_EXCEEDANCE.",
+          "items": {
+            "type": "string"
+          },
+          "name": "finding_codes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Nullable YYYY-MM-DD; null unless a corrective action is required.",
+          "nullable": true,
+          "name": "corrective_action_due_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISSUED or WITHDRAWN.",
+          "enum": [
+            "ISSUED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC issuance instant not after current_time.",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination_id": "DET-SWQ-2026-0042",
+            "version": 1,
+            "supersedes_version": null,
+            "report_id": "PRET-NSL-2026-06",
+            "report_version": 1,
+            "account_id": "ACCT-PRET-0142",
+            "facility_name": "Northshore Textile Services",
+            "determination": "NONCOMPLIANT",
+            "finding_codes": [
+              "OIL_GREASE_EXCEEDANCE"
+            ],
+            "corrective_action_due_date": "2026-07-15",
+            "status": "ISSUED",
+            "issued_at": "2026-06-20T15:00:00Z",
+            "received_at": "2026-06-20T15:05:00Z",
+            "is_current": true,
+            "evaluates_superseded_report": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REPORT_VERSION_NOT_HELD",
+              "message": "The cited report version is not held; no state changed.",
+              "field": "report_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_confirmation",
+      "goal": "Receive TwinPortsLinenCourier's signed delivery-confirmation wire for either leg, preserving custody evidence for intake and staging release.",
+      "behavior": "Validates every flat wire key; movement_id and movement_version must identify the current SCHEDULED transport request; exchange_id and exchange_version must match that movement version; leg determines the fixed pickup and delivery sites (SOILED_TO_PLANT from site to PLANT-NSL-01, CLEAN_TO_SITE from PLANT-NSL-01 to site); service_date is within season; cart_count and weights are non-negative; pickup_event_time <= delivery_event_time <= recorded_at <= current_time; status EXCEPTION requires condition other than OK. Version policy: v1 null, later version greater than highest held with supersedes_version equal to highest, gaps accepted, movement_id immutable across versions, duplicate or lower/equal version native error with no write. Stores verbatim with received_at=current_time and is_current true. A current CLEAN_TO_SITE version sets the movement's staging RELEASED and removes its weight from reserved; a current SOILED_TO_PLANT version permits intake. A later version makes active intakes from prior versions stale. Returns the stored record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Courier business key, e.g. DC-TPLC-2026-0912.",
+          "name": "confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version integer >= 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on a first version; otherwise the highest version already held.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Movement business key cited by the custody record.",
+          "name": "movement_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current SCHEDULED movement version cited.",
+          "name": "movement_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exchange business key matching the cited movement version.",
+          "name": "exchange_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exchange version matching the cited movement version.",
+          "name": "exchange_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SOILED_TO_PLANT or CLEAN_TO_SITE.",
+          "enum": [
+            "SOILED_TO_PLANT",
+            "CLEAN_TO_SITE"
+          ],
+          "name": "leg",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago business date within 2026-06-01..2026-09-30.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site ID at pickup, fixed by leg.",
+          "name": "pickup_site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Printed pickup site name.",
+          "name": "pickup_site_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site ID at delivery, fixed by leg.",
+          "name": "delivery_site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Printed delivery site name.",
+          "name": "delivery_site_name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative integer carts in custody.",
+          "name": "cart_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC pickup custody instant.",
+          "name": "pickup_event_time",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Non-negative decimal pounds at pickup.",
+          "name": "pickup_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC delivery custody instant, not before the pickup.",
+          "name": "delivery_event_time",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Non-negative decimal pounds at delivery.",
+          "name": "delivery_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Printed name of the site representative who released or received custody.",
+          "name": "signed_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OK, DAMAGED, SHORT, OVER or EXCEPTION.",
+          "enum": [
+            "OK",
+            "DAMAGED",
+            "SHORT",
+            "OVER",
+            "EXCEPTION"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED or EXCEPTION.",
+          "enum": [
+            "DELIVERED",
+            "EXCEPTION"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC courier recording instant, not after current_time.",
+          "name": "recorded_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "confirmation_id": "DC-TPLC-2026-0912",
+            "version": 1,
+            "supersedes_version": null,
+            "movement_id": "MOV-NSL-2026-0318",
+            "movement_version": 1,
+            "exchange_id": "EXC-HARB-2026-0042",
+            "exchange_version": 1,
+            "leg": "SOILED_TO_PLANT",
+            "service_date": "2026-06-16",
+            "pickup_site_id": "SITE-HARB-01",
+            "pickup_site_name": "Harborview Regional Medical Center",
+            "delivery_site_id": "PLANT-NSL-01",
+            "delivery_site_name": "Northshore Textile Services Plant",
+            "cart_count": 12,
+            "pickup_event_time": "2026-06-16T14:05:00Z",
+            "pickup_weight_lb": 840.5,
+            "delivery_event_time": "2026-06-16T15:10:00Z",
+            "delivery_weight_lb": 838.0,
+            "signed_by": "M. Chen",
+            "condition": "OK",
+            "status": "DELIVERED",
+            "recorded_at": "2026-06-16T15:18:00Z",
+            "received_at": "2026-06-16T15:20:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_VERSION",
+              "message": "Delivery confirmation version already held; no state changed.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_exchange_request",
+      "goal": "Receive a customer's versioned exchange-request wire from HarborviewHospital or LakesideHotel so the plant can preview and dispatch a movement.",
+      "behavior": "Validates every flat wire key, site_id/site_name (SITE-HARB-01 Harborview Regional Medical Center or SITE-LAKE-04 Lakeside Hotel Duluth), season dates 2026-06-01 through 2026-09-30, pickup-window UTC instants contained in the America/Chicago service_date (CDT UTC-5), non-empty categories, positive counts and weights, requested_at not after current_time, and version policy: v1 has null supersedes_version; a later version must exceed the highest held version and have supersedes_version equal to that highest version, gaps are accepted, site_id/site_name are immutable. Refuses any version after CANCELLED and any corrective or CANCELLED version once a delivery confirmation exists for a movement citing this exchange_id. Exact duplicate or lower/equal version is a native error with no write. Stores the wire verbatim with received_at=current_time, processing_state RECEIVED, is_current true, and retires prior current versions. Returns the stored record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Customer business key shared by all versions, e.g. EXC-HARB-2026-0042.",
+          "name": "exchange_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version integer >= 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on a first version; otherwise the highest version already held.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SITE-HARB-01 or SITE-LAKE-04.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Harborview Regional Medical Center or Lakeside Hotel Duluth, matching site_id.",
+          "name": "site_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago business date YYYY-MM-DD within 2026-06-01..2026-09-30.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC instant inside the local service date.",
+          "name": "pickup_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC instant inside the service date, after the start.",
+          "name": "pickup_window_end",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer soiled cart count.",
+          "name": "soiled_cart_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Positive customer-estimated decimal pounds.",
+          "name": "soiled_estimated_weight_lb",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of BED_LINEN, TERRY, PATIENT_GOWNS, SCRUBS or TABLE_LINEN.",
+          "items": {
+            "type": "string"
+          },
+          "name": "linen_categories",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer clean carts requested.",
+          "name": "clean_cart_count_requested",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUESTED or CANCELLED (CANCELLED is terminal for the exchange_id).",
+          "enum": [
+            "REQUESTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC customer request instant, not after current_time.",
+          "name": "requested_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exchange_id": "EXC-HARB-2026-0042",
+            "version": 1,
+            "supersedes_version": null,
+            "site_id": "SITE-HARB-01",
+            "site_name": "Harborview Regional Medical Center",
+            "service_date": "2026-06-16",
+            "pickup_window_start": "2026-06-16T13:00:00Z",
+            "pickup_window_end": "2026-06-16T15:00:00Z",
+            "soiled_cart_count": 12,
+            "soiled_estimated_weight_lb": 840.5,
+            "linen_categories": [
+              "BED_LINEN",
+              "TERRY",
+              "PATIENT_GOWNS"
+            ],
+            "clean_cart_count_requested": 12,
+            "status": "REQUESTED",
+            "requested_at": "2026-06-15T12:30:00Z",
+            "received_at": "2026-06-15T13:00:00Z",
+            "processing_state": "RECEIVED",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_VERSION",
+              "message": "Exchange request version already held; no state changed.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_compliance_determinations",
+      "goal": "Read all imported compliance-determination versions, including whether each evaluates a superseded report version, for correction-window and audit decisions.",
+      "behavior": "Returns determinations filtered by determination_id, report_id or status, all versions included. Each row retains determination_id, version, supersedes_version, report_id, report_version, account_id, facility_name, determination, finding_codes, corrective_action_due_date, status, issued_at, received_at, is_current and evaluates_superseded_report. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact authority business key filter.",
+          "nullable": true,
+          "name": "determination_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional report business key filter.",
+          "nullable": true,
+          "name": "report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional ISSUED or WITHDRAWN filter.",
+          "enum": [
+            "ISSUED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determinations": [
+              {
+                "determination_id": "DET-SWQ-2026-0042",
+                "version": 1,
+                "supersedes_version": null,
+                "report_id": "PRET-NSL-2026-06",
+                "report_version": 1,
+                "account_id": "ACCT-PRET-0142",
+                "facility_name": "Northshore Textile Services",
+                "determination": "NONCOMPLIANT",
+                "finding_codes": [
+                  "OIL_GREASE_EXCEEDANCE"
+                ],
+                "corrective_action_due_date": "2026-07-15",
+                "status": "ISSUED",
+                "issued_at": "2026-06-20T15:00:00Z",
+                "received_at": "2026-06-20T15:05:00Z",
+                "is_current": true,
+                "evaluates_superseded_report": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "Invalid determination filter; no state changed.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_exchange_requests",
+      "goal": "Discover imported exchange-request versions, their currentness and processing state before previewing or exporting a movement.",
+      "behavior": "Returns exchange-request records newest first. Filters by exchange_id, site_id and current_only; current_only=true returns only the highest version for each exchange_id. Each row retains every wire field plus received_at, processing_state and is_current. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact customer business key filter.",
+          "nullable": true,
+          "name": "exchange_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional SITE-HARB-01 or SITE-LAKE-04 filter.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each exchange_id. Defaults to false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exchange_requests": [
+              {
+                "exchange_id": "EXC-HARB-2026-0042",
+                "version": 1,
+                "supersedes_version": null,
+                "site_id": "SITE-HARB-01",
+                "site_name": "Harborview Regional Medical Center",
+                "service_date": "2026-06-16",
+                "pickup_window_start": "2026-06-16T13:00:00Z",
+                "pickup_window_end": "2026-06-16T15:00:00Z",
+                "soiled_cart_count": 12,
+                "soiled_estimated_weight_lb": 840.5,
+                "linen_categories": [
+                  "BED_LINEN",
+                  "TERRY",
+                  "PATIENT_GOWNS"
+                ],
+                "clean_cart_count_requested": 12,
+                "status": "REQUESTED",
+                "requested_at": "2026-06-15T12:30:00Z",
+                "received_at": "2026-06-15T13:00:00Z",
+                "processing_state": "RECEIVED",
+                "is_current": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "Invalid exchange-request filter; no state changed.",
+              "field": "site_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_movements",
+      "goal": "Read transport-request version history together with the courier confirmations, soiled intakes and staging reservations for each movement.",
+      "behavior": "Returns movement groups filtered by movement_id, exchange_id, site_id or current transport status. Each group contains transport_requests with every wire field plus is_current, delivery_confirmations with every wire field plus received_at and is_current, soiled_intakes with all intake fields, and staging with all staging fields. All versions are returned unless a filter excludes them. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact movement business key filter.",
+          "nullable": true,
+          "name": "movement_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exchange business key filter.",
+          "nullable": true,
+          "name": "exchange_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional SITE-HARB-01 or SITE-LAKE-04 filter.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional current transport status filter, SCHEDULED or CANCELLED.",
+          "enum": [
+            "SCHEDULED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "movements": [
+              {
+                "movement_id": "MOV-NSL-2026-0318",
+                "transport_requests": [
+                  {
+                    "movement_id": "MOV-NSL-2026-0318",
+                    "version": 1,
+                    "supersedes_version": null,
+                    "plant_id": "PLANT-NSL-01",
+                    "site_id": "SITE-HARB-01",
+                    "site_name": "Harborview Regional Medical Center",
+                    "exchange_id": "EXC-HARB-2026-0042",
+                    "exchange_version": 1,
+                    "service_date": "2026-06-16",
+                    "pickup_window_start": "2026-06-16T13:00:00Z",
+                    "pickup_window_end": "2026-06-16T15:00:00Z",
+                    "soiled_cart_count": 12,
+                    "soiled_estimated_weight_lb": 840.5,
+                    "clean_cart_count": 12,
+                    "clean_weight_lb": 792.0,
+                    "linen_categories": [
+                      "BED_LINEN",
+                      "TERRY",
+                      "PATIENT_GOWNS"
+                    ],
+                    "status": "SCHEDULED",
+                    "issued_at": "2026-06-15T16:40:00Z",
+                    "is_current": true
+                  }
+                ],
+                "delivery_confirmations": [
+                  {
+                    "confirmation_id": "DC-TPLC-2026-0912",
+                    "version": 1,
+                    "supersedes_version": null,
+                    "movement_id": "MOV-NSL-2026-0318",
+                    "movement_version": 1,
+                    "exchange_id": "EXC-HARB-2026-0042",
+                    "exchange_version": 1,
+                    "leg": "SOILED_TO_PLANT",
+                    "service_date": "2026-06-16",
+                    "pickup_site_id": "SITE-HARB-01",
+                    "pickup_site_name": "Harborview Regional Medical Center",
+                    "delivery_site_id": "PLANT-NSL-01",
+                    "delivery_site_name": "Northshore Textile Services Plant",
+                    "cart_count": 12,
+                    "pickup_event_time": "2026-06-16T14:05:00Z",
+                    "pickup_weight_lb": 840.5,
+                    "delivery_event_time": "2026-06-16T15:10:00Z",
+                    "delivery_weight_lb": 838.0,
+                    "signed_by": "M. Chen",
+                    "condition": "OK",
+                    "status": "DELIVERED",
+                    "recorded_at": "2026-06-16T15:18:00Z",
+                    "received_at": "2026-06-16T15:20:00Z",
+                    "is_current": true
+                  }
+                ],
+                "soiled_intakes": [
+                  {
+                    "intake_id": "INT-NSL-2026-0001",
+                    "confirmation_id": "DC-TPLC-2026-0912",
+                    "confirmation_version": 1,
+                    "movement_id": "MOV-NSL-2026-0318",
+                    "movement_version": 1,
+                    "exchange_id": "EXC-HARB-2026-0042",
+                    "exchange_version": 1,
+                    "dock_weight_lb": 839.0,
+                    "cart_count_received": 12,
+                    "condition": "OK",
+                    "discrepancy_lb": 1.0,
+                    "notes": null,
+                    "status": "ACTIVE",
+                    "recorded_at": "2026-06-16T15:35:00Z",
+                    "voided_at": null,
+                    "stale": false
+                  }
+                ],
+                "staging": [
+                  {
+                    "staging_id": "STG-NSL-2026-0001",
+                    "movement_id": "MOV-NSL-2026-0318",
+                    "movement_version": 1,
+                    "clean_cart_count": 12,
+                    "category_allocations": [
+                      {
+                        "category": "BED_LINEN",
+                        "weight_lb": 264.0
+                      },
+                      {
+                        "category": "TERRY",
+                        "weight_lb": 264.0
+                      },
+                      {
+                        "category": "PATIENT_GOWNS",
+                        "weight_lb": 264.0
+                      }
+                    ],
+                    "status": "STAGED",
+                    "created_at": "2026-06-15T16:40:00Z",
+                    "closed_at": null
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "Invalid movement filter; no state changed.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pretreatment_reports",
+      "goal": "Read pretreatment drafts and submitted report versions with their local certification fields and currentness for audit and correction decisions.",
+      "behavior": "Returns reports filtered by report_id. Drafts are included when include_drafts=true; each row has report_id, version (null for a draft), supersedes_version, account_id, facility_name, reporting_period_start, reporting_period_end, sampled_at, flow_mgd, ph, bod5_mg_l, tss_mg_l, oil_grease_mg_l, status, submitted_at, submitted_by, certification_acknowledged, drafted_at and is_current. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact report key filter.",
+          "nullable": true,
+          "name": "report_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true (the default), unsent DRAFT rows are included.",
+          "nullable": true,
+          "name": "include_drafts",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reports": [
+              {
+                "report_id": "PRET-NSL-2026-06",
+                "version": 1,
+                "supersedes_version": null,
+                "account_id": "ACCT-PRET-0142",
+                "facility_name": "Northshore Textile Services",
+                "reporting_period_start": "2026-06-01",
+                "reporting_period_end": "2026-06-30",
+                "sampled_at": "2026-06-10T14:20:00Z",
+                "flow_mgd": 0.045,
+                "ph": 7.8,
+                "bod5_mg_l": 210.0,
+                "tss_mg_l": 185.0,
+                "oil_grease_mg_l": 12.4,
+                "status": "SUBMITTED",
+                "submitted_at": "2026-06-15T16:00:00Z",
+                "submitted_by": "Northshore Textile Services Operations Manager",
+                "certification_acknowledged": true,
+                "drafted_at": "2026-06-15T13:00:00Z",
+                "is_current": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "Invalid report filter; no state changed.",
+              "field": "report_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_wash_batches",
+      "goal": "Read current or historical wash-batch revisions and their pool-relevant results for audit and correction.",
+      "behavior": "Returns batch revisions filtered by batch_id, source_intake_id or quality_result. By default only each batch_id's current revision is returned; include_history=true returns all revisions. Each row retains batch_id, revision, supersedes_revision, batch_date, source_intake_ids, category_mix, soiled_weight_in_lb, clean_weight_out_lb, yield_pct, formula_code, quality_result, rewash_of_batch_id, checker, released_at, is_current and evidence_stale. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact batch key filter.",
+          "nullable": true,
+          "name": "batch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional intake_id filter.",
+          "nullable": true,
+          "name": "source_intake_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional PASS, REWASH or HOLD filter.",
+          "enum": [
+            "PASS",
+            "REWASH",
+            "HOLD"
+          ],
+          "nullable": true,
+          "name": "quality_result",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return every revision instead of current revisions only.",
+          "nullable": true,
+          "name": "include_history",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "wash_batches": [
+              {
+                "batch_id": "WB-NSL-2026-0001",
+                "revision": 1,
+                "supersedes_revision": null,
+                "batch_date": "2026-06-16",
+                "source_intake_ids": [
+                  "INT-NSL-2026-0001"
+                ],
+                "category_mix": [
+                  "BED_LINEN",
+                  "PATIENT_GOWNS",
+                  "TERRY"
+                ],
+                "soiled_weight_in_lb": 839.0,
+                "clean_weight_out_lb": 780.0,
+                "yield_pct": 92.9,
+                "formula_code": "WF-HLTH-01",
+                "quality_result": "PASS",
+                "rewash_of_batch_id": null,
+                "checker": "A. Patel",
+                "released_at": "2026-06-16T17:00:00Z",
+                "is_current": true,
+                "evidence_stale": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "Invalid wash-batch filter; no state changed.",
+              "field": "quality_result"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_movement",
+      "goal": "Read-only check of whether a cited exchange-request version can be dispatched with an intended clean cart count, showing pool availability, resulting staging weight and blocking reasons.",
+      "behavior": "Looks up the exact exchange_id and exchange_version. Computes clean_weight_lb as intended_clean_cart_count multiplied by 66.0 lb and rounded to one decimal, and equal-splits that weight across linen_categories with one-decimal rounding and remainder to the first category. Returns can_export false with blocking_reasons codes when the version is missing, not current, not REQUESTED, service_date outside season, pickup window end at or before current_time, intended count below 1 or above clean_cart_count_requested, any current non-CANCELLED movement already exists for the exchange_id, or any category has insufficient available pool weight. No reservation or other state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exchange business key from list_exchange_requests.",
+          "name": "exchange_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact exchange version to assess.",
+          "name": "exchange_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Intended clean cart count, normally 1 through the requested count.",
+          "name": "intended_clean_cart_count",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exchange_id": "EXC-HARB-2026-0042",
+            "exchange_version": 1,
+            "site_id": "SITE-HARB-01",
+            "service_date": "2026-06-16",
+            "pickup_window_start": "2026-06-16T13:00:00Z",
+            "pickup_window_end": "2026-06-16T15:00:00Z",
+            "requested_clean_cart_count": 12,
+            "intended_clean_cart_count": 12,
+            "computed_clean_weight_lb": 792.0,
+            "category_allocations": [
+              {
+                "category": "BED_LINEN",
+                "weight_lb": 264.0
+              },
+              {
+                "category": "TERRY",
+                "weight_lb": 264.0
+              },
+              {
+                "category": "PATIENT_GOWNS",
+                "weight_lb": 264.0
+              }
+            ],
+            "pool_available_by_category": {
+              "BED_LINEN": 5000.0,
+              "TERRY": 3000.0,
+              "PATIENT_GOWNS": 1500.0,
+              "SCRUBS": 1000.0,
+              "TABLE_LINEN": 1200.0
+            },
+            "can_export": true,
+            "blocking_reasons": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "Exchange request version not found; no state changed.",
+              "field": "exchange_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_soiled_intake",
+      "goal": "Record the plant's dock measurement against a current SOILED_TO_PLANT DELIVERED confirmation so the soiled linen becomes available for a wash batch.",
+      "behavior": "Requires confirmation_id and confirmation_version to identify the current SOILED_TO_PLANT confirmation with status DELIVERED, whose movement version is the current transport version. Refuses when an ACTIVE intake already exists for that confirmation version. dock_weight_lb and cart_count_received must be non-negative. The tool derives the only admissible condition from unrounded values: cart direction SHORT/OVER when cart_count_received is below/above confirmation.cart_count; weight direction SHORT/OVER when dock_weight_lb is more than the local tolerance max(5.0 lb, 1% of confirmation.delivery_weight_lb) below/above that delivery weight; no direction on either → OK; both directions agree → SHORT or OVER; both directions present and disagreeing → EXCEPTION. The supplied condition must equal that derived value exactly in both directions: OK is refused when any direction is present, SHORT or OVER is refused when the evidence points the other way or sits inside the tolerance, and EXCEPTION is refused unless the cart and weight directions genuinely conflict. notes is required when the condition is EXCEPTION or the absolute discrepancy exceeds the tolerance, and is otherwise optional. Computes discrepancy_lb as dock_weight_lb minus confirmation.delivery_weight_lb rounded to one decimal, creates an ACTIVE intake, sets the exchange version processing_state to INTAKE_RECORDED, and returns the intake. No pool effect.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Confirmation business key from list_movements.",
+          "name": "confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current SOILED_TO_PLANT DELIVERED confirmation version.",
+          "name": "confirmation_version",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Plant-measured decimal pounds; non-negative.",
+          "name": "dock_weight_lb",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative integer carts received at the dock.",
+          "name": "cart_count_received",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OK, SHORT, OVER or EXCEPTION, exactly the condition the dock measurements dictate; DAMAGED is never recorded at the dock.",
+          "enum": [
+            "OK",
+            "SHORT",
+            "OVER",
+            "EXCEPTION"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional note; required for a weight discrepancy beyond tolerance and for EXCEPTION.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "intake_id": "INT-NSL-2026-0001",
+            "confirmation_id": "DC-TPLC-2026-0912",
+            "confirmation_version": 1,
+            "movement_id": "MOV-NSL-2026-0318",
+            "movement_version": 1,
+            "exchange_id": "EXC-HARB-2026-0042",
+            "exchange_version": 1,
+            "dock_weight_lb": 839.0,
+            "cart_count_received": 12,
+            "condition": "OK",
+            "discrepancy_lb": 1.0,
+            "notes": null,
+            "status": "ACTIVE",
+            "recorded_at": "2026-06-16T15:35:00Z",
+            "voided_at": null,
+            "stale": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONDITION_CONTRADICTS_MEASUREMENT",
+              "message": "The supplied condition does not match the condition derived from the cart and weight evidence; no state changed.",
+              "field": "condition"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_wash_batch",
+      "goal": "Create the first revision of a wash batch from active intake evidence, validate the formula and quality result, and release clean weight only on PASS.",
+      "behavior": "Validates batch_date within season and not after the America/Chicago local current date. source_intake_ids must be non-empty; each must be ACTIVE, not stale, and not listed by another batch's current revision, except that intakes listed by the current REWASH batch named in rewash_of_batch_id stay available to this successor batch. soiled_weight_in_lb is the sum of their dock weights rounded to one decimal; category_mix is the sorted union of their exchange categories. formula_code must exist and apply to every category; if the mix contains PATIENT_GOWNS or SCRUBS the formula must be hygienic_validated. clean_weight_out_lb must be positive and not greater than soiled_weight_in_lb; yield_pct is clean divided by soiled times 100, rounded to one decimal. quality_result must be HOLD or REWASH when any source intake has condition EXCEPTION or its cited confirmation has condition DAMAGED or EXCEPTION. A supplied rewash_of_batch_id must reference a current REWASH batch; that predecessor stays readable, contributes no pool weight, keeps sharing those intakes, and can never later become PASS. PASS adds clean weight to the pool, equal-split across category_mix with one-decimal rounding and remainder to the first category, and sets released_at=current_time; HOLD and REWASH add no pool weight and released_at is null. Creates revision 1 with a generated WB-NSL-2026-#### batch_id, sets each consumed exchange version processing_state CLOSED, and returns the batch.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "Non-empty array of ACTIVE, current, unconsumed intake_id values.",
+          "items": {
+            "type": "string"
+          },
+          "name": "source_intake_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago wash date YYYY-MM-DD within the season and not in the future.",
+          "name": "batch_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Positive decimal pounds not greater than the soiled input weight.",
+          "name": "clean_weight_out_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WF-HLTH-01, WF-HTL-02, WF-HTL-03 or WF-SCRUB-04; must cover every category.",
+          "name": "formula_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS, REWASH or HOLD.",
+          "enum": [
+            "PASS",
+            "REWASH",
+            "HOLD"
+          ],
+          "name": "quality_result",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Printed name of the operator checking quality.",
+          "name": "checker",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional current REWASH batch_id that this successor batch replaces.",
+          "nullable": true,
+          "name": "rewash_of_batch_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batch_id": "WB-NSL-2026-0001",
+            "revision": 1,
+            "supersedes_revision": null,
+            "batch_date": "2026-06-16",
+            "source_intake_ids": [
+              "INT-NSL-2026-0001"
+            ],
+            "category_mix": [
+              "BED_LINEN",
+              "PATIENT_GOWNS",
+              "TERRY"
+            ],
+            "soiled_weight_in_lb": 839.0,
+            "clean_weight_out_lb": 780.0,
+            "yield_pct": 92.9,
+            "formula_code": "WF-HLTH-01",
+            "quality_result": "PASS",
+            "rewash_of_batch_id": null,
+            "checker": "A. Patel",
+            "released_at": "2026-06-16T17:00:00Z",
+            "is_current": true,
+            "evidence_stale": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FORMULA_NOT_APPLICABLE",
+              "message": "Wash formula does not cover the batch category mix; no state changed.",
+              "field": "formula_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_wash_batch",
+      "goal": "Release a HOLD wash batch to PASS after inspection, adding its clean weight to the pool through a new batch revision.",
+      "behavior": "Finds the current revision by batch_id; it must have quality_result HOLD and evidence_stale false. Creates the next revision with the same batch_date, source intakes, weights, formula and rewash link, quality_result PASS, released_at=current_time, and supersedes_revision equal to the prior revision. Adds the clean weight to the pool, equal-split across category_mix with one-decimal rounding and remainder to the first category. Returns the new current batch revision. Any revision whose current quality_result is PASS, REWASH, stale or already superseded is refused without write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Batch key of the current HOLD batch.",
+          "name": "batch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Printed name of the operator inspecting and releasing the batch.",
+          "name": "checker",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "batch_id": "WB-NSL-2026-0002",
+            "revision": 2,
+            "supersedes_revision": 1,
+            "batch_date": "2026-06-17",
+            "source_intake_ids": [
+              "INT-NSL-2026-0002"
+            ],
+            "category_mix": [
+              "BED_LINEN",
+              "TERRY"
+            ],
+            "soiled_weight_in_lb": 510.0,
+            "clean_weight_out_lb": 470.0,
+            "yield_pct": 92.2,
+            "formula_code": "WF-HLTH-01",
+            "quality_result": "PASS",
+            "rewash_of_batch_id": null,
+            "checker": "A. Patel",
+            "released_at": "2026-06-17T18:00:00Z",
+            "is_current": true,
+            "evidence_stale": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_ON_HOLD",
+              "message": "Only a current HOLD batch can be released; no state changed.",
+              "field": "batch_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_pretreatment_draft",
+      "goal": "Create or replace the single unsent pretreatment draft for a calendar-month reporting period before export.",
+      "behavior": "Validates reporting_period_start and reporting_period_end are the first and last day of the same calendar month within 2026-06-01 through 2026-09-30; derives report_id as PRET-NSL-YYYY-MM from the start month; requires sampled_at inside that period and not after current_time; requires flow_mgd non-negative, ph from 0 through 14, and BOD5, TSS and oil-and-grease values non-negative. Creates or replaces one DRAFT for report_id with version null, status DRAFT, account_id ACCT-PRET-0142, facility_name Northshore Textile Services, drafted_at=current_time. Submitted versions are unaffected. Returns the draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "First day of one in-season calendar month, YYYY-MM-DD.",
+          "name": "reporting_period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last day of the same calendar month, YYYY-MM-DD.",
+          "name": "reporting_period_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC grab-sample instant inside the period.",
+          "name": "sampled_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal million gallons per day; non-negative.",
+          "name": "flow_mgd",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal grab-sample pH from 0 through 14, never an average.",
+          "name": "ph",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal milligrams per litre BOD5; non-negative.",
+          "name": "bod5_mg_l",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal milligrams per litre total suspended solids; non-negative.",
+          "name": "tss_mg_l",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal milligrams per litre oil and grease; non-negative.",
+          "name": "oil_grease_mg_l",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "PRET-NSL-2026-06",
+            "version": null,
+            "supersedes_version": null,
+            "account_id": "ACCT-PRET-0142",
+            "facility_name": "Northshore Textile Services",
+            "reporting_period_start": "2026-06-01",
+            "reporting_period_end": "2026-06-30",
+            "sampled_at": "2026-06-10T14:20:00Z",
+            "flow_mgd": 0.045,
+            "ph": 7.8,
+            "bod5_mg_l": 210.0,
+            "tss_mg_l": 185.0,
+            "oil_grease_mg_l": 12.4,
+            "status": "DRAFT",
+            "submitted_at": null,
+            "submitted_by": null,
+            "certification_acknowledged": false,
+            "drafted_at": "2026-06-15T13:00:00Z",
+            "is_current": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REPORTING_PERIOD",
+              "message": "Reporting period must be exactly one in-season calendar month; no state changed.",
+              "field": "reporting_period_end"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_soiled_intake",
+      "goal": "Void a mistaken intake so it can be re-recorded against the correct current confirmation without editing received peer evidence.",
+      "behavior": "Finds an ACTIVE intake by intake_id. Refuses if any current wash-batch revision lists it in source_intake_ids. Sets status VOID and voided_at=current_time; leaves all measured values readable. Returns the updated intake.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Intake key from record_soiled_intake or list_movements.",
+          "name": "intake_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "intake_id": "INT-NSL-2026-0001",
+            "confirmation_id": "DC-TPLC-2026-0912",
+            "confirmation_version": 1,
+            "movement_id": "MOV-NSL-2026-0318",
+            "movement_version": 1,
+            "exchange_id": "EXC-HARB-2026-0042",
+            "exchange_version": 1,
+            "dock_weight_lb": 839.0,
+            "cart_count_received": 12,
+            "condition": "OK",
+            "discrepancy_lb": 1.0,
+            "notes": null,
+            "status": "VOID",
+            "recorded_at": "2026-06-16T15:35:00Z",
+            "voided_at": "2026-06-16T16:00:00Z",
+            "stale": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INTAKE_CONSUMED",
+              "message": "A current wash batch consumes this intake; correct the batch first. No state changed.",
+              "field": "intake_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

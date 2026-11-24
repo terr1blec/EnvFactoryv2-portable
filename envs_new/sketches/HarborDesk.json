@@ -1,0 +1,2133 @@
+{
+  "name": "HarborDesk",
+  "description": "HarborDesk is HarborCloud's Tier-2 support console, where the Portland, Maine duty manager owns customer accounts, verified contacts, cases and case messages, sends versioned escalation, incident-referral and commitment-review handoffs, and receives engineering findings, incident status, credit decisions and credit memos.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Account",
+      "role": "HarborDesk-owned customer account and its assigned support-plan reference; the authoritative party key for every case and peer wire.",
+      "visibility": "direct",
+      "lifecycle": "list_accounts reads accounts with contacts; assign_plan changes plan_id; open_case snapshots account_name and plan_id onto a new case. Opening assignments: ACCT-1001 PLAN-CORE, ACCT-1002 PLAN-BUSINESS, ACCT-1003 PLAN-CORE, ACCT-1004 PLAN-BUSINESS, ACCT-1005 PLAN-MISSION. Changing an account plan does not alter any existing case's plan_id snapshot.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Authoritative account identifier ACCT-1001 through ACCT-1005."
+        },
+        {
+          "name": "account_name",
+          "type": "string",
+          "description": "Snapshot display label; account_id is authoritative and a rename never rewrites a sent wire."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Assigned support plan: PLAN-CORE, PLAN-BUSINESS or PLAN-MISSION."
+        }
+      ]
+    },
+    {
+      "name": "Contact",
+      "role": "HarborDesk-owned verified contact at a customer account; a case names exactly one requesting contact.",
+      "visibility": "direct",
+      "lifecycle": "list_accounts exposes contacts; create_contact adds a contact; update_contact corrects name, email or agent-attested verification. Opening contacts CNT-1001 through CNT-1005 are the low-verified primary support contacts for ACCT-1001 through ACCT-1005; CASE-2026-0408 uses CNT-1002, CASE-2026-0412 uses CNT-1004 and CASE-2026-0417 uses CNT-1005.",
+      "fields": [
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Local contact identifier CNT-####."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Account the contact belongs to."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Contact display name."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact email address."
+        },
+        {
+          "name": "verification_method",
+          "type": "string",
+          "description": "Agent-settable verification: none or low only; sso, embed and full are refused."
+        },
+        {
+          "name": "verified_at",
+          "type": "string",
+          "description": "Timezone-aware instant of low verification; null for none."
+        }
+      ]
+    },
+    {
+      "name": "Case",
+      "role": "HarborDesk-owned support case carrying customer-visible and internal messages, severity, component, resolution and the one-way incident link.",
+      "visibility": "direct",
+      "lifecycle": "open_case creates; update_case corrects editable facts; add_case_message appends messages; resolve_case makes the case resolved; list_cases and get_case read. Subject, description, severity and component stay editable only while every escalation version and referral version naming the case has status WITHDRAWN, so retiring a reference unlocks the correction and any replacement escalation or referral is exported under a new business ID; opened_at and resolution_notes freeze once any review request version exists for the case. Opening cases are CASE-2026-0412 (ACCT-1004/CNT-1004, PLAN-BUSINESS, SEV-2, object-storage, opened 2026-09-14T12:20:00Z), CASE-2026-0408 (ACCT-1002/CNT-1002, PLAN-BUSINESS, SEV-3, object-storage, opened 2026-09-14T12:35:00Z) and CASE-2026-0417 (ACCT-1005/CNT-1005, PLAN-MISSION, SEV-2, object-storage, opened 2026-09-14T12:50:00Z); all are open with no messages and null resolved_at, resolution_notes and incident_id. Resolution is terminal in this console; incident resolution never resolves a case.",
+      "fields": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Local case identifier CASE-2026-####."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Account identifier; authoritative party key."
+        },
+        {
+          "name": "account_name",
+          "type": "string",
+          "description": "Account-name snapshot taken when the case was opened."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Account plan snapshot at case opening; PLAN-CORE, PLAN-BUSINESS or PLAN-MISSION."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "SEV-1, SEV-2, SEV-3 or SEV-4; correctable only while no non-withdrawn escalation or referral names the case."
+        },
+        {
+          "name": "component",
+          "type": "string",
+          "description": "object-storage, compute, api-gateway, identity or reporting; same correction lock as severity."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Case subject supplied at opening; same correction lock as severity."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Reported symptom description supplied at opening; same correction lock as severity."
+        },
+        {
+          "name": "requester_contact_id",
+          "type": "string",
+          "description": "The one contact at the account who requested support."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "Timezone-aware instant the case opened; not after current_time; correctable only while no review request version exists."
+        },
+        {
+          "name": "resolved_at",
+          "type": "string",
+          "description": "Timezone-aware instant set by resolve_case to current_time; null while open."
+        },
+        {
+          "name": "resolution_notes",
+          "type": "string",
+          "description": "Resolution statement supplied by resolve_case; correctable only on a resolved case with no review request version."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Watchtower incident ID populated only by import_incident_status through a referral HarborDesk exported; once set it is never cleared, otherwise null."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open or resolved; no other case status is used and resolved is terminal."
+        },
+        {
+          "name": "messages",
+          "type": "array",
+          "description": "CaseMessage objects with message_id, author (operator or contact), body, visibility (public or internal), created_at and nullable credit_memo_id."
+        }
+      ]
+    },
+    {
+      "name": "Escalation",
+      "role": "HarborDesk-produced request for Shipyard engineering triage; not a defect finding.",
+      "visibility": "direct",
+      "lifecycle": "export_escalation creates version 1 or a later correction/withdrawal while the current version is OPEN; get_case reads every held version. account_name, severity and component are re-snapshotted from the case at each send, and case severity/component can change only after every referencing escalation is withdrawn, so a corrected severity reaches Shipyard through a new escalation_id. Opening: ESC-2026-0007 v1 only, OPEN, supersedes_version null, CASE-2026-0412, ACCT-1004, Pine State Utilities, SEV-2, object-storage, summary 'Multipart uploads to us-east object storage fail with HTTP 503 for roughly 18% of requests, and single-part uploads succeed.', observed_at 2026-09-14T12:18:00Z, created_at 2026-09-14T12:55:00Z; no finding exists for it.",
+      "fields": [
+        {
+          "name": "escalation_id",
+          "type": "string",
+          "description": "Stable business identifier ESC-2026-####; WITHDRAWN is final for the ID."
+        },
+        {
+          "name": "escalation_version",
+          "type": "integer",
+          "description": "Version starting at 1; highest held version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately prior version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN or WITHDRAWN."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case the escalation requests triage for; immutable across versions."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Case account identifier; immutable across versions."
+        },
+        {
+          "name": "account_name",
+          "type": "string",
+          "description": "Account-name snapshot taken from the case at send time."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "Case severity snapshot at send time; SEV-1 through SEV-4."
+        },
+        {
+          "name": "component",
+          "type": "string",
+          "description": "Case component snapshot; immutable across versions."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Engineering triage summary; correctable by a new version while OPEN."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "Original symptom instant; supplied once and retained on every correction."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timezone-aware instant this version was sent."
+        }
+      ]
+    },
+    {
+      "name": "IncidentReferral",
+      "role": "HarborDesk-produced request that Watchtower consider a multi-account incident; it does not create an incident.",
+      "visibility": "direct",
+      "lifecycle": "export_incident_referral creates version 1 or a later correction/withdrawal while the current version is OPEN; get_case reads every held version. No referral exists at opening; REF-2026-0014 is a future example exported normally. Withdrawing the referral retires its hold on the listed cases' severity, subject and component so the operator can correct them and export a replacement under a new referral_id.",
+      "fields": [
+        {
+          "name": "referral_id",
+          "type": "string",
+          "description": "Stable business identifier REF-2026-####; WITHDRAWN is final for the ID."
+        },
+        {
+          "name": "referral_version",
+          "type": "integer",
+          "description": "Version starting at 1; highest held version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately prior version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN or WITHDRAWN."
+        },
+        {
+          "name": "referred_at",
+          "type": "string",
+          "description": "Timezone-aware instant this referral version was sent."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "SEV-1 through SEV-4; correctable by a new version."
+        },
+        {
+          "name": "component",
+          "type": "string",
+          "description": "Affected component; immutable across versions."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Referral symptom summary; correctable by a new version."
+        },
+        {
+          "name": "first_seen_at",
+          "type": "string",
+          "description": "Earliest observed symptom instant; supplied once and retained on every correction."
+        },
+        {
+          "name": "affected_account_ids",
+          "type": "array",
+          "description": "Unordered set of exact account IDs affected; must equal the accounts of case_ids."
+        },
+        {
+          "name": "case_ids",
+          "type": "array",
+          "description": "Unordered set of exact case IDs HarborDesk links to the referral; correctable by a new version."
+        }
+      ]
+    },
+    {
+      "name": "EngineeringFinding",
+      "role": "Shipyard's engineering evidence received verbatim by HarborDesk; not a credit decision.",
+      "visibility": "direct",
+      "lifecycle": "import_engineering_finding stores every received version; get_case reads them for the finding's case. No finding exists at opening; FIND-2026-0031 is future. HarborDesk's current finding is the highest version it has received, which may lag Shipyard's latest if a later version was exported only to Watchtower. A correction of case severity does not retroactively change a finding because the finding cites the exact escalation_version it triaged.",
+      "fields": [
+        {
+          "name": "finding_id",
+          "type": "string",
+          "description": "Stable Shipyard business identifier FIND-2026-####."
+        },
+        {
+          "name": "finding_version",
+          "type": "integer",
+          "description": "Version starting at 1; highest received version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately prior version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "TRIAGED, WORKAROUND_AVAILABLE, FIX_SCHEDULED, RESOLVED, NOT_A_DEFECT or WITHDRAWN."
+        },
+        {
+          "name": "escalation_id",
+          "type": "string",
+          "description": "Escalation ID this finding triaged."
+        },
+        {
+          "name": "escalation_version",
+          "type": "integer",
+          "description": "Exact escalation version triaged; later escalation versions do not change this finding."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case from the cited escalation."
+        },
+        {
+          "name": "defect_ref",
+          "type": "string",
+          "description": "Defect reference; null for TRIAGED and NOT_A_DEFECT, non-null for identified-defect states, may remain on WITHDRAWN."
+        },
+        {
+          "name": "finding_summary",
+          "type": "string",
+          "description": "Engineering finding summary."
+        },
+        {
+          "name": "workaround",
+          "type": "string",
+          "description": "Workaround text; null when none is available; never a fix or ship date."
+        },
+        {
+          "name": "fix_version",
+          "type": "string",
+          "description": "Fix version; null until FIX_SCHEDULED or RESOLVED, non-null for those states."
+        },
+        {
+          "name": "target_release_date",
+          "type": "string",
+          "description": "Calendar date in America/New_York; null until FIX_SCHEDULED or RESOLVED."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Timezone-aware instant of this Shipyard version."
+        }
+      ]
+    },
+    {
+      "name": "IncidentStatus",
+      "role": "Watchtower's incident state received verbatim by HarborDesk; only Watchtower assigns incident_id and changes status.",
+      "visibility": "direct",
+      "lifecycle": "import_incident_status stores every received version and links cases named by the referenced referral; get_case reads the statuses tied to its cases, and list_incident_statuses reads every held version including those with a null referral_id that link no case. No incident exists at opening; INC-2026-0029 is future. A later version may reopen a resolved incident by setting resolved_at back to null; prior versions remain readable.",
+      "fields": [
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Watchtower business identifier INC-2026-####."
+        },
+        {
+          "name": "status_version",
+          "type": "integer",
+          "description": "Version starting at 1; highest held version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately prior version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "INVESTIGATING, IDENTIFIED, MONITORING or RESOLVED."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "SEV-1 through SEV-4."
+        },
+        {
+          "name": "affected_components",
+          "type": "array",
+          "description": "Unordered set of component codes."
+        },
+        {
+          "name": "impact_summary",
+          "type": "string",
+          "description": "Current customer-impact statement from Watchtower."
+        },
+        {
+          "name": "started_at",
+          "type": "string",
+          "description": "Timezone-aware incident start instant."
+        },
+        {
+          "name": "resolved_at",
+          "type": "string",
+          "description": "Null until RESOLVED; null again only when a later version reopens the incident."
+        },
+        {
+          "name": "referral_id",
+          "type": "string",
+          "description": "Linked HarborDesk referral ID, or null when the incident is not linked to a referral."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Timezone-aware instant of this Watchtower version."
+        }
+      ]
+    },
+    {
+      "name": "CommitmentReviewRequest",
+      "role": "HarborDesk-produced claim for Covenant review of a resolved case; not an approval.",
+      "visibility": "direct",
+      "lifecycle": "export_commitment_review creates a submitted request and later corrects, withdraws or resubmits it by version; get_case reads every held version. No review request exists at opening; SLA-2026-0088 is future. A request requires a resolved case and copies the case's authoritative opened_at, resolved_at, plan and incident link; resolution is not evidence of breach.",
+      "fields": [
+        {
+          "name": "review_request_id",
+          "type": "string",
+          "description": "Stable business identifier SLA-2026-####."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Version starting at 1; highest held version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately prior version."
+        },
+        {
+          "name": "request_status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Resolved case being reviewed."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Case account identifier."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Case plan snapshot."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "Case severity."
+        },
+        {
+          "name": "component",
+          "type": "string",
+          "description": "Case component."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "Case opened_at instant."
+        },
+        {
+          "name": "resolved_at",
+          "type": "string",
+          "description": "Case resolved_at instant."
+        },
+        {
+          "name": "incident_id",
+          "type": "string",
+          "description": "Case incident_id when linked, otherwise null."
+        },
+        {
+          "name": "customer_impact",
+          "type": "string",
+          "description": "Operator's statement of customer impact; correctable by a new version."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "Timezone-aware instant this request version was sent; not before resolved_at."
+        }
+      ]
+    },
+    {
+      "name": "CreditDecision",
+      "role": "Covenant's versioned SLA decision received verbatim; it authorizes Ledgerline but is not financial completion.",
+      "visibility": "direct",
+      "lifecycle": "import_credit_decision stores every received version; get_case reads them. No decision exists at opening; CRD-2026-0056 is future. The decision pins the exact review_request_version it reviewed, and SLA target and actual minutes are Covenant evidence never recomputed by HarborDesk.",
+      "fields": [
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Stable Covenant business identifier CRD-2026-####."
+        },
+        {
+          "name": "decision_version",
+          "type": "integer",
+          "description": "Version starting at 1; highest held version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately prior version."
+        },
+        {
+          "name": "review_request_id",
+          "type": "string",
+          "description": "Review request decision applies to."
+        },
+        {
+          "name": "review_request_version",
+          "type": "integer",
+          "description": "Exact reviewed version; later request versions do not retroactively change this decision."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case being decided."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Case account identifier."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "APPROVED, PARTIAL or DENIED."
+        },
+        {
+          "name": "credit_amount",
+          "type": "number",
+          "description": "Decimal USD quantized to two places; 0.00 for DENIED, positive full amount for APPROVED, positive reduced amount for PARTIAL."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "sla_target_minutes",
+          "type": "integer",
+          "description": "Covenant's SLA target evidence; read-only."
+        },
+        {
+          "name": "actual_minutes",
+          "type": "integer",
+          "description": "Covenant's measured actual minutes; read-only."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "SLA_RESPONSE_BREACH, SLA_AVAILABILITY_BREACH, GOODWILL, NO_BREACH or OUT_OF_SCOPE."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Timezone-aware instant Covenant decided."
+        }
+      ]
+    },
+    {
+      "name": "CreditMemo",
+      "role": "Ledgerline's versioned account-credit memo received verbatim; only an APPLIED memo is financial completion.",
+      "visibility": "direct",
+      "lifecycle": "import_credit_memo stores every received version; get_case reads them and add_case_message validates a cited memo. No memo exists at opening; MEMO-2026-0311 is future. A VOIDED memo is withdrawn credit and requires a correcting customer statement; HarborDesk never applies or voids a memo locally.",
+      "fields": [
+        {
+          "name": "memo_id",
+          "type": "string",
+          "description": "Stable Ledgerline business identifier MEMO-2026-####."
+        },
+        {
+          "name": "memo_version",
+          "type": "integer",
+          "description": "Version starting at 1; highest held version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately prior version."
+        },
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Credit decision memo applies to."
+        },
+        {
+          "name": "decision_version",
+          "type": "integer",
+          "description": "Exact decision version cited by this memo."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Case the credit belongs to."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Account receiving the credit."
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "description": "Decimal USD quantized to two places; matches the cited decision amount."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "APPLIED or VOIDED."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "Timezone-aware effective instant."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_case_message",
+      "goal": "Append a public customer reply or internal note to a case, including a credit confirmation that must cite the APPLIED memo.",
+      "behavior": "Preconditions: case exists, open or resolved; body non-empty; visibility is public or internal; author is operator or contact. Allocates MSG-2026-#### and sets created_at=current_time. If credit_memo_id is supplied it must identify a memo held for this case whose highest version is APPLIED; otherwise the call is refused. Stores credit_memo_id (nullable) and returns the created message. A VOIDED memo is withdrawn credit and cannot be cited.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case ID from list_cases or open_case.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Message text; must not be empty.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "public for customer-visible, internal for an internal note.",
+          "name": "visibility",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "operator for the duty manager, contact for a transcribed customer message.",
+          "name": "author",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional memo ID; when supplied its highest held version must be APPLIED for this case, so a VOIDED memo cannot be quoted as credit.",
+          "nullable": true,
+          "name": "credit_memo_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "message_id": "MSG-2026-0001",
+            "author": "operator",
+            "body": "The service credit has been applied to your account.",
+            "visibility": "public",
+            "created_at": "2026-09-14T18:50:00Z",
+            "credit_memo_id": "MEMO-2026-0311"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The request was refused.",
+              "field": "credit_memo_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "assign_plan",
+      "goal": "Assign or change an account's support plan so later new cases and their review requests snapshot the correct plan_id.",
+      "behavior": "Preconditions: account exists; plan_id is PLAN-CORE, PLAN-BUSINESS or PLAN-MISSION. Updates only account.plan_id. Existing cases retain their plan_id snapshot. Returns the account with contacts[].",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Account ID from list_accounts.",
+          "name": "account_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PLAN-CORE, PLAN-BUSINESS or PLAN-MISSION.",
+          "name": "plan_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account_id": "ACCT-1001",
+            "account_name": "Casco Bay Health",
+            "plan_id": "PLAN-BUSINESS",
+            "contacts": [
+              {
+                "contact_id": "CNT-1001",
+                "account_id": "ACCT-1001",
+                "name": "Casco Bay Health Support",
+                "email": "support@cascobayhealth.example",
+                "verification_method": "low",
+                "verified_at": "2026-09-14T13:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The request was refused.",
+              "field": "plan_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_contact",
+      "goal": "Add a verified contact at an existing account so the operator can open a case with a requester_contact_id.",
+      "behavior": "Preconditions: account exists; name and email are non-empty; verification_method is none or low. Allocates the next CNT-####. low sets verified_at to current_time; none sets it null. sso, embed and full are refused. Returns the created contact and leaves other account fields unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Account ID from list_accounts.",
+          "name": "account_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact display name; must not be empty.",
+          "name": "name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact email address; must not be empty.",
+          "name": "email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "none or low only; low records agent-attested verification at the current time, none leaves verified_at null. sso, embed and full are refused.",
+          "name": "verification_method",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contact_id": "CNT-1006",
+            "account_id": "ACCT-1001",
+            "name": "Casco Bay Health Support",
+            "email": "support@cascobayhealth.example",
+            "verification_method": "low",
+            "verified_at": "2026-09-14T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The request was refused.",
+              "field": "verification_method"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_commitment_review",
+      "goal": "Send Covenant a complete versioned review claim for a resolved case, including later corrections, withdrawals and resubmission.",
+      "behavior": "New mode: omit review_request_id and supply case_id, request_status SUBMITTED and customer_impact; the case must be resolved, have plan, severity and component, and have no other current SUBMITTED request. incident_id, opened_at, resolved_at, plan_id, account and IDs come from the case; requested_at=current_time and must be >= resolved_at. Correction mode: supply review_request_id and request_status SUBMITTED or WITHDRAWN; customer_impact omitted retains, case/account/plan/severity/component/opened_at/resolved_at/incident_id cannot change, and resubmission to SUBMITTED is refused once any credit decision cites this review_request_id. Sets request_version=prior+1 and supersedes_version to the prior version. Returns the complete wire object (payload_path empty); refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SUBMITTED for a new or active claim, or WITHDRAWN to stop a review.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "name": "request_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New claim only: a resolved case with no other current SUBMITTED request. Omit when correcting an existing request.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing review request ID to correct, withdraw or resubmit; omit to create a new business ID at version 1. Resubmitting with SUBMITTED is refused once a received credit decision cites this review_request_id, because that decision is final for the exact request version it reviewed.",
+          "nullable": true,
+          "name": "review_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Operator statement of customer impact; required for a new claim, omitted to retain on correction.",
+          "nullable": true,
+          "name": "customer_impact",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_request_id": "SLA-2026-0088",
+            "request_version": 1,
+            "supersedes_version": null,
+            "request_status": "SUBMITTED",
+            "case_id": "CASE-2026-0412",
+            "account_id": "ACCT-1004",
+            "plan_id": "PLAN-BUSINESS",
+            "severity": "SEV-2",
+            "component": "object-storage",
+            "opened_at": "2026-09-14T12:20:00Z",
+            "resolved_at": "2026-09-14T16:40:00Z",
+            "incident_id": "INC-2026-0029",
+            "customer_impact": "Scheduled batch uploads failed for 4 hours 20 minutes; no data loss reported.",
+            "requested_at": "2026-09-14T16:55:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The request was refused.",
+              "field": "case_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_escalation",
+      "goal": "Send Shipyard a complete versioned escalation wire for engineering triage, including later corrections and withdrawals.",
+      "behavior": "New mode: omit escalation_id and supply case_id, status OPEN, summary and observed_at; the case must be open and have no escalation whose current status is OPEN. Correction/withdrawal mode: supply escalation_id, omit case_id, and set status OPEN or WITHDRAWN; the current version must be OPEN, withdrawal is final for the ID, and omitted summary retains its value while observed_at is retained and a differing value is refused. account_id, account_name, severity and component are re-snapshotted from the case at send time, so a case severity corrected after every referencing escalation was withdrawn is carried by a new escalation_id; case_id, account_id and component cannot change across versions of one escalation_id. A new version is prior+1 with supersedes_version naming the prior version and created_at=current_time; observed_at must be <= current_time. Returns the complete wire object (payload_path empty); refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN for a new or corrected active escalation; WITHDRAWN retires an existing ID and is final for that ID.",
+          "enum": [
+            "OPEN",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New escalation only: an open case with no current OPEN escalation. Omit when correcting an existing escalation, because case_id cannot change across versions.",
+          "nullable": true,
+          "name": "case_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing escalation ID for a correction or withdrawal; omit to create a new business ID at version 1.",
+          "nullable": true,
+          "name": "escalation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Engineering triage summary; required for a new escalation, omitted to retain on correction.",
+          "nullable": true,
+          "name": "summary",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Original symptom instant, not after the current time; required for a new escalation, omitted to retain on correction and refused when it differs from the retained original instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "observed_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "escalation_id": "ESC-2026-0011",
+            "escalation_version": 1,
+            "supersedes_version": null,
+            "status": "OPEN",
+            "case_id": "CASE-2026-0417",
+            "account_id": "ACCT-1005",
+            "account_name": "Breakwater Analytics",
+            "severity": "SEV-2",
+            "component": "object-storage",
+            "summary": "Multipart uploads fail intermittently with HTTP 503 during peak ingestion; customer reports three failed nightly loads.",
+            "observed_at": "2026-09-14T14:10:00Z",
+            "created_at": "2026-09-14T14:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The request was refused.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_incident_referral",
+      "goal": "Send Watchtower a complete versioned referral for a multi-account symptom, including corrections and retirement.",
+      "behavior": "New mode: omit referral_id and supply status OPEN, severity, component, summary, first_seen_at, affected_account_ids and case_ids; every case must exist and affected_account_ids must equal the set of those cases' account_ids. Correction mode: supply referral_id and the new status; omitted fields retain, component cannot change, first_seen_at is retained and a differing value is refused, and a WITHDRAWN referral cannot gain another version. Withdrawing retires the referral's hold on the listed cases' severity, subject and component so they become editable again and any replacement referral needs a new referral_id. Sets referral_version=prior+1, supersedes_version to the prior version and referred_at=current_time; first_seen_at must be <= current_time. Returns the complete wire object (payload_path empty); refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN for a new or active referral; WITHDRAWN retires an existing ID and is final.",
+          "enum": [
+            "OPEN",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing referral ID to correct; omit to create a new business ID at version 1.",
+          "nullable": true,
+          "name": "referral_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SEV-1..SEV-4; required for a new referral, omitted to retain on correction.",
+          "enum": [
+            "SEV-1",
+            "SEV-2",
+            "SEV-3",
+            "SEV-4"
+          ],
+          "nullable": true,
+          "name": "severity",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Component code; required for a new referral and must equal the current value on correction, because component cannot change across versions.",
+          "enum": [
+            "object-storage",
+            "compute",
+            "api-gateway",
+            "identity",
+            "reporting"
+          ],
+          "nullable": true,
+          "name": "component",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Referral symptom summary; required new, omitted to retain.",
+          "nullable": true,
+          "name": "summary",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Earliest symptom instant, not after the current time; required new, omitted to retain and refused when it differs from the retained earliest instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "first_seen_at",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Unordered account IDs; required new, omitted to retain. Must equal the accounts of case_ids.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "affected_account_ids",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Unordered existing case IDs; required new, omitted to retain.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "case_ids",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referral_id": "REF-2026-0014",
+            "referral_version": 1,
+            "supersedes_version": null,
+            "status": "OPEN",
+            "referred_at": "2026-09-14T15:05:00Z",
+            "severity": "SEV-2",
+            "component": "object-storage",
+            "summary": "Multiple customers report intermittent 503 responses from us-east object storage; three cases are linked.",
+            "first_seen_at": "2026-09-14T12:18:00Z",
+            "affected_account_ids": [
+              "ACCT-1002",
+              "ACCT-1004",
+              "ACCT-1005"
+            ],
+            "case_ids": [
+              "CASE-2026-0408",
+              "CASE-2026-0412",
+              "CASE-2026-0417"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The request was refused.",
+              "field": "case_ids"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case",
+      "goal": "Read a case with its messages and every held version of its outbound and inbound handoff records for customer messaging, correction checks and audit.",
+      "behavior": "Read-only. Requires case_id. Returns case (including messages[]) plus arrays escalations, referrals, findings, incident_statuses, review_requests, credit_decisions and credit_memos containing every held version as exact wire objects. escalations and referrals include withdrawn and superseded versions for this case; findings are those whose case_id matches; incident_statuses are those whose incident_id equals the case's incident_id or whose referral_id matches any held referral version listing this case; review requests, decisions and memos are those whose case_id matches. current_only true keeps only the highest version held per business ID; false returns all versions. Not found is refused. Timestamps may echo equivalent UTC offsets but retain the instant.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case ID from list_cases or open_case.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest held version per business ID; default false returns every version.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_id": "CASE-2026-0412",
+              "account_id": "ACCT-1004",
+              "account_name": "Pine State Utilities",
+              "plan_id": "PLAN-BUSINESS",
+              "severity": "SEV-2",
+              "component": "object-storage",
+              "subject": "Multipart uploads fail with HTTP 503",
+              "description": "Batch uploads failing intermittently.",
+              "requester_contact_id": "CNT-1004",
+              "opened_at": "2026-09-14T12:20:00Z",
+              "resolved_at": null,
+              "resolution_notes": null,
+              "incident_id": null,
+              "status": "open",
+              "messages": []
+            },
+            "escalations": [
+              {
+                "escalation_id": "ESC-2026-0007",
+                "escalation_version": 1,
+                "supersedes_version": null,
+                "status": "OPEN",
+                "case_id": "CASE-2026-0412",
+                "account_id": "ACCT-1004",
+                "account_name": "Pine State Utilities",
+                "severity": "SEV-2",
+                "component": "object-storage",
+                "summary": "Multipart uploads to us-east object storage fail with HTTP 503 for roughly 18% of requests, and single-part uploads succeed.",
+                "observed_at": "2026-09-14T12:18:00Z",
+                "created_at": "2026-09-14T12:55:00Z"
+              }
+            ],
+            "referrals": [],
+            "findings": [],
+            "incident_statuses": [],
+            "review_requests": [],
+            "credit_decisions": [],
+            "credit_memos": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "The request was refused.",
+              "field": "case_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_credit_decision",
+      "goal": "Receive and store Covenant's complete versioned credit decision as authorization evidence for Ledgerline and customer messaging.",
+      "behavior": "Stores the decision only if review_request_id and review_request_version exist and their case/account match the decision; the version chain must be contiguous. credit_amount is two-decimal USD: DENIED exactly 0.00, PARTIAL positive and below the APPROVED amount, APPROVED positive; currency must be USD; reason_code must be one of the five. sla_target_minutes and actual_minutes are Covenant evidence and are stored unchanged, never recomputed. The decision pins review_request_version, so later request versions do not change it, and a withdrawal of the request after a decision is handled by Covenant issuing a new decision version. Exact duplicate or any existing business ID/version is refused without writes. Returns the stored wire object (payload_path empty).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Covenant decision business ID.",
+          "name": "decision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version starting at 1; the next version is the current one plus one.",
+          "name": "decision_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1, otherwise the immediately prior version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Review request ID being decided.",
+          "name": "review_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact reviewed request version that must already be held.",
+          "name": "review_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case being decided; must match the cited review request version.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Account being credited or denied; must match the cited review request version.",
+          "name": "account_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, PARTIAL or DENIED.",
+          "enum": [
+            "APPROVED",
+            "PARTIAL",
+            "DENIED"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal USD with at most two places; exactly 0 for DENIED and positive for APPROVED or PARTIAL.",
+          "name": "credit_amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "USD.",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Covenant's SLA target evidence; stored unchanged.",
+          "name": "sla_target_minutes",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Covenant's measured actual minutes; stored unchanged.",
+          "name": "actual_minutes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SLA_RESPONSE_BREACH, SLA_AVAILABILITY_BREACH, GOODWILL, NO_BREACH or OUT_OF_SCOPE.",
+          "enum": [
+            "SLA_RESPONSE_BREACH",
+            "SLA_AVAILABILITY_BREACH",
+            "GOODWILL",
+            "NO_BREACH",
+            "OUT_OF_SCOPE"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant Covenant decided.",
+          "format": "date-time",
+          "name": "decided_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_id": "CRD-2026-0056",
+            "decision_version": 1,
+            "supersedes_version": null,
+            "review_request_id": "SLA-2026-0088",
+            "review_request_version": 1,
+            "case_id": "CASE-2026-0412",
+            "account_id": "ACCT-1004",
+            "outcome": "APPROVED",
+            "credit_amount": 1840.0,
+            "currency": "USD",
+            "sla_target_minutes": 240,
+            "actual_minutes": 260,
+            "reason_code": "SLA_RESPONSE_BREACH",
+            "decided_at": "2026-09-14T18:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The request was refused.",
+              "field": "credit_amount"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_credit_memo",
+      "goal": "Receive and store Ledgerline's complete versioned memo so an APPLIED memo can be cited as financial completion or a VOIDED memo as withdrawn credit.",
+      "behavior": "Stores the memo only if decision_id and decision_version exist and their case, account, amount and currency match; the version chain must be contiguous and amount is two-decimal USD. APPLIED must cite the highest held decision version and that decision must not be DENIED; VOIDED may cite an older decision version. Exact duplicate or any existing business ID/version is refused without writes. Returns the stored wire object (payload_path empty).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ledgerline memo business ID.",
+          "name": "memo_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version starting at 1; the next version is the current one plus one.",
+          "name": "memo_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1, otherwise the immediately prior version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Decision ID the memo applies.",
+          "name": "decision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact decision version cited by the memo; it must already be held.",
+          "name": "decision_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case the credit belongs to; must match the cited decision version.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Account receiving the credit; must match the cited decision version.",
+          "name": "account_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal USD with at most two places, equal to the cited decision credit_amount.",
+          "name": "amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "USD.",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPLIED for completed credit or VOIDED for withdrawn credit. APPLIED must cite the highest held decision version and that decision must not be DENIED.",
+          "enum": [
+            "APPLIED",
+            "VOIDED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant the memo takes effect.",
+          "format": "date-time",
+          "name": "effective_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "memo_id": "MEMO-2026-0311",
+            "memo_version": 1,
+            "supersedes_version": null,
+            "decision_id": "CRD-2026-0056",
+            "decision_version": 1,
+            "case_id": "CASE-2026-0412",
+            "account_id": "ACCT-1004",
+            "amount": 1840.0,
+            "currency": "USD",
+            "status": "APPLIED",
+            "effective_at": "2026-09-14T18:42:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate",
+              "message": "The request was refused.",
+              "field": "memo_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_engineering_finding",
+      "goal": "Receive and store a complete versioned Shipyard finding so the operator can quote the workaround, defect reference and fix schedule to the customer.",
+      "behavior": "Stores the complete Shipyard finding only if the cited escalation_id/escalation_version exists and its case_id matches the finding case_id. Version 1 has supersedes_version null; later versions require the immediately prior version and a non-decreasing updated_at. Enforces status/null rules: TRIAGED and NOT_A_DEFECT have null defect_ref; FIX_SCHEDULED and RESOLVED have non-null defect_ref, fix_version and target_release_date; WORKAROUND_AVAILABLE has non-null defect_ref and null fix fields; WITHDRAWN may retain prior values. Exact duplicate or any existing business ID/version is refused without writes. Returns the stored wire object (payload_path empty).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shipyard finding business ID.",
+          "name": "finding_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version starting at 1; the next version is the current one plus one.",
+          "name": "finding_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1, otherwise the immediately prior version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TRIAGED, WORKAROUND_AVAILABLE, FIX_SCHEDULED, RESOLVED, NOT_A_DEFECT or WITHDRAWN.",
+          "enum": [
+            "TRIAGED",
+            "WORKAROUND_AVAILABLE",
+            "FIX_SCHEDULED",
+            "RESOLVED",
+            "NOT_A_DEFECT",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Escalation ID triaged by Shipyard.",
+          "name": "escalation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact escalation version triaged; a later escalation version does not change this finding.",
+          "name": "escalation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case ID of the cited escalation.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Defect reference; null for TRIAGED and NOT_A_DEFECT.",
+          "nullable": true,
+          "name": "defect_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Engineering finding summary.",
+          "name": "finding_summary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Workaround text, or null when none is available.",
+          "nullable": true,
+          "name": "workaround",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fix version; null until FIX_SCHEDULED or RESOLVED.",
+          "nullable": true,
+          "name": "fix_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date YYYY-MM-DD; null until FIX_SCHEDULED or RESOLVED.",
+          "nullable": true,
+          "format": "date",
+          "name": "target_release_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware alternate source instant for this version; must not precede the prior version's value.",
+          "format": "date-time",
+          "name": "updated_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "finding_id": "FIND-2026-0031",
+            "finding_version": 2,
+            "supersedes_version": 1,
+            "status": "WORKAROUND_AVAILABLE",
+            "escalation_id": "ESC-2026-0011",
+            "escalation_version": 1,
+            "case_id": "CASE-2026-0417",
+            "defect_ref": "HARB-4821",
+            "finding_summary": "Multipart upload handling in the object-storage gateway returns 503 when a part retry exceeds 30 seconds.",
+            "workaround": "Use single-part uploads under 5 GB until the gateway fix ships.",
+            "fix_version": null,
+            "target_release_date": null,
+            "updated_at": "2026-09-14T15:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate",
+              "message": "The request was refused.",
+              "field": "finding_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_incident_status",
+      "goal": "Receive and store Watchtower's complete incident status and link the cases named by the referenced referral.",
+      "behavior": "Stores the complete incident status only if the version chain is contiguous; if referral_id is non-null, a referral with that ID must have been exported. RESOLVED requires resolved_at; INVESTIGATING, IDENTIFIED and MONITORING require resolved_at null; started_at must be <= resolved_at when present and <= updated_at. On success, sets incident_id on every existing case listed by the referral named in referral_id; a null referral_id links no case, and links set by earlier versions are never cleared. Exact duplicate or any existing business ID/version is refused without writes. Returns the stored wire object (payload_path empty).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Watchtower incident business ID.",
+          "name": "incident_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version starting at 1; the next version is the current one plus one.",
+          "name": "status_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1, otherwise the immediately prior version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INVESTIGATING, IDENTIFIED, MONITORING or RESOLVED.",
+          "enum": [
+            "INVESTIGATING",
+            "IDENTIFIED",
+            "MONITORING",
+            "RESOLVED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SEV-1, SEV-2, SEV-3 or SEV-4.",
+          "enum": [
+            "SEV-1",
+            "SEV-2",
+            "SEV-3",
+            "SEV-4"
+          ],
+          "name": "severity",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Unordered component codes from the shared vocabulary.",
+          "items": {
+            "type": "string"
+          },
+          "name": "affected_components",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Customer-impact statement.",
+          "name": "impact_summary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware incident start instant, not after resolved_at or updated_at.",
+          "format": "date-time",
+          "name": "started_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the incident resolved; required for RESOLVED and null for every other status, including a later reopening version.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "resolved_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "A referral ID HarborDesk exported, or null when the incident is not linked.",
+          "nullable": true,
+          "name": "referral_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant of this Watchtower version.",
+          "format": "date-time",
+          "name": "updated_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "incident_id": "INC-2026-0029",
+            "status_version": 3,
+            "supersedes_version": 2,
+            "status": "IDENTIFIED",
+            "severity": "SEV-2",
+            "affected_components": [
+              "object-storage"
+            ],
+            "impact_summary": "Multipart uploads to us-east object storage fail intermittently; single-part uploads are unaffected.",
+            "started_at": "2026-09-14T12:18:00Z",
+            "resolved_at": null,
+            "referral_id": "REF-2026-0014",
+            "updated_at": "2026-09-14T15:45:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The request was refused.",
+              "field": "status_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_accounts",
+      "goal": "Discover customer account IDs, assigned plans and contact IDs needed by assign_plan, create_contact, update_contact, open_case and the case reads.",
+      "behavior": "Read-only. If account_id is omitted, returns all five accounts; otherwise returns the matching account or an empty list. Each account object has account_id, account_name, plan_id and contacts[] with contact_id, account_id, name, email, verification_method and verified_at. Contacts are sorted by contact_id.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional account ID such as ACCT-1004; omit to return every account.",
+          "nullable": true,
+          "name": "account_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accounts": [
+              {
+                "account_id": "ACCT-1004",
+                "account_name": "Pine State Utilities",
+                "plan_id": "PLAN-BUSINESS",
+                "contacts": [
+                  {
+                    "contact_id": "CNT-1004",
+                    "account_id": "ACCT-1004",
+                    "name": "Pine State Utilities Support",
+                    "email": "support@pinestateutilities.example",
+                    "verification_method": "low",
+                    "verified_at": "2026-09-14T13:00:00Z"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The request was refused.",
+              "field": "account_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cases",
+      "goal": "Discover case IDs and status for a customer account and filter the operator's queue by status, severity or component.",
+      "behavior": "Read-only. Returns case summary rows with case_id, account_id, account_name, plan_id, severity, component, subject, status, opened_at, resolved_at, incident_id and requester_contact_id. Optional account_id, status (open or resolved), severity and component filters are ANDed; omitted filters impose no restriction. Returns an empty list when none match.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional account ID filter.",
+          "nullable": true,
+          "name": "account_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional open or resolved filter.",
+          "enum": [
+            "open",
+            "resolved"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional SEV-1, SEV-2, SEV-3 or SEV-4 filter.",
+          "enum": [
+            "SEV-1",
+            "SEV-2",
+            "SEV-3",
+            "SEV-4"
+          ],
+          "nullable": true,
+          "name": "severity",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional component-code filter.",
+          "enum": [
+            "object-storage",
+            "compute",
+            "api-gateway",
+            "identity",
+            "reporting"
+          ],
+          "nullable": true,
+          "name": "component",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cases": [
+              {
+                "case_id": "CASE-2026-0412",
+                "account_id": "ACCT-1004",
+                "account_name": "Pine State Utilities",
+                "plan_id": "PLAN-BUSINESS",
+                "severity": "SEV-2",
+                "component": "object-storage",
+                "subject": "Multipart uploads fail with HTTP 503",
+                "status": "open",
+                "opened_at": "2026-09-14T12:20:00Z",
+                "resolved_at": null,
+                "incident_id": null,
+                "requester_contact_id": "CNT-1004"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The request was refused.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_incident_statuses",
+      "goal": "Read every held Watchtower incident status version, including incidents whose referral_id is null and which therefore link no case, so each retained wire value stays publicly readable.",
+      "behavior": "Read-only. Returns an incident_statuses array of complete wire objects, each with incident_id, status_version, supersedes_version, status, severity, affected_components, impact_summary, started_at, resolved_at, referral_id and updated_at. If incident_id is omitted all held incident statuses are returned; otherwise only that incident's versions. current_only true keeps only the highest held status_version per incident_id; false returns all versions. Returns an empty list when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional incident ID filter such as INC-2026-0029; omit to return every held incident status, including versions whose referral_id is null and which therefore link no case.",
+          "nullable": true,
+          "name": "incident_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest held status_version per incident_id; default false returns every version.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "incident_statuses": [
+              {
+                "incident_id": "INC-2026-0029",
+                "status_version": 3,
+                "supersedes_version": 2,
+                "status": "IDENTIFIED",
+                "severity": "SEV-2",
+                "affected_components": [
+                  "object-storage"
+                ],
+                "impact_summary": "Multipart uploads to us-east object storage fail intermittently; single-part uploads are unaffected.",
+                "started_at": "2026-09-14T12:18:00Z",
+                "resolved_at": null,
+                "referral_id": "REF-2026-0014",
+                "updated_at": "2026-09-14T15:45:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The request was refused.",
+              "field": "current_only"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_case",
+      "goal": "Open a customer support case against an existing account and requester contact so it can be worked, escalated, resolved and reviewed.",
+      "behavior": "Preconditions: account exists; requester_contact_id belongs to that account; severity is SEV-1 through SEV-4; component is one of the five codes. opened_at is optional and defaults to current_time; any supplied value must be <= current_time. Allocates the next CASE-2026-####, snapshots account_name and plan_id, sets status open, resolved_at/resolution_notes/incident_id null and messages empty. Returns the full case.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Account ID from list_accounts.",
+          "name": "account_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact ID belonging to that account.",
+          "name": "requester_contact_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Case subject; must not be empty.",
+          "name": "subject",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reported symptom description; must not be empty.",
+          "name": "description",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SEV-1, SEV-2, SEV-3 or SEV-4.",
+          "name": "severity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "object-storage, compute, api-gateway, identity or reporting.",
+          "name": "component",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional timezone-aware instant not after the current time; defaults to the current time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "opened_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_id": "CASE-2026-0418",
+            "account_id": "ACCT-1001",
+            "account_name": "Casco Bay Health",
+            "plan_id": "PLAN-CORE",
+            "severity": "SEV-3",
+            "component": "api-gateway",
+            "subject": "Elevated API latency",
+            "description": "Customer reports slower API responses since this morning.",
+            "requester_contact_id": "CNT-1001",
+            "opened_at": "2026-09-14T16:00:00Z",
+            "resolved_at": null,
+            "resolution_notes": null,
+            "incident_id": null,
+            "status": "open",
+            "messages": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The request was refused.",
+              "field": "requester_contact_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_case",
+      "goal": "Mark an open case resolved with resolution notes so it can enter commitment review.",
+      "behavior": "Preconditions: case exists and is open; resolution_notes non-empty. Sets status to resolved, resolved_at to current_time and stores the notes. Does not close escalations, referrals or incidents, and incident resolution never resolves a case. Resolution is terminal in this console. Returns the full case. Already-resolved or missing cases are refused with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open case ID from list_cases.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Resolution statement; must not be empty.",
+          "name": "resolution_notes",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_id": "CASE-2026-0412",
+            "account_id": "ACCT-1004",
+            "account_name": "Pine State Utilities",
+            "plan_id": "PLAN-BUSINESS",
+            "severity": "SEV-2",
+            "component": "object-storage",
+            "subject": "Multipart uploads fail with HTTP 503",
+            "description": "Batch uploads failing intermittently.",
+            "requester_contact_id": "CNT-1004",
+            "opened_at": "2026-09-14T12:20:00Z",
+            "resolved_at": "2026-09-14T16:40:00Z",
+            "resolution_notes": "Object-storage gateway fix and workaround confirmed with the customer.",
+            "incident_id": "INC-2026-0029",
+            "status": "resolved",
+            "messages": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The request was refused.",
+              "field": "case_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_case",
+      "goal": "Correct case facts, opening time or resolution notes before or after a peer handoff retires, so a wrong severity, description or timestamp can be repaired without sending known-wrong values.",
+      "behavior": "Preconditions: case exists; at least one of subject, description, severity, component, opened_at, resolution_notes is supplied. subject/description/severity/component are editable only while the case is open and every escalation version and referral version naming this case has status WITHDRAWN — a withdrawn reference is retired, so the correction is permitted and the replacement escalation or referral must be exported under a new business ID because a withdrawn ID is final. severity must be SEV-1 through SEV-4 and component one of the five codes. opened_at is editable only while no review request version exists for the case, must be <= current_time and, on a resolved case, <= resolved_at. resolution_notes is editable only on a resolved case and only while no review request version exists. Omitted fields retain their values; refused edits leave the case unchanged. Returns the full case.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case ID from list_cases or open_case.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement subject; open cases only and only while no current OPEN escalation or referral names the case, so fully withdrawn references no longer block the correction.",
+          "nullable": true,
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement symptom description; same restriction as subject.",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement severity SEV-1..SEV-4; same restriction as subject.",
+          "nullable": true,
+          "name": "severity",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement component code; same restriction as subject.",
+          "nullable": true,
+          "name": "component",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement timezone-aware opening instant; refused once a review request exists, and must not be after resolved_at or the current time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "opened_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement resolution notes on a resolved case; refused once a review request exists.",
+          "nullable": true,
+          "name": "resolution_notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_id": "CASE-2026-0408",
+            "account_id": "ACCT-1002",
+            "account_name": "Kestrel Freight",
+            "plan_id": "PLAN-BUSINESS",
+            "severity": "SEV-2",
+            "component": "object-storage",
+            "subject": "Intermittent object-storage errors",
+            "description": "Customer reports intermittent upload errors.",
+            "requester_contact_id": "CNT-1002",
+            "opened_at": "2026-09-14T12:35:00Z",
+            "resolved_at": null,
+            "resolution_notes": null,
+            "incident_id": null,
+            "status": "open",
+            "messages": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The request was refused.",
+              "field": "severity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_contact",
+      "goal": "Correct a contact's name or email, or change agent-attested verification between none and low.",
+      "behavior": "Preconditions: contact exists; at least one of name, email or verification_method is supplied. verification_method accepts none or low only; low refreshes verified_at to current_time and none clears it. Omitted fields retain their values. Returns the updated contact.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Contact ID from list_accounts or create_contact.",
+          "name": "contact_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement display name; omit to retain.",
+          "nullable": true,
+          "name": "name",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement email address; omit to retain.",
+          "nullable": true,
+          "name": "email",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "none or low only; low refreshes verified_at to the current time and none clears it. sso, embed and full are refused.",
+          "nullable": true,
+          "name": "verification_method",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contact_id": "CNT-1004",
+            "account_id": "ACCT-1004",
+            "name": "Pine State Utilities Support",
+            "email": "support@pinestateutilities.example",
+            "verification_method": "low",
+            "verified_at": "2026-09-14T16:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The request was refused.",
+              "field": "verification_method"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

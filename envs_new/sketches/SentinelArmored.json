@@ -1,0 +1,2468 @@
+{
+  "name": "SentinelArmored",
+  "description": "Dispatch supervisor's console for Sentinel Armored Transport in the Saginaw Valley 2026 fall currency cycle. It imports cash-center dispatch orders and bank deposit pickup requests, assigns trucks and guards, records sealed pickup and delivery custody, and exports versioned delivery confirmations and deposit deliveries.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "DispatchOrder",
+      "role": "Imported SaginawCashCenter dispatch wire version; the only authority for SentinelArmored to collect a sealed vault shipment and the source of pinned order, destination, seal and amount fields on a delivery confirmation.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_dispatch_order, one immutable row per dispatch_id and version. The highest version is current; current READY or CORRECTED versions are effective, CANCELLED is terminal. Read by create_run_assignment, record_pickup_custody, record_delivery_custody, export_delivery_confirmation, list_dispatch_orders and get_transport_status.",
+      "fields": [
+        {
+          "name": "dispatch_id",
+          "type": "string",
+          "description": "Exact business ID supplied by SaginawCashCenter."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version starting at 1; highest version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null for version 1; otherwise the exact replaced version."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Pinned SaginawCommerce cash-order ID carried from the producer; never inferred."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Pinned cash-order version carried from the producer; never inferred."
+        },
+        {
+          "name": "vault_id",
+          "type": "string",
+          "description": "Cash pickup origin; must be VLT-SAG-01."
+        },
+        {
+          "name": "destination_type",
+          "type": "string",
+          "description": "BRANCH or ATM."
+        },
+        {
+          "name": "destination_id",
+          "type": "string",
+          "description": "Branch ID when destination_type is BRANCH; ATM site ID when ATM."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Must be USD."
+        },
+        {
+          "name": "total_amount_cents",
+          "type": "integer",
+          "description": "Shipment total in integer USD cents."
+        },
+        {
+          "name": "bag_count",
+          "type": "integer",
+          "description": "Integer bag count declared by the cash center."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Exact seal string applied by the cash center; compared literally at pickup."
+        },
+        {
+          "name": "scheduled_pickup_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 pickup instant; stored as UTC and returned in UTC Z form."
+        },
+        {
+          "name": "scheduled_delivery_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 delivery instant; stored as UTC and returned in UTC Z form."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "READY, CORRECTED or CANCELLED. CANCELLED is terminal and makes the version ineligible for assignment or pickup."
+        }
+      ]
+    },
+    {
+      "name": "DepositPickupRequest",
+      "role": "Imported SaginawCommerce pickup authorization for named branch bags; source of declared amount and pinned pickup version on a deposit delivery.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_deposit_pickup_request, one immutable row per pickup_id and version. The highest version is current; current REQUESTED is effective, CANCELLED is terminal. Read by create_run_assignment, record_pickup_custody, record_delivery_custody, export_deposit_delivery, list_deposit_pickup_requests and get_transport_status.",
+      "fields": [
+        {
+          "name": "pickup_id",
+          "type": "string",
+          "description": "Exact business ID supplied by SaginawCommerce."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version starting at 1; highest version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null for version 1; otherwise the exact replaced version."
+        },
+        {
+          "name": "branch_id",
+          "type": "string",
+          "description": "Branch whose sealed bags are authorized for collection."
+        },
+        {
+          "name": "declared_amount_cents",
+          "type": "integer",
+          "description": "Branch-declared amount in integer USD cents; carried unchanged, never recounted by the carrier."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Must be USD."
+        },
+        {
+          "name": "bag_count",
+          "type": "integer",
+          "description": "Integer bag count declared by the branch."
+        },
+        {
+          "name": "scheduled_pickup_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 pickup instant; stored as UTC and returned in UTC Z form."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REQUESTED or CANCELLED. CANCELLED is terminal for collection."
+        }
+      ]
+    },
+    {
+      "name": "RunAssignment",
+      "role": "Local scheduling record binding an exact authorizing wire version to a truck and one or two guards for a non-overlapping time window; enforces truck and guard capacity.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_run_assignment; cancelled by cancel_run_assignment before a live pickup, or automatically cancelled with reason PICKUP_VOIDED when its pickup custody is voided; set COMPLETED when a live delivery custody is recorded and returned to ASSIGNED if that delivery is voided. ASSIGNED assignments block overlapping truck and guard commitments; CANCELLED and COMPLETED do not. Read by list_run_assignments, custody tools and get_transport_status.",
+      "fields": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Generated local assignment ID."
+        },
+        {
+          "name": "reference_type",
+          "type": "string",
+          "description": "DISPATCH or DEPOSIT_PICKUP."
+        },
+        {
+          "name": "reference_id",
+          "type": "string",
+          "description": "Imported dispatch_id or pickup_id being assigned."
+        },
+        {
+          "name": "reference_version",
+          "type": "integer",
+          "description": "Exact pinned wire version assigned; updated only by a valid pickup repin correction."
+        },
+        {
+          "name": "truck_id",
+          "type": "string",
+          "description": "Truck from list_reference_data."
+        },
+        {
+          "name": "guard_ids",
+          "type": "array",
+          "description": "One or two distinct guard IDs from list_reference_data."
+        },
+        {
+          "name": "window_start_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 start of the reserved run window."
+        },
+        {
+          "name": "window_end_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 end of the reserved run window; intervals are half-open."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ASSIGNED, CANCELLED or COMPLETED."
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Required reason when cancelled; nullable otherwise."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "Timezone-aware cancellation instant; nullable unless cancelled."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Timezone-aware completion instant set when live delivery custody is recorded; nullable otherwise."
+        }
+      ]
+    },
+    {
+      "name": "PickupCustodyRecord",
+      "role": "Local signed pickup custody event recording who had custody, when, observed seal and bag evidence, counterparty signature and any exception.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_pickup_custody as version 1 RECORDED; amended or voided by amend_pickup_custody as a new local version. Highest version is current. A live RECORDED pickup enables delivery; VOID means custody returned and cancels the linked ASSIGNED assignment. Read by list_pickup_custody_records, record_delivery_custody and get_transport_status.",
+      "fields": [
+        {
+          "name": "custody_record_id",
+          "type": "string",
+          "description": "Generated local custody record ID shared across its versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Local record version starting at 1; highest version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null for version 1; otherwise the replaced local version."
+        },
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Run assignment used for the pickup."
+        },
+        {
+          "name": "reference_type",
+          "type": "string",
+          "description": "DISPATCH or DEPOSIT_PICKUP."
+        },
+        {
+          "name": "reference_id",
+          "type": "string",
+          "description": "Pinned dispatch_id or pickup_id."
+        },
+        {
+          "name": "reference_version",
+          "type": "integer",
+          "description": "Exact pinned authorizing wire version; may be repinned only by a valid pre-delivery correction."
+        },
+        {
+          "name": "pickup_location_id",
+          "type": "string",
+          "description": "VLT-SAG-01 for DISPATCH; branch_id for DEPOSIT_PICKUP."
+        },
+        {
+          "name": "truck_id",
+          "type": "string",
+          "description": "Truck recorded from the assignment."
+        },
+        {
+          "name": "guard_ids",
+          "type": "array",
+          "description": "Guards present, copied from the assignment."
+        },
+        {
+          "name": "picked_up_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 actual pickup instant."
+        },
+        {
+          "name": "observed_bag_count",
+          "type": "integer",
+          "description": "Physical bag count observed at pickup; stored exactly and never replaced by the expected count."
+        },
+        {
+          "name": "observed_seal_number",
+          "type": "string",
+          "description": "Seal string observed at pickup; stored exactly."
+        },
+        {
+          "name": "seal_integrity",
+          "type": "string",
+          "description": "INTACT, BROKEN, MISSING or UNREADABLE."
+        },
+        {
+          "name": "counterparty_signer",
+          "type": "string",
+          "description": "Signer who released custody."
+        },
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "Signed receipt or manifest reference."
+        },
+        {
+          "name": "exception_codes",
+          "type": "array",
+          "description": "Derived exceptions: BAG_COUNT_MISMATCH, SEAL_MISMATCH and/or SEAL_INTEGRITY_EXCEPTION."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RECORDED or VOID."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Required reason when voided; nullable otherwise."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Timezone-aware void instant; nullable unless voided."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryCustodyRecord",
+      "role": "Local destination-side custody event capturing delivery time, destination, observed seal and bag evidence, destination-reported amount, discrepancy and exceptions.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_delivery_custody from a live pickup as version 1 RECORDED; amended or voided by amend_delivery_custody as a new local version. Highest version is current. A live RECORDED delivery is required for export; VOID is terminal for that delivery event and permits a fresh delivery event against the same live pickup. Read by list_delivery_custody_records, export tools and get_transport_status.",
+      "fields": [
+        {
+          "name": "delivery_record_id",
+          "type": "string",
+          "description": "Generated local delivery custody record ID shared across its versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Local record version starting at 1; highest version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null for version 1; otherwise the replaced local version."
+        },
+        {
+          "name": "pickup_record_id",
+          "type": "string",
+          "description": "Source pickup custody record ID."
+        },
+        {
+          "name": "pickup_record_version",
+          "type": "integer",
+          "description": "Source pickup custody version used for delivery."
+        },
+        {
+          "name": "reference_type",
+          "type": "string",
+          "description": "DISPATCH or DEPOSIT_PICKUP."
+        },
+        {
+          "name": "reference_id",
+          "type": "string",
+          "description": "Pinned dispatch_id or pickup_id."
+        },
+        {
+          "name": "reference_version",
+          "type": "integer",
+          "description": "Exact pinned authorizing wire version; never replaced by a later version."
+        },
+        {
+          "name": "destination_id",
+          "type": "string",
+          "description": "For DISPATCH, must equal the pinned dispatch destination_id; for DEPOSIT_PICKUP, must be VLT-SAG-01."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 actual delivery instant."
+        },
+        {
+          "name": "observed_seal_number",
+          "type": "string",
+          "description": "Seal string observed at delivery; stored exactly."
+        },
+        {
+          "name": "observed_bag_count",
+          "type": "integer",
+          "description": "Bag count observed at delivery; stored exactly."
+        },
+        {
+          "name": "destination_reported_amount_cents",
+          "type": "integer",
+          "description": "Destination-reported amount in integer USD cents for DISPATCH; null for DEPOSIT_PICKUP."
+        },
+        {
+          "name": "discrepancy_amount_cents",
+          "type": "integer",
+          "description": "For DISPATCH, destination_reported_amount_cents minus pinned dispatch total_amount_cents; null for DEPOSIT_PICKUP."
+        },
+        {
+          "name": "seal_integrity",
+          "type": "string",
+          "description": "INTACT, BROKEN, MISSING or UNREADABLE."
+        },
+        {
+          "name": "counterparty_signer",
+          "type": "string",
+          "description": "Signer who accepted custody at the destination."
+        },
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "Signed receipt or manifest reference."
+        },
+        {
+          "name": "exception_codes",
+          "type": "array",
+          "description": "Derived exceptions: SEAL_MISMATCH, BAG_COUNT_MISMATCH, SEAL_INTEGRITY_EXCEPTION and/or AMOUNT_DISCREPANCY."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RECORDED or VOID."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Required reason when voided; nullable otherwise."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Timezone-aware void instant; nullable unless voided."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryConfirmation",
+      "role": "Exported versioned wire to SaginawCommerce for BRANCH destinations or MeridianATM for ATM destinations recording physical delivery custody for a dispatch leg; not bank or ATM acceptance.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_delivery_confirmation as version 1 DELIVERED; later CORRECTED or VOID versions through the same tool. Highest version is current per confirmation_id. VOID is terminal for that confirmation chain; a fresh live delivery custody after VOID starts a new confirmation_id at version 1. Read by list_delivery_confirmations and get_transport_status.",
+      "fields": [
+        {
+          "name": "confirmation_id",
+          "type": "string",
+          "description": "Generated business ID for the confirmation chain."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version starting at 1; highest version is current for this confirmation_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null for version 1; otherwise the replaced confirmation version."
+        },
+        {
+          "name": "dispatch_id",
+          "type": "string",
+          "description": "Pinned dispatch business ID."
+        },
+        {
+          "name": "dispatch_version",
+          "type": "integer",
+          "description": "Exact dispatch version recorded by delivery custody; never inferred from a later version."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Pinned cash-order ID from the pinned dispatch version."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Pinned cash-order version from the pinned dispatch version."
+        },
+        {
+          "name": "destination_type",
+          "type": "string",
+          "description": "BRANCH or ATM; selects SaginawCommerce or MeridianATM as recipient."
+        },
+        {
+          "name": "destination_id",
+          "type": "string",
+          "description": "Pinned branch or ATM site ID from the pinned dispatch version."
+        },
+        {
+          "name": "delivered_amount_cents",
+          "type": "integer",
+          "description": "Destination-reported delivered amount in integer USD cents."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Observed delivery seal string."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 delivery instant."
+        },
+        {
+          "name": "discrepancy_amount_cents",
+          "type": "integer",
+          "description": "Delivered amount minus pinned dispatch total; may be negative, zero or positive."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED, CORRECTED or VOID."
+        },
+        {
+          "name": "source_delivery_custody_id",
+          "type": "string",
+          "description": "Internal link used to detect corrections; not part of the wire."
+        },
+        {
+          "name": "source_delivery_custody_version",
+          "type": "integer",
+          "description": "Internal delivery custody version used to build this confirmation; not part of the wire."
+        }
+      ]
+    },
+    {
+      "name": "DepositDelivery",
+      "role": "Exported versioned wire to SaginawCashCenter recording carrier delivery of branch deposit bags; carries the branch declared amount unchanged and does not count bag contents.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_deposit_delivery as version 1 DELIVERED; later CORRECTED or VOID versions through the same tool. Highest version is current per deposit_delivery_id. VOID is terminal for that chain; a fresh live delivery custody after VOID starts a new deposit_delivery_id at version 1. Read by list_deposit_deliveries and get_transport_status.",
+      "fields": [
+        {
+          "name": "deposit_delivery_id",
+          "type": "string",
+          "description": "Generated business ID for the deposit delivery chain."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version starting at 1; highest version is current for this deposit_delivery_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null for version 1; otherwise the replaced deposit delivery version."
+        },
+        {
+          "name": "pickup_id",
+          "type": "string",
+          "description": "Pinned deposit pickup business ID."
+        },
+        {
+          "name": "pickup_version",
+          "type": "integer",
+          "description": "Exact pickup request version recorded by delivery custody; never inferred from a later version."
+        },
+        {
+          "name": "branch_id",
+          "type": "string",
+          "description": "Branch ID from the pinned pickup request."
+        },
+        {
+          "name": "bag_count",
+          "type": "integer",
+          "description": "Bag count observed at delivery, stored exactly."
+        },
+        {
+          "name": "declared_amount_cents",
+          "type": "integer",
+          "description": "Branch-declared amount from the pinned pickup request; carried unchanged."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Observed delivery seal string."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 delivery instant."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED, CORRECTED or VOID."
+        },
+        {
+          "name": "source_delivery_custody_id",
+          "type": "string",
+          "description": "Internal link used to detect corrections; not part of the wire."
+        },
+        {
+          "name": "source_delivery_custody_version",
+          "type": "integer",
+          "description": "Internal delivery custody version used to build this delivery; not part of the wire."
+        }
+      ]
+    },
+    {
+      "name": "TransportReference",
+      "role": "Static shared reference rows for branches, ATM sites, vault, trucks and guards used to validate assignments and custody and to discover valid IDs.",
+      "visibility": "direct",
+      "lifecycle": "Supplied at opening and never changed. Read only by list_reference_data; assignment and custody tools consume the IDs.",
+      "fields": [
+        {
+          "name": "reference_type",
+          "type": "string",
+          "description": "BRANCH, ATM, VAULT, TRUCK or GUARD."
+        },
+        {
+          "name": "reference_id",
+          "type": "string",
+          "description": "Exact shared ID such as BR-0142, ATM-0142, VLT-SAG-01, TRK-208 or GRD-041."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Location display name for BRANCH, ATM and VAULT; null for TRUCK and GUARD."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_delivery_custody",
+      "goal": "Correct or void a delivery custody record as a new local version, preserving prior audit and enabling a corrected or voided export.",
+      "behavior": "Inputs delivery_record_id, base_version, action CORRECT or VOID, and optional replacement fields. base_version must equal the current highest version. For CORRECT: require the linked pickup to be current RECORDED; merge fields; for DISPATCH require destination_reported_amount_cents and recompute discrepancy as that amount minus dispatch.total_amount_cents; for DEPOSIT_PICKUP require destination_reported_amount_cents null. Re-evaluate exception_codes against the pickup observed values and the recomputed discrepancy. Require delivered_at at or after pickup.picked_up_at, not after current_time, and within the activity cycle. Create a new RECORDED version with predecessor_version equal to base_version. For VOID: require void_reason, create a new VOID version, set voided_at to current_time, and set the linked assignment back to ASSIGNED if it was COMPLETED and no other current RECORDED delivery custody remains. Return the new record. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery custody record ID from record_delivery_custody or list_delivery_custody_records.",
+          "name": "delivery_record_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current local version being replaced; must match the highest version.",
+          "name": "base_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CORRECT to record a new RECORDED version, VOID to record a VOID version.",
+          "enum": [
+            "CORRECT",
+            "VOID"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement delivery instant, at or after the pickup instant and not after current_time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "delivered_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement observed seal string, stored exactly.",
+          "nullable": true,
+          "name": "observed_seal_number",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional replacement observed bag count, stored exactly.",
+          "nullable": true,
+          "name": "observed_bag_count",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement integrity: INTACT, BROKEN, MISSING or UNREADABLE.",
+          "enum": [
+            "INTACT",
+            "BROKEN",
+            "MISSING",
+            "UNREADABLE"
+          ],
+          "nullable": true,
+          "name": "seal_integrity",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional replacement destination-reported amount; required for DISPATCH and must be null for DEPOSIT_PICKUP.",
+          "nullable": true,
+          "name": "destination_reported_amount_cents",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement signer.",
+          "nullable": true,
+          "name": "counterparty_signer",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement receipt reference.",
+          "nullable": true,
+          "name": "receipt_reference",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required when action is VOID.",
+          "nullable": true,
+          "name": "void_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_custody_record": {
+              "delivery_record_id": "DLC-2026-09-15-0001",
+              "version": 2,
+              "predecessor_version": 1,
+              "pickup_record_id": "PUC-2026-09-15-0001",
+              "pickup_record_version": 1,
+              "reference_type": "DISPATCH",
+              "reference_id": "DSP-2026-09-15-0042",
+              "reference_version": 1,
+              "destination_id": "BR-0142",
+              "delivered_at": "2026-09-15T14:52:00Z",
+              "observed_seal_number": "SEAL-447190",
+              "observed_bag_count": 6,
+              "destination_reported_amount_cents": 18000000,
+              "discrepancy_amount_cents": 0,
+              "seal_integrity": "INTACT",
+              "counterparty_signer": "Branch Manager",
+              "receipt_reference": "BR-RCPT-0042",
+              "exception_codes": [],
+              "status": "RECORDED",
+              "void_reason": null,
+              "voided_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "delivery custody already voided or base version is not current",
+              "field": "base_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "amend_pickup_custody",
+      "goal": "Correct or void a pickup custody record as a new local version, preserving prior audit and allowing recovery before delivery.",
+      "behavior": "Inputs custody_record_id, base_version, action CORRECT or VOID, and optional replacement fields. base_version must equal the current highest version. Refuse if a current RECORDED delivery custody exists for this pickup; correct the delivery custody instead. For CORRECT: merge supplied fields; if reference_version is supplied it must be the current version of the same reference_id and the observed seal and bag count must match that wire version, otherwise REFERENCE_MISMATCH; update the linked ASSIGNED assignment reference_version to the same value. Re-evaluate exception_codes against the effective wire. Require picked_up_at at or after assignment.window_start_at, not after current_time, and within the activity cycle. Create a new RECORDED version with predecessor_version equal to base_version. For VOID: require void_reason, create a new VOID version, set voided_at to current_time, and cancel the linked ASSIGNED assignment with reason PICKUP_VOIDED. Return the new record. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pickup custody record ID from record_pickup_custody or list_pickup_custody_records.",
+          "name": "custody_record_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current local version being replaced; must match the highest version.",
+          "name": "base_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CORRECT to record a new RECORDED version, VOID to record a VOID version.",
+          "enum": [
+            "CORRECT",
+            "VOID"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement pickup instant, at or after the assignment window start and not after current_time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "picked_up_at",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional replacement observed bag count, stored exactly.",
+          "nullable": true,
+          "name": "observed_bag_count",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement observed seal string, stored exactly.",
+          "nullable": true,
+          "name": "observed_seal_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement integrity: INTACT, BROKEN, MISSING or UNREADABLE.",
+          "enum": [
+            "INTACT",
+            "BROKEN",
+            "MISSING",
+            "UNREADABLE"
+          ],
+          "nullable": true,
+          "name": "seal_integrity",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement signer.",
+          "nullable": true,
+          "name": "counterparty_signer",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement receipt reference.",
+          "nullable": true,
+          "name": "receipt_reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional current authorizing wire version to repin to; observed seal and bag evidence must match it.",
+          "nullable": true,
+          "name": "reference_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required when action is VOID.",
+          "nullable": true,
+          "name": "void_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_custody_record": {
+              "custody_record_id": "PUC-2026-09-15-0001",
+              "version": 2,
+              "predecessor_version": 1,
+              "assignment_id": "ASN-2026-09-14-0001",
+              "reference_type": "DISPATCH",
+              "reference_id": "DSP-2026-09-15-0042",
+              "reference_version": 1,
+              "pickup_location_id": "VLT-SAG-01",
+              "truck_id": "TRK-208",
+              "guard_ids": [
+                "GRD-041"
+              ],
+              "picked_up_at": "2026-09-15T13:35:00Z",
+              "observed_bag_count": 6,
+              "observed_seal_number": "SEAL-447190",
+              "seal_integrity": "INTACT",
+              "counterparty_signer": "J. Vault Supervisor",
+              "receipt_reference": "RCPT-0042",
+              "exception_codes": [],
+              "status": "RECORDED",
+              "void_reason": null,
+              "voided_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "pickup custody cannot be amended after live delivery custody exists",
+              "field": "custody_record_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_run_assignment",
+      "goal": "Cancel an ASSIGNED run before live pickup custody, releasing its truck and guard capacity.",
+      "behavior": "Input assignment_id and cancellation_reason. Require the assignment to exist and have status ASSIGNED. Refuse if a current RECORDED pickup custody exists for this assignment; recover by voiding the pickup custody first. Set status CANCELLED, cancellation_reason and cancelled_at to current_time, then return the assignment. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment ID from create_run_assignment or list_run_assignments.",
+          "name": "assignment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required reason retained for audit and readback.",
+          "name": "cancellation_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment": {
+              "assignment_id": "ASN-2026-09-14-0001",
+              "reference_type": "DISPATCH",
+              "reference_id": "DSP-2026-09-15-0042",
+              "reference_version": 1,
+              "truck_id": "TRK-208",
+              "guard_ids": [
+                "GRD-041"
+              ],
+              "window_start_at": "2026-09-15T13:00:00Z",
+              "window_end_at": "2026-09-15T16:00:00Z",
+              "status": "CANCELLED",
+              "cancellation_reason": "TRUCK_UNAVAILABLE",
+              "cancelled_at": "2026-09-14T15:00:00Z",
+              "completed_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "assignment cannot be cancelled after live pickup custody exists",
+              "field": "assignment_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_run_assignment",
+      "goal": "Create a local run assignment that binds an exact current dispatch or deposit-pickup wire version to a truck and one or two guards for a non-overlapping window, unlocking pickup custody.",
+      "behavior": "Inputs reference_type, reference_id, reference_version, truck_id, guard_ids, window_start_at and window_end_at. The referenced wire must exist at exactly reference_version and be current and effective: DISPATCH READY or CORRECTED; DEPOSIT_PICKUP REQUESTED. Refuse if a live ASSIGNED assignment already exists for the same reference_type, reference_id and reference_version. Validate truck and each guard through list_reference_data; guard_ids must contain one or two distinct guards. Require window_start_at before window_end_at, both within the 2026-09-08 through 2026-11-25 America/Detroit cycle, and the window contains the wire scheduled_pickup_at and, for DISPATCH, scheduled_delivery_at; window_end_at must be after current_time. The truck and every guard must have no other ASSIGNED assignment whose half-open window overlaps. Generate assignment_id, set status ASSIGNED, store and return the assignment. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DISPATCH or DEPOSIT_PICKUP.",
+          "enum": [
+            "DISPATCH",
+            "DEPOSIT_PICKUP"
+          ],
+          "name": "reference_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Imported dispatch_id or pickup_id from the import or list tool.",
+          "name": "reference_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current wire version to assign.",
+          "name": "reference_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Truck ID from list_reference_data.",
+          "name": "truck_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or two distinct guard IDs from list_reference_data.",
+          "items": {
+            "type": "string"
+          },
+          "name": "guard_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 start of the reserved run window.",
+          "format": "date-time",
+          "name": "window_start_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 end of the reserved half-open window; must be after window_start_at and after current_time.",
+          "format": "date-time",
+          "name": "window_end_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment": {
+              "assignment_id": "ASN-2026-09-14-0001",
+              "reference_type": "DISPATCH",
+              "reference_id": "DSP-2026-09-15-0042",
+              "reference_version": 1,
+              "truck_id": "TRK-208",
+              "guard_ids": [
+                "GRD-041"
+              ],
+              "window_start_at": "2026-09-15T13:00:00Z",
+              "window_end_at": "2026-09-15T16:00:00Z",
+              "status": "ASSIGNED",
+              "cancellation_reason": null,
+              "cancelled_at": null,
+              "completed_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RESOURCE_CONFLICT",
+              "message": "truck or guard is already assigned to an overlapping window",
+              "field": "window_start_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_delivery_confirmation",
+      "goal": "Emit the versioned delivery-confirmation wire to SaginawCommerce for BRANCH destinations or MeridianATM for ATM destinations from a completed delivery custody record.",
+      "behavior": "Input delivery_custody_id and use its current version. If current status is RECORDED, find the latest-created confirmation for the same dispatch_id: if none, create a new confirmation_id at version 1 DELIVERED; if the latest is VOID, start a new confirmation_id at version 1 DELIVERED; if the latest is non-VOID and its source delivery custody and wire fields are unchanged, refuse NO_CHANGE; otherwise create the next version CORRECTED naming the current confirmation version as predecessor_version. If current status is VOID, require a latest non-VOID confirmation and create its next version VOID; if the latest is already VOID refuse NO_CHANGE; if none exists refuse NOTHING_TO_VOID. A VOID is terminal for its confirmation chain. Build exactly the fixed wire: confirmation_id, version, predecessor_version, dispatch_id, dispatch_version from the delivery custody pinned version, order_id and order_version from that pinned dispatch, destination_type and destination_id from that pinned dispatch, delivered_amount_cents from delivery custody destination_reported_amount_cents, currency USD, seal_number from delivery custody observed_seal_number, delivered_at, discrepancy_amount_cents, and status. Return the wire object directly at top level. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current delivery custody record ID from record_delivery_custody or list_delivery_custody_records.",
+          "name": "delivery_custody_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "confirmation_id": "DEL-2026-09-15-0042",
+            "version": 1,
+            "predecessor_version": null,
+            "dispatch_id": "DSP-2026-09-15-0042",
+            "dispatch_version": 1,
+            "order_id": "CASH-2026-09-14-001",
+            "order_version": 1,
+            "destination_type": "BRANCH",
+            "destination_id": "BR-0142",
+            "delivered_amount_cents": 18000000,
+            "currency": "USD",
+            "seal_number": "SEAL-447190",
+            "delivered_at": "2026-09-15T14:52:00Z",
+            "discrepancy_amount_cents": 0,
+            "status": "DELIVERED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_CHANGE",
+              "message": "current confirmation already reflects this delivery custody",
+              "field": "delivery_custody_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_deposit_delivery",
+      "goal": "Emit the versioned deposit-delivery wire to SaginawCashCenter from a completed branch pickup delivery custody record.",
+      "behavior": "Input delivery_custody_id and use its current version. Require reference_type DEPOSIT_PICKUP. If current status is RECORDED, find the latest-created deposit delivery for the same pickup_id: if none, create a new deposit_delivery_id at version 1 DELIVERED; if the latest is VOID, start a new deposit_delivery_id at version 1 DELIVERED; if the latest is non-VOID and its source delivery custody and wire fields are unchanged, refuse NO_CHANGE; otherwise create the next version CORRECTED naming the current version as predecessor_version. If current status is VOID, require a latest non-VOID deposit delivery and create its next version VOID; if the latest is already VOID refuse NO_CHANGE; if none exists refuse NOTHING_TO_VOID. Build exactly the fixed wire: deposit_delivery_id, version, predecessor_version, pickup_id, pickup_version from the delivery custody pinned version, branch_id from that pinned pickup request, bag_count from delivery custody observed_bag_count, declared_amount_cents from that pinned pickup request, currency USD, seal_number from delivery custody observed_seal_number, delivered_at, and status. Return the wire object directly at top level. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current delivery custody record ID for a DEPOSIT_PICKUP reference.",
+          "name": "delivery_custody_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deposit_delivery_id": "DEPDEL-2026-09-16-0187",
+            "version": 1,
+            "predecessor_version": null,
+            "pickup_id": "PICK-2026-09-16-0187",
+            "pickup_version": 1,
+            "branch_id": "BR-0187",
+            "bag_count": 3,
+            "declared_amount_cents": 7450000,
+            "currency": "USD",
+            "seal_number": "SEAL-447211",
+            "delivered_at": "2026-09-16T15:10:00Z",
+            "status": "DELIVERED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_CHANGE",
+              "message": "current deposit delivery already reflects this delivery custody",
+              "field": "delivery_custody_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_transport_status",
+      "goal": "Derive the current transport state and overdue condition for one dispatch or deposit pickup business ID from current wire, assignment and custody records.",
+      "behavior": "Inputs reference_type DISPATCH or DEPOSIT_PICKUP and reference_id. Use the current wire version; error NOT_FOUND if none exists. Derive status CANCELLED when the current wire status is CANCELLED; otherwise DELIVERED when a current RECORDED delivery custody exists; otherwise PICKED_UP when a current RECORDED pickup custody exists; otherwise ASSIGNED when a current ASSIGNED assignment exists; otherwise VOIDED when the latest custody record is VOID; otherwise UNASSIGNED. Return reference_type, reference_id, current_version, status, assignment_id, pickup_custody_id, pickup_custody_version, delivery_custody_id, delivery_custody_version, exported_id, exported_version, pickup_overdue and delivery_overdue. pickup_overdue is true only when the wire is not CANCELLED, current_time is after scheduled_pickup_at, and no live pickup exists. delivery_overdue is true only for DISPATCH when the wire is not CANCELLED, current_time is after scheduled_delivery_at, and no live delivery exists; it is null for DEPOSIT_PICKUP. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DISPATCH or DEPOSIT_PICKUP.",
+          "enum": [
+            "DISPATCH",
+            "DEPOSIT_PICKUP"
+          ],
+          "name": "reference_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact dispatch_id or pickup_id from the imported record or list tool.",
+          "name": "reference_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reference_type": "DISPATCH",
+            "reference_id": "DSP-2026-09-15-0042",
+            "current_version": 1,
+            "status": "DELIVERED",
+            "assignment_id": "ASN-2026-09-14-0001",
+            "pickup_custody_id": "PUC-2026-09-15-0001",
+            "pickup_custody_version": 1,
+            "delivery_custody_id": "DLC-2026-09-15-0001",
+            "delivery_custody_version": 1,
+            "exported_id": "DEL-2026-09-15-0042",
+            "exported_version": 1,
+            "pickup_overdue": false,
+            "delivery_overdue": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "no current wire record for this business ID",
+              "field": "reference_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_deposit_pickup_request",
+      "goal": "Import one SaginawCommerce deposit pickup request version so SentinelArmored can assign a run and later export a deposit delivery; exact wire values are preserved.",
+      "behavior": "Takes the flat wire keys as top-level parameters. Refuse an exact duplicate pickup_id plus version with DUPLICATE_IMPORT and no write. For version 1 require predecessor_version null and no existing pickup_id; for later versions require predecessor_version equal the current highest version, else GAP_PREDECESSOR. Validate branch_id against reference data, currency USD, nonnegative integer declared_amount_cents and bag_count, and a valid scheduled_pickup_at. Store an immutable version; the highest version is current; REQUESTED is effective, CANCELLED is terminal. Date-time values are stored as instants and returned in UTC Z form; equivalent offsets are accepted. Return the stored pickup request with all wire fields and current true. Refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact pickup business ID from SaginawCommerce.",
+          "name": "pickup_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version starting at 1; only the highest version is current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null at version 1, otherwise the exact replaced version, which must be locally current.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Branch whose sealed bags are authorized for collection.",
+          "name": "branch_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Nonnegative integer USD cents declared by the branch; carried unchanged.",
+          "name": "declared_amount_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Only USD is accepted.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Nonnegative integer bag count declared by the branch.",
+          "name": "bag_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 pickup instant.",
+          "format": "date-time",
+          "name": "scheduled_pickup_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUESTED or CANCELLED; CANCELLED is terminal for collection.",
+          "enum": [
+            "REQUESTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deposit_pickup_request": {
+              "pickup_id": "PICK-2026-09-16-0187",
+              "version": 1,
+              "predecessor_version": null,
+              "branch_id": "BR-0187",
+              "declared_amount_cents": 7450000,
+              "currency": "USD",
+              "bag_count": 3,
+              "scheduled_pickup_at": "2026-09-16T14:00:00Z",
+              "status": "REQUESTED",
+              "current": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "pickup_id and version already imported",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_dispatch_order",
+      "goal": "Import one SaginawCashCenter dispatch-order wire version into SentinelArmored so it can authorize a run, pickup and delivery confirmation; exact wire values are preserved.",
+      "behavior": "Takes the flat wire keys as top-level parameters. Refuse an exact duplicate dispatch_id plus version with DUPLICATE_IMPORT and no write. For version 1 require predecessor_version null and no existing dispatch_id; for version greater than 1 require predecessor_version equal the current highest version of that dispatch_id, else GAP_PREDECESSOR. Validate currency USD, vault_id VLT-SAG-01, destination_type and destination_id against reference data, nonnegative integer bag_count and total_amount_cents, and scheduled_delivery_at not before scheduled_pickup_at. Store an immutable version; the highest version is current; READY and CORRECTED are effective, CANCELLED is terminal. Date-time values are stored as instants and returned in UTC Z form; equivalent offsets are accepted. Return the stored dispatch order with all wire fields and current true. Refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact dispatch business ID from SaginawCashCenter.",
+          "name": "dispatch_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version starting at 1; only the highest version is current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null at version 1, otherwise the exact replaced version, which must be locally current.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pinned SaginawCommerce cash-order ID; stored exactly, never inferred.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pinned cash-order version.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cash pickup origin; only the shared vault VLT-SAG-01 is valid.",
+          "name": "vault_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BRANCH or ATM.",
+          "enum": [
+            "BRANCH",
+            "ATM"
+          ],
+          "name": "destination_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Branch ID for BRANCH, ATM site ID for ATM.",
+          "name": "destination_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Only USD is accepted.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Nonnegative integer USD cents.",
+          "name": "total_amount_cents",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Nonnegative integer bag count.",
+          "name": "bag_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact seal string applied by the cash center.",
+          "name": "seal_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 pickup instant.",
+          "format": "date-time",
+          "name": "scheduled_pickup_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 delivery instant, not before scheduled_pickup_at.",
+          "format": "date-time",
+          "name": "scheduled_delivery_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "READY, CORRECTED or CANCELLED; CANCELLED is terminal.",
+          "enum": [
+            "READY",
+            "CORRECTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dispatch_order": {
+              "dispatch_id": "DSP-2026-09-15-0042",
+              "version": 1,
+              "predecessor_version": null,
+              "order_id": "CASH-2026-09-14-001",
+              "order_version": 1,
+              "vault_id": "VLT-SAG-01",
+              "destination_type": "BRANCH",
+              "destination_id": "BR-0142",
+              "currency": "USD",
+              "total_amount_cents": 18000000,
+              "bag_count": 6,
+              "seal_number": "SEAL-447190",
+              "scheduled_pickup_at": "2026-09-15T13:30:00Z",
+              "scheduled_delivery_at": "2026-09-15T15:00:00Z",
+              "status": "READY",
+              "current": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "dispatch_id and version already imported",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_confirmations",
+      "goal": "Public readback of exported delivery confirmation versions with every wire field and a derived stale flag for readback of completed or superseded custody evidence.",
+      "behavior": "Filters by confirmation_id, dispatch_id, version, status, destination_type, destination_id and current_only. Returns delivery_confirmations as rows with all DeliveryConfirmation wire fields plus derived current and stale booleans, total, offset and limit. stale is true when the latest-created confirmation source delivery custody version is not the current delivery custody version, or when the confirmation is non-VOID while the current delivery custody is VOID. current_only defaults false; offset defaults 0; limit defaults 50 and is capped at 200. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact confirmation ID filter.",
+          "nullable": true,
+          "name": "confirmation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact dispatch ID filter.",
+          "nullable": true,
+          "name": "dispatch_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact confirmation version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional DELIVERED, CORRECTED or VOID filter.",
+          "enum": [
+            "DELIVERED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional BRANCH or ATM filter.",
+          "enum": [
+            "BRANCH",
+            "ATM"
+          ],
+          "nullable": true,
+          "name": "destination_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact destination ID filter.",
+          "nullable": true,
+          "name": "destination_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest version of each confirmation_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Paging offset, zero based.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, between 1 and 200.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_confirmations": [
+              {
+                "confirmation_id": "DEL-2026-09-15-0042",
+                "version": 1,
+                "predecessor_version": null,
+                "dispatch_id": "DSP-2026-09-15-0042",
+                "dispatch_version": 1,
+                "order_id": "CASH-2026-09-14-001",
+                "order_version": 1,
+                "destination_type": "BRANCH",
+                "destination_id": "BR-0142",
+                "delivered_amount_cents": 18000000,
+                "currency": "USD",
+                "seal_number": "SEAL-447190",
+                "delivered_at": "2026-09-15T14:52:00Z",
+                "discrepancy_amount_cents": 0,
+                "status": "DELIVERED",
+                "current": true,
+                "stale": false
+              }
+            ],
+            "total": 1,
+            "offset": 0,
+            "limit": 50
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "limit must be between 1 and 200",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_custody_records",
+      "goal": "Public readback of delivery custody record versions, including destination, observed seal and bag count, discrepancy, exceptions and void details.",
+      "behavior": "Filters by delivery_record_id, pickup_record_id, reference_type, reference_id, reference_version, status and current_only. Returns delivery_custody_records as rows with all DeliveryCustodyRecord fields plus a derived current boolean, total, offset and limit. current_only defaults false; offset defaults 0; limit defaults 50 and is capped at 200. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact delivery record ID filter.",
+          "nullable": true,
+          "name": "delivery_record_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact source pickup record ID filter.",
+          "nullable": true,
+          "name": "pickup_record_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional DISPATCH or DEPOSIT_PICKUP filter.",
+          "enum": [
+            "DISPATCH",
+            "DEPOSIT_PICKUP"
+          ],
+          "nullable": true,
+          "name": "reference_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact dispatch_id or pickup_id filter.",
+          "nullable": true,
+          "name": "reference_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact pinned wire version filter.",
+          "nullable": true,
+          "name": "reference_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional RECORDED or VOID filter.",
+          "enum": [
+            "RECORDED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest local version of each delivery record.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Paging offset, zero based.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, between 1 and 200.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_custody_records": [
+              {
+                "delivery_record_id": "DLC-2026-09-15-0001",
+                "version": 1,
+                "predecessor_version": null,
+                "pickup_record_id": "PUC-2026-09-15-0001",
+                "pickup_record_version": 1,
+                "reference_type": "DISPATCH",
+                "reference_id": "DSP-2026-09-15-0042",
+                "reference_version": 1,
+                "destination_id": "BR-0142",
+                "delivered_at": "2026-09-15T14:52:00Z",
+                "observed_seal_number": "SEAL-447190",
+                "observed_bag_count": 6,
+                "destination_reported_amount_cents": 18000000,
+                "discrepancy_amount_cents": 0,
+                "seal_integrity": "INTACT",
+                "counterparty_signer": "Branch Manager",
+                "receipt_reference": "BR-RCPT-0042",
+                "exception_codes": [],
+                "status": "RECORDED",
+                "void_reason": null,
+                "voided_at": null,
+                "current": true
+              }
+            ],
+            "total": 1,
+            "offset": 0,
+            "limit": 50
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "limit must be between 1 and 200",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deposit_deliveries",
+      "goal": "Public readback of exported deposit delivery versions with every wire field and a derived stale flag for readback of completed or superseded custody evidence.",
+      "behavior": "Filters by deposit_delivery_id, pickup_id, version, status and current_only. Returns deposit_deliveries as rows with all DepositDelivery wire fields plus derived current and stale booleans, total, offset and limit. stale is true when the latest-created deposit delivery source delivery custody version is not the current delivery custody version, or when the delivery is non-VOID while the current delivery custody is VOID. current_only defaults false; offset defaults 0; limit defaults 50 and is capped at 200. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact deposit delivery ID filter.",
+          "nullable": true,
+          "name": "deposit_delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact pickup ID filter.",
+          "nullable": true,
+          "name": "pickup_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact deposit delivery version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional DELIVERED, CORRECTED or VOID filter.",
+          "enum": [
+            "DELIVERED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest version of each deposit_delivery_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Paging offset, zero based.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, between 1 and 200.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deposit_deliveries": [
+              {
+                "deposit_delivery_id": "DEPDEL-2026-09-16-0187",
+                "version": 1,
+                "predecessor_version": null,
+                "pickup_id": "PICK-2026-09-16-0187",
+                "pickup_version": 1,
+                "branch_id": "BR-0187",
+                "bag_count": 3,
+                "declared_amount_cents": 7450000,
+                "currency": "USD",
+                "seal_number": "SEAL-447211",
+                "delivered_at": "2026-09-16T15:10:00Z",
+                "status": "DELIVERED",
+                "current": true,
+                "stale": false
+              }
+            ],
+            "total": 1,
+            "offset": 0,
+            "limit": 50
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "limit must be between 1 and 200",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deposit_pickup_requests",
+      "goal": "Public readback of imported deposit pickup request versions with every wire field, for discovery and verification.",
+      "behavior": "Filters by pickup_id, version, status, branch_id and current_only. Returns deposit_pickup_requests as rows containing all wire fields plus a derived current boolean, total, offset and limit. current_only defaults false; offset defaults 0; limit defaults 50 and is capped at 200. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact pickup ID filter.",
+          "nullable": true,
+          "name": "pickup_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional REQUESTED or CANCELLED filter.",
+          "enum": [
+            "REQUESTED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact branch ID filter.",
+          "nullable": true,
+          "name": "branch_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest version of each pickup_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Paging offset, zero based.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, between 1 and 200.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deposit_pickup_requests": [
+              {
+                "pickup_id": "PICK-2026-09-16-0187",
+                "version": 1,
+                "predecessor_version": null,
+                "branch_id": "BR-0187",
+                "declared_amount_cents": 7450000,
+                "currency": "USD",
+                "bag_count": 3,
+                "scheduled_pickup_at": "2026-09-16T14:00:00Z",
+                "status": "REQUESTED",
+                "current": true
+              }
+            ],
+            "total": 1,
+            "offset": 0,
+            "limit": 50
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "limit must be between 1 and 200",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_dispatch_orders",
+      "goal": "Public readback of imported dispatch-order versions with every wire field, for discovery, verification and currentness checks.",
+      "behavior": "Filters by dispatch_id, version, status, destination_type, destination_id and current_only. Returns dispatch_orders as rows containing all wire fields plus a derived current boolean, time total, offset and limit. current_only defaults false; offset defaults 0; limit defaults 50 and is capped at 200. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact dispatch ID filter.",
+          "nullable": true,
+          "name": "dispatch_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional READY, CORRECTED or CANCELLED filter.",
+          "enum": [
+            "READY",
+            "CORRECTED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional BRANCH or ATM filter.",
+          "enum": [
+            "BRANCH",
+            "ATM"
+          ],
+          "nullable": true,
+          "name": "destination_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact destination ID filter.",
+          "nullable": true,
+          "name": "destination_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest version of each dispatch_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Paging offset, zero based.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, between 1 and 200.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dispatch_orders": [
+              {
+                "dispatch_id": "DSP-2026-09-15-0042",
+                "version": 1,
+                "predecessor_version": null,
+                "order_id": "CASH-2026-09-14-001",
+                "order_version": 1,
+                "vault_id": "VLT-SAG-01",
+                "destination_type": "BRANCH",
+                "destination_id": "BR-0142",
+                "currency": "USD",
+                "total_amount_cents": 18000000,
+                "bag_count": 6,
+                "seal_number": "SEAL-447190",
+                "scheduled_pickup_at": "2026-09-15T13:30:00Z",
+                "scheduled_delivery_at": "2026-09-15T15:00:00Z",
+                "status": "READY",
+                "current": true
+              }
+            ],
+            "total": 1,
+            "offset": 0,
+            "limit": 50
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "limit must be between 1 and 200",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pickup_custody_records",
+      "goal": "Public readback of pickup custody record versions, including observed seal, observed bag count, signer, exceptions and void details.",
+      "behavior": "Filters by custody_record_id, assignment_id, reference_type, reference_id, reference_version, status and current_only. Returns pickup_custody_records as rows with all PickupCustodyRecord fields plus a derived current boolean, total, offset and limit. current_only defaults false; offset defaults 0; limit defaults 50 and is capped at 200. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact custody record ID filter.",
+          "nullable": true,
+          "name": "custody_record_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact assignment ID filter.",
+          "nullable": true,
+          "name": "assignment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional DISPATCH or DEPOSIT_PICKUP filter.",
+          "enum": [
+            "DISPATCH",
+            "DEPOSIT_PICKUP"
+          ],
+          "nullable": true,
+          "name": "reference_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact dispatch_id or pickup_id filter.",
+          "nullable": true,
+          "name": "reference_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact pinned wire version filter.",
+          "nullable": true,
+          "name": "reference_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional RECORDED or VOID filter.",
+          "enum": [
+            "RECORDED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest local version of each custody record.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Paging offset, zero based.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, between 1 and 200.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_custody_records": [
+              {
+                "custody_record_id": "PUC-2026-09-15-0001",
+                "version": 1,
+                "predecessor_version": null,
+                "assignment_id": "ASN-2026-09-14-0001",
+                "reference_type": "DISPATCH",
+                "reference_id": "DSP-2026-09-15-0042",
+                "reference_version": 1,
+                "pickup_location_id": "VLT-SAG-01",
+                "truck_id": "TRK-208",
+                "guard_ids": [
+                  "GRD-041"
+                ],
+                "picked_up_at": "2026-09-15T13:35:00Z",
+                "observed_bag_count": 6,
+                "observed_seal_number": "SEAL-447190",
+                "seal_integrity": "INTACT",
+                "counterparty_signer": "J. Vault Supervisor",
+                "receipt_reference": "RCPT-0042",
+                "exception_codes": [],
+                "status": "RECORDED",
+                "void_reason": null,
+                "voided_at": null,
+                "current": true
+              }
+            ],
+            "total": 1,
+            "offset": 0,
+            "limit": 50
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "limit must be between 1 and 200",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "List static shared reference rows for branches, ATM sites, vault, trucks and guards used to validate assignments and custody.",
+      "behavior": "Optional reference_type filter among BRANCH, ATM, VAULT, TRUCK and GUARD. Returns references as rows with reference_type, reference_id and display_name. Without a filter it returns BR-0142 Saginaw Main, BR-0187 Bay City, BR-0210 Midland, ATM-0142 Saginaw Main ATM, ATM-0207 Bay City Plaza ATM, VLT-SAG-01 Saginaw Vault, TRK-208, TRK-311, GRD-041 and GRD-058. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional BRANCH, ATM, VAULT, TRUCK or GUARD filter.",
+          "enum": [
+            "BRANCH",
+            "ATM",
+            "VAULT",
+            "TRUCK",
+            "GUARD"
+          ],
+          "nullable": true,
+          "name": "reference_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "references": [
+              {
+                "reference_type": "TRUCK",
+                "reference_id": "TRK-208",
+                "display_name": null
+              },
+              {
+                "reference_type": "GUARD",
+                "reference_id": "GRD-041",
+                "display_name": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "reference_type must be BRANCH, ATM, VAULT, TRUCK or GUARD",
+              "field": "reference_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_run_assignments",
+      "goal": "Public readback of local run assignments, including truck, guard, pinned wire version, window and cancellation details.",
+      "behavior": "Filters by assignment_id, reference_type, reference_id, reference_version, truck_id, guard_id and status. Returns assignments as rows with all RunAssignment fields, total, offset and limit. offset defaults 0; limit defaults 50 and is capped at 200. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact assignment ID filter.",
+          "nullable": true,
+          "name": "assignment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional DISPATCH or DEPOSIT_PICKUP filter.",
+          "enum": [
+            "DISPATCH",
+            "DEPOSIT_PICKUP"
+          ],
+          "nullable": true,
+          "name": "reference_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact dispatch_id or pickup_id filter.",
+          "nullable": true,
+          "name": "reference_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact pinned wire version filter.",
+          "nullable": true,
+          "name": "reference_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact truck ID filter.",
+          "nullable": true,
+          "name": "truck_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional guard ID that must be present in guard_ids.",
+          "nullable": true,
+          "name": "guard_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional ASSIGNED, CANCELLED or COMPLETED filter.",
+          "enum": [
+            "ASSIGNED",
+            "CANCELLED",
+            "COMPLETED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Paging offset, zero based.",
+          "name": "offset",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, between 1 and 200.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignments": [
+              {
+                "assignment_id": "ASN-2026-09-14-0001",
+                "reference_type": "DISPATCH",
+                "reference_id": "DSP-2026-09-15-0042",
+                "reference_version": 1,
+                "truck_id": "TRK-208",
+                "guard_ids": [
+                  "GRD-041"
+                ],
+                "window_start_at": "2026-09-15T13:00:00Z",
+                "window_end_at": "2026-09-15T16:00:00Z",
+                "status": "ASSIGNED",
+                "cancellation_reason": null,
+                "cancelled_at": null,
+                "completed_at": null
+              }
+            ],
+            "total": 1,
+            "offset": 0,
+            "limit": 50
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "limit must be between 1 and 200",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_custody",
+      "goal": "Record destination-side signed delivery custody for a live pickup, deriving discrepancy and exceptions from the pinned authorizing wire.",
+      "behavior": "Inputs pickup_custody_id, pickup_custody_version, destination_id, delivered_at, observed_seal_number, observed_bag_count, seal_integrity, destination_reported_amount_cents, counterparty_signer and receipt_reference. Require the pickup to exist at pickup_custody_version and be current RECORDED. Require its pinned reference version to be current and effective at delivery time: DISPATCH READY or CORRECTED; DEPOSIT_PICKUP REQUESTED. Refuse if a current RECORDED delivery custody already exists for this pickup. For DISPATCH, destination_id must equal the pinned dispatch destination_id and destination_reported_amount_cents is required; compute discrepancy_amount_cents as destination_reported_amount_cents minus dispatch.total_amount_cents. For DEPOSIT_PICKUP, destination_id must be VLT-SAG-01 and destination_reported_amount_cents must be omitted or null; discrepancy_amount_cents is null. Require delivered_at at or after pickup.picked_up_at, not after current_time, and within the activity cycle. Compare observed_seal_number and observed_bag_count with the pickup record; set SEAL_MISMATCH and/or BAG_COUNT_MISMATCH; set SEAL_INTEGRITY_EXCEPTION when seal_integrity is not INTACT; for DISPATCH set AMOUNT_DISCREPANCY when discrepancy is nonzero. Store version 1 RECORDED with a generated delivery_record_id and mark the linked assignment COMPLETED with completed_at equal to delivered_at. Return the record. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Live pickup custody record ID from record_pickup_custody or list_pickup_custody_records.",
+          "name": "pickup_custody_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current pickup custody version.",
+          "name": "pickup_custody_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "For DISPATCH must equal the pinned dispatch destination_id; for DEPOSIT_PICKUP must be VLT-SAG-01.",
+          "name": "destination_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 delivery instant, at or after the pickup instant and not after current_time.",
+          "format": "date-time",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact seal string observed at delivery.",
+          "name": "observed_seal_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Bag count observed at delivery; stored exactly.",
+          "name": "observed_bag_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INTACT, BROKEN, MISSING or UNREADABLE.",
+          "enum": [
+            "INTACT",
+            "BROKEN",
+            "MISSING",
+            "UNREADABLE"
+          ],
+          "name": "seal_integrity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Signer who accepted custody at the destination.",
+          "name": "counterparty_signer",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Signed receipt or manifest reference.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Required integer USD cents for DISPATCH; omitted or null for DEPOSIT_PICKUP.",
+          "nullable": true,
+          "name": "destination_reported_amount_cents",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_custody_record": {
+              "delivery_record_id": "DLC-2026-09-15-0001",
+              "version": 1,
+              "predecessor_version": null,
+              "pickup_record_id": "PUC-2026-09-15-0001",
+              "pickup_record_version": 1,
+              "reference_type": "DISPATCH",
+              "reference_id": "DSP-2026-09-15-0042",
+              "reference_version": 1,
+              "destination_id": "BR-0142",
+              "delivered_at": "2026-09-15T14:52:00Z",
+              "observed_seal_number": "SEAL-447190",
+              "observed_bag_count": 6,
+              "destination_reported_amount_cents": 18000000,
+              "discrepancy_amount_cents": 0,
+              "seal_integrity": "INTACT",
+              "counterparty_signer": "Branch Manager",
+              "receipt_reference": "BR-RCPT-0042",
+              "exception_codes": [],
+              "status": "RECORDED",
+              "void_reason": null,
+              "voided_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "delivery custody requires a current recorded pickup",
+              "field": "pickup_custody_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_pickup_custody",
+      "goal": "Record signed pickup custody against a live run assignment, storing observed seal and bag evidence and flagging any mismatch as an exception.",
+      "behavior": "Inputs assignment_id, picked_up_at, observed_bag_count, observed_seal_number, seal_integrity, counterparty_signer and receipt_reference. Require the assignment to exist and be ASSIGNED. Require its pinned reference version to be the current effective version: DISPATCH READY or CORRECTED; DEPOSIT_PICKUP REQUESTED. Refuse if a current RECORDED pickup already exists for the same reference_type, reference_id and reference_version. Require picked_up_at at or after assignment.window_start_at, not after current_time, and within the activity cycle. Derive pickup_location_id as VLT-SAG-01 for DISPATCH or branch_id for DEPOSIT_PICKUP; copy truck_id and guard_ids from the assignment. Compare observed_bag_count with the wire bag_count; for DISPATCH compare observed_seal_number with the wire seal_number; set exception_codes BAG_COUNT_MISMATCH, SEAL_MISMATCH and/or SEAL_INTEGRITY_EXCEPTION when seal_integrity is not INTACT. Never replace observed values with expected values. Store version 1 RECORDED with a generated custody_record_id and return it. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ASSIGNED assignment ID from create_run_assignment or list_run_assignments.",
+          "name": "assignment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 actual pickup instant, at or after the assignment window start and not after current_time.",
+          "format": "date-time",
+          "name": "picked_up_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Physical bag count observed at pickup; stored exactly.",
+          "name": "observed_bag_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact seal string observed at pickup.",
+          "name": "observed_seal_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INTACT, BROKEN, MISSING or UNREADABLE.",
+          "enum": [
+            "INTACT",
+            "BROKEN",
+            "MISSING",
+            "UNREADABLE"
+          ],
+          "name": "seal_integrity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Signer who released custody.",
+          "name": "counterparty_signer",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Signed receipt or manifest reference.",
+          "name": "receipt_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_custody_record": {
+              "custody_record_id": "PUC-2026-09-15-0001",
+              "version": 1,
+              "predecessor_version": null,
+              "assignment_id": "ASN-2026-09-14-0001",
+              "reference_type": "DISPATCH",
+              "reference_id": "DSP-2026-09-15-0042",
+              "reference_version": 1,
+              "pickup_location_id": "VLT-SAG-01",
+              "truck_id": "TRK-208",
+              "guard_ids": [
+                "GRD-041"
+              ],
+              "picked_up_at": "2026-09-15T13:35:00Z",
+              "observed_bag_count": 6,
+              "observed_seal_number": "SEAL-447190",
+              "seal_integrity": "INTACT",
+              "counterparty_signer": "J. Vault Supervisor",
+              "receipt_reference": "RCPT-0042",
+              "exception_codes": [],
+              "status": "RECORDED",
+              "void_reason": null,
+              "voided_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "pickup custody already recorded for this authorizing version",
+              "field": "assignment_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

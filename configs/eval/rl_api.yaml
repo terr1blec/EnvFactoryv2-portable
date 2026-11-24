@@ -1,0 +1,61 @@
+# General API evaluation; configure EVAL_DEEPSEEK_MODEL and credentials in the environment.
+tasks:
+- rl_jsonl: ${EVAL_RL_DATA}
+sampling:
+  n_samples: 8
+# QueryGen inputs reuse the solver and runtime, but need no qualified grade_fcn.
+query_defaults:
+  sampling:
+    n_samples: 4
+  judge_modes: [llm]
+  metrics:
+    pass_k: [1, 4]
+solvers:
+- name: deepseek
+  backend: api
+  model: ${EVAL_DEEPSEEK_MODEL}
+  endpoint: ${DEEPSEEK_OFFICIAL_BASE_URL}
+  api_key_env: DEEPSEEK_OFFICIAL_API_KEY
+  concurrency: 2
+  timeout_seconds: 180
+  max_request_retries: 2
+  generation:
+    temperature: 1.0
+    top_p: 1.0
+    extra_body:
+      thinking:
+        type: enabled
+    max_tokens: 65536
+runtime:
+  max_interaction_turns: 64
+  max_tool_response_length: 0
+  rollout_max_response_len: 131072
+  rollout_max_context_len: 262144
+judge:
+  max_context_tokens: 262144
+  backend: api
+  model: ${EVAL_DEEPSEEK_MODEL}
+  endpoint: ${DEEPSEEK_OFFICIAL_BASE_URL}
+  api_key_env: DEEPSEEK_OFFICIAL_API_KEY
+  concurrency: 2
+  timeout_seconds: 180
+  max_request_retries: 2
+  max_turns: 8
+  max_tokens: 16384
+  max_total_tokens: 32768
+  generation:
+    temperature: 0.0
+    extra_body:
+      thinking:
+        type: enabled
+retries:
+  attempts: 0
+  judgments: 1
+metrics:
+  pass_k:
+  - 1
+  - 4
+  - 8
+judge_modes:
+- llm
+- grade

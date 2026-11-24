@@ -1,0 +1,1492 @@
+{
+  "name": "PequeaMilkCoop",
+  "description": "Pequea Milk Cooperative's milk-procurement manager console for the 2026-27 Pennsylvania milk year. The manager maintains member farm and tank references, drafts, corrects and withdraws load tenders for Lancaster Milk Transit, imports lab results, creamery intake reports and state determinations, and gates new tenders on current farm status.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "MemberFarm",
+      "role": "Cooperative-owned member farm reference used to select a farm and tank, derive the tender milk class, and resolve inbound evidence by farm_id.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference row. Read by list_member_farms and get_farm_status. Its active flag and milk_class are consumed by create_tender_draft, update_tender_draft and export_load_tender. It is not edited by any tool and never stores a farm shipping status; that status is derived only from received determinations.",
+      "fields": [
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Stable farm reference, for example FARM-0142."
+        },
+        {
+          "name": "farm_name",
+          "type": "string",
+          "description": "Human-readable member farm name, for example Pequea Valley Farm."
+        },
+        {
+          "name": "milk_class",
+          "type": "string",
+          "description": "GRADE_A or MANUFACTURING_GRADE; copied into tenders for this farm."
+        },
+        {
+          "name": "county",
+          "type": "string",
+          "description": "County of the member farm, for example Lancaster."
+        },
+        {
+          "name": "plant_id",
+          "type": "string",
+          "description": "Receiving creamery reference associated with the farm, for example PLANT-CON-01."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the farm may be used for a new tender draft; false prevents create, update and export."
+        }
+      ]
+    },
+    {
+      "name": "BulkTank",
+      "role": "Cooperative-owned bulk tank reference that names the tank being tendered and enforces the farm-tank pair.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference row. Read by list_bulk_tanks. create_tender_draft, update_tender_draft and export_load_tender require an active tank belonging to the tender farm.",
+      "fields": [
+        {
+          "name": "bulk_tank_id",
+          "type": "string",
+          "description": "Stable bulk tank reference, for example TANK-0142."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Owning member farm reference; a tender tank must match the tender farm."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human-readable tank label, for example Pequea Valley Farm bulk tank 2."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the tank may be used for a new tender draft."
+        }
+      ]
+    },
+    {
+      "name": "TenderDraft",
+      "role": "Unsent cooperative tender draft that lets the operator correct pickup and quantity facts before any wire or tender business ID exists.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_tender_draft, revised by update_tender_draft, removed by discard_tender_draft, or consumed by export_load_tender. Only OPEN drafts can be listed, updated, discarded or exported. An EXPORTED draft is immutable and cannot be reused. No tender_id or wire version exists while the draft is open.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier, for example TD-0001; allocated by create_tender_draft."
+        },
+        {
+          "name": "coop_id",
+          "type": "string",
+          "description": "Fixed COOP-PEQ-01; copied to the tender wire."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Member farm reference for the draft."
+        },
+        {
+          "name": "bulk_tank_id",
+          "type": "string",
+          "description": "Bulk tank reference that must belong to the draft farm."
+        },
+        {
+          "name": "pickup_date",
+          "type": "string",
+          "description": "Calendar date in America/New_York; the pickup window must fall on this date."
+        },
+        {
+          "name": "pickup_window_start",
+          "type": "string",
+          "description": "Timezone-aware pickup window start instant."
+        },
+        {
+          "name": "pickup_window_end",
+          "type": "string",
+          "description": "Timezone-aware pickup window end instant; must be after the start."
+        },
+        {
+          "name": "estimated_pounds",
+          "type": "integer",
+          "description": "Positive whole-pound estimate, in lb."
+        },
+        {
+          "name": "milk_class",
+          "type": "string",
+          "description": "GRADE_A or MANUFACTURING_GRADE; derived from the draft farm and copied to the wire."
+        },
+        {
+          "name": "hauler_id",
+          "type": "string",
+          "description": "Fixed HAULER-LMT-01; the only addressee for exported tenders."
+        },
+        {
+          "name": "draft_status",
+          "type": "string",
+          "description": "OPEN or EXPORTED. OPEN is editable; EXPORTED is immutable and refused for reuse or discard."
+        }
+      ]
+    },
+    {
+      "name": "LoadTender",
+      "role": "Cooperative-owned versioned load authorization wire sent to Lancaster Milk Transit.",
+      "visibility": "direct",
+      "lifecycle": "Created at version 1 by export_load_tender from an OPEN draft. Before pickup_window_start it may be corrected through the same tender_id with a new ISSUED version that changes only estimated_pounds, or withdrawn with a new WITHDRAWN version. At pickup_window_start an unwithdrawn ISSUED version becomes final for that tender_id. A latest WITHDRAWN version terminates the tender_id. All versions remain readable.",
+      "fields": [
+        {
+          "name": "tender_id",
+          "type": "string",
+          "description": "Business identifier, for example LT-2026-0719; allocated only at first export."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increments by 1 for each correction or withdrawal of the same tender_id."
+        },
+        {
+          "name": "coop_id",
+          "type": "string",
+          "description": "Fixed COOP-PEQ-01."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Named member farm authorized for pickup."
+        },
+        {
+          "name": "bulk_tank_id",
+          "type": "string",
+          "description": "Named bulk tank authorized for pickup; must belong to farm_id."
+        },
+        {
+          "name": "pickup_date",
+          "type": "string",
+          "description": "Calendar date in America/New_York for the pickup window."
+        },
+        {
+          "name": "pickup_window_start",
+          "type": "string",
+          "description": "Timezone-aware start of the authorized pickup window."
+        },
+        {
+          "name": "pickup_window_end",
+          "type": "string",
+          "description": "Timezone-aware end of the authorized pickup window."
+        },
+        {
+          "name": "estimated_pounds",
+          "type": "integer",
+          "description": "Whole-pound estimate, in lb."
+        },
+        {
+          "name": "milk_class",
+          "type": "string",
+          "description": "GRADE_A or MANUFACTURING_GRADE, matching the farm reference."
+        },
+        {
+          "name": "hauler_id",
+          "type": "string",
+          "description": "Fixed HAULER-LMT-01."
+        },
+        {
+          "name": "tender_status",
+          "type": "string",
+          "description": "ISSUED or WITHDRAWN; WITHDRAWN is terminal for the tender_id."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedLabResult",
+      "role": "Verbatim local copy of a Keystone Milk Laboratory analytical result received by the cooperative; evidence only, never a farm-status decision.",
+      "visibility": "direct",
+      "lifecycle": "Imported by import_lab_result. Versions must arrive in consecutive order starting at 1 with FINAL first and later CORRECTED or VOID versions. A latest VOID ends the lab_result_id. All versions remain readable through list_received_lab_results. The current version is the latest version when it is FINAL or CORRECTED; a latest VOID leaves no current version.",
+      "fields": [
+        {
+          "name": "lab_result_id",
+          "type": "string",
+          "description": "Lab result business identifier."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increments by 1 for each correction or void."
+        },
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Upstream sample order reference; stored verbatim and not resolved against peer-local records."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Exact upstream sample order version referenced by this result."
+        },
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "Sample identity from the laboratory wire."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Member farm reference; must identify a known cooperative farm."
+        },
+        {
+          "name": "creamery_id",
+          "type": "string",
+          "description": "Receiving creamery reference, PLANT-CON-01 in this scope."
+        },
+        {
+          "name": "delivery_receipt_id",
+          "type": "string",
+          "description": "Upstream hauler delivery receipt reference, stored verbatim."
+        },
+        {
+          "name": "delivery_receipt_version",
+          "type": "integer",
+          "description": "Exact upstream delivery receipt version referenced by this result."
+        },
+        {
+          "name": "lab_id",
+          "type": "string",
+          "description": "Laboratory institution reference; must be LAB-KEY-01."
+        },
+        {
+          "name": "tested_at",
+          "type": "string",
+          "description": "Timezone-aware instant the sample was tested; preserved on same-ID corrections."
+        },
+        {
+          "name": "somatic_cell_count",
+          "type": "integer",
+          "description": "Somatic cell count in cells/mL; non-negative integer."
+        },
+        {
+          "name": "butterfat_pct",
+          "type": "number",
+          "description": "Butterfat percentage from 0 to 100 with at most two decimals."
+        },
+        {
+          "name": "protein_pct",
+          "type": "number",
+          "description": "Protein percentage from 0 to 100 with at most two decimals."
+        },
+        {
+          "name": "antibiotic_residue",
+          "type": "string",
+          "description": "NEGATIVE, POSITIVE or INCONCLUSIVE."
+        },
+        {
+          "name": "result_status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID; VOID is terminal."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedIntakeReport",
+      "role": "Verbatim local copy of a Conestoga Creamery intake report; shows plant acceptance, hold or rejection and remains cooperative commercial responsibility when HELD or REJECTED.",
+      "visibility": "direct",
+      "lifecycle": "Imported by import_intake_report. Versions must arrive in consecutive order starting at 1 with FINAL first and later CORRECTED or VOID versions. A latest VOID ends the intake_report_id. All versions remain readable through list_received_intake_reports. HELD and REJECTED reports remain visible but do not change farm shipping status.",
+      "fields": [
+        {
+          "name": "intake_report_id",
+          "type": "string",
+          "description": "Intake report business identifier."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increments by 1 for each correction or void."
+        },
+        {
+          "name": "creamery_id",
+          "type": "string",
+          "description": "Creamery institution reference; must be PLANT-CON-01."
+        },
+        {
+          "name": "delivery_receipt_id",
+          "type": "string",
+          "description": "Upstream hauler delivery receipt reference, stored verbatim."
+        },
+        {
+          "name": "delivery_receipt_version",
+          "type": "integer",
+          "description": "Exact upstream delivery receipt version referenced by this report."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Member farm reference; must identify a known cooperative farm."
+        },
+        {
+          "name": "lab_result_id",
+          "type": "string",
+          "description": "Upstream lab result reference, stored verbatim."
+        },
+        {
+          "name": "lab_result_version",
+          "type": "integer",
+          "description": "Exact upstream lab result version referenced by this report."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Timezone-aware plant intake instant; preserved on same-ID corrections."
+        },
+        {
+          "name": "received_pounds",
+          "type": "integer",
+          "description": "Whole pounds received, in lb; non-negative integer."
+        },
+        {
+          "name": "accepted_pounds",
+          "type": "integer",
+          "description": "Whole pounds accepted, in lb; non-negative integer not greater than received_pounds."
+        },
+        {
+          "name": "temperature_f",
+          "type": "number",
+          "description": "Milk temperature in degrees Fahrenheit with at most one decimal."
+        },
+        {
+          "name": "acceptance_status",
+          "type": "string",
+          "description": "ACCEPTED, HELD or REJECTED."
+        },
+        {
+          "name": "hold_reason",
+          "type": "string",
+          "description": "Null exactly when ACCEPTED; otherwise ANTIBIOTIC_RESIDUE, TEMPERATURE_EXCURSION, SEAL_TAMPER or OTHER."
+        },
+        {
+          "name": "report_status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID; VOID is terminal."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedComplianceDetermination",
+      "role": "Verbatim local copy of a Pennsylvania Milk Sanitation determination; the sole source of the cooperative farm shipping gate.",
+      "visibility": "direct",
+      "lifecycle": "Imported by import_compliance_determination. Versions must arrive in consecutive order starting at 1 with FINAL first and later CORRECTED or WITHDRAWN versions. A latest WITHDRAWN ends the determination_id. An effective SUSPENDED blocks new tenders until a later order-greater CLEARED or REINSTATED determination is effective or the SUSPENDED lapses at expires_at. A later WARNING is visible but does not clear an existing SUSPENDED. All versions remain readable.",
+      "fields": [
+        {
+          "name": "determination_id",
+          "type": "string",
+          "description": "Determination business identifier."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increments by 1 for each correction or withdrawal."
+        },
+        {
+          "name": "coop_id",
+          "type": "string",
+          "description": "Addressed cooperative; must be COOP-PEQ-01."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Subject member farm reference; must identify a known cooperative farm."
+        },
+        {
+          "name": "creamery_id",
+          "type": "string",
+          "description": "Creamery reference associated with the reviewed load."
+        },
+        {
+          "name": "related_intake_report_id",
+          "type": "string",
+          "description": "Upstream intake report reference; stored verbatim."
+        },
+        {
+          "name": "related_intake_report_version",
+          "type": "integer",
+          "description": "Exact upstream intake report version reviewed by the regulator."
+        },
+        {
+          "name": "regulator_id",
+          "type": "string",
+          "description": "Regulator institution reference; must be REG-PA-01."
+        },
+        {
+          "name": "determination",
+          "type": "string",
+          "description": "CLEARED, WARNING, SUSPENDED or REINSTATED."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "Timezone-aware instant the determination takes effect; preserved on same-ID corrections."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "Timezone-aware lapse instant, or null when no scheduled expiry; when non-null it must be after effective_at."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "ROUTINE_REVIEW, ANTIBIOTIC_RESIDUE, TEMPERATURE_EXCURSION, SEAL_TAMPER or OTHER."
+        },
+        {
+          "name": "determination_status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN; WITHDRAWN is terminal."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_tender_draft",
+      "goal": "Save an unsent tender draft for a farm, tank and pickup window without consuming a tender business ID or sending a wire.",
+      "behavior": "Preconditions: farm_id exists and is active; bulk_tank_id exists, is active and belongs to farm_id; the farm is not tender_blocked at current_time under get_farm_status rules; pickup_date is not before the current America/New_York date; pickup_window_start is before pickup_window_end; both instants fall on pickup_date in America/New_York; current_time is strictly before pickup_window_start; estimated_pounds is a positive integer. Derives coop_id COOP-PEQ-01, hauler_id HAULER-LMT-01 and milk_class from the farm. Creates an OPEN draft with a new local draft_id. A WARNING farm is allowed and warning_visible is returned. Refuses with the shared error envelope on unknown or inactive farm, unknown or inactive tank, tank-farm mismatch, blocked farm, past or started window, invalid window ordering, or non-positive pounds. Writes only the local draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Member farm reference from list_member_farms, for example FARM-0142; the farm must be active and not blocked by a current SUSPENDED determination.",
+          "name": "farm_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bulk tank reference from list_bulk_tanks for the same farm, for example TANK-0142.",
+          "name": "bulk_tank_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date (YYYY-MM-DD) in America/New_York that both window instants must fall on.",
+          "format": "date",
+          "name": "pickup_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant, after current_time and before the end.",
+          "format": "date-time",
+          "name": "pickup_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant, after the start and on pickup_date.",
+          "format": "date-time",
+          "name": "pickup_window_end",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive whole-pound estimate in lb.",
+          "name": "estimated_pounds",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "TD-0001",
+            "coop_id": "COOP-PEQ-01",
+            "farm_id": "FARM-0142",
+            "bulk_tank_id": "TANK-0142",
+            "pickup_date": "2026-07-22",
+            "pickup_window_start": "2026-07-22T05:30:00-04:00",
+            "pickup_window_end": "2026-07-22T06:15:00-04:00",
+            "estimated_pounds": 18000,
+            "milk_class": "GRADE_A",
+            "hauler_id": "HAULER-LMT-01",
+            "draft_status": "OPEN",
+            "warning_visible": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_tender_draft",
+      "goal": "Remove an unsent draft without consuming a tender ID, creating a wire or leaving an audit version.",
+      "behavior": "Requires draft_id for an OPEN draft and deletes it. Refuses if the draft is missing or already EXPORTED. Returns draft_id and discarded true. No wire and no version are created.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN draft identifier from create_tender_draft or list_tender_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "TD-0001",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_load_tender",
+      "goal": "Emit the fixed load-tender wire to Lancaster Milk Transit for a new draft, an estimated-pounds correction, or a withdrawal.",
+      "behavior": "Provide exactly one of draft_id or tender_id. draft_id mode requires withdraw false and omits estimated_pounds; the draft must be OPEN and revalidate at current_time under create_tender_draft rules including the durable farm gate and a still-future pickup_window_start. It allocates the next unused tender_id of the form LT-pickup-year-four-digit-suffix, starting after the highest existing suffix for that year, creates version 1 with tender_status ISSUED, derives coop_id, hauler_id and milk_class, marks the draft EXPORTED, and returns exactly the 12 wire keys. tender_id mode with withdraw false requires estimated_pounds, a positive integer different from the current version, a current ISSUED non-terminal version, and current_time strictly before pickup_window_start; it creates the next version with all wire fields unchanged except estimated_pounds and version, keeps tender_status ISSUED, does not re-check the farm gate because it creates no new authorization, and returns exactly the 12 wire keys. tender_id mode with withdraw true requires estimated_pounds omitted, a current ISSUED version, and current_time strictly before pickup_window_start; it creates the next version with all fields unchanged except version and tender_status WITHDRAWN, makes the tender_id terminal, and returns exactly the 12 wire keys. Refuses both or neither identifier, an already exported draft, an unchanged correction, a withdrawn or terminal tender, a started window, a blocked farm for draft export, or invalid pounds. No retransmission of an unchanged version exists.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN draft identifier for a first export; provide exactly one of draft_id or tender_id.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing tender business ID (for example LT-2026-0719) for a correction or withdrawal.",
+          "nullable": true,
+          "name": "tender_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "False exports an ISSUED version; true exports a terminal WITHDRAWN version. Default false.",
+          "name": "withdraw",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Replacement positive whole-pound estimate in lb for an ISSUED correction only; it must differ from the current version and must be omitted for a new draft or a withdrawal.",
+          "nullable": true,
+          "name": "estimated_pounds",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tender_id": "LT-2026-0720",
+            "version": 1,
+            "coop_id": "COOP-PEQ-01",
+            "farm_id": "FARM-0142",
+            "bulk_tank_id": "TANK-0142",
+            "pickup_date": "2026-07-22",
+            "pickup_window_start": "2026-07-22T05:30:00-04:00",
+            "pickup_window_end": "2026-07-22T06:15:00-04:00",
+            "estimated_pounds": 18000,
+            "milk_class": "GRADE_A",
+            "hauler_id": "HAULER-LMT-01",
+            "tender_status": "ISSUED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "FARM_TENDER_BLOCKED",
+              "message": "Farm FARM-0142 is blocked by SUSPENDED determination CD-2026-0043 version 1 effective 2026-07-20T10:00:00-04:00",
+              "field": "farm_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_farm_status",
+      "goal": "Preview the farm shipping gate and show the visible current determination, any future determination, any active suspension and whether a new tender is blocked.",
+      "behavior": "Farm status derives only from received FINAL or CORRECTED, non-WITHDRAWN determinations for the farm. current_determination is the latest effective determination with effective_at less than or equal to evaluation_time ordered by greatest effective_at, then greatest version, then greatest determination_id. active_suspension is the latest effective SUSPENDED that has no later order-greater effective CLEARED or REINSTATED and whose expires_at is null or greater than evaluation_time. tender_blocked is true exactly when active_suspension is non-null. A later WARNING is shown as current_status WARNING and warning_visible true but does not clear an earlier active_suspension. A later CLEARED or REINSTATED clears earlier suspensions permanently; if it later lapses, earlier suspensions do not revive. pending_determination is the earliest future non-WITHDRAWN determination. evidence_stale is computed for active_suspension when blocked, otherwise for current_determination, and is true when the referenced intake report version is missing, VOID, or has a higher locally held non-VOID version. effective_at is inclusive, expires_at lapse is inclusive, and the read never persists expiry or any change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Member farm reference from list_member_farms, for example FARM-0142.",
+          "name": "farm_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant at which to evaluate the gate; defaults to current_time when omitted. Future instants only preview, nothing is persisted.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "evaluation_time",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "farm_id": "FARM-0142",
+            "milk_class": "GRADE_A",
+            "active": true,
+            "evaluation_time": "2026-07-20T13:00:00+00:00",
+            "current_determination": null,
+            "pending_determination": null,
+            "active_suspension": null,
+            "current_status": null,
+            "warning_visible": false,
+            "tender_blocked": false,
+            "block_reason": null,
+            "evidence_stale": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_compliance_determination",
+      "goal": "Receive and store a Pennsylvania Milk Sanitation determination wire verbatim so the cooperative gate uses only the regulator's current determination evidence.",
+      "behavior": "The flat parameters are exactly the producer wire keys. Validates coop_id COOP-PEQ-01, regulator_id REG-PA-01, a known member farm, positive version, enumerated determination, reason_code and determination_status, and expires_at null or after effective_at. If the referenced intake report version is locally held, effective_at must not precede that report's received_at; otherwise the determination is accepted. Future effective_at is accepted and stored as pending and cannot gate or clear before that instant. For a new determination_id, version must be 1 and determination_status FINAL. For an existing ID, version must be current maximum plus 1, determination_status must be CORRECTED or WITHDRAWN, a prior WITHDRAWN or other terminal latest version refuses later versions, and the same-ID correction must preserve coop_id, farm_id, creamery_id, related_intake_report_id, regulator_id and effective_at; related_intake_report_version may change. An exact duplicate determination_id plus version with equal business values returns DUPLICATE_IMPORT with no write. A lower, gapped or reused version returns VERSION_OUT_OF_ORDER with no write. Stores the wire verbatim and returns the imported record with all 13 wire fields plus is_current_version, is_farm_current, is_blocking_suspension and evidence_stale computed under get_farm_status rules. Writes only the local received copy.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Determination business identifier from the regulator wire.",
+          "name": "determination_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version starting at 1; corrections or a withdrawal must use the previous version plus 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Addressed cooperative; must be COOP-PEQ-01.",
+          "name": "coop_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Known member farm reference, for example FARM-0142.",
+          "name": "farm_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Creamery reference associated with the reviewed load.",
+          "name": "creamery_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream intake report reference, stored verbatim.",
+          "name": "related_intake_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact upstream intake report version reviewed by the regulator.",
+          "name": "related_intake_report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be REG-PA-01.",
+          "name": "regulator_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CLEARED, WARNING, SUSPENDED or REINSTATED.",
+          "enum": [
+            "CLEARED",
+            "WARNING",
+            "SUSPENDED",
+            "REINSTATED"
+          ],
+          "name": "determination",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant the determination takes effect; may be in the future and then stays pending; preserved on corrections.",
+          "format": "date-time",
+          "name": "effective_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware lapse instant strictly after effective_at, or null for no expiry.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "expires_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROUTINE_REVIEW, ANTIBIOTIC_RESIDUE, TEMPERATURE_EXCURSION, SEAL_TAMPER or OTHER.",
+          "enum": [
+            "ROUTINE_REVIEW",
+            "ANTIBIOTIC_RESIDUE",
+            "TEMPERATURE_EXCURSION",
+            "SEAL_TAMPER",
+            "OTHER"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL for version 1, then CORRECTED or WITHDRAWN; WITHDRAWN is terminal.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "determination_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "imported": "boolean",
+            "is_current_version": "boolean",
+            "is_farm_current": "boolean",
+            "is_blocking_suspension": "boolean",
+            "evidence_stale": "boolean",
+            "record": {
+              "determination_id": "string",
+              "version": "integer",
+              "coop_id": "string",
+              "farm_id": "string",
+              "creamery_id": "string",
+              "related_intake_report_id": "string",
+              "related_intake_report_version": "integer",
+              "regulator_id": "string",
+              "determination": "string",
+              "effective_at": "string",
+              "expires_at": "string or null",
+              "reason_code": "string",
+              "determination_status": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_intake_report",
+      "goal": "Receive and store a Conestoga Creamery intake report wire verbatim for later readback and commercial visibility.",
+      "behavior": "The flat parameters are exactly the producer wire keys. Validates creamery_id PLANT-CON-01, a known member farm, positive version, enumerated acceptance_status, hold_reason and report_status, non-negative integer received_pounds and accepted_pounds with accepted_pounds not greater than received_pounds, temperature_f with at most one decimal, received_at not later than current_time, and hold_reason null exactly when acceptance_status is ACCEPTED and non-null otherwise. For a new intake_report_id, version must be 1 and report_status FINAL. For an existing ID, version must be current maximum plus 1, report_status must be CORRECTED or VOID, a prior VOID or other terminal latest version refuses later versions, and the same-ID correction must preserve delivery_receipt_id, farm_id, creamery_id, lab_result_id and received_at; lab_result_version and delivery_receipt_version may change. An exact duplicate intake_report_id plus version with equal business values returns DUPLICATE_IMPORT with no write. A lower, gapped or reused version returns VERSION_OUT_OF_ORDER with no write. Stores the wire verbatim and returns the imported record with all 15 wire fields and is_current. Writes only the local received copy.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Intake report business identifier from the creamery wire.",
+          "name": "intake_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version starting at 1; later corrections or a void must use the previous version plus 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PLANT-CON-01.",
+          "name": "creamery_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream delivery receipt reference, stored verbatim.",
+          "name": "delivery_receipt_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact upstream delivery receipt version referenced by the report.",
+          "name": "delivery_receipt_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Known member farm reference, for example FARM-0142.",
+          "name": "farm_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream lab result reference, stored verbatim.",
+          "name": "lab_result_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact upstream lab result version referenced by the report.",
+          "name": "lab_result_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware plant intake instant, not later than current_time; preserved on corrections.",
+          "format": "date-time",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole pounds received, non-negative integer.",
+          "name": "received_pounds",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole pounds accepted, non-negative and not greater than received_pounds.",
+          "name": "accepted_pounds",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Milk temperature in degrees Fahrenheit with at most one decimal.",
+          "name": "temperature_f",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, HELD or REJECTED.",
+          "enum": [
+            "ACCEPTED",
+            "HELD",
+            "REJECTED"
+          ],
+          "name": "acceptance_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null exactly when ACCEPTED; otherwise ANTIBIOTIC_RESIDUE, TEMPERATURE_EXCURSION, SEAL_TAMPER or OTHER.",
+          "enum": [
+            "ANTIBIOTIC_RESIDUE",
+            "TEMPERATURE_EXCURSION",
+            "SEAL_TAMPER",
+            "OTHER"
+          ],
+          "nullable": true,
+          "name": "hold_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL for version 1, then CORRECTED or VOID; VOID is terminal.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "report_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "imported": "boolean",
+            "is_current": "boolean",
+            "record": {
+              "intake_report_id": "string",
+              "version": "integer",
+              "creamery_id": "string",
+              "delivery_receipt_id": "string",
+              "delivery_receipt_version": "integer",
+              "farm_id": "string",
+              "lab_result_id": "string",
+              "lab_result_version": "integer",
+              "received_at": "string",
+              "received_pounds": "integer",
+              "accepted_pounds": "integer",
+              "temperature_f": "number",
+              "acceptance_status": "string",
+              "hold_reason": "string or null",
+              "report_status": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_lab_result",
+      "goal": "Receive and store a Keystone Milk Laboratory result wire verbatim for later readback and load evidence.",
+      "behavior": "The flat parameters are exactly the producer wire keys. Validates lab_id LAB-KEY-01, creamery_id PLANT-CON-01, a known member farm, positive version, enumerated antibiotic_residue and result_status, non-negative integer somatic_cell_count, butterfat_pct and protein_pct from 0 to 100 with at most two decimals, and tested_at not later than current_time. For a new lab_result_id, version must be 1 and result_status FINAL. For an existing ID, version must be current maximum plus 1, result_status must be CORRECTED or VOID, a prior VOID or other terminal latest version refuses later versions, and the same-ID correction must preserve sample_order_id, sample_id, farm_id, creamery_id, delivery_receipt_id, lab_id and tested_at; the two referenced upstream versions may change. An exact duplicate lab_result_id plus version with equal business values, comparing instants as instants, returns DUPLICATE_IMPORT with no write. A lower, gapped or reused version returns VERSION_OUT_OF_ORDER with no write. Stores the wire verbatim and returns the imported record with all 16 wire fields and is_current. Writes only the local received copy.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Lab result business identifier from the laboratory wire.",
+          "name": "lab_result_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version starting at 1; later corrections or a void must use the previous version plus 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream sample order reference, stored verbatim.",
+          "name": "sample_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact upstream sample order version referenced by the result.",
+          "name": "sample_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sample identity from the laboratory wire.",
+          "name": "sample_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Known member farm reference, for example FARM-0142.",
+          "name": "farm_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PLANT-CON-01.",
+          "name": "creamery_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream delivery receipt reference, stored verbatim.",
+          "name": "delivery_receipt_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact upstream delivery receipt version referenced by the result.",
+          "name": "delivery_receipt_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be LAB-KEY-01.",
+          "name": "lab_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware test instant, not later than current_time; preserved on corrections.",
+          "format": "date-time",
+          "name": "tested_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Somatic cell count in cells/mL; non-negative integer.",
+          "name": "somatic_cell_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Butterfat percentage 0-100 with at most two decimals.",
+          "name": "butterfat_pct",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Protein percentage 0-100 with at most two decimals.",
+          "name": "protein_pct",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NEGATIVE, POSITIVE or INCONCLUSIVE.",
+          "enum": [
+            "NEGATIVE",
+            "POSITIVE",
+            "INCONCLUSIVE"
+          ],
+          "name": "antibiotic_residue",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL for version 1, then CORRECTED or VOID; VOID is terminal.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "result_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "imported": "boolean",
+            "is_current": "boolean",
+            "record": {
+              "lab_result_id": "string",
+              "version": "integer",
+              "sample_order_id": "string",
+              "sample_order_version": "integer",
+              "sample_id": "string",
+              "farm_id": "string",
+              "creamery_id": "string",
+              "delivery_receipt_id": "string",
+              "delivery_receipt_version": "integer",
+              "lab_id": "string",
+              "tested_at": "string",
+              "somatic_cell_count": "integer",
+              "butterfat_pct": "number",
+              "protein_pct": "number",
+              "antibiotic_residue": "string",
+              "result_status": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_bulk_tanks",
+      "goal": "Discover bulk tank IDs for a member farm and confirm whether a tank is active and belongs to that farm.",
+      "behavior": "Requires a farm_id from list_member_farms. Returns every tank row for the farm with bulk_tank_id, farm_id, label and active. An unknown farm returns an empty bulk_tanks array. No writes and no pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Member farm reference from list_member_farms, for example FARM-0142.",
+          "name": "farm_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "bulk_tanks": [
+              {
+                "bulk_tank_id": "TANK-0142",
+                "farm_id": "FARM-0142",
+                "label": "Pequea Valley Farm bulk tank 2",
+                "active": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_counterparties",
+      "goal": "Discover the stable institution IDs used on tenders and inbound wire validation.",
+      "behavior": "Returns the fixed shared counterparties COOP-PEQ-01, HAULER-LMT-01, PLANT-CON-01, LAB-KEY-01 and REG-PA-01 with names and roles. No writes and no pagination.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "counterparties": [
+              {
+                "institution_id": "COOP-PEQ-01",
+                "name": "Pequea Milk Cooperative",
+                "role": "cooperative"
+              },
+              {
+                "institution_id": "HAULER-LMT-01",
+                "name": "Lancaster Milk Transit",
+                "role": "hauler"
+              },
+              {
+                "institution_id": "PLANT-CON-01",
+                "name": "Conestoga Creamery",
+                "role": "creamery"
+              },
+              {
+                "institution_id": "LAB-KEY-01",
+                "name": "Keystone Milk Laboratory",
+                "role": "laboratory"
+              },
+              {
+                "institution_id": "REG-PA-01",
+                "name": "Pennsylvania Milk Sanitation",
+                "role": "regulator"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_load_tenders",
+      "goal": "Read every stored version of cooperative load tenders with wire values and current or terminal state for audit and commercial visibility.",
+      "behavior": "Filters by optional tender_id and optional farm_id and returns all matching versions ordered by tender_id then version. Each row has the 12 wire fields plus is_current and is_terminal. is_terminal is true when the highest version for that tender_id is WITHDRAWN. is_current is true only for the highest version when it is ISSUED; a terminal WITHDRAWN latest version leaves no current version. No writes and no pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional tender business ID (for example LT-2026-0719) to read every version of it.",
+          "nullable": true,
+          "name": "tender_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional member farm reference to read every tender version naming that farm.",
+          "nullable": true,
+          "name": "farm_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tenders": [
+              {
+                "tender_id": "LT-2026-0719",
+                "version": 1,
+                "coop_id": "COOP-PEQ-01",
+                "farm_id": "FARM-0142",
+                "bulk_tank_id": "TANK-0142",
+                "pickup_date": "2026-07-21",
+                "pickup_window_start": "2026-07-21T05:30:00-04:00",
+                "pickup_window_end": "2026-07-21T06:15:00-04:00",
+                "estimated_pounds": 18400,
+                "milk_class": "GRADE_A",
+                "hauler_id": "HAULER-LMT-01",
+                "tender_status": "ISSUED",
+                "is_current": true,
+                "is_terminal": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_member_farms",
+      "goal": "Discover cooperative member farm IDs, milk classes and current derived shipping status before drafting a tender.",
+      "behavior": "Returns all member farms with farm_id, farm_name, milk_class, county, plant_id, active, current_determination_id, current_determination_version, current_status, warning_visible, tender_blocked, active_suspension_id, active_suspension_version and block_reason. Status is derived at current_time using get_farm_status rules: a warning is visible, a durable SUSPENDED blocks until a later order-greater CLEARED or REINSTATED or expiry lapse, and future determinations do not gate yet. No writes and no pagination.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "farms": [
+              {
+                "farm_id": "FARM-0142",
+                "farm_name": "Pequea Valley Farm",
+                "milk_class": "GRADE_A",
+                "county": "Lancaster",
+                "plant_id": "PLANT-CON-01",
+                "active": true,
+                "current_determination_id": null,
+                "current_determination_version": null,
+                "current_status": null,
+                "warning_visible": false,
+                "tender_blocked": false,
+                "active_suspension_id": null,
+                "active_suspension_version": null,
+                "block_reason": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_compliance_determinations",
+      "goal": "Read stored determination versions with all wire fields and show current, blocking and stale-evidence flags for the farm gate.",
+      "behavior": "Filters by optional determination_id, farm_id and version and returns all matching versions ordered by farm_id, effective_at descending, then determination_id then version. Each row has the 13 wire fields plus is_current_version, is_farm_current, is_blocking_suspension and evidence_stale. is_current_version is true for the highest non-WITHDRAWN version of that determination_id when the latest version is not WITHDRAWN. is_farm_current is true for the current_determination selected by get_farm_status at current_time. is_blocking_suspension is true for the active_suspension selected by get_farm_status at current_time. evidence_stale is true when the referenced intake report version is missing, VOID, or has a higher locally held non-VOID version. No writes and no pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional determination business ID to read every version of one determination.",
+          "nullable": true,
+          "name": "determination_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional member farm reference to read every stored determination for that farm.",
+          "nullable": true,
+          "name": "farm_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determinations": [
+              {
+                "determination_id": "CD-2026-0042",
+                "version": 1,
+                "coop_id": "COOP-PEQ-01",
+                "farm_id": "FARM-0142",
+                "creamery_id": "PLANT-CON-01",
+                "related_intake_report_id": "IR-2026-0719-01",
+                "related_intake_report_version": 1,
+                "regulator_id": "REG-PA-01",
+                "determination": "CLEARED",
+                "effective_at": "2026-07-22T09:00:00-04:00",
+                "expires_at": null,
+                "reason_code": "ROUTINE_REVIEW",
+                "determination_status": "FINAL",
+                "is_current_version": true,
+                "is_farm_current": true,
+                "is_blocking_suspension": false,
+                "evidence_stale": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_intake_reports",
+      "goal": "Read stored intake-report versions with all received wire fields, including HELD and REJECTED records that remain cooperative responsibility.",
+      "behavior": "Filters by optional intake_report_id, farm_id and version and returns all matching versions ordered by intake_report_id then version. Each row has the 15 wire fields plus is_current, which is true only for the highest version when it is FINAL or CORRECTED; a latest VOID leaves no current version. HELD and REJECTED states are returned unchanged and never alter farm shipping status. No writes and no pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional intake report business ID to read every version of one report.",
+          "nullable": true,
+          "name": "intake_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional member farm reference to read every stored report for that farm.",
+          "nullable": true,
+          "name": "farm_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "intake_reports": [
+              {
+                "intake_report_id": "IR-2026-0719-01",
+                "version": 1,
+                "creamery_id": "PLANT-CON-01",
+                "delivery_receipt_id": "DR-2026-0719-01",
+                "delivery_receipt_version": 1,
+                "farm_id": "FARM-0142",
+                "lab_result_id": "LR-2026-0719-01",
+                "lab_result_version": 1,
+                "received_at": "2026-07-21T07:38:00-04:00",
+                "received_pounds": 18362,
+                "accepted_pounds": 18362,
+                "temperature_f": 38.6,
+                "acceptance_status": "ACCEPTED",
+                "hold_reason": null,
+                "report_status": "FINAL",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_lab_results",
+      "goal": "Read stored lab-result versions and retain every received wire field for audit and evidence review.",
+      "behavior": "Filters by optional lab_result_id, farm_id and version and returns all matching versions ordered by lab_result_id then version. Each row has the 16 wire fields plus is_current, which is true only for the highest version when it is FINAL or CORRECTED; a latest VOID leaves no current version. No writes and no pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional lab result business ID to read every version of one result.",
+          "nullable": true,
+          "name": "lab_result_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional member farm reference to read every stored result for that farm.",
+          "nullable": true,
+          "name": "farm_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lab_results": [
+              {
+                "lab_result_id": "LR-2026-0719-01",
+                "version": 1,
+                "sample_order_id": "SO-2026-0719-01",
+                "sample_order_version": 1,
+                "sample_id": "S-2026-0719-A",
+                "farm_id": "FARM-0142",
+                "creamery_id": "PLANT-CON-01",
+                "delivery_receipt_id": "DR-2026-0719-01",
+                "delivery_receipt_version": 1,
+                "lab_id": "LAB-KEY-01",
+                "tested_at": "2026-07-21T10:12:00-04:00",
+                "somatic_cell_count": 182000,
+                "butterfat_pct": 3.82,
+                "protein_pct": 3.11,
+                "antibiotic_residue": "NEGATIVE",
+                "result_status": "FINAL",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_tender_drafts",
+      "goal": "Discover editable unsent draft IDs and see whether a draft's farm is currently warned or blocked.",
+      "behavior": "Returns every OPEN draft with draft_id, coop_id, farm_id, bulk_tank_id, pickup_date, pickup_window_start, pickup_window_end, estimated_pounds, milk_class, hauler_id, draft_status, warning_visible, tender_blocked and block_reason. warning_visible, tender_blocked and block_reason are computed at current_time under get_farm_status rules. EXPORTED drafts are not listed. No writes and no pagination.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_id": "TD-0001",
+                "coop_id": "COOP-PEQ-01",
+                "farm_id": "FARM-0142",
+                "bulk_tank_id": "TANK-0142",
+                "pickup_date": "2026-07-22",
+                "pickup_window_start": "2026-07-22T05:30:00-04:00",
+                "pickup_window_end": "2026-07-22T06:15:00-04:00",
+                "estimated_pounds": 18000,
+                "milk_class": "GRADE_A",
+                "hauler_id": "HAULER-LMT-01",
+                "draft_status": "OPEN",
+                "warning_visible": false,
+                "tender_blocked": false,
+                "block_reason": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_tender_draft",
+      "goal": "Correct an unsent draft's farm, tank, pickup facts or pounds without sending known-wrong values or consuming a business ID.",
+      "behavior": "Requires draft_id for an OPEN draft and at least one supplied field. Applies the supplied farm_id, bulk_tank_id, pickup_date, pickup_window_start, pickup_window_end or estimated_pounds, derives milk_class from the resulting farm, then revalidates the complete resulting draft under create_tender_draft rules at current_time, including the durable farm gate. Updates the draft in place with no wire and no version. Returns the updated draft and warning_visible. Refuses if the draft is missing or EXPORTED, if no changing field is supplied, or if the resulting record fails any create rule. Writes only the local draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN draft identifier from create_tender_draft or list_tender_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement member farm reference; omit to keep the current value.",
+          "nullable": true,
+          "name": "farm_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement bulk tank reference; omit to keep the current value. It must belong to the resulting farm, so supply it together with farm_id when changing farms.",
+          "nullable": true,
+          "name": "bulk_tank_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement calendar date (YYYY-MM-DD) in America/New_York; omit to keep it.",
+          "nullable": true,
+          "format": "date",
+          "name": "pickup_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement timezone-aware window start instant; omit to keep it.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "pickup_window_start",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement timezone-aware window end instant; omit to keep it.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "pickup_window_end",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Replacement positive whole-pound estimate in lb; omit to keep it.",
+          "nullable": true,
+          "name": "estimated_pounds",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "TD-0001",
+            "coop_id": "COOP-PEQ-01",
+            "farm_id": "FARM-0142",
+            "bulk_tank_id": "TANK-0142",
+            "pickup_date": "2026-07-22",
+            "pickup_window_start": "2026-07-22T05:30:00-04:00",
+            "pickup_window_end": "2026-07-22T06:15:00-04:00",
+            "estimated_pounds": 18500,
+            "milk_class": "GRADE_A",
+            "hauler_id": "HAULER-LMT-01",
+            "draft_status": "OPEN",
+            "warning_visible": false
+          }
+        }
+      ]
+    }
+  ]
+}

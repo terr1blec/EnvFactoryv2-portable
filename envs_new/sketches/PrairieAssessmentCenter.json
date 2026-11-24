@@ -1,0 +1,1159 @@
+{
+  "name": "PrairieAssessmentCenter",
+  "description": "PrairieAssessmentCenter is the contracted multidisciplinary evaluation center for Cedar Valley Community School District. The school psychologist imports versioned evaluation referrals, records local assessment evidence, prepares unsent report drafts, and exports FINAL eligibility evaluation report versions to the district, including corrections and draft withdrawals.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "EvaluationReferral",
+      "role": "The district's received evaluation authorization for a named student, school, suspected areas and deadline; it is read-only evidence that gates assessment work and new report issuance.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_evaluation_referral; every received version is stored verbatim and read by list_evaluation_referrals and get_evaluation_referral. Current version is the highest version; a later ACTIVE version can clear a current WITHDRAWN status. The current referral version and status gate create_report_draft and version-1 export_evaluation_report.",
+      "fields": [
+        {
+          "name": "referral_id",
+          "type": "string",
+          "description": "District business ID for the referral, for example EVAL-2026-0041."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version number starting at 1; later received versions replace earlier ones as current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately preceding version of the same referral_id; null only at version 1."
+        },
+        {
+          "name": "student_ref",
+          "type": "string",
+          "description": "District student reference, preserved from the wire."
+        },
+        {
+          "name": "school_code",
+          "type": "string",
+          "description": "District school display reference, preserved from the wire; values include CV-LINCOLN, CV-HOLMES and CV-WEST."
+        },
+        {
+          "name": "grade_level",
+          "type": "integer",
+          "description": "Student grade level, preserved from the wire."
+        },
+        {
+          "name": "referral_reason",
+          "type": "string",
+          "description": "INITIAL_EVALUATION or REEVALUATION."
+        },
+        {
+          "name": "suspected_areas",
+          "type": "array",
+          "description": "Array of suspected area codes drawn from SPEECH_LANGUAGE, READING, WRITTEN_EXPRESSION, MATH, ATTENTION and MOTOR."
+        },
+        {
+          "name": "consent_received_on",
+          "type": "string",
+          "description": "America/Chicago calendar date when parental consent was received."
+        },
+        {
+          "name": "due_by",
+          "type": "string",
+          "description": "America/Chicago calendar date computed and supplied by the district; preserved exactly and never recomputed."
+        },
+        {
+          "name": "case_manager",
+          "type": "string",
+          "description": "District-side case manager name, preserved from the wire."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or WITHDRAWN; the current version status controls whether a new report draft may be started."
+        }
+      ]
+    },
+    {
+      "name": "AssessmentResult",
+      "role": "Local assessment evidence for one referral version, area, instrument and administration date; it is never exported directly but determines report coverage and assessments_completed.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_assessment_result, read by list_assessment_results, and retired by void_assessment_result. VOID results remain readable but are excluded from coverage. Corrections are void-and-recreate. Active results for a referral version determine report assessments_completed and the evidence_stale flag.",
+      "fields": [
+        {
+          "name": "assessment_result_id",
+          "type": "string",
+          "description": "Local ID assigned by the center, for example ASR-RES-0001."
+        },
+        {
+          "name": "referral_id",
+          "type": "string",
+          "description": "Referral business ID the result was gathered under."
+        },
+        {
+          "name": "referral_version",
+          "type": "integer",
+          "description": "Received referral version the result was gathered under."
+        },
+        {
+          "name": "area",
+          "type": "string",
+          "description": "SPEECH_LANGUAGE, READING, WRITTEN_EXPRESSION, MATH, ATTENTION or MOTOR."
+        },
+        {
+          "name": "instrument_name",
+          "type": "string",
+          "description": "Local instrument reference such as WISC-V, CELF-5, WJ IV ACH, WIAT-4, BRIEF-2, BOT-2 or Vineland-3."
+        },
+        {
+          "name": "administered_on",
+          "type": "string",
+          "description": "America/Chicago calendar date of administration."
+        },
+        {
+          "name": "examiner_assessor_id",
+          "type": "string",
+          "description": "Center assessor ID of the examiner, for example ASR-0417."
+        },
+        {
+          "name": "result_summary",
+          "type": "string",
+          "description": "Local result summary; instrument-specific scores or classification, never exported on the report wire."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or VOID. VOID results are retained for audit and excluded from report coverage."
+        }
+      ]
+    },
+    {
+      "name": "ReportDraft",
+      "role": "Mutable unsent working copy of one prospective report version; it exists only until export or discard and never becomes a wire version by itself.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_report_draft for a new report or create_report_revision_draft from the current FINAL version; updated by update_report_draft; read by list_report_drafts; deleted by discard_report_draft or consumed by export_evaluation_report.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft ID assigned by the center, for example DRF-2026-0001."
+        },
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Business ID of the report version this draft will create; system-assigned for new reports and copied for revisions."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Current report version to be superseded; null for a new report, otherwise the current version at draft creation."
+        },
+        {
+          "name": "referral_id",
+          "type": "string",
+          "description": "Referral business ID the draft relies on; may be corrected by update_report_draft."
+        },
+        {
+          "name": "referral_version",
+          "type": "integer",
+          "description": "Received referral version the draft relies on; may be corrected by update_report_draft."
+        },
+        {
+          "name": "student_ref",
+          "type": "string",
+          "description": "Student reference derived from the selected referral version and re-derived when the referral changes."
+        },
+        {
+          "name": "evaluation_completed_on",
+          "type": "string",
+          "description": "America/Chicago calendar date the evaluation was completed."
+        },
+        {
+          "name": "eligibility",
+          "type": "string",
+          "description": "ELIGIBLE, NOT_ELIGIBLE or DEFERRED."
+        },
+        {
+          "name": "primary_category",
+          "type": "string",
+          "description": "Primary category from SPECIFIC_LEARNING_DISABILITY, SPEECH_LANGUAGE_IMPAIRMENT, OTHER_HEALTH_IMPAIRMENT, AUTISM or INTELLECTUAL_DISABILITY; null for NOT_ELIGIBLE and DEFERRED."
+        },
+        {
+          "name": "secondary_category",
+          "type": "string",
+          "description": "Secondary category from the same list, or null when none applies; must differ from primary_category when both are present."
+        },
+        {
+          "name": "recommended_service",
+          "type": "string",
+          "description": "SPEECH, OCCUPATIONAL_THERAPY, PHYSICAL_THERAPY or COUNSELING; null for NOT_ELIGIBLE and DEFERRED."
+        },
+        {
+          "name": "recommended_minutes_per_week",
+          "type": "integer",
+          "description": "Positive integer minutes per week for ELIGIBLE; null for NOT_ELIGIBLE and DEFERRED."
+        },
+        {
+          "name": "assessor_id",
+          "type": "string",
+          "description": "Lead assessor of record, for example ASR-0417."
+        }
+      ]
+    },
+    {
+      "name": "EvaluationReport",
+      "role": "Exported versioned eligibility evaluation report recommendation to the district; it holds every FINAL version of a report_id and never stores a report VOID or WITHDRAWN status.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_evaluation_report; versions are immutable and read by get_evaluation_report and list_evaluation_reports. Current version is highest; corrections export n+1 with supersedes_version equal to the current version. NOT_ELIGIBLE and DEFERRED are successful FINAL outcomes. Internal contributing result IDs support evidence_stale.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Report business ID, for example EVR-2026-0041."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version number starting at 1; current is highest exported version."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately preceding report version; null only at version 1."
+        },
+        {
+          "name": "referral_id",
+          "type": "string",
+          "description": "Referral business ID the report relies on."
+        },
+        {
+          "name": "referral_version",
+          "type": "integer",
+          "description": "Received referral version the report relies on."
+        },
+        {
+          "name": "student_ref",
+          "type": "string",
+          "description": "Student reference derived from the selected referral version."
+        },
+        {
+          "name": "evaluation_completed_on",
+          "type": "string",
+          "description": "America/Chicago calendar date the evaluation was completed."
+        },
+        {
+          "name": "eligibility",
+          "type": "string",
+          "description": "ELIGIBLE, NOT_ELIGIBLE or DEFERRED."
+        },
+        {
+          "name": "primary_category",
+          "type": "string",
+          "description": "Primary category or null for NOT_ELIGIBLE and DEFERRED."
+        },
+        {
+          "name": "secondary_category",
+          "type": "string",
+          "description": "Secondary category or null; must differ from primary_category when both are present."
+        },
+        {
+          "name": "assessments_completed",
+          "type": "array",
+          "description": "Distinct area codes from SPEECH_LANGUAGE, READING, WRITTEN_EXPRESSION, MATH, ATTENTION and MOTOR, derived from active assessment results."
+        },
+        {
+          "name": "recommended_service",
+          "type": "string",
+          "description": "SPEECH, OCCUPATIONAL_THERAPY, PHYSICAL_THERAPY or COUNSELING; null for NOT_ELIGIBLE and DEFERRED."
+        },
+        {
+          "name": "recommended_minutes_per_week",
+          "type": "integer",
+          "description": "Positive integer minutes per week for ELIGIBLE; null for NOT_ELIGIBLE and DEFERRED."
+        },
+        {
+          "name": "assessor_id",
+          "type": "string",
+          "description": "Lead assessor of record."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Always FINAL on the wire."
+        },
+        {
+          "name": "contributing_assessment_result_ids",
+          "type": "array",
+          "description": "Internal only and never on the wire; snapshot of active AssessmentResult IDs used to compute evidence_stale."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_report_draft",
+      "goal": "Start an unsent initial report draft for a received referral version so the team can prepare and revise a prospective FINAL report before export.",
+      "behavior": "Preconditions: referral_id and referral_version exist; referral_version equals the current received version and its status is ACTIVE; evaluation_completed_on is on or after consent_received_on and not after the current America/Chicago date; the eligibility/category/service/minutes combination is valid. ELIGIBLE requires non-null primary_category, recommended_service and positive recommended_minutes_per_week; NOT_ELIGIBLE and DEFERRED require null primary_category, secondary_category, recommended_service and recommended_minutes_per_week; secondary_category when non-null must differ from primary_category. System assigns report_id and draft_id, derives student_ref, and sets supersedes_version null. Return the draft. No wire version is created.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Referral business ID from the received referral.",
+          "name": "referral_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current received referral version to rely on.",
+          "name": "referral_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago completion date, YYYY-MM-DD.",
+          "name": "evaluation_completed_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ELIGIBLE, NOT_ELIGIBLE or DEFERRED.",
+          "enum": [
+            "ELIGIBLE",
+            "NOT_ELIGIBLE",
+            "DEFERRED"
+          ],
+          "name": "eligibility",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPECIFIC_LEARNING_DISABILITY, SPEECH_LANGUAGE_IMPAIRMENT, OTHER_HEALTH_IMPAIRMENT, AUTISM or INTELLECTUAL_DISABILITY; null unless ELIGIBLE.",
+          "enum": [
+            "SPECIFIC_LEARNING_DISABILITY",
+            "SPEECH_LANGUAGE_IMPAIRMENT",
+            "OTHER_HEALTH_IMPAIRMENT",
+            "AUTISM",
+            "INTELLECTUAL_DISABILITY"
+          ],
+          "nullable": true,
+          "name": "primary_category",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Same list or null; must differ from primary_category when both are present.",
+          "enum": [
+            "SPECIFIC_LEARNING_DISABILITY",
+            "SPEECH_LANGUAGE_IMPAIRMENT",
+            "OTHER_HEALTH_IMPAIRMENT",
+            "AUTISM",
+            "INTELLECTUAL_DISABILITY"
+          ],
+          "nullable": true,
+          "name": "secondary_category",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPEECH, OCCUPATIONAL_THERAPY, PHYSICAL_THERAPY or COUNSELING; null unless ELIGIBLE.",
+          "enum": [
+            "SPEECH",
+            "OCCUPATIONAL_THERAPY",
+            "PHYSICAL_THERAPY",
+            "COUNSELING"
+          ],
+          "nullable": true,
+          "name": "recommended_service",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive minutes per week for ELIGIBLE; null otherwise.",
+          "nullable": true,
+          "name": "recommended_minutes_per_week",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lead assessor of record, such as ASR-0417.",
+          "name": "assessor_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "report_id": "EVR-2026-0041",
+            "supersedes_version": null,
+            "referral_id": "EVAL-2026-0041",
+            "referral_version": 1,
+            "student_ref": "STU-108821",
+            "evaluation_completed_on": "2026-10-26",
+            "eligibility": "ELIGIBLE",
+            "primary_category": "SPECIFIC_LEARNING_DISABILITY",
+            "secondary_category": "SPEECH_LANGUAGE_IMPAIRMENT",
+            "recommended_service": "SPEECH",
+            "recommended_minutes_per_week": 120,
+            "assessor_id": "ASR-0417"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_report_revision_draft",
+      "goal": "Start a correction or reissue draft seeded from a report's current FINAL version so a later version can be prepared without rewriting history.",
+      "behavior": "Find the current highest FINAL version of source_report_id and create a new draft seeded with its referral_id, referral_version, student_ref, evaluation_completed_on, eligibility, primary_category, secondary_category, recommended_service, recommended_minutes_per_week and assessor_id. report_id is the same; supersedes_version is that current version. Multiple drafts for one report_id may coexist; export later refuses any draft whose predecessor is no longer current. Return the draft. No wire version is created.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report business ID whose current version is the correction source.",
+          "name": "source_report_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0002",
+            "report_id": "EVR-2026-0041",
+            "supersedes_version": 1,
+            "referral_id": "EVAL-2026-0041",
+            "referral_version": 1,
+            "student_ref": "STU-108821",
+            "evaluation_completed_on": "2026-10-26",
+            "eligibility": "ELIGIBLE",
+            "primary_category": "SPECIFIC_LEARNING_DISABILITY",
+            "secondary_category": "SPEECH_LANGUAGE_IMPAIRMENT",
+            "recommended_service": "SPEECH",
+            "recommended_minutes_per_week": 120,
+            "assessor_id": "ASR-0417"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_report_draft",
+      "goal": "Withdraw an unsent report draft so it leaves no wire version and cannot be exported later.",
+      "behavior": "Delete an open draft. No report version is created and no wire value changes. Return an object with draft_id and discarded true. Unknown draft_id is refused NOT_FOUND. Exported report versions cannot be discarded; the only post-export correction path is a new report version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft ID from create_report_draft, create_report_revision_draft or list_report_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0002",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_evaluation_report",
+      "goal": "Publish the next FINAL evaluation report version from an unsent draft; this is the only operation that advances report state and the declared producer edge to CedarValleySchools.",
+      "behavior": "Validate the draft and publish the next FINAL report version. If supersedes_version is null, report_id must have no versions and the new version is 1; otherwise it must equal the current highest version and the new version is highest+1, else refuse STALE_SUPERSESSION. The named referral version must exist. For a new report (version 1), referral_version must be the current received version with status ACTIVE. For a revision, if referral_id, referral_version and student_ref all match the current source version, the export may proceed even if the referral is now WITHDRAWN; if any of those changes, the new referral version must be current and ACTIVE. evaluation_completed_on must be on or after consent and every contributing administered_on and not after the current America/Chicago date. Derive assessments_completed as the distinct areas of ACTIVE AssessmentResults for the draft referral_id/referral_version, sorted in the fixed area order SPEECH_LANGUAGE, READING, WRITTEN_EXPRESSION, MATH, ATTENTION, MOTOR. Require every suspected area of that referral version covered and at least two distinct instrument_name values among active results; otherwise refuse INCOMPLETE_ASSESSMENT. Store the snapshot of contributing result IDs, delete the draft, and return exactly the report wire object. ELIGIBLE requires non-null category/service and positive minutes; NOT_ELIGIBLE and DEFERRED are successful FINAL exports with null category/service/minutes. Contrast: with EVAL-2026-0041 v1 ACTIVE and only a SPEECH_LANGUAGE CELF-5 result, exporting a draft for suspected [SPEECH_LANGUAGE, READING] is refused INCOMPLETE_ASSESSMENT; after a READING WJ IV ACH result is recorded, export succeeds and get_evaluation_report shows assessments_completed [SPEECH_LANGUAGE, READING]. After EVR-2026-0041 v2 exists, a draft carrying supersedes_version 1 is refused STALE_SUPERSESSION; a revision draft created from v2 exports as v3.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft ID from create_report_draft, create_report_revision_draft or list_report_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "EVR-2026-0041",
+            "version": 1,
+            "supersedes_version": null,
+            "referral_id": "EVAL-2026-0041",
+            "referral_version": 1,
+            "student_ref": "STU-108821",
+            "evaluation_completed_on": "2026-10-26",
+            "eligibility": "ELIGIBLE",
+            "primary_category": "SPECIFIC_LEARNING_DISABILITY",
+            "secondary_category": "SPEECH_LANGUAGE_IMPAIRMENT",
+            "assessments_completed": [
+              "SPEECH_LANGUAGE",
+              "READING"
+            ],
+            "recommended_service": "SPEECH",
+            "recommended_minutes_per_week": 120,
+            "assessor_id": "ASR-0417",
+            "status": "FINAL"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_evaluation_referral",
+      "goal": "Read all received versions of one referral so the operator can verify currentness, preserved wire values and the version relied on by a draft or report.",
+      "behavior": "Return an object with referral_id, current_version and versions array of referral wire objects ordered by version. If version is supplied, versions contains only that version; current_version remains the highest received. Unknown referral_id or version is refused NOT_FOUND. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Referral business ID from import_evaluation_referral or list_evaluation_referrals.",
+          "name": "referral_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional specific received version to return; omit for all versions.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referral_id": "EVAL-2026-0041",
+            "current_version": 1,
+            "versions": [
+              {
+                "referral_id": "EVAL-2026-0041",
+                "version": 1,
+                "supersedes_version": null,
+                "student_ref": "STU-108821",
+                "school_code": "CV-LINCOLN",
+                "grade_level": 4,
+                "referral_reason": "INITIAL_EVALUATION",
+                "suspected_areas": [
+                  "SPEECH_LANGUAGE",
+                  "READING"
+                ],
+                "consent_received_on": "2026-09-08",
+                "due_by": "2026-11-06",
+                "case_manager": "A. Okafor",
+                "status": "ACTIVE"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_evaluation_report",
+      "goal": "Read every exported version of a report, including superseded versions, and inspect the local late and evidence_stale flags.",
+      "behavior": "Return an object with report_id, current_version and a versions array. Each version wrapper is an object with report containing the full report wire object, late boolean and evidence_stale boolean. Versions are ordered by version; if version is supplied only that version is returned but current_version remains highest. late is true when evaluation_completed_on is after the due_by of its referral version. evidence_stale is true when any contributing result is no longer ACTIVE or an ACTIVE result for the same referral_id and referral_version is not in the snapshot. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report business ID from export_evaluation_report or list_evaluation_reports.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional specific exported version to return; omit for all versions.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "EVR-2026-0041",
+            "current_version": 1,
+            "versions": [
+              {
+                "report": {
+                  "report_id": "EVR-2026-0041",
+                  "version": 1,
+                  "supersedes_version": null,
+                  "referral_id": "EVAL-2026-0041",
+                  "referral_version": 1,
+                  "student_ref": "STU-108821",
+                  "evaluation_completed_on": "2026-10-26",
+                  "eligibility": "ELIGIBLE",
+                  "primary_category": "SPECIFIC_LEARNING_DISABILITY",
+                  "secondary_category": "SPEECH_LANGUAGE_IMPAIRMENT",
+                  "assessments_completed": [
+                    "SPEECH_LANGUAGE",
+                    "READING"
+                  ],
+                  "recommended_service": "SPEECH",
+                  "recommended_minutes_per_week": 120,
+                  "assessor_id": "ASR-0417",
+                  "status": "FINAL"
+                },
+                "late": false,
+                "evidence_stale": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_evaluation_referral",
+      "goal": "Receive a district evaluation referral wire and store it verbatim so the operator can schedule assessment work, check current status and draft a report against a received referral version.",
+      "behavior": "Flat receiving contract for the district referral wire. Validate enums and date formats. For a new referral_id only version 1 with supersedes_version null is accepted. For an existing referral_id only version current_version+1 with supersedes_version equal to the current version is accepted; gaps, out-of-order or conflicting same-version payloads are refused. An exact duplicate of the same referral_id and version with identical values is refused as DUPLICATE_IMPORT with no write. Store the payload verbatim; never recompute due_by. A later version with status ACTIVE becomes current and clears a prior WITHDRAWN restriction. Return the stored wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "District referral business ID, for example EVAL-2026-0041.",
+          "name": "referral_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version starting at 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately preceding version of the same referral_id; null only at version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "District student reference, preserved from the wire.",
+          "name": "student_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "District school display reference such as CV-LINCOLN, CV-HOLMES or CV-WEST.",
+          "name": "school_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer student grade level.",
+          "name": "grade_level",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INITIAL_EVALUATION or REEVALUATION.",
+          "enum": [
+            "INITIAL_EVALUATION",
+            "REEVALUATION"
+          ],
+          "name": "referral_reason",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Area codes from SPEECH_LANGUAGE, READING, WRITTEN_EXPRESSION, MATH, ATTENTION, MOTOR.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "SPEECH_LANGUAGE",
+              "READING",
+              "WRITTEN_EXPRESSION",
+              "MATH",
+              "ATTENTION",
+              "MOTOR"
+            ]
+          },
+          "name": "suspected_areas",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago consent date, YYYY-MM-DD.",
+          "name": "consent_received_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "District-supplied America/Chicago due date, YYYY-MM-DD; preserved as received.",
+          "name": "due_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "District-side case manager name.",
+          "name": "case_manager",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE or WITHDRAWN.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referral_id": "EVAL-2026-0041",
+            "version": 1,
+            "supersedes_version": null,
+            "student_ref": "STU-108821",
+            "school_code": "CV-LINCOLN",
+            "grade_level": 4,
+            "referral_reason": "INITIAL_EVALUATION",
+            "suspected_areas": [
+              "SPEECH_LANGUAGE",
+              "READING"
+            ],
+            "consent_received_on": "2026-09-08",
+            "due_by": "2026-11-06",
+            "case_manager": "A. Okafor",
+            "status": "ACTIVE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Referral EVAL-2026-0041 version 1 has already been imported with identical values.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_assessment_results",
+      "goal": "Read local assessment results for a referral, including voided records for audit, so the operator can confirm coverage before exporting a report.",
+      "behavior": "Return an object with a results array of AssessmentResult objects for the referral, ordered by assessment_result_id. If referral_version is supplied, filter to it. Voided results are omitted unless include_voided is true. Unknown referral_id is refused NOT_FOUND. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Referral business ID whose local assessment results are read.",
+          "name": "referral_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional received referral version filter.",
+          "nullable": true,
+          "name": "referral_version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, VOID results are listed alongside ACTIVE results; default false.",
+          "name": "include_voided",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "assessment_result_id": "ASR-RES-0001",
+                "referral_id": "EVAL-2026-0041",
+                "referral_version": 1,
+                "area": "SPEECH_LANGUAGE",
+                "instrument_name": "CELF-5",
+                "administered_on": "2026-09-14",
+                "examiner_assessor_id": "ASR-0417",
+                "result_summary": "Core Language standard score 82; below average.",
+                "status": "ACTIVE"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_evaluation_referrals",
+      "goal": "Discover received referrals and their current status when deciding which referral to assess or draft a report for.",
+      "behavior": "Return the current version (highest version) of every received referral_id as an object with a referrals array of referral wire objects. Optional status filters by the current version status. Order by referral_id. No pagination. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional filter on the current version status: ACTIVE or WITHDRAWN.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referrals": [
+              {
+                "referral_id": "EVAL-2026-0041",
+                "version": 1,
+                "supersedes_version": null,
+                "student_ref": "STU-108821",
+                "school_code": "CV-LINCOLN",
+                "grade_level": 4,
+                "referral_reason": "INITIAL_EVALUATION",
+                "suspected_areas": [
+                  "SPEECH_LANGUAGE",
+                  "READING"
+                ],
+                "consent_received_on": "2026-09-08",
+                "due_by": "2026-11-06",
+                "case_manager": "A. Okafor",
+                "status": "ACTIVE"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_evaluation_reports",
+      "goal": "Find current report versions by student or referral when verifying what has already been issued to the district.",
+      "behavior": "Return an object with a reports array of current report wire objects for each report_id, optionally filtered by student_ref and/or referral_id, ordered by report_id. Current means the highest exported version. No pagination and no local flags. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional district student reference filter.",
+          "nullable": true,
+          "name": "student_ref",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional referral business ID filter.",
+          "nullable": true,
+          "name": "referral_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reports": [
+              {
+                "report_id": "EVR-2026-0041",
+                "version": 1,
+                "supersedes_version": null,
+                "referral_id": "EVAL-2026-0041",
+                "referral_version": 1,
+                "student_ref": "STU-108821",
+                "evaluation_completed_on": "2026-10-26",
+                "eligibility": "ELIGIBLE",
+                "primary_category": "SPECIFIC_LEARNING_DISABILITY",
+                "secondary_category": "SPEECH_LANGUAGE_IMPAIRMENT",
+                "assessments_completed": [
+                  "SPEECH_LANGUAGE",
+                  "READING"
+                ],
+                "recommended_service": "SPEECH",
+                "recommended_minutes_per_week": 120,
+                "assessor_id": "ASR-0417",
+                "status": "FINAL"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_report_drafts",
+      "goal": "Discover and read all unsent report drafts, including multiple correction drafts for the same report, so the operator can recover an interrupted correction.",
+      "behavior": "Return an object with a drafts array of full ReportDraft objects for all open drafts, optionally filtered by referral_id and/or report_id, ordered by draft_id. No pagination. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional referral business ID filter.",
+          "nullable": true,
+          "name": "referral_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional report business ID filter, for recovering an interrupted correction.",
+          "nullable": true,
+          "name": "report_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_id": "DRF-2026-0001",
+                "report_id": "EVR-2026-0041",
+                "supersedes_version": null,
+                "referral_id": "EVAL-2026-0041",
+                "referral_version": 1,
+                "student_ref": "STU-108821",
+                "evaluation_completed_on": "2026-10-26",
+                "eligibility": "ELIGIBLE",
+                "primary_category": "SPECIFIC_LEARNING_DISABILITY",
+                "secondary_category": "SPEECH_LANGUAGE_IMPAIRMENT",
+                "recommended_service": "SPEECH",
+                "recommended_minutes_per_week": 120,
+                "assessor_id": "ASR-0417"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_assessment_result",
+      "goal": "Record local assessment evidence in an area and instrument so report coverage can be checked before export.",
+      "behavior": "Preconditions: referral_id and referral_version exist; the current referral status is ACTIVE; area and instrument_name are in their closed lists; administered_on is on or after the named referral version consent_received_on and not after the current America/Chicago date. Create an ACTIVE AssessmentResult with a system-assigned assessment_result_id. Return the full result. No wire version is created.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Referral business ID from the received referral.",
+          "name": "referral_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Received referral version the result was gathered under.",
+          "name": "referral_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPEECH_LANGUAGE, READING, WRITTEN_EXPRESSION, MATH, ATTENTION or MOTOR.",
+          "enum": [
+            "SPEECH_LANGUAGE",
+            "READING",
+            "WRITTEN_EXPRESSION",
+            "MATH",
+            "ATTENTION",
+            "MOTOR"
+          ],
+          "name": "area",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WISC-V, CELF-5, WJ IV ACH, WIAT-4, BRIEF-2, BOT-2 or Vineland-3.",
+          "enum": [
+            "WISC-V",
+            "CELF-5",
+            "WJ IV ACH",
+            "WIAT-4",
+            "BRIEF-2",
+            "BOT-2",
+            "Vineland-3"
+          ],
+          "name": "instrument_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago administration date, YYYY-MM-DD.",
+          "name": "administered_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Center assessor ID of the examiner, such as ASR-0417.",
+          "name": "examiner_assessor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instrument-specific result summary retained locally for coverage review.",
+          "name": "result_summary",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assessment_result_id": "ASR-RES-0001",
+            "referral_id": "EVAL-2026-0041",
+            "referral_version": 1,
+            "area": "SPEECH_LANGUAGE",
+            "instrument_name": "CELF-5",
+            "administered_on": "2026-09-14",
+            "examiner_assessor_id": "ASR-0417",
+            "result_summary": "Core Language standard score 82; below average.",
+            "status": "ACTIVE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_report_draft",
+      "goal": "Correct or edit an unsent draft, including a mistaken referral or student basis, before it becomes a report version.",
+      "behavior": "Apply any supplied fields to an open draft; omitted fields keep current values and explicit null clears a nullable field. If referral_id or referral_version is supplied, both must be supplied; the new referral version must exist and student_ref is re-derived. The merged eligibility/category/service/minutes must remain valid, and evaluation_completed_on must remain on or after the new referral consent and not after the current America/Chicago date. report_id and supersedes_version are immutable. Return the updated draft. Refusals leave the draft unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft ID from create_report_draft, create_report_revision_draft or list_report_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected referral business ID; supply with referral_version.",
+          "nullable": true,
+          "name": "referral_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Corrected received referral version; supply with referral_id.",
+          "nullable": true,
+          "name": "referral_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected America/Chicago completion date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "evaluation_completed_on",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected ELIGIBLE, NOT_ELIGIBLE or DEFERRED.",
+          "enum": [
+            "ELIGIBLE",
+            "NOT_ELIGIBLE",
+            "DEFERRED"
+          ],
+          "nullable": true,
+          "name": "eligibility",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected category, or null.",
+          "enum": [
+            "SPECIFIC_LEARNING_DISABILITY",
+            "SPEECH_LANGUAGE_IMPAIRMENT",
+            "OTHER_HEALTH_IMPAIRMENT",
+            "AUTISM",
+            "INTELLECTUAL_DISABILITY"
+          ],
+          "nullable": true,
+          "name": "primary_category",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected secondary category, or null.",
+          "enum": [
+            "SPECIFIC_LEARNING_DISABILITY",
+            "SPEECH_LANGUAGE_IMPAIRMENT",
+            "OTHER_HEALTH_IMPAIRMENT",
+            "AUTISM",
+            "INTELLECTUAL_DISABILITY"
+          ],
+          "nullable": true,
+          "name": "secondary_category",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected SPEECH, OCCUPATIONAL_THERAPY, PHYSICAL_THERAPY or COUNSELING, or null.",
+          "enum": [
+            "SPEECH",
+            "OCCUPATIONAL_THERAPY",
+            "PHYSICAL_THERAPY",
+            "COUNSELING"
+          ],
+          "nullable": true,
+          "name": "recommended_service",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Corrected integer minutes per week, or null.",
+          "nullable": true,
+          "name": "recommended_minutes_per_week",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected lead assessor of record.",
+          "nullable": true,
+          "name": "assessor_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0002",
+            "report_id": "EVR-2026-0041",
+            "supersedes_version": 1,
+            "referral_id": "EVAL-2026-0041",
+            "referral_version": 1,
+            "student_ref": "STU-108821",
+            "evaluation_completed_on": "2026-10-26",
+            "eligibility": "ELIGIBLE",
+            "primary_category": "SPECIFIC_LEARNING_DISABILITY",
+            "secondary_category": "SPEECH_LANGUAGE_IMPAIRMENT",
+            "recommended_service": "SPEECH",
+            "recommended_minutes_per_week": 90,
+            "assessor_id": "ASR-0417"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_assessment_result",
+      "goal": "Retire a mis-recorded or withdrawn local assessment result before or after report export without deleting its audit history.",
+      "behavior": "Set an ACTIVE AssessmentResult to VOID; a repeated void returns the existing VOID record without further change. VOID results remain readable and are excluded from export coverage and assessments_completed. Reports whose snapshot includes the result become evidence_stale on read. Return the result. No report version is rewritten.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local result ID from record_assessment_result or list_assessment_results.",
+          "name": "assessment_result_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assessment_result_id": "ASR-RES-0001",
+            "referral_id": "EVAL-2026-0041",
+            "referral_version": 1,
+            "area": "SPEECH_LANGUAGE",
+            "instrument_name": "CELF-5",
+            "administered_on": "2026-09-14",
+            "examiner_assessor_id": "ASR-0417",
+            "result_summary": "Core Language standard score 82; below average.",
+            "status": "VOID"
+          }
+        }
+      ]
+    }
+  ]
+}

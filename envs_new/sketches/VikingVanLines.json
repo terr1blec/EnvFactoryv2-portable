@@ -1,0 +1,1999 @@
+{
+  "name": "VikingVanLines",
+  "description": "VikingVanLines is the linehaul dispatcher's console for the 2026 Minneapolis-Saint Paul to Madison household-goods season. The dispatcher imports origin load reports, records signed pickup custody and certified scale weights, and exports versioned weight tickets to RelocationDesk and linehaul dispatches to CapitolMoving.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "OriginLoadReportVersion",
+      "role": "Verbatim received version of MillCityMoving's origin load report; the sole authority for the hauled inventory, origin load times and advisory origin weight used by custody and dispatch.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_origin_load_report; read by list_origin_load_reports. The highest version per load_report_id is current. A FINAL version authorizes custody for that exact version; a VOID version is terminal for that load_report_id. Later corrections are new versions citing the current version.",
+      "fields": [
+        {
+          "name": "load_report_id",
+          "type": "string",
+          "description": "Producer business ID from MillCityMoving, preserved exactly."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version; highest version for load_report_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on a first version; exact prior integer on a correction."
+        },
+        {
+          "name": "move_id",
+          "type": "string",
+          "description": "Shared move business ID, such as MOVE-2026-0142."
+        },
+        {
+          "name": "move_version",
+          "type": "integer",
+          "description": "Positive move-order version cited by the load report."
+        },
+        {
+          "name": "origin_site_id",
+          "type": "string",
+          "description": "Origin site code from the shared move reference."
+        },
+        {
+          "name": "packed_at",
+          "type": "string",
+          "description": "Timezone-aware instant when origin packing completed."
+        },
+        {
+          "name": "loaded_at",
+          "type": "string",
+          "description": "Timezone-aware instant when origin loading completed."
+        },
+        {
+          "name": "piece_count",
+          "type": "integer",
+          "description": "Positive integer piece count reported by the origin agent."
+        },
+        {
+          "name": "volume_cuft",
+          "type": "integer",
+          "description": "Positive integer cubic-foot volume reported by the origin agent."
+        },
+        {
+          "name": "shipment_weight_lb",
+          "type": "integer",
+          "description": "Advisory origin-agent shipment weight in integer pounds; never treated as the certified carrier weight."
+        },
+        {
+          "name": "inventory",
+          "type": "array",
+          "description": "Array of objects with item_id, description, condition (GOOD, DAMAGED or MISSING) and positive pieces."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL or VOID; VOID is a terminal withdrawal for the load_report_id."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when VikingVanLines stored the version."
+        }
+      ]
+    },
+    {
+      "name": "PickupCustodyRecord",
+      "role": "Signed origin-load receipt by which physical custody transfers to VikingVanLines and which authorizes weighing and dispatch for one exact load-report version.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_pickup_custody only for the current FINAL load report version; voided by void_pickup_custody with a reason. At most one ACTIVE custody may exist per load-report version; after VOID a replacement ACTIVE custody may be recorded. Read by list_pickup_custody.",
+      "fields": [
+        {
+          "name": "custody_id",
+          "type": "string",
+          "description": "VikingVanLines-generated custody business ID, for example CUS-2026-0142."
+        },
+        {
+          "name": "move_id",
+          "type": "string",
+          "description": "Move business ID derived from the load report."
+        },
+        {
+          "name": "move_version",
+          "type": "integer",
+          "description": "Move-order version derived from the load report."
+        },
+        {
+          "name": "load_report_id",
+          "type": "string",
+          "description": "Exact load report business ID for which custody was signed."
+        },
+        {
+          "name": "load_report_version",
+          "type": "integer",
+          "description": "Exact load report version for which custody was signed."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Driver reference ID assigned to the pickup."
+        },
+        {
+          "name": "tractor_id",
+          "type": "string",
+          "description": "Tractor reference ID assigned to the pickup."
+        },
+        {
+          "name": "trailer_id",
+          "type": "string",
+          "description": "Trailer reference ID assigned to the pickup."
+        },
+        {
+          "name": "signer_name",
+          "type": "string",
+          "description": "Name of the person signing for custody at origin."
+        },
+        {
+          "name": "signed_at",
+          "type": "string",
+          "description": "Timezone-aware instant of signed origin custody."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or VOID."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason stored when status is VOID; null otherwise."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when the custody row was recorded."
+        }
+      ]
+    },
+    {
+      "name": "CertifiedWeighing",
+      "role": "Local certified-scale evidence for one weighing event, from which a weight ticket is exported; carries the statutory weighmaster, scale, vehicle, shipper and attestation details omitted from the fixed wire.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_certified_weighing from an ACTIVE custody and a scale whose certificate is valid at weighed_at; voided by void_certified_weighing. Only an ACTIVE weighing may produce a FINAL weight ticket; read by list_certified_weighings.",
+      "fields": [
+        {
+          "name": "weighing_id",
+          "type": "string",
+          "description": "VikingVanLines-generated weighing business ID, for example WGH-2026-0142."
+        },
+        {
+          "name": "move_id",
+          "type": "string",
+          "description": "Move business ID derived from custody."
+        },
+        {
+          "name": "move_version",
+          "type": "integer",
+          "description": "Move-order version derived from custody."
+        },
+        {
+          "name": "load_report_id",
+          "type": "string",
+          "description": "Load report business ID derived from custody."
+        },
+        {
+          "name": "load_report_version",
+          "type": "integer",
+          "description": "Load report version derived from custody."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "ORIGIN_WEIGH for the supported vehicle tare-then-gross method."
+        },
+        {
+          "name": "tare_weight_lb",
+          "type": "integer",
+          "description": "Integer pounds of the empty configured vehicle or trailer."
+        },
+        {
+          "name": "gross_weight_lb",
+          "type": "integer",
+          "description": "Integer pounds of the loaded vehicle on the certified scale."
+        },
+        {
+          "name": "net_weight_lb",
+          "type": "integer",
+          "description": "Derived integer pounds, gross_weight_lb minus tare_weight_lb; no rounding."
+        },
+        {
+          "name": "scale_id",
+          "type": "string",
+          "description": "Certified scale reference ID."
+        },
+        {
+          "name": "weighed_at",
+          "type": "string",
+          "description": "Timezone-aware instant of the loaded gross weighing."
+        },
+        {
+          "name": "weighmaster_name",
+          "type": "string",
+          "description": "Weighmaster name derived from the scale reference."
+        },
+        {
+          "name": "weighmaster_license_no",
+          "type": "string",
+          "description": "Weighmaster license number derived from the scale reference."
+        },
+        {
+          "name": "tractor_id",
+          "type": "string",
+          "description": "Tractor reference ID derived from custody."
+        },
+        {
+          "name": "trailer_id",
+          "type": "string",
+          "description": "Trailer reference ID derived from custody."
+        },
+        {
+          "name": "shipper_last_name",
+          "type": "string",
+          "description": "Shipper last name as it appears on the bill of lading."
+        },
+        {
+          "name": "equipment_loaded",
+          "type": "boolean",
+          "description": "Attestation that pads, dollies, hand trucks, ramps and required equipment were installed or loaded."
+        },
+        {
+          "name": "driver_off_scale",
+          "type": "boolean",
+          "description": "Attestation that the driver and other persons were off the vehicle during weighing."
+        },
+        {
+          "name": "fuel_condition",
+          "type": "string",
+          "description": "FULL_AT_EACH_WEIGHING or NO_FUEL_ADDED_BETWEEN_WEIGHINGS."
+        },
+        {
+          "name": "shipper_observed",
+          "type": "boolean",
+          "description": "Whether the shipper or paying party observed the weighing."
+        },
+        {
+          "name": "shipper_waiver_reference",
+          "type": "string",
+          "description": "Waiver reference when shipper_observed is false; null otherwise."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or VOID."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason stored when status is VOID; null otherwise."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when the weighing row was recorded."
+        }
+      ]
+    },
+    {
+      "name": "WeightTicketVersion",
+      "role": "Exported certified weight determination sent to RelocationDesk; supplies the shipment weight and exact ticket version cited by linehaul dispatches.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_weight_ticket as a new FINAL ticket, a correcting FINAL version, or a terminal VOID version. The highest version per weight_ticket_id is current. A VOID ticket cannot be versioned again; replacement uses a new weight_ticket_id from a fresh ACTIVE weighing. Read by list_weight_tickets.",
+      "fields": [
+        {
+          "name": "weight_ticket_id",
+          "type": "string",
+          "description": "VikingVanLines-generated ticket business ID, for example WT-2026-0142."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version; highest version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on a first version; exact prior integer on a correction or VOID."
+        },
+        {
+          "name": "move_id",
+          "type": "string",
+          "description": "Move business ID from the source weighing."
+        },
+        {
+          "name": "move_version",
+          "type": "integer",
+          "description": "Move-order version from the source weighing."
+        },
+        {
+          "name": "weighed_at",
+          "type": "string",
+          "description": "Timezone-aware instant from the source weighing."
+        },
+        {
+          "name": "gross_vehicle_weight_lb",
+          "type": "integer",
+          "description": "Loaded vehicle gross weight in integer pounds."
+        },
+        {
+          "name": "tare_weight_lb",
+          "type": "integer",
+          "description": "Configured vehicle tare weight in integer pounds."
+        },
+        {
+          "name": "shipment_weight_lb",
+          "type": "integer",
+          "description": "Certified net shipment weight in integer pounds, equal to gross minus tare."
+        },
+        {
+          "name": "scale_location",
+          "type": "string",
+          "description": "Exact scale location label from the scale reference."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL or VOID; VOID is terminal for the weight_ticket_id."
+        },
+        {
+          "name": "weighing_id",
+          "type": "string",
+          "description": "Local source weighing ID used to audit the ticket."
+        },
+        {
+          "name": "weighmaster_name",
+          "type": "string",
+          "description": "Local weighmaster signature name from the source weighing."
+        },
+        {
+          "name": "weighmaster_license_no",
+          "type": "string",
+          "description": "Local weighmaster license number from the source weighing."
+        },
+        {
+          "name": "tractor_id",
+          "type": "string",
+          "description": "Local tractor identification from the source weighing."
+        },
+        {
+          "name": "trailer_id",
+          "type": "string",
+          "description": "Local trailer identification from the source weighing."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when the version was exported."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason stored when status is VOID; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "LinehaulDispatchVersion",
+      "role": "Versioned authorization and carried-inventory record for the road haul sent to CapitolMoving; a dispatch status never proves delivery.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_linehaul_dispatch. The first version is DISPATCHED; later versions may correct a DISPATCHED record, advance to IN_TRANSIT, or terminate as CANCELLED. The highest version per dispatch_id is current; CANCELLED is terminal and re-dispatch uses a new dispatch_id. Read by list_linehaul_dispatches, which computes authority_valid.",
+      "fields": [
+        {
+          "name": "dispatch_id",
+          "type": "string",
+          "description": "VikingVanLines-generated dispatch business ID, for example DSP-2026-0142."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version; highest version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on a first version; exact prior integer on a later version."
+        },
+        {
+          "name": "move_id",
+          "type": "string",
+          "description": "Move business ID from the cited load report."
+        },
+        {
+          "name": "move_version",
+          "type": "integer",
+          "description": "Move-order version from the cited load report."
+        },
+        {
+          "name": "load_report_id",
+          "type": "string",
+          "description": "Exact load report business ID cited by this dispatch version."
+        },
+        {
+          "name": "load_report_version",
+          "type": "integer",
+          "description": "Exact load report version cited by this dispatch version."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Driver reference ID assigned to the haul."
+        },
+        {
+          "name": "tractor_id",
+          "type": "string",
+          "description": "Tractor reference ID assigned to the haul."
+        },
+        {
+          "name": "trailer_id",
+          "type": "string",
+          "description": "Trailer reference ID assigned to the haul."
+        },
+        {
+          "name": "pickup_at",
+          "type": "string",
+          "description": "Timezone-aware instant when custody and the loaded vehicle left origin."
+        },
+        {
+          "name": "estimated_delivery_date",
+          "type": "string",
+          "description": "Date-only estimated delivery date evaluated in America/Chicago."
+        },
+        {
+          "name": "shipment_weight_lb",
+          "type": "integer",
+          "description": "Certified shipment weight copied from the cited current FINAL weight ticket."
+        },
+        {
+          "name": "weight_ticket_id",
+          "type": "string",
+          "description": "Exact weight ticket business ID cited by this dispatch version."
+        },
+        {
+          "name": "weight_ticket_version",
+          "type": "integer",
+          "description": "Exact weight ticket version cited by this dispatch version."
+        },
+        {
+          "name": "inventory",
+          "type": "array",
+          "description": "Array copied exactly from the cited load-report version: item_id, description, condition, pieces."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DISPATCHED, IN_TRANSIT or CANCELLED."
+        },
+        {
+          "name": "custody_id",
+          "type": "string",
+          "description": "Local custody record ID supporting this dispatch version."
+        },
+        {
+          "name": "weighing_id",
+          "type": "string",
+          "description": "Local weighing ID behind the cited weight ticket."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when the version was exported."
+        },
+        {
+          "name": "cancel_reason",
+          "type": "string",
+          "description": "Reason stored on a CANCELLED version; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "MoveReference",
+      "role": "Static shared move identity used to validate received load reports and dispatch citations; confers no haul authority.",
+      "visibility": "direct",
+      "lifecycle": "Ships with the environment; read by list_reference_data with ref_type MOVE. Never created or changed by VikingVanLines tools.",
+      "fields": [
+        {
+          "name": "move_id",
+          "type": "string",
+          "description": "Shared move ID, such as MOVE-2026-0142."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Client ID, such as MER-0142."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Pseudonymous employee ID, such as EMP-0142."
+        },
+        {
+          "name": "origin_site_id",
+          "type": "string",
+          "description": "Origin site code, such as ORIGIN-MN-0142."
+        },
+        {
+          "name": "destination_site_id",
+          "type": "string",
+          "description": "Destination site code, such as DEST-WI-0142."
+        }
+      ]
+    },
+    {
+      "name": "SiteReference",
+      "role": "Static origin and destination site lookup used for lane and site validation.",
+      "visibility": "direct",
+      "lifecycle": "Ships with the environment; read by list_reference_data with ref_type SITE.",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site code, such as ORIGIN-MN-0142 or DEST-WI-0142."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City name."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Two-letter state code."
+        },
+        {
+          "name": "site_type",
+          "type": "string",
+          "description": "Site type, such as APARTMENT."
+        },
+        {
+          "name": "access_note",
+          "type": "string",
+          "description": "Access or dock note used for lane planning."
+        }
+      ]
+    },
+    {
+      "name": "DriverReference",
+      "role": "Static driver roster used to validate pickup custody and dispatch assignments.",
+      "visibility": "direct",
+      "lifecycle": "Ships with the environment; read by list_reference_data with ref_type DRIVER. Dispatch requires an ACTIVE driver whose medical card is valid at pickup.",
+      "fields": [
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Driver ID, such as DRV-0142."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Driver name."
+        },
+        {
+          "name": "cdl_class",
+          "type": "string",
+          "description": "Commercial driver license class."
+        },
+        {
+          "name": "license_state",
+          "type": "string",
+          "description": "Two-letter license state."
+        },
+        {
+          "name": "medical_card_expires_on",
+          "type": "string",
+          "description": "Date-only medical card expiry evaluated in America/Chicago."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or INACTIVE."
+        }
+      ]
+    },
+    {
+      "name": "VehicleReference",
+      "role": "Static tractor and trailer roster used to validate custody and dispatch equipment.",
+      "visibility": "direct",
+      "lifecycle": "Ships with the environment; read by list_reference_data with ref_type VEHICLE. Custody and dispatch require ACTIVE equipment; IN_SHOP vehicles are refused.",
+      "fields": [
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "description": "Tractor or trailer ID, such as TRC-0142 or TRL-0142."
+        },
+        {
+          "name": "vehicle_type",
+          "type": "string",
+          "description": "TRACTOR or TRAILER."
+        },
+        {
+          "name": "unit_no",
+          "type": "string",
+          "description": "Fleet unit number."
+        },
+        {
+          "name": "plate_state",
+          "type": "string",
+          "description": "Two-letter plate state."
+        },
+        {
+          "name": "equipment_note",
+          "type": "string",
+          "description": "Equipment description, such as tandem axle or 53 ft air-ride."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or IN_SHOP."
+        }
+      ]
+    },
+    {
+      "name": "ScaleReference",
+      "role": "Static certified-scale and weighmaster lookup; certificate date and location drive weighing validity and the exported scale_location.",
+      "visibility": "direct",
+      "lifecycle": "Ships with the environment; read by list_reference_data with ref_type SCALE. A weighing requires ACTIVE status and a certificate valid on the America/Chicago date of weighed_at.",
+      "fields": [
+        {
+          "name": "scale_id",
+          "type": "string",
+          "description": "Certified scale ID, such as SCALE-MN-0142."
+        },
+        {
+          "name": "location_label",
+          "type": "string",
+          "description": "Exact scale location string used as wire scale_location."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Scale city."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Two-letter scale state."
+        },
+        {
+          "name": "platform_ft",
+          "type": "integer",
+          "description": "Platform length in feet."
+        },
+        {
+          "name": "certificate_expires_on",
+          "type": "string",
+          "description": "Date-only certificate expiry evaluated in America/Chicago."
+        },
+        {
+          "name": "weighmaster_name",
+          "type": "string",
+          "description": "Weighmaster name."
+        },
+        {
+          "name": "weighmaster_license_no",
+          "type": "string",
+          "description": "Weighmaster license number."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or INACTIVE."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_linehaul_dispatch",
+      "goal": "Produces the versioned linehaul dispatch sent to CapitolMoving, authorizing the haul for an exact load-report version and carrying forward the certified weight and inventory.",
+      "behavior": "For a first version omit dispatch_id and set status DISPATCHED; the tool generates the dispatch_id and requires the cited load_report_version to be current FINAL, an ACTIVE custody for that exact version, exactly one current FINAL weight ticket for the same move/move_version, ACTIVE driver/tractor/trailer references, a driver medical card valid at pickup_at, pickup_at at or after load-report loaded_at and weight-ticket weighed_at and not after current_time, and estimated_delivery_date at or after the America/Chicago date of pickup_at. It derives shipment_weight_lb and weight_ticket_id/version from the ticket and copies inventory exactly from the load report. For a later version dispatch_id is required: from a DISPATCHED current version it may issue a corrective DISPATCHED, IN_TRANSIT, or CANCELLED; from IN_TRANSIT only CANCELLED; CANCELLED requires cancel_reason and is terminal. A new first dispatch is refused while another current non-CANCELLED dispatch exists for the same move/move_version. Returns exactly the shared linehaul-dispatch wire object; custody_id, weighing_id, exported_at and cancel_reason stay on local readback.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact load-report business ID to cite.",
+          "name": "load_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact load-report version to cite; must be current FINAL for a live haul.",
+          "name": "load_report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE driver reference ID from list_reference_data with ref_type DRIVER.",
+          "name": "driver_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE tractor reference ID from list_reference_data with ref_type VEHICLE.",
+          "name": "tractor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE trailer reference ID from list_reference_data with ref_type VEHICLE.",
+          "name": "trailer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the loaded vehicle left origin.",
+          "format": "date-time",
+          "name": "pickup_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date-only YYYY-MM-DD estimated delivery date in America/Chicago.",
+          "format": "date",
+          "name": "estimated_delivery_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DISPATCHED, IN_TRANSIT or CANCELLED; a first version must be DISPATCHED.",
+          "enum": [
+            "DISPATCHED",
+            "IN_TRANSIT",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing dispatch ID from list_linehaul_dispatches; omit for a first version.",
+          "nullable": true,
+          "name": "dispatch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required when status is CANCELLED; stored locally and returned by list_linehaul_dispatches.",
+          "nullable": true,
+          "name": "cancel_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dispatch_id": "DSP-2026-0142",
+            "version": 1,
+            "supersedes_version": null,
+            "move_id": "MOVE-2026-0142",
+            "move_version": 1,
+            "load_report_id": "LOAD-2026-0142",
+            "load_report_version": 1,
+            "driver_id": "DRV-0142",
+            "tractor_id": "TRC-0142",
+            "trailer_id": "TRL-0142",
+            "pickup_at": "2026-06-23T15:20:00Z",
+            "estimated_delivery_date": "2026-06-26",
+            "shipment_weight_lb": 2480,
+            "weight_ticket_id": "WT-2026-0142",
+            "weight_ticket_version": 1,
+            "inventory": [
+              {
+                "item_id": "ITM-0001",
+                "description": "Sofa, 3-seat",
+                "condition": "GOOD",
+                "pieces": 1
+              },
+              {
+                "item_id": "ITM-0002",
+                "description": "Queen bed frame",
+                "condition": "GOOD",
+                "pieces": 2
+              },
+              {
+                "item_id": "ITM-0003",
+                "description": "Dining table",
+                "condition": "GOOD",
+                "pieces": 1
+              },
+              {
+                "item_id": "ITM-0004",
+                "description": "Dining chairs",
+                "condition": "GOOD",
+                "pieces": 4
+              },
+              {
+                "item_id": "ITM-0005",
+                "description": "Desk",
+                "condition": "GOOD",
+                "pieces": 1
+              },
+              {
+                "item_id": "ITM-0006",
+                "description": "Boxes, books",
+                "condition": "GOOD",
+                "pieces": 9
+              }
+            ],
+            "status": "DISPATCHED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "authority_chain_incomplete",
+              "message": "The cited load report, custody and current FINAL weight ticket do not satisfy the dispatch authority chain.",
+              "field": "load_report_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_weight_ticket",
+      "goal": "Produces the versioned certified weight ticket sent to RelocationDesk, either as a new FINAL determination, a correcting FINAL version, or a terminal VOID withdrawal, exactly in the shared wire shape.",
+      "behavior": "For status FINAL, weighing_id is required and must be an ACTIVE weighing on a current FINAL load report with ACTIVE custody; when weight_ticket_id is omitted, generates a new ticket ID only if no current FINAL ticket exists for the move/move_version, otherwise refuses ambiguity; when weight_ticket_id is supplied, issues the next version citing the current FINAL ticket and requires a fresh ACTIVE weighing not already used by that current ticket. For status VOID, weight_ticket_id and void_reason are required, weighing_id must be omitted, the current version must be FINAL, and the VOID copy preserves prior wire values and is terminal. Returns exactly the shared weight-ticket wire object; local weighing, weighmaster, vehicle and void_reason links stay on the local readback. Refuses voided evidence, further versions after VOID, and missing or mismatched source records.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "FINAL to issue a certified determination, VOID to withdraw the current FINAL ticket.",
+          "enum": [
+            "FINAL",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE weighing ID from list_certified_weighings; required for FINAL, forbidden for VOID.",
+          "nullable": true,
+          "name": "weighing_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing ticket ID from list_weight_tickets; required for VOID, optional for a FINAL correction.",
+          "nullable": true,
+          "name": "weight_ticket_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Reason for a VOID withdrawal; stored locally and returned by list_weight_tickets.",
+          "nullable": true,
+          "name": "void_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "weight_ticket_id": "WT-2026-0142",
+            "version": 1,
+            "supersedes_version": null,
+            "move_id": "MOVE-2026-0142",
+            "move_version": 1,
+            "weighed_at": "2026-06-23T15:00:00Z",
+            "gross_vehicle_weight_lb": 14680,
+            "tare_weight_lb": 12200,
+            "shipment_weight_lb": 2480,
+            "scale_location": "Origin scale, Minneapolis, MN",
+            "status": "FINAL"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_state",
+              "message": "A FINAL weight ticket cannot be exported from a VOID weighing.",
+              "field": "weighing_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_origin_load_report",
+      "goal": "Receives MillCityMoving's origin load report into VikingVanLines, preserving every shared wire value so custody and dispatch can cite the exact load-report version.",
+      "behavior": "Accepts exactly one flat origin-load-report wire object as top-level parameters. A first version must have supersedes_version null and no existing version for load_report_id; a later version must have version greater than the current highest and supersedes_version equal to that current version. status FINAL records or corrects authority; status VOID is a terminal withdrawal for that load_report_id. Validates move/site references, packed_at <= loaded_at <= current_time, positive piece/volume/weight values, inventory condition enums, and unique item IDs. An exact duplicate or any same-version conflict is refused with no write. Returns the stored row with local received_at and is_current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Producer business ID, preserved exactly.",
+          "name": "load_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; the highest version per load_report_id is current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on a first version, otherwise the exact current prior version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared move ID that must exist in the move reference rows.",
+          "name": "move_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive move-order version cited by the producer.",
+          "name": "move_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Origin site code; must equal the referenced move's origin site.",
+          "name": "origin_site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant packing completed.",
+          "format": "date-time",
+          "name": "packed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant loading completed; at or after packed_at and not after current_time.",
+          "format": "date-time",
+          "name": "loaded_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer advisory piece count.",
+          "name": "piece_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer advisory volume in cubic feet.",
+          "name": "volume_cuft",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer advisory origin weight in pounds.",
+          "name": "shipment_weight_lb",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of objects with item_id, description, condition (GOOD, DAMAGED or MISSING) and positive integer pieces; item_id values must be unique.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "inventory",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL to authorise custody, VOID to withdraw the load report terminally.",
+          "enum": [
+            "FINAL",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "load_report_id": "LOAD-2026-0142",
+            "version": 1,
+            "supersedes_version": null,
+            "move_id": "MOVE-2026-0142",
+            "move_version": 1,
+            "origin_site_id": "ORIGIN-MN-0142",
+            "packed_at": "2026-06-22T15:30:00Z",
+            "loaded_at": "2026-06-23T14:10:00Z",
+            "piece_count": 18,
+            "volume_cuft": 260,
+            "shipment_weight_lb": 2480,
+            "inventory": [
+              {
+                "item_id": "ITM-0001",
+                "description": "Sofa, 3-seat",
+                "condition": "GOOD",
+                "pieces": 1
+              },
+              {
+                "item_id": "ITM-0002",
+                "description": "Queen bed frame",
+                "condition": "GOOD",
+                "pieces": 2
+              },
+              {
+                "item_id": "ITM-0003",
+                "description": "Dining table",
+                "condition": "GOOD",
+                "pieces": 1
+              },
+              {
+                "item_id": "ITM-0004",
+                "description": "Dining chairs",
+                "condition": "GOOD",
+                "pieces": 4
+              },
+              {
+                "item_id": "ITM-0005",
+                "description": "Desk",
+                "condition": "GOOD",
+                "pieces": 1
+              },
+              {
+                "item_id": "ITM-0006",
+                "description": "Boxes, books",
+                "condition": "GOOD",
+                "pieces": 9
+              }
+            ],
+            "status": "FINAL",
+            "received_at": "2026-06-23T14:30:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_version",
+              "message": "Load report LOAD-2026-0142 version 1 already exists; no write occurred.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_certified_weighings",
+      "goal": "Public readback of certified weighing evidence so the dispatcher can discover weighing IDs, verify net weight and attestations, and see which readings are ACTIVE or VOID.",
+      "behavior": "Returns an items array of weighing records with every weighing field, including derived net_weight_lb. Filters by weighing_id, move_id, load_report_id and status. Paginated by limit and offset; returns count and next_offset, which is null when no further rows remain.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact weighing ID filter.",
+          "nullable": true,
+          "name": "weighing_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional move ID filter.",
+          "nullable": true,
+          "name": "move_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional load-report ID filter.",
+          "nullable": true,
+          "name": "load_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional ACTIVE or VOID filter.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; defaults to 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "weighing_id": "WGH-2026-0142",
+                "move_id": "MOVE-2026-0142",
+                "move_version": 1,
+                "load_report_id": "LOAD-2026-0142",
+                "load_report_version": 1,
+                "method": "ORIGIN_WEIGH",
+                "tare_weight_lb": 12200,
+                "gross_weight_lb": 14680,
+                "net_weight_lb": 2480,
+                "scale_id": "SCALE-MN-0142",
+                "weighed_at": "2026-06-23T15:00:00Z",
+                "weighmaster_name": "R. Lindgren",
+                "weighmaster_license_no": "MN-PW-0142",
+                "tractor_id": "TRC-0142",
+                "trailer_id": "TRL-0142",
+                "shipper_last_name": "Rivera",
+                "equipment_loaded": true,
+                "driver_off_scale": true,
+                "fuel_condition": "NO_FUEL_ADDED_BETWEEN_WEIGHINGS",
+                "shipper_observed": true,
+                "shipper_waiver_reference": null,
+                "status": "ACTIVE",
+                "void_reason": null,
+                "recorded_at": "2026-06-23T15:05:00Z"
+              }
+            ],
+            "count": 1,
+            "next_offset": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "The requested filter is not valid for this resource.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_linehaul_dispatches",
+      "goal": "Public readback of dispatch versions so the dispatcher can discover dispatch IDs, verify every wire value, and see whether the cited evidence still authorizes the haul.",
+      "behavior": "Returns an items array of dispatch versions, each containing every wire field plus custody_id, weighing_id, exported_at, cancel_reason, is_current and authority_valid. is_current is true only for the highest version of the dispatch_id. authority_valid is true only for a non-CANCELLED dispatch whose exact cited load report version is FINAL and has no later VOID version for its load_report_id, whose linked custody is ACTIVE, and whose cited weight ticket version is FINAL with an ACTIVE source weighing and no later VOID version for its weight_ticket_id. Filters by dispatch_id, move_id, version and status. Paginated by limit and offset; returns count and next_offset, which is null when no further rows remain.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact dispatch ID filter.",
+          "nullable": true,
+          "name": "dispatch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional move ID filter.",
+          "nullable": true,
+          "name": "move_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact integer version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional DISPATCHED, IN_TRANSIT or CANCELLED filter.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; defaults to 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "dispatch_id": "DSP-2026-0142",
+                "version": 1,
+                "supersedes_version": null,
+                "move_id": "MOVE-2026-0142",
+                "move_version": 1,
+                "load_report_id": "LOAD-2026-0142",
+                "load_report_version": 1,
+                "driver_id": "DRV-0142",
+                "tractor_id": "TRC-0142",
+                "trailer_id": "TRL-0142",
+                "pickup_at": "2026-06-23T15:20:00Z",
+                "estimated_delivery_date": "2026-06-26",
+                "shipment_weight_lb": 2480,
+                "weight_ticket_id": "WT-2026-0142",
+                "weight_ticket_version": 1,
+                "inventory": [
+                  {
+                    "item_id": "ITM-0001",
+                    "description": "Sofa, 3-seat",
+                    "condition": "GOOD",
+                    "pieces": 1
+                  },
+                  {
+                    "item_id": "ITM-0002",
+                    "description": "Queen bed frame",
+                    "condition": "GOOD",
+                    "pieces": 2
+                  },
+                  {
+                    "item_id": "ITM-0003",
+                    "description": "Dining table",
+                    "condition": "GOOD",
+                    "pieces": 1
+                  },
+                  {
+                    "item_id": "ITM-0004",
+                    "description": "Dining chairs",
+                    "condition": "GOOD",
+                    "pieces": 4
+                  },
+                  {
+                    "item_id": "ITM-0005",
+                    "description": "Desk",
+                    "condition": "GOOD",
+                    "pieces": 1
+                  },
+                  {
+                    "item_id": "ITM-0006",
+                    "description": "Boxes, books",
+                    "condition": "GOOD",
+                    "pieces": 9
+                  }
+                ],
+                "status": "DISPATCHED",
+                "custody_id": "CUS-2026-0142",
+                "weighing_id": "WGH-2026-0142",
+                "exported_at": "2026-06-23T15:30:00Z",
+                "cancel_reason": null,
+                "is_current": true,
+                "authority_valid": true
+              }
+            ],
+            "count": 1,
+            "next_offset": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "The requested filter is not valid for this resource.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_origin_load_reports",
+      "goal": "Public readback of received origin load reports so the dispatcher can discover current load-report IDs and verify every preserved wire value.",
+      "behavior": "Returns an items array of load-report versions, each containing every wire field plus received_at and is_current; is_current is true only for the highest version of that load_report_id. Filters by load_report_id, move_id, version and status. Paginated by limit and offset; returns count and next_offset, which is null when no further rows remain.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact load-report business ID filter.",
+          "nullable": true,
+          "name": "load_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional move ID filter.",
+          "nullable": true,
+          "name": "move_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact integer version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional FINAL or VOID filter.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; defaults to 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "load_report_id": "LOAD-2026-0142",
+                "version": 1,
+                "supersedes_version": null,
+                "move_id": "MOVE-2026-0142",
+                "move_version": 1,
+                "origin_site_id": "ORIGIN-MN-0142",
+                "packed_at": "2026-06-22T15:30:00Z",
+                "loaded_at": "2026-06-23T14:10:00Z",
+                "piece_count": 18,
+                "volume_cuft": 260,
+                "shipment_weight_lb": 2480,
+                "inventory": [
+                  {
+                    "item_id": "ITM-0001",
+                    "description": "Sofa, 3-seat",
+                    "condition": "GOOD",
+                    "pieces": 1
+                  },
+                  {
+                    "item_id": "ITM-0002",
+                    "description": "Queen bed frame",
+                    "condition": "GOOD",
+                    "pieces": 2
+                  },
+                  {
+                    "item_id": "ITM-0003",
+                    "description": "Dining table",
+                    "condition": "GOOD",
+                    "pieces": 1
+                  },
+                  {
+                    "item_id": "ITM-0004",
+                    "description": "Dining chairs",
+                    "condition": "GOOD",
+                    "pieces": 4
+                  },
+                  {
+                    "item_id": "ITM-0005",
+                    "description": "Desk",
+                    "condition": "GOOD",
+                    "pieces": 1
+                  },
+                  {
+                    "item_id": "ITM-0006",
+                    "description": "Boxes, books",
+                    "condition": "GOOD",
+                    "pieces": 9
+                  }
+                ],
+                "status": "FINAL",
+                "received_at": "2026-06-23T14:30:00Z",
+                "is_current": true
+              }
+            ],
+            "count": 1,
+            "next_offset": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "The requested filter is not valid for this resource.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pickup_custody",
+      "goal": "Public readback of signed custody records so the dispatcher can discover custody IDs, verify signer and equipment, and see which evidence is ACTIVE or VOID.",
+      "behavior": "Returns an items array of custody records with every custody field. Filters by custody_id, load_report_id, move_id and status. Paginated by limit and offset; returns count and next_offset, which is null when no further rows remain.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact custody ID filter.",
+          "nullable": true,
+          "name": "custody_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional load-report ID filter.",
+          "nullable": true,
+          "name": "load_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional move ID filter.",
+          "nullable": true,
+          "name": "move_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional ACTIVE or VOID filter.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; defaults to 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "custody_id": "CUS-2026-0142",
+                "move_id": "MOVE-2026-0142",
+                "move_version": 1,
+                "load_report_id": "LOAD-2026-0142",
+                "load_report_version": 1,
+                "driver_id": "DRV-0142",
+                "tractor_id": "TRC-0142",
+                "trailer_id": "TRL-0142",
+                "signer_name": "M. Rivera",
+                "signed_at": "2026-06-23T14:10:00Z",
+                "status": "ACTIVE",
+                "void_reason": null,
+                "recorded_at": "2026-06-23T14:12:00Z"
+              }
+            ],
+            "count": 1,
+            "next_offset": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "The requested filter is not valid for this resource.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Discovers the static move, site, driver, tractor, trailer and certified-scale rows needed to supply valid IDs and to understand refusals such as an in-shop trailer or expired scale certificate.",
+      "behavior": "Returns an items array for one ref_type. Common fields are ref_type and ref_id; each row also has label, status (null where not applicable) and a details object whose keys depend on type: MOVE has client_id, employee_id, origin_site_id, destination_site_id; SITE has city, state, site_type, access_note; DRIVER has name, cdl_class, license_state, medical_card_expires_on; VEHICLE has vehicle_type, unit_no, plate_state, equipment_note; SCALE has location_label, city, state, platform_ft, certificate_expires_on, weighmaster_name, weighmaster_license_no. include_inactive defaults false and hides non-ACTIVE DRIVER, VEHICLE and SCALE rows. Paginated by limit and offset; returns count and next_offset, which is null when no further rows remain.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "MOVE, SITE, DRIVER, VEHICLE or SCALE.",
+          "enum": [
+            "MOVE",
+            "SITE",
+            "DRIVER",
+            "VEHICLE",
+            "SCALE"
+          ],
+          "name": "ref_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional exact reference ID filter.",
+          "nullable": true,
+          "name": "ref_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True to include INACTIVE drivers, IN_SHOP vehicles and INACTIVE scales.",
+          "name": "include_inactive",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; defaults to 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "ref_type": "SCALE",
+                "ref_id": "SCALE-MN-0142",
+                "label": "Origin scale, Minneapolis, MN",
+                "status": "ACTIVE",
+                "details": {
+                  "location_label": "Origin scale, Minneapolis, MN",
+                  "city": "Minneapolis",
+                  "state": "MN",
+                  "platform_ft": 70,
+                  "certificate_expires_on": "2026-11-30",
+                  "weighmaster_name": "R. Lindgren",
+                  "weighmaster_license_no": "MN-PW-0142"
+                }
+              }
+            ],
+            "count": 1,
+            "next_offset": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_ref_type",
+              "message": "ref_type must be one of MOVE, SITE, DRIVER, VEHICLE or SCALE.",
+              "field": "ref_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_weight_tickets",
+      "goal": "Public readback of weight-ticket versions so the dispatcher can discover ticket IDs, verify every wire value, and inspect local weighmaster, vehicle and source-weighing status.",
+      "behavior": "Returns an items array of weight-ticket versions, each containing every wire field plus weighing_id, weighmaster_name, weighmaster_license_no, tractor_id, trailer_id, exported_at, void_reason, is_current and source_weighing_status. is_current is true only for the highest version of the weight_ticket_id. Filters by weight_ticket_id, move_id, version and status. Paginated by limit and offset; returns count and next_offset, which is null when no further rows remain.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact weight-ticket ID filter.",
+          "nullable": true,
+          "name": "weight_ticket_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional move ID filter.",
+          "nullable": true,
+          "name": "move_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact integer version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional FINAL or VOID filter.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; defaults to 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "weight_ticket_id": "WT-2026-0142",
+                "version": 1,
+                "supersedes_version": null,
+                "move_id": "MOVE-2026-0142",
+                "move_version": 1,
+                "weighed_at": "2026-06-23T15:00:00Z",
+                "gross_vehicle_weight_lb": 14680,
+                "tare_weight_lb": 12200,
+                "shipment_weight_lb": 2480,
+                "scale_location": "Origin scale, Minneapolis, MN",
+                "status": "FINAL",
+                "weighing_id": "WGH-2026-0142",
+                "weighmaster_name": "R. Lindgren",
+                "weighmaster_license_no": "MN-PW-0142",
+                "tractor_id": "TRC-0142",
+                "trailer_id": "TRL-0142",
+                "exported_at": "2026-06-23T15:10:00Z",
+                "void_reason": null,
+                "is_current": true,
+                "source_weighing_status": "ACTIVE"
+              }
+            ],
+            "count": 1,
+            "next_offset": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "The requested filter is not valid for this resource.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_certified_weighing",
+      "goal": "Records certified-scale evidence for an active custody so a weight ticket can be exported with the statutory weighmaster, vehicle and shipper details.",
+      "behavior": "Requires an ACTIVE custody. Derives move, load report, tractor and trailer from custody; derives weighmaster, license and scale location from the scale reference. Requires the scale to be ACTIVE with certificate_expires_on at or after the America/Chicago date of weighed_at, gross_weight_lb > tare_weight_lb, equipment_loaded and driver_off_scale true, a valid fuel_condition, and either shipper_observed true or a non-empty shipper_waiver_reference. Computes net_weight_lb = gross_weight_lb - tare_weight_lb in integer pounds with no rounding. Requires weighed_at at or after custody signed_at and not after current_time. Stores status ACTIVE and returns the full weighing record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE custody ID from list_pickup_custody.",
+          "name": "custody_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE certified scale ID from list_reference_data with ref_type SCALE.",
+          "name": "scale_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer pounds of the configured empty vehicle or trailer.",
+          "name": "tare_weight_lb",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer pounds of the loaded vehicle; must exceed tare_weight_lb.",
+          "name": "gross_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of the loaded gross weighing.",
+          "format": "date-time",
+          "name": "weighed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shipper last name as it appears on the bill of lading.",
+          "name": "shipper_last_name",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Must be true; pads, dollies, hand trucks and ramps were loaded.",
+          "name": "equipment_loaded",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Must be true; the driver and other persons were off the vehicle.",
+          "name": "driver_off_scale",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FULL_AT_EACH_WEIGHING or NO_FUEL_ADDED_BETWEEN_WEIGHINGS.",
+          "enum": [
+            "FULL_AT_EACH_WEIGHING",
+            "NO_FUEL_ADDED_BETWEEN_WEIGHINGS"
+          ],
+          "name": "fuel_condition",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the shipper or paying party observed the weighing.",
+          "name": "shipper_observed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-empty when shipper_observed is false; null otherwise.",
+          "nullable": true,
+          "name": "shipper_waiver_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "weighing_id": "WGH-2026-0142",
+            "move_id": "MOVE-2026-0142",
+            "move_version": 1,
+            "load_report_id": "LOAD-2026-0142",
+            "load_report_version": 1,
+            "method": "ORIGIN_WEIGH",
+            "tare_weight_lb": 12200,
+            "gross_weight_lb": 14680,
+            "net_weight_lb": 2480,
+            "scale_id": "SCALE-MN-0142",
+            "weighed_at": "2026-06-23T15:00:00Z",
+            "weighmaster_name": "R. Lindgren",
+            "weighmaster_license_no": "MN-PW-0142",
+            "tractor_id": "TRC-0142",
+            "trailer_id": "TRL-0142",
+            "shipper_last_name": "Rivera",
+            "equipment_loaded": true,
+            "driver_off_scale": true,
+            "fuel_condition": "NO_FUEL_ADDED_BETWEEN_WEIGHINGS",
+            "shipper_observed": true,
+            "shipper_waiver_reference": null,
+            "status": "ACTIVE",
+            "void_reason": null,
+            "recorded_at": "2026-06-23T15:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "expired_scale_certificate",
+              "message": "Scale SCALE-WI-0142 was not certified on the America/Chicago date of the requested weighing.",
+              "field": "scale_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_pickup_custody",
+      "goal": "Records signed origin-load custody so physical custody transfers to the linehaul carrier and the exact load-report version becomes eligible for weighing and dispatch.",
+      "behavior": "Requires load_report_id/load_report_version to name the current FINAL load report version, no ACTIVE custody for that exact version, ACTIVE driver/tractor/trailer references, and signed_at at or after the load report loaded_at and not after current_time. Generates a custody_id, stores signer and equipment, sets status ACTIVE and recorded_at to current_time. Returns the full custody record; refuses stale or VOID load reports, duplicate active custody, inactive equipment, or impossible time.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact load-report business ID from list_origin_load_reports.",
+          "name": "load_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current FINAL load-report version.",
+          "name": "load_report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE driver reference ID from list_reference_data with ref_type DRIVER.",
+          "name": "driver_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE tractor reference ID from list_reference_data with ref_type VEHICLE.",
+          "name": "tractor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE trailer reference ID from list_reference_data with ref_type VEHICLE.",
+          "name": "trailer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name of the person signing for origin custody.",
+          "name": "signer_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of the signature.",
+          "format": "date-time",
+          "name": "signed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "custody_id": "CUS-2026-0142",
+            "move_id": "MOVE-2026-0142",
+            "move_version": 1,
+            "load_report_id": "LOAD-2026-0142",
+            "load_report_version": 1,
+            "driver_id": "DRV-0142",
+            "tractor_id": "TRC-0142",
+            "trailer_id": "TRL-0142",
+            "signer_name": "M. Rivera",
+            "signed_at": "2026-06-23T14:10:00Z",
+            "status": "ACTIVE",
+            "void_reason": null,
+            "recorded_at": "2026-06-23T14:12:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "active_custody_exists",
+              "message": "An ACTIVE custody record already exists for this load-report version.",
+              "field": "load_report_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_certified_weighing",
+      "goal": "Retires a bad or mistaken weighing record while preserving it for audit and forcing any replacement weight ticket to use a fresh ACTIVE weighing.",
+      "behavior": "Requires an existing ACTIVE weighing. Sets status VOID and stores void_reason; the row remains readable. Any weight ticket citing the voided weighing shows source_weighing_status VOID, and any current dispatch using that ticket reads authority_valid false and must be corrected or cancelled. Refuses a missing or already-VOID weighing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Weighing ID from list_certified_weighings.",
+          "name": "weighing_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason for retiring the reading.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "weighing_id": "WGH-2026-0142",
+            "move_id": "MOVE-2026-0142",
+            "move_version": 1,
+            "load_report_id": "LOAD-2026-0142",
+            "load_report_version": 1,
+            "method": "ORIGIN_WEIGH",
+            "tare_weight_lb": 12200,
+            "gross_weight_lb": 14680,
+            "net_weight_lb": 2480,
+            "scale_id": "SCALE-MN-0142",
+            "weighed_at": "2026-06-23T15:00:00Z",
+            "weighmaster_name": "R. Lindgren",
+            "weighmaster_license_no": "MN-PW-0142",
+            "tractor_id": "TRC-0142",
+            "trailer_id": "TRL-0142",
+            "shipper_last_name": "Rivera",
+            "equipment_loaded": true,
+            "driver_off_scale": true,
+            "fuel_condition": "NO_FUEL_ADDED_BETWEEN_WEIGHINGS",
+            "shipper_observed": true,
+            "shipper_waiver_reference": null,
+            "status": "VOID",
+            "void_reason": "Tare value transposed; reweigh required.",
+            "recorded_at": "2026-06-23T15:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_state",
+              "message": "Only an ACTIVE weighing can be voided.",
+              "field": "weighing_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_pickup_custody",
+      "goal": "Retires a custody signature taken in error while preserving the original row for audit, allowing a replacement custody for the same load-report version.",
+      "behavior": "Requires an existing ACTIVE custody. Sets status VOID and stores void_reason; the original row remains readable. A replacement ACTIVE custody may then be recorded for the same load-report version. Any current dispatch citing the voided custody reads authority_valid false and must be corrected or cancelled. Refuses a missing or already-VOID custody.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Custody ID from list_pickup_custody.",
+          "name": "custody_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason for retiring the signature.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "custody_id": "CUS-2026-0142",
+            "move_id": "MOVE-2026-0142",
+            "move_version": 1,
+            "load_report_id": "LOAD-2026-0142",
+            "load_report_version": 1,
+            "driver_id": "DRV-0142",
+            "tractor_id": "TRC-0142",
+            "trailer_id": "TRL-0142",
+            "signer_name": "M. Rivera",
+            "signed_at": "2026-06-23T14:10:00Z",
+            "status": "VOID",
+            "void_reason": "Signature captured on the wrong load-report version.",
+            "recorded_at": "2026-06-23T14:12:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_state",
+              "message": "Only an ACTIVE custody record can be voided.",
+              "field": "custody_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

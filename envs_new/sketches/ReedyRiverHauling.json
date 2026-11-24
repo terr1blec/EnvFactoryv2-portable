@@ -1,0 +1,1911 @@
+{
+  "name": "ReedyRiverHauling",
+  "description": "Dispatch and custody console for ReedyRiver Hauling under City of Greenville contract RRH-2026. The supervisor imports store collection requests, assigns routes, trucks and drivers, records truck-scale pickup custody, exports service confirmations and load deliveries, applies compost-facility intake decisions, and files monthly per-site tonnage reports.",
+  "domain": "environment",
+  "entities": [
+    {
+      "name": "ReceivedCollectionRequestVersion",
+      "role": "Verbatim received Bellwood Grocers collection-request versions; the sole authority for what may be dispatched.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_collection_request; every version is retained and the highest version per collection_request_id is current. At opening CR-2026-0031 version 1 is stored unassigned; later RESCHEDULED or CANCELLED versions mark older bound assignments stale. Read by list_collection_requests and get_collection_status; consumed by assign_route.",
+      "fields": [
+        {
+          "name": "collection_request_id",
+          "type": "string",
+          "description": "Business ID from the store wire; same ID across corrections."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increments by 1 for each correction."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null at version 1; otherwise the immediately preceding version of the same collection_request_id.",
+          "nullable": true
+        },
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Program participant ID; identity field unchanged by corrections."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Bellwood site ID; identity field unchanged by corrections."
+        },
+        {
+          "name": "requested_window_start",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware start instant of the requested service window."
+        },
+        {
+          "name": "requested_window_end",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware end instant of the requested service window."
+        },
+        {
+          "name": "container_type",
+          "type": "string",
+          "description": "Closed container code from list_reference_data, e.g. 64G_TOTER, 96G_TOTER, 2YD_BIN."
+        },
+        {
+          "name": "container_count",
+          "type": "integer",
+          "description": "Positive number of containers requested."
+        },
+        {
+          "name": "estimated_weight_lb",
+          "type": "integer",
+          "description": "Estimated net pounds."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Store remark; null when none.",
+          "nullable": true
+        },
+        {
+          "name": "request_status",
+          "type": "string",
+          "description": "REQUESTED, RESCHEDULED or CANCELLED."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Local receipt instant; outside the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest version of this collection_request_id."
+        }
+      ]
+    },
+    {
+      "name": "RouteAssignment",
+      "role": "Local dispatch plan binding one current collection-request version to a route, truck and driver; authorizes pickup but transfers no custody.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced by assign_route; cancelled by cancel_assignment before pickup; marked active by record_pickup; marked completed by record_delivery_arrival; is_stale becomes true when the request receives a later version. Read by get_collection_status.",
+      "fields": [
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "Local plan ID minted by assign_route."
+        },
+        {
+          "name": "collection_request_id",
+          "type": "string",
+          "description": "Request business ID."
+        },
+        {
+          "name": "collection_request_version",
+          "type": "integer",
+          "description": "Exact received request version bound by the plan."
+        },
+        {
+          "name": "route_id",
+          "type": "string",
+          "description": "Route reference ID from list_reference_data."
+        },
+        {
+          "name": "truck_id",
+          "type": "string",
+          "description": "Truck reference ID; may be updated by a pickup truck/driver correction."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Driver reference ID; may be updated by a pickup truck/driver correction."
+        },
+        {
+          "name": "assigned_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Instant the plan was created."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "planned, active, cancelled or completed."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Cancellation instant; null unless cancelled.",
+          "nullable": true
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Reason supplied to cancel_assignment; null unless cancelled.",
+          "nullable": true
+        },
+        {
+          "name": "is_stale",
+          "type": "boolean",
+          "description": "True when a later request version has arrived and this plan no longer matches the current request version."
+        }
+      ]
+    },
+    {
+      "name": "PickupCustody",
+      "role": "The hauler's truck-scale weighed and sealed pickup evidence; the single source of net_weight_lb for both outbound wires.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_pickup; corrected by correct_pickup as a new version; discarded by discard_pickup only before either wire exists. Current version feeds export_service_confirmation, export_load_delivery and tonnage. At opening none exist.",
+      "fields": [
+        {
+          "name": "pickup_id",
+          "type": "string",
+          "description": "Local pickup ID minted by record_pickup; same ID across corrections."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increments for each correction."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null at version 1; otherwise the immediately preceding pickup version.",
+          "nullable": true
+        },
+        {
+          "name": "assignment_id",
+          "type": "string",
+          "description": "RouteAssignment that authorized the pickup."
+        },
+        {
+          "name": "collection_request_id",
+          "type": "string",
+          "description": "Serviced request business ID."
+        },
+        {
+          "name": "collection_request_version",
+          "type": "integer",
+          "description": "Exact request version serviced."
+        },
+        {
+          "name": "pickup_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Instant custody began; preserved when only mass or contamination is corrected."
+        },
+        {
+          "name": "containers_picked_up",
+          "type": "integer",
+          "description": "Positive count not exceeding the request's container_count."
+        },
+        {
+          "name": "gross_weight_lb",
+          "type": "integer",
+          "description": "Truck-scale gross pounds."
+        },
+        {
+          "name": "tare_weight_lb",
+          "type": "integer",
+          "description": "Truck tare pounds."
+        },
+        {
+          "name": "net_weight_lb",
+          "type": "integer",
+          "description": "gross_weight_lb minus tare_weight_lb; integer pounds, positive and within truck payload capacity."
+        },
+        {
+          "name": "scale_id",
+          "type": "string",
+          "description": "Truck-scale reference ID, e.g. RRH-SCALE-01."
+        },
+        {
+          "name": "scale_ticket_no",
+          "type": "string",
+          "description": "Scale ticket minted by record_pickup, e.g. WT-2026-0451; unchanged by corrections."
+        },
+        {
+          "name": "seal_no",
+          "type": "string",
+          "description": "Physical seal number; unique across all pickup records."
+        },
+        {
+          "name": "truck_id",
+          "type": "string",
+          "description": "Truck used; inherited from assignment and changeable only through correct_pickup."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Driver used; inherited from assignment and changeable only through correct_pickup."
+        },
+        {
+          "name": "hauler_contamination_pct",
+          "type": "number",
+          "description": "Visual contamination estimate 0.0-100.0 with one decimal; not a governing measurement."
+        },
+        {
+          "name": "released_by_name",
+          "type": "string",
+          "description": "Name of hauler personnel releasing the load."
+        },
+        {
+          "name": "window_exception_reason",
+          "type": "string",
+          "description": "Local reason required when pickup_at falls outside the requested window; never on the wire.",
+          "nullable": true
+        },
+        {
+          "name": "arrived_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Local arrival instant at FAC-BCC-01; null until record_delivery_arrival.",
+          "nullable": true
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest non-discarded version of this pickup_id."
+        },
+        {
+          "name": "is_discarded",
+          "type": "boolean",
+          "description": "True when discard_pickup retired unsent custody."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Instant the pickup version was recorded."
+        },
+        {
+          "name": "discarded_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Instant discard_pickup retired the pickup; null otherwise.",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "name": "ServiceConfirmationVersion",
+      "role": "Outbound versioned wire to Bellwood Grocers reporting the serviced request and, once received, the facility's intake outcome.",
+      "visibility": "direct",
+      "lifecycle": "Created or re-versioned by export_service_confirmation from the current pickup; intake fields remain null until a current applicable intake decision exists. Read by list_service_confirmations and get_collection_status. At opening none exist.",
+      "fields": [
+        {
+          "name": "service_confirmation_id",
+          "type": "string",
+          "description": "Business ID minted on first export for the pickup; same ID across corrections."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increments for each re-export."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null at version 1; otherwise the immediately preceding service-confirmation version.",
+          "nullable": true
+        },
+        {
+          "name": "collection_request_id",
+          "type": "string",
+          "description": "Serviced request business ID."
+        },
+        {
+          "name": "collection_request_version",
+          "type": "integer",
+          "description": "Exact request version serviced."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Bellwood site ID."
+        },
+        {
+          "name": "pickup_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Pickup instant mirrored from the current pickup."
+        },
+        {
+          "name": "containers_picked_up",
+          "type": "integer",
+          "description": "Container count mirrored from the current pickup."
+        },
+        {
+          "name": "net_weight_lb",
+          "type": "integer",
+          "description": "Truck-scale net pounds mirrored from the current pickup."
+        },
+        {
+          "name": "contamination_pct",
+          "type": "number",
+          "description": "Hauler visual estimate mirrored from the current pickup; 0.0-100.0 with one decimal."
+        },
+        {
+          "name": "destination_facility_id",
+          "type": "string",
+          "description": "FAC-BCC-01."
+        },
+        {
+          "name": "intake_outcome",
+          "type": "string",
+          "description": "Null, ACCEPTED, DOWNGRADED or REJECTED.",
+          "nullable": true
+        },
+        {
+          "name": "intake_reason_code",
+          "type": "string",
+          "description": "Null for ACCEPTED or no decision; otherwise CONTAMINATION_OVER_LIMIT, PROHIBITED_MATERIAL, OVER_CAPACITY or WEIGHT_OUT_OF_TOLERANCE.",
+          "nullable": true
+        },
+        {
+          "name": "pickup_id",
+          "type": "string",
+          "description": "Local link to the pickup that produced this wire; outside the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest exported version of this service_confirmation_id."
+        }
+      ]
+    },
+    {
+      "name": "LoadDeliveryVersion",
+      "role": "Outbound versioned wire to Brushy Creek Compost recording the hauler's physical delivery and truck-scale measurement.",
+      "visibility": "direct",
+      "lifecycle": "Created or re-versioned by export_load_delivery after pickup and arrival and after a service confirmation exists; used by import_intake_decision to check applicability. Read by list_load_deliveries and get_collection_status. At opening none exist.",
+      "fields": [
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Business ID minted on first export for the pickup; same ID across corrections."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increments for each re-export."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null at version 1; otherwise the immediately preceding load-delivery version.",
+          "nullable": true
+        },
+        {
+          "name": "collection_request_id",
+          "type": "string",
+          "description": "Serviced request business ID."
+        },
+        {
+          "name": "service_confirmation_id",
+          "type": "string",
+          "description": "Service-confirmation business ID for the same pickup."
+        },
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Program participant ID from the request version."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Bellwood site ID from the request version."
+        },
+        {
+          "name": "facility_id",
+          "type": "string",
+          "description": "FAC-BCC-01."
+        },
+        {
+          "name": "truck_id",
+          "type": "string",
+          "description": "Truck ID from the current pickup."
+        },
+        {
+          "name": "scale_ticket_no",
+          "type": "string",
+          "description": "Truck-scale ticket from the current pickup."
+        },
+        {
+          "name": "arrived_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Arrival instant at FAC-BCC-01."
+        },
+        {
+          "name": "net_weight_lb",
+          "type": "integer",
+          "description": "Truck-scale net pounds from the current pickup."
+        },
+        {
+          "name": "container_count",
+          "type": "integer",
+          "description": "Container count from the current pickup."
+        },
+        {
+          "name": "hauler_contamination_pct",
+          "type": "number",
+          "description": "Hauler visual estimate from the current pickup; 0.0-100.0 with one decimal."
+        },
+        {
+          "name": "pickup_id",
+          "type": "string",
+          "description": "Local link to the pickup that produced this wire; outside the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest exported version of this delivery_id."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedIntakeDecisionVersion",
+      "role": "Verbatim facility intake-decision versions; determine the store-facing intake outcome only when they name the current delivery version.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_intake_decision; every version retained; highest version current. is_applied true only when the version names the highest delivery version and that delivery still matches the current pickup. Read by list_intake_decisions and get_collection_status. At opening none exist.",
+      "fields": [
+        {
+          "name": "intake_decision_id",
+          "type": "string",
+          "description": "Decision business ID from the facility wire; same ID across corrections."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increments for each correction."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null at version 1; otherwise the immediately preceding decision version.",
+          "nullable": true
+        },
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Load-delivery business ID acted on; identity field unchanged by corrections."
+        },
+        {
+          "name": "delivery_version",
+          "type": "integer",
+          "description": "Exact received delivery version acted on."
+        },
+        {
+          "name": "facility_id",
+          "type": "string",
+          "description": "FAC-BCC-01; identity field unchanged by corrections."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Facility decision instant; preserved when only mass or outcome is corrected."
+        },
+        {
+          "name": "intake_weight_lb",
+          "type": "integer",
+          "description": "Facility platform-scale pounds; governing for intake and tonnage."
+        },
+        {
+          "name": "contamination_pct",
+          "type": "number",
+          "description": "Facility governing contamination measurement 0.0-100.0 with one decimal."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "ACCEPTED, DOWNGRADED or REJECTED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Null for ACCEPTED; otherwise CONTAMINATION_OVER_LIMIT, PROHIBITED_MATERIAL, OVER_CAPACITY or WEIGHT_OUT_OF_TOLERANCE.",
+          "nullable": true
+        },
+        {
+          "name": "batch_id",
+          "type": "string",
+          "description": "Assigned windrow; null when outcome is REJECTED.",
+          "nullable": true
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Local receipt instant; outside the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest version of this intake_decision_id."
+        },
+        {
+          "name": "is_applied",
+          "type": "boolean",
+          "description": "True only when this current version names the highest delivery version and that delivery still matches the current pickup."
+        }
+      ]
+    },
+    {
+      "name": "TonnageReportVersion",
+      "role": "Outbound versioned monthly per-site tonnage wire to GreenvilleOrganics.",
+      "visibility": "direct",
+      "lifecycle": "Created or re-versioned by export_tonnage_report for one closed program month and site. Identity is hauler_id + site_id + period. Read by list_tonnage_reports. At opening none exist and July 2026 is open.",
+      "fields": [
+        {
+          "name": "tonnage_report_id",
+          "type": "string",
+          "description": "Derived as TR-RRH-{site suffix}-YYYY-MM, e.g. TR-RRH-BG0142-2026-07."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increments for each re-export."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null at version 1; otherwise the immediately preceding tonnage-report version.",
+          "nullable": true
+        },
+        {
+          "name": "hauler_id",
+          "type": "string",
+          "description": "RRH-2026."
+        },
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "Participant owning the site."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Bellwood site ID."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "format": "date",
+          "description": "First calendar date of the America/New_York program month."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "format": "date",
+          "description": "Last calendar date of the America/New_York program month."
+        },
+        {
+          "name": "delivered_weight_lb",
+          "type": "integer",
+          "description": "Sum of facility intake_weight_lb for ACCEPTED and DOWNGRADED loads."
+        },
+        {
+          "name": "rejected_weight_lb",
+          "type": "integer",
+          "description": "Sum of facility intake_weight_lb for REJECTED loads."
+        },
+        {
+          "name": "delivery_count",
+          "type": "integer",
+          "description": "Count of current delivered loads in the period, including rejected loads."
+        },
+        {
+          "name": "destination_facility_id",
+          "type": "string",
+          "description": "FAC-BCC-01."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest version of this tonnage_report_id."
+        }
+      ]
+    },
+    {
+      "name": "DispatchReference",
+      "role": "Local and shared lookup rows for dispatch resources, sites, facility, contract, container types and program periods; reference rows authorize nothing by themselves.",
+      "visibility": "direct",
+      "lifecycle": "Read-only seeded reference data returned by list_reference_data. At opening includes shared participant/site/facility/contract rows, active trucks, CDL drivers, routes, the truck scale, container codes, and the July 2026 period due 2026-08-14. No tool creates reference rows.",
+      "fields": [
+        {
+          "name": "reference_type",
+          "type": "string",
+          "description": "PARTICIPANT, SITE, FACILITY, CONTRACT, TRUCK, DRIVER, ROUTE, SCALE, CONTAINER_TYPE or PROGRAM_PERIOD."
+        },
+        {
+          "name": "reference_id",
+          "type": "string",
+          "description": "Business or local reference ID."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Human-readable name."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether a resource may be assigned; periods are active while present."
+        },
+        {
+          "name": "participant_id",
+          "type": "string",
+          "description": "For SITE rows, the owning participant.",
+          "nullable": true
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "For ROUTE rows, the served site.",
+          "nullable": true
+        },
+        {
+          "name": "container_code",
+          "type": "string",
+          "description": "For CONTAINER_TYPE rows.",
+          "nullable": true
+        },
+        {
+          "name": "container_volume_gal",
+          "type": "integer",
+          "description": "For CONTAINER_TYPE rows.",
+          "nullable": true
+        },
+        {
+          "name": "truck_tare_weight_lb",
+          "type": "integer",
+          "description": "For TRUCK rows.",
+          "nullable": true
+        },
+        {
+          "name": "truck_payload_capacity_lb",
+          "type": "integer",
+          "description": "For TRUCK rows.",
+          "nullable": true
+        },
+        {
+          "name": "driver_cdl_class",
+          "type": "string",
+          "description": "For DRIVER rows.",
+          "nullable": true
+        },
+        {
+          "name": "driver_organics_trained",
+          "type": "boolean",
+          "description": "For DRIVER rows.",
+          "nullable": true
+        },
+        {
+          "name": "route_service_day",
+          "type": "string",
+          "description": "For ROUTE rows, e.g. Tuesday.",
+          "nullable": true
+        },
+        {
+          "name": "route_service_window",
+          "type": "string",
+          "description": "For ROUTE rows, e.g. A.M.",
+          "nullable": true
+        },
+        {
+          "name": "scale_ticket_prefix",
+          "type": "string",
+          "description": "For SCALE rows, e.g. WT-2026.",
+          "nullable": true
+        },
+        {
+          "name": "scale_tolerance_basis",
+          "type": "string",
+          "description": "For SCALE rows; reference text only.",
+          "nullable": true
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "format": "date",
+          "description": "For PROGRAM_PERIOD rows.",
+          "nullable": true
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "format": "date",
+          "description": "For PROGRAM_PERIOD rows.",
+          "nullable": true
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "format": "date",
+          "description": "For PROGRAM_PERIOD rows; simulator-local city due date.",
+          "nullable": true
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "assign_route",
+      "goal": "Create or replace a local route, truck and driver plan for a current received collection-request version before pickup.",
+      "behavior": "Requires the named collection_request_id and version to be the current received version with request_status REQUESTED or RESCHEDULED; refuses CANCELLED, superseded versions, unknown resources, inactive resources, or a request that already has a current pickup. route_id, truck_id and driver_id must exist and be active in DispatchReference. Refuses if the truck or driver is committed on another non-cancelled assignment whose requested window overlaps. If the request already has a planned or active assignment for the same current version, that assignment is cancelled with reason REPLANNED and a new plan is created. Returns the new RouteAssignment with status planned and is_stale false.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current received request business ID, e.g. CR-2026-0031.",
+          "name": "collection_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current received request version, e.g. 1.",
+          "name": "collection_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active ROUTE reference ID such as RRH-R2 from list_reference_data.",
+          "name": "route_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active TRUCK reference ID such as RRH-114.",
+          "name": "truck_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active DRIVER reference ID with a CDL class, e.g. DRV-208.",
+          "name": "driver_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_id": "AS-2026-0001",
+            "collection_request_id": "CR-2026-0031",
+            "collection_request_version": 1,
+            "route_id": "RRH-R2",
+            "truck_id": "RRH-114",
+            "driver_id": "DRV-208",
+            "assigned_at": "2026-07-20T14:05:00Z",
+            "status": "planned",
+            "cancelled_at": null,
+            "cancellation_reason": null,
+            "is_stale": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_assignment",
+      "goal": "Release a planned or active route, truck and driver assignment before any pickup custody exists.",
+      "behavior": "Requires assignment_id to exist with status planned or active and no current PickupCustody for the assignment. Sets status cancelled, cancelled_at to current_time, and cancellation_reason to the supplied reason; releases the truck, driver and route for other plans. Refuses if a pickup already exists or the assignment is already cancelled or completed. Returns the updated RouteAssignment.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RouteAssignment ID from assign_route or get_collection_status.",
+          "name": "assignment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason for releasing the plan before pickup.",
+          "name": "cancellation_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_id": "AS-2026-0001",
+            "collection_request_id": "CR-2026-0031",
+            "collection_request_version": 1,
+            "route_id": "RRH-R2",
+            "truck_id": "RRH-114",
+            "driver_id": "DRV-208",
+            "assigned_at": "2026-07-20T14:05:00Z",
+            "status": "cancelled",
+            "cancelled_at": "2026-07-20T15:00:00Z",
+            "cancellation_reason": "Truck unavailable",
+            "is_stale": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_pickup",
+      "goal": "Append a corrected pickup version for wrong time, container count, seal, truck, driver, measured weights or contamination estimate while preserving the original version.",
+      "behavior": "Requires the current, non-discarded pickup_id. Omitted fields keep their previous values; explicit null for window_exception_reason clears it. Recomputes net_weight_lb from gross minus tare and revalidates positivity, truck payload capacity, container count, seal uniqueness, pickup time bounds, and the window-exception requirement. If gross_weight_lb, tare_weight_lb, containers_picked_up or hauler_contamination_pct change, pickup_at must be omitted or equal the previous pickup_at; changing pickup_at is a separate event-instant correction. Optional truck_id or driver_id changes must reference active resources free of overlapping commitments and update the linked assignment. Creates a new PickupCustody version with supersedes_version equal to the prior version, marks the prior version not current, and returns the new version. Does not itself export either wire; after correction the caller must call export_load_delivery and then export_service_confirmation to supersede the peer wires.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current, non-discarded pickup ID from record_pickup.",
+          "name": "pickup_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected zone-aware custody instant; omit to keep the previous one.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "pickup_at",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Corrected positive container count; omit to keep the previous one.",
+          "nullable": true,
+          "name": "containers_picked_up",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Corrected truck-scale gross pounds; omit to keep the previous value.",
+          "nullable": true,
+          "name": "gross_weight_lb",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Corrected truck tare pounds; omit to keep the previous value.",
+          "nullable": true,
+          "name": "tare_weight_lb",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected seal number unique across other pickups; omit to keep the previous one.",
+          "nullable": true,
+          "name": "seal_no",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Corrected visual estimate 0.0-100.0 one decimal; omit to keep it.",
+          "nullable": true,
+          "name": "hauler_contamination_pct",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected releasing personnel name; omit to keep the previous one.",
+          "nullable": true,
+          "name": "released_by_name",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Local window exception reason; omit to keep it, pass \"\" to clear it.",
+          "nullable": true,
+          "name": "window_exception_reason",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected active truck ID; omit to keep the previous one.",
+          "nullable": true,
+          "name": "truck_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected active driver ID; omit to keep the previous one.",
+          "nullable": true,
+          "name": "driver_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_id": "PU-2026-0044",
+            "version": 2,
+            "supersedes_version": 1,
+            "assignment_id": "AS-2026-0001",
+            "collection_request_id": "CR-2026-0031",
+            "collection_request_version": 1,
+            "pickup_at": "2026-07-22T14:35:00Z",
+            "containers_picked_up": 6,
+            "gross_weight_lb": 32210,
+            "tare_weight_lb": 31240,
+            "net_weight_lb": 970,
+            "scale_id": "RRH-SCALE-01",
+            "scale_ticket_no": "WT-2026-0451",
+            "seal_no": "SEAL-88213",
+            "truck_id": "RRH-114",
+            "driver_id": "DRV-208",
+            "hauler_contamination_pct": 0.5,
+            "released_by_name": "M. Alvarez",
+            "window_exception_reason": null,
+            "arrived_at": null,
+            "is_current": true,
+            "is_discarded": false,
+            "created_at": "2026-07-22T14:45:00Z",
+            "discarded_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_pickup",
+      "goal": "Retire mistaken, unsent pickup custody before either outbound wire references it, without sending a tombstone.",
+      "behavior": "Requires the current pickup_id and that no ServiceConfirmationVersion or LoadDeliveryVersion exists for it. Marks the pickup is_current false, is_discarded true, discarded_at current_time, and returns the linked RouteAssignment to planned. The discarded seal and scale ticket remain reserved; no wire or tombstone is sent. Refuses if either wire already exists; use correct_pickup and superseding exports instead. Returns the discarded pickup summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current unsent pickup ID from record_pickup or get_collection_status.",
+          "name": "pickup_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_id": "PU-2026-0044",
+            "is_current": false,
+            "is_discarded": true,
+            "discarded_at": "2026-07-22T14:40:00Z",
+            "assignment_id": "AS-2026-0001",
+            "assignment_status": "planned"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_load_delivery",
+      "goal": "Emit the flat load-delivery wire to Brushy Creek Compost at version 1 or a correction after pickup and arrival, for use by the facility and by later intake-decision matching.",
+      "behavior": "Requires the current, non-discarded pickup_id, a recorded arrived_at, and at least one existing ServiceConfirmationVersion for the pickup. arrived_at must be at or after pickup_at and no later than current_time. Uses the existing service_confirmation_id, the request's participant_id and site_id, FAC-BCC-01, and the current pickup's truck_id, scale_ticket_no, net_weight_lb, container_count and hauler_contamination_pct. On first export mints delivery_id; on later exports reuses it. If the computed flat payload equals the current LoadDeliveryVersion, returns it without a new version; otherwise creates version 1 with supersedes_version null or version n+1 with supersedes_version equal to the current version. Returns the flat load-delivery wire exactly as contracted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current, non-discarded pickup ID with an arrival and a service confirmation.",
+          "name": "pickup_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "LDL-2026-0217",
+            "version": 1,
+            "supersedes_version": null,
+            "collection_request_id": "CR-2026-0031",
+            "service_confirmation_id": "SC-2026-0118",
+            "participant_id": "BG-0142",
+            "site_id": "SITE-BG-0142",
+            "facility_id": "FAC-BCC-01",
+            "truck_id": "RRH-114",
+            "scale_ticket_no": "WT-2026-0451",
+            "arrived_at": "2026-07-22T16:10:00Z",
+            "net_weight_lb": 968,
+            "container_count": 6,
+            "hauler_contamination_pct": 0.4
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_service_confirmation",
+      "goal": "Emit the flat service-confirmation wire to Bellwood Grocers at version 1 or a correction, carrying the current facility intake outcome only when a current applicable decision exists.",
+      "behavior": "Requires the current, non-discarded pickup_id. If a LoadDeliveryVersion exists for the pickup and its pickup-derived fields no longer match the current pickup, refuses and requires export_load_delivery first. Determines intake_outcome and intake_reason_code from the current applied ReceivedIntakeDecisionVersion for the current delivery version; if no such decision exists, both are null. On first export mints service_confirmation_id; on later exports reuses it. If the computed flat payload equals the current ServiceConfirmationVersion, returns it without a new version; otherwise creates version 1 with supersedes_version null or version n+1 with supersedes_version equal to the current version. Returns the flat service-confirmation wire exactly as contracted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current, non-discarded pickup ID whose confirmation is exported.",
+          "name": "pickup_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "service_confirmation_id": "SC-2026-0118",
+            "version": 1,
+            "supersedes_version": null,
+            "collection_request_id": "CR-2026-0031",
+            "collection_request_version": 1,
+            "site_id": "SITE-BG-0142",
+            "pickup_at": "2026-07-22T14:35:00Z",
+            "containers_picked_up": 6,
+            "net_weight_lb": 968,
+            "contamination_pct": 0.4,
+            "destination_facility_id": "FAC-BCC-01",
+            "intake_outcome": null,
+            "intake_reason_code": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_tonnage_report",
+      "goal": "File or re-file one flat monthly per-site tonnage wire to GreenvilleOrganics from current delivered loads and facility intake decisions.",
+      "behavior": "Requires site_id to exist in DispatchReference with a participant_id, and period_start and period_end to exactly match a PROGRAM_PERIOD row. Refuses unless period_end is earlier than the current America/New_York calendar date, the period has at least one current LoadDeliveryVersion for the site, and every such delivery has a current applied intake decision for its current delivery version. Counts current delivery versions whose arrived_at falls in the period's America/New_York date range. delivered_weight_lb is the sum of facility intake_weight_lb for ACCEPTED and DOWNGRADED; rejected_weight_lb is the sum for REJECTED; delivery_count includes rejected loads; destination_facility_id is FAC-BCC-01. Derives tonnage_report_id as TR-RRH-{site suffix}-YYYY-MM. Returns the current version if the computed flat payload is unchanged; otherwise creates version 1 or n+1 with supersedes_version equal to the prior version. Returns the flat tonnage-report wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bellwood site ID with a participant reference, e.g. SITE-BG-0142.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First date of the program month, e.g. 2026-07-01.",
+          "format": "date",
+          "name": "period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last date of the same program month, e.g. 2026-07-31.",
+          "format": "date",
+          "name": "period_end",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tonnage_report_id": "TR-RRH-BG0142-2026-07",
+            "version": 1,
+            "supersedes_version": null,
+            "hauler_id": "RRH-2026",
+            "participant_id": "BG-0142",
+            "site_id": "SITE-BG-0142",
+            "period_start": "2026-07-01",
+            "period_end": "2026-07-31",
+            "delivered_weight_lb": 5340,
+            "rejected_weight_lb": 0,
+            "delivery_count": 6,
+            "destination_facility_id": "FAC-BCC-01"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_collection_status",
+      "goal": "Read the complete local dispatch, custody, wire and decision picture for one collection-request ID.",
+      "behavior": "Read-only local picture for one collection_request_id. Returns request_versions with every collection-request wire field plus received_at and is_current; assignments with every RouteAssignment field; pickups with every PickupCustody field; service_confirmations with every wire field plus pickup_id and is_current; load_deliveries with every wire field plus pickup_id and is_current; intake_decisions with every wire field plus received_at, is_current and is_applied; current_store_outcome from the current service confirmation's intake_outcome; and current_delivery_has_applicable_decision boolean. Refuses unknown collection_request_id.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request business ID to inspect, e.g. CR-2026-0031.",
+          "name": "collection_request_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection_request_id": "CR-2026-0031",
+            "request_versions": [
+              {
+                "collection_request_id": "CR-2026-0031",
+                "version": 1,
+                "supersedes_version": null,
+                "participant_id": "BG-0142",
+                "site_id": "SITE-BG-0142",
+                "requested_window_start": "2026-07-22T13:00:00Z",
+                "requested_window_end": "2026-07-22T17:00:00Z",
+                "container_type": "64G_TOTER",
+                "container_count": 6,
+                "estimated_weight_lb": 940,
+                "notes": null,
+                "request_status": "REQUESTED",
+                "received_at": "2026-07-20T12:40:00Z",
+                "is_current": true
+              }
+            ],
+            "assignments": [],
+            "pickups": [],
+            "service_confirmations": [],
+            "load_deliveries": [],
+            "intake_decisions": [],
+            "current_store_outcome": null,
+            "current_delivery_has_applicable_decision": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_collection_request",
+      "goal": "Receive one flat Bellwood Grocers collection-request wire version verbatim so dispatch can bind the current request and correction history.",
+      "behavior": "Validates the flat wire, stores it verbatim, and sets it current. An exact duplicate of the same collection_request_id and version with identical values returns DUPLICATE_IMPORT and writes nothing; a conflicting same-version duplicate returns CONFLICTING_VERSION and writes nothing. Version 1 requires supersedes_version null; version n>1 requires supersedes_version equal to the stored immediately preceding version, otherwise VERSION_GAP and no write. participant_id and site_id must match the prior version on a correction. When the new version becomes current, any non-cancelled RouteAssignment bound to an older version is marked is_stale. Returns the stored flat wire object; does not create reference rows.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Store collection-request business ID, e.g. CR-2026-0031.",
+          "name": "collection_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Wire version, an integer starting at 1 and incrementing by 1 per correction.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null at version 1; otherwise exactly the preceding version number.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Program participant ID, e.g. BG-0142; unchanged within a correction.",
+          "name": "participant_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bellwood site ID that exists in list_reference_data SITE rows.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware requested window start instant.",
+          "format": "date-time",
+          "name": "requested_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware requested window end instant, after the start.",
+          "format": "date-time",
+          "name": "requested_window_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Container code from the catalog: 64G_TOTER, 96G_TOTER or 2YD_BIN.",
+          "enum": [
+            "64G_TOTER",
+            "96G_TOTER",
+            "2YD_BIN"
+          ],
+          "name": "container_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer number of containers requested.",
+          "name": "container_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Estimated net pounds, integer 0 or more.",
+          "name": "estimated_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Store remark string or null when no remark applies.",
+          "nullable": true,
+          "name": "notes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUESTED, RESCHEDULED or CANCELLED.",
+          "enum": [
+            "REQUESTED",
+            "RESCHEDULED",
+            "CANCELLED"
+          ],
+          "name": "request_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection_request_id": "CR-2026-0032",
+            "version": 1,
+            "supersedes_version": null,
+            "participant_id": "BG-0142",
+            "site_id": "SITE-BG-0207",
+            "requested_window_start": "2026-07-23T13:00:00Z",
+            "requested_window_end": "2026-07-23T17:00:00Z",
+            "container_type": "96G_TOTER",
+            "container_count": 4,
+            "estimated_weight_lb": 620,
+            "notes": null,
+            "request_status": "REQUESTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "An identical collection request version has already been received.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_intake_decision",
+      "goal": "Receive one flat facility intake-decision wire version verbatim and mark it applied only when it names the current delivered load and matching pickup.",
+      "behavior": "Validates and stores one flat intake-decision wire verbatim. Exact duplicate returns DUPLICATE_IMPORT with no write; conflicting same-version duplicate returns CONFLICTING_VERSION with no write; v1 requires supersedes_version null; n>1 requires the stored immediately preceding version otherwise VERSION_GAP. delivery_id and facility_id must match the prior version on a correction; a correction that changes intake_weight_lb, contamination_pct, outcome, reason_code or batch_id must keep the prior decided_at. Refuses unknown delivery_id, facility_id other than FAC-BCC-01, decided_at earlier than the delivery's arrived_at, ACCEPTED with non-null reason_code, DOWNGRADED or REJECTED with null or invalid reason_code, REJECTED with non-null batch_id, and non-REJECTED with null batch_id. Stores the version, marks the prior decision version not current and not applied, and marks the new version applied only when delivery_version equals the highest LoadDeliveryVersion and that delivery still matches the current pickup. Returns the stored flat intake-decision wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Facility decision business ID, e.g. ID-2026-0188.",
+          "name": "intake_decision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Wire version, an integer starting at 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null at version 1; otherwise exactly the preceding version number.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Load-delivery business ID this decision acts on.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact exported delivery version acted on.",
+          "name": "delivery_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be FAC-BCC-01.",
+          "name": "facility_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Zone-aware facility decision instant, not before the delivery arrived_at.",
+          "format": "date-time",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Facility platform-scale pounds; governs intake and tonnage.",
+          "name": "intake_weight_lb",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Facility governing contamination percentage, 0.0-100.0 one decimal.",
+          "name": "contamination_pct",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, DOWNGRADED or REJECTED.",
+          "enum": [
+            "ACCEPTED",
+            "DOWNGRADED",
+            "REJECTED"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for ACCEPTED; otherwise CONTAMINATION_OVER_LIMIT, PROHIBITED_MATERIAL, OVER_CAPACITY or WEIGHT_OUT_OF_TOLERANCE.",
+          "enum": [
+            "CONTAMINATION_OVER_LIMIT",
+            "PROHIBITED_MATERIAL",
+            "OVER_CAPACITY",
+            "WEIGHT_OUT_OF_TOLERANCE"
+          ],
+          "nullable": true,
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assigned windrow, required unless the outcome is REJECTED.",
+          "nullable": true,
+          "name": "batch_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "intake_decision_id": "ID-2026-0188",
+            "version": 1,
+            "supersedes_version": null,
+            "delivery_id": "LDL-2026-0217",
+            "delivery_version": 1,
+            "facility_id": "FAC-BCC-01",
+            "decided_at": "2026-07-22T17:05:00Z",
+            "intake_weight_lb": 951,
+            "contamination_pct": 0.6,
+            "outcome": "ACCEPTED",
+            "reason_code": null,
+            "batch_id": "B-2026-0714"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_collection_requests",
+      "goal": "Discover imported collection-request IDs and read every stored wire version.",
+      "behavior": "Returns an array of stored collection-request versions matching the filters, each with every wire field plus received_at and is_current. current_only true returns only the highest version per collection_request_id. No write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional request business ID filter; null lists all requests.",
+          "nullable": true,
+          "name": "collection_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional Bellwood site ID filter.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest received version per request ID; default false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "collection_request_id": "CR-2026-0031",
+              "version": 1,
+              "supersedes_version": null,
+              "participant_id": "BG-0142",
+              "site_id": "SITE-BG-0142",
+              "requested_window_start": "2026-07-22T13:00:00Z",
+              "requested_window_end": "2026-07-22T17:00:00Z",
+              "container_type": "64G_TOTER",
+              "container_count": 6,
+              "estimated_weight_lb": 940,
+              "notes": null,
+              "request_status": "REQUESTED",
+              "received_at": "2026-07-20T12:40:00Z",
+              "is_current": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "list_intake_decisions",
+      "goal": "Read received facility intake-decision versions, their currentness and whether each is applied to the current delivered load.",
+      "behavior": "Returns an array of intake-decision versions matching the filters, each with every wire field plus received_at, is_current and is_applied. current_only true returns only the highest version per intake_decision_id. No write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional decision business ID filter.",
+          "nullable": true,
+          "name": "intake_decision_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional delivery business ID filter.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest version per decision ID; default false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "intake_decision_id": "ID-2026-0188",
+              "version": 1,
+              "supersedes_version": null,
+              "delivery_id": "LDL-2026-0217",
+              "delivery_version": 1,
+              "facility_id": "FAC-BCC-01",
+              "decided_at": "2026-07-22T17:05:00Z",
+              "intake_weight_lb": 951,
+              "contamination_pct": 0.6,
+              "outcome": "ACCEPTED",
+              "reason_code": null,
+              "batch_id": "B-2026-0714",
+              "received_at": "2026-07-22T17:10:00Z",
+              "is_current": true,
+              "is_applied": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "list_load_deliveries",
+      "goal": "Read exported load-delivery versions and their currentness for facility-side lookup.",
+      "behavior": "Returns an array of load-delivery versions matching the filters, each with every wire field plus pickup_id and is_current. current_only true returns only the highest version per delivery_id. No write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional delivery business ID filter, e.g. LDL-2026-0217.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional request business ID filter.",
+          "nullable": true,
+          "name": "collection_request_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest version per delivery ID; default false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "delivery_id": "LDL-2026-0217",
+              "version": 1,
+              "supersedes_version": null,
+              "collection_request_id": "CR-2026-0031",
+              "service_confirmation_id": "SC-2026-0118",
+              "participant_id": "BG-0142",
+              "site_id": "SITE-BG-0142",
+              "facility_id": "FAC-BCC-01",
+              "truck_id": "RRH-114",
+              "scale_ticket_no": "WT-2026-0451",
+              "arrived_at": "2026-07-22T16:10:00Z",
+              "net_weight_lb": 968,
+              "container_count": 6,
+              "hauler_contamination_pct": 0.4,
+              "pickup_id": "PU-2026-0044",
+              "is_current": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Discover active trucks, drivers, routes, the truck scale, container types, shared sites and facility rows, and program periods needed by dispatch and filing.",
+      "behavior": "Returns an array of DispatchReference rows matching reference_type, with reference_id, display_name, active and the type-specific fields. active_only true limits to active resources. No write; reference rows do not authorize dispatch without the other tool preconditions.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional filter: PARTICIPANT, SITE, FACILITY, CONTRACT, TRUCK, DRIVER, ROUTE, SCALE, CONTAINER_TYPE or PROGRAM_PERIOD; null lists every type.",
+          "enum": [
+            "PARTICIPANT",
+            "SITE",
+            "FACILITY",
+            "CONTRACT",
+            "TRUCK",
+            "DRIVER",
+            "ROUTE",
+            "SCALE",
+            "CONTAINER_TYPE",
+            "PROGRAM_PERIOD"
+          ],
+          "nullable": true,
+          "name": "reference_type",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only active rows; default false.",
+          "nullable": true,
+          "name": "active_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "reference_type": "TRUCK",
+              "reference_id": "RRH-114",
+              "display_name": "ReedyRiver organics rear-loader 114",
+              "active": true,
+              "participant_id": null,
+              "site_id": null,
+              "container_code": null,
+              "container_volume_gal": null,
+              "truck_tare_weight_lb": 31240,
+              "truck_payload_capacity_lb": 12000,
+              "driver_cdl_class": null,
+              "driver_organics_trained": null,
+              "route_service_day": null,
+              "route_service_window": null,
+              "scale_ticket_prefix": null,
+              "scale_tolerance_basis": null,
+              "period_start": null,
+              "period_end": null,
+              "due_date": null
+            },
+            {
+              "reference_type": "PROGRAM_PERIOD",
+              "reference_id": "PP-2026-07",
+              "display_name": "July 2026 program month",
+              "active": true,
+              "participant_id": null,
+              "site_id": null,
+              "container_code": null,
+              "container_volume_gal": null,
+              "truck_tare_weight_lb": null,
+              "truck_payload_capacity_lb": null,
+              "driver_cdl_class": null,
+              "driver_organics_trained": null,
+              "route_service_day": null,
+              "route_service_window": null,
+              "scale_ticket_prefix": null,
+              "scale_tolerance_basis": null,
+              "period_start": "2026-07-01",
+              "period_end": "2026-07-31",
+              "due_date": "2026-08-14"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "list_service_confirmations",
+      "goal": "Read exported service-confirmation versions and their currentness for store-side lookup.",
+      "behavior": "Returns an array of service-confirmation versions matching the filters, each with every wire field plus pickup_id and is_current. current_only true returns only the highest version per service_confirmation_id. No write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional confirmation business ID filter.",
+          "nullable": true,
+          "name": "service_confirmation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional request business ID filter.",
+          "nullable": true,
+          "name": "collection_request_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest version per confirmation ID; default false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "service_confirmation_id": "SC-2026-0118",
+              "version": 1,
+              "supersedes_version": null,
+              "collection_request_id": "CR-2026-0031",
+              "collection_request_version": 1,
+              "site_id": "SITE-BG-0142",
+              "pickup_at": "2026-07-22T14:35:00Z",
+              "containers_picked_up": 6,
+              "net_weight_lb": 968,
+              "contamination_pct": 0.4,
+              "destination_facility_id": "FAC-BCC-01",
+              "intake_outcome": null,
+              "intake_reason_code": null,
+              "pickup_id": "PU-2026-0044",
+              "is_current": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "list_tonnage_reports",
+      "goal": "Read filed monthly per-site tonnage versions and their currentness for city-side lookup.",
+      "behavior": "Returns an array of tonnage-report versions matching the filters, each with every wire field plus is_current. current_only true returns only the highest version per tonnage_report_id. No write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional report business ID filter, e.g. TR-RRH-BG0142-2026-07.",
+          "nullable": true,
+          "name": "tonnage_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional Bellwood site ID filter.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest version per report ID; default false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": [
+            {
+              "tonnage_report_id": "TR-RRH-BG0142-2026-07",
+              "version": 1,
+              "supersedes_version": null,
+              "hauler_id": "RRH-2026",
+              "participant_id": "BG-0142",
+              "site_id": "SITE-BG-0142",
+              "period_start": "2026-07-01",
+              "period_end": "2026-07-31",
+              "delivered_weight_lb": 5340,
+              "rejected_weight_lb": 0,
+              "delivery_count": 6,
+              "destination_facility_id": "FAC-BCC-01",
+              "is_current": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "preview_tonnage_report",
+      "goal": "Read the same per-site monthly totals and blockers that export_tonnage_report would use, so known-wrong totals are not transmitted.",
+      "behavior": "Read-only calculation with the same site, period, delivery, decision, weight-basis and ID rules as export_tonnage_report but never writes. May be called for an open, empty or decision-incomplete period. Returns tonnage_report_id, period dates, computed delivered_weight_lb, rejected_weight_lb and delivery_count, destination_facility_id, fileable boolean, and blockers array of {code, delivery_id}. fileable is true only when export_tonnage_report would accept the filing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bellwood site ID to preview, e.g. SITE-BG-0142.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First date of the program month, e.g. 2026-07-01.",
+          "format": "date",
+          "name": "period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last date of the same program month, e.g. 2026-07-31.",
+          "format": "date",
+          "name": "period_end",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tonnage_report_id": "TR-RRH-BG0142-2026-07",
+            "site_id": "SITE-BG-0142",
+            "period_start": "2026-07-01",
+            "period_end": "2026-07-31",
+            "delivered_weight_lb": 5340,
+            "rejected_weight_lb": 0,
+            "delivery_count": 6,
+            "destination_facility_id": "FAC-BCC-01",
+            "fileable": true,
+            "blockers": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_arrival",
+      "goal": "Record or replace the local arrival instant at FAC-BCC-01 for a weighed pickup before exporting or correcting the load-delivery wire.",
+      "behavior": "Requires the current, non-discarded pickup_id. arrived_at must be at or after pickup_at and no later than current_time. Sets or replaces the pickup's local arrived_at and marks the linked assignment completed. If a LoadDeliveryVersion already exists for the pickup, it becomes stale until export_load_delivery is called again; the tool does not export a wire itself. Returns pickup_id, arrived_at, and the current delivery version number if any.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current, non-discarded pickup ID from record_pickup or correct_pickup.",
+          "name": "pickup_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Zone-aware arrival instant at FAC-BCC-01.",
+          "format": "date-time",
+          "name": "arrived_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_id": "PU-2026-0044",
+            "arrived_at": "2026-07-22T16:10:00Z",
+            "current_delivery_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_pickup",
+      "goal": "Record the hauler's weighed and sealed physical custody for an assigned request so both outbound wires can be produced.",
+      "behavior": "Requires an assignment with status planned or active, not stale, and the current request version not CANCELLED. Refuses if a current pickup already exists for the assignment. pickup_at must be at or after assigned_at and no later than current_time. gross_weight_lb and tare_weight_lb must be positive integers with gross > tare; net_weight_lb is computed as gross minus tare, must be positive and not exceed the assigned truck's payload capacity. containers_picked_up must be positive and no greater than the request's container_count. seal_no must not appear on any existing pickup. hauler_contamination_pct must be 0.0-100.0 with at most one decimal. If pickup_at falls outside the request's requested window, window_exception_reason is required. Mints pickup_id, scale_ticket_no and scale_id, creates version 1, marks the assignment active, and returns the PickupCustody record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Planned or active RouteAssignment ID from assign_route.",
+          "name": "assignment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Zone-aware custody start instant, at or after assigned_at and no later than current_time.",
+          "format": "date-time",
+          "name": "pickup_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive count not exceeding the request's container_count.",
+          "name": "containers_picked_up",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Truck-scale gross pounds, a positive integer above tare.",
+          "name": "gross_weight_lb",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Truck tare pounds, a positive integer below gross.",
+          "name": "tare_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Physical seal number, unique across every pickup record.",
+          "name": "seal_no",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Visual contamination estimate 0.0-100.0, at most one decimal.",
+          "name": "hauler_contamination_pct",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name of the hauler personnel releasing the load.",
+          "name": "released_by_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required when pickup_at falls outside the requested window; default null.",
+          "nullable": true,
+          "name": "window_exception_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_id": "PU-2026-0044",
+            "version": 1,
+            "supersedes_version": null,
+            "assignment_id": "AS-2026-0001",
+            "collection_request_id": "CR-2026-0031",
+            "collection_request_version": 1,
+            "pickup_at": "2026-07-22T14:35:00Z",
+            "containers_picked_up": 6,
+            "gross_weight_lb": 32208,
+            "tare_weight_lb": 31240,
+            "net_weight_lb": 968,
+            "scale_id": "RRH-SCALE-01",
+            "scale_ticket_no": "WT-2026-0451",
+            "seal_no": "SEAL-88213",
+            "truck_id": "RRH-114",
+            "driver_id": "DRV-208",
+            "hauler_contamination_pct": 0.4,
+            "released_by_name": "M. Alvarez",
+            "window_exception_reason": null,
+            "arrived_at": null,
+            "is_current": true,
+            "is_discarded": false,
+            "created_at": "2026-07-22T14:40:00Z",
+            "discarded_at": null
+          }
+        }
+      ]
+    }
+  ]
+}

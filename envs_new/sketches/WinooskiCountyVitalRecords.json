@@ -1,0 +1,1435 @@
+{
+  "name": "WinooskiCountyVitalRecords",
+  "description": "The Winooski County vital records registrar desk receives versioned disposition permit applications from Cedar Brook Funeral Home, issues or denies versioned permit decisions with America/New_York validity dates, and books Green Mountain Crematory's cremation record filings against the permit they cite.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "ReceivedPermitApplication",
+      "role": "Cedar Brook Funeral Home's versioned disposition permit application, held verbatim by the registrar and evaluated for issuance.",
+      "visibility": "direct",
+      "lifecycle": "Created and versioned only by import_permit_application; every version is immutable and current means the highest application_version for one application_id. Read by preview_permit_application and cited by record_permit_decision or correct_permit_decision. At opening holds DPA-2026-0217 version 1 with the supplied values; withdrawn and decided applications remain readable.",
+      "fields": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Business id from the funeral-home wire, format DPA-YYYY-NNNN, preserved verbatim."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "Integer >= 1; highest version for one application_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; on later versions names the immediately preceding application_version."
+        },
+        {
+          "name": "record_action",
+          "type": "string",
+          "description": "SUBMIT, CORRECT, or WITHDRAW; version 1 must be SUBMIT and later versions must be CORRECT or WITHDRAW."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "DEC-YYYY-NNNN carried verbatim; not a lookup or eligibility key."
+        },
+        {
+          "name": "disposition_type",
+          "type": "string",
+          "description": "BURIAL or CREMATION."
+        },
+        {
+          "name": "requested_provider_id",
+          "type": "string",
+          "description": "Provider id named on the application."
+        },
+        {
+          "name": "requested_provider_name",
+          "type": "string",
+          "description": "Provider display name carried verbatim."
+        },
+        {
+          "name": "state_file_number",
+          "type": "string",
+          "description": "State EDRS death-certificate number, e.g. VT-2026-011482; carried and format-checked only, never verified against EDRS."
+        },
+        {
+          "name": "decedent_name",
+          "type": "string",
+          "description": "Decedent name as filed by the funeral home."
+        },
+        {
+          "name": "decedent_date_of_birth",
+          "type": "string",
+          "description": "Calendar date in America/New_York."
+        },
+        {
+          "name": "death_date",
+          "type": "string",
+          "description": "Calendar date in America/New_York."
+        },
+        {
+          "name": "death_place_type",
+          "type": "string",
+          "description": "HOSPITAL, RESIDENCE, HOSPICE_FACILITY, or OTHER."
+        },
+        {
+          "name": "death_place_facility_id",
+          "type": "string",
+          "description": "Null unless death_place_type is HOSPITAL or HOSPICE_FACILITY; otherwise carried verbatim without a local lookup requirement."
+        },
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Citation to the release that authorized custody; completeness check only because the registrar holds no release records."
+        },
+        {
+          "name": "release_version",
+          "type": "integer",
+          "description": "Version of the cited release; must be >= 1."
+        },
+        {
+          "name": "requested_by_staff_id",
+          "type": "string",
+          "description": "Funeral-home staff id as supplied on the wire."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z."
+        }
+      ]
+    },
+    {
+      "name": "PermitDecision",
+      "role": "Registrar-owned versioned determination that creates or invalidates disposition authority for exactly one application version.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_permit_decision as permit_version 1 and corrected by correct_permit_decision as later versions of the same permit_id. The highest permit_version for one permit_id is current; prior versions remain readable. Exported by export_permit_decision and read by list_permit_decisions.",
+      "fields": [
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "PMT-YYYY-NNNN allocated by record_permit_decision."
+        },
+        {
+          "name": "permit_version",
+          "type": "integer",
+          "description": "Integer >= 1; highest version for one permit_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; later versions name the immediately preceding permit_version."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "The application family this decision answers."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "The exact application version this decision authorizes or refuses."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Derived from the cited application version; never independently supplied."
+        },
+        {
+          "name": "disposition_type",
+          "type": "string",
+          "description": "Derived from the cited application version; BURIAL or CREMATION."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "ISSUED, DENIED, or REVISION_REQUIRED."
+        },
+        {
+          "name": "permit_number",
+          "type": "string",
+          "description": "Null unless outcome is ISSUED; CR-YYYY-NNNN for CREMATION or BR-YYYY-NNNN for BURIAL. Retained while the outcome stays ISSUED; not reused after invalidation."
+        },
+        {
+          "name": "valid_through",
+          "type": "string",
+          "description": "Calendar date in America/New_York; null unless ISSUED; inclusive through its local date."
+        },
+        {
+          "name": "certified_copies",
+          "type": "integer",
+          "description": "Integer >= 0; positive only when ISSUED and 0 otherwise."
+        },
+        {
+          "name": "outcome_reason",
+          "type": "string",
+          "description": "Null when ISSUED; otherwise INCOMPLETE_CERTIFICATE_FACTS, DISPOSITION_NOT_PERMITTED, MEDICAL_EXAMINER_HOLD, MISSING_RELEASE_REFERENCE, or OTHER."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z."
+        },
+        {
+          "name": "registrar_id",
+          "type": "string",
+          "description": "Active registrar or deputy registrar id from RegistrarStaff."
+        },
+        {
+          "name": "revision_deadline",
+          "type": "string",
+          "description": "Local date only when outcome is REVISION_REQUIRED: 14 calendar days after the America/New_York date of issued_at. Informational only; passage does not lapse the application."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedCremationRecord",
+      "role": "Green Mountain Crematory's versioned filing of a completed cremation, held verbatim by the registrar and booked against the permit it cites.",
+      "visibility": "direct",
+      "lifecycle": "Created and versioned only by import_cremation_record; every version is immutable and current means the highest filing_version for one filing_id. Read by list_cremation_records and booked by book_cremation_record. A later filing_version may re-cite a reissued cremation_id and cremation_version.",
+      "fields": [
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Crematory filing business id, format CF-YYYY-NNNN, preserved verbatim."
+        },
+        {
+          "name": "filing_version",
+          "type": "integer",
+          "description": "Integer >= 1; highest version for one filing_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; later versions name the immediately preceding filing_version."
+        },
+        {
+          "name": "cremation_id",
+          "type": "string",
+          "description": "Crematory completion id cited by the filing, e.g. CRM-2026-0061; may change on a later filing version when a completion is reissued."
+        },
+        {
+          "name": "cremation_version",
+          "type": "integer",
+          "description": "Version of the cited cremation completion; integer >= 1."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Permit decision id cited by the filing."
+        },
+        {
+          "name": "permit_version",
+          "type": "integer",
+          "description": "Permit decision version cited by the filing."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "DEC-YYYY-NNNN carried verbatim."
+        },
+        {
+          "name": "cremated_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z; compared to valid_through by America/New_York calendar date."
+        },
+        {
+          "name": "retort_id",
+          "type": "string",
+          "description": "CR-01 or CR-02."
+        },
+        {
+          "name": "cremains_weight_grams",
+          "type": "integer",
+          "description": "Integer number of grams."
+        },
+        {
+          "name": "filed_by_staff_id",
+          "type": "string",
+          "description": "Crematory staff id that filed the record."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z."
+        }
+      ]
+    },
+    {
+      "name": "PermitBooking",
+      "role": "Local ledger recording which filing version discharges which permit version; it is the registrar's terminal disposition evidence.",
+      "visibility": "indirect",
+      "lifecycle": "Created by book_cremation_record with booked_at set from current_time. A later filing_version for the same filing_id marks any current booking superseded during import_cremation_record; prior bookings remain readable in list_permit_decisions and list_cremation_records with a computed booking_status.",
+      "fields": [
+        {
+          "name": "booking_id",
+          "type": "string",
+          "description": "BKG-YYYY-NNNN local ledger id."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Permit decision id cited by the booked filing."
+        },
+        {
+          "name": "permit_version",
+          "type": "integer",
+          "description": "Permit decision version cited by the booked filing."
+        },
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Booked cremation filing id."
+        },
+        {
+          "name": "filing_version",
+          "type": "integer",
+          "description": "Booked cremation filing version."
+        },
+        {
+          "name": "booked_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp set from current_time when booked."
+        },
+        {
+          "name": "exception_codes",
+          "type": "array",
+          "description": "Local strings from PERMIT_NOT_FOUND, PERMIT_VERSION_NOT_FOUND, PERMIT_VERSION_NOT_CURRENT, PERMIT_NOT_ISSUED, DISPOSITION_TYPE_MISMATCH, CASE_REF_MISMATCH, CREMATED_BEFORE_PERMIT_ISSUED, CREMATED_AFTER_VALID_THROUGH, CREMATION_REFERENCE_CHANGED. Empty means a clean booking."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "Null while current; set to current_time when a later filing_version for the same filing_id is imported."
+        },
+        {
+          "name": "superseded_by_filing_version",
+          "type": "integer",
+          "description": "Null while current; otherwise the filing_version that superseded this booking."
+        }
+      ]
+    },
+    {
+      "name": "ProviderRegistration",
+      "role": "Static registrar lookup of disposition providers; drives the DISPOSITION_NOT_PERMITTED issuance check.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference rows returned by list_reference_data. No create or update tool; active controls whether a provider may receive the requested disposition.",
+      "fields": [
+        {
+          "name": "provider_id",
+          "type": "string",
+          "description": "Shared provider id, e.g. FAC-CRM-02 or FAC-CEM-07."
+        },
+        {
+          "name": "provider_name",
+          "type": "string",
+          "description": "Shared display name stored verbatim."
+        },
+        {
+          "name": "provider_type",
+          "type": "string",
+          "description": "CREMATORY or CEMETERY."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "True when the provider may currently receive a disposition."
+        },
+        {
+          "name": "registration_basis",
+          "type": "string",
+          "description": "Local reference note, e.g. OPR registration for a crematory."
+        }
+      ]
+    },
+    {
+      "name": "FacilityReference",
+      "role": "Verbatim facility id and display-name rows assigned to the registrar for applicant and provider identity.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference rows returned by list_reference_data. FAC-WVM-01 is not an assigned row and arrives only as a cited death_place_facility_id on an application.",
+      "fields": [
+        {
+          "name": "facility_id",
+          "type": "string",
+          "description": "Shared facility id."
+        },
+        {
+          "name": "facility_name",
+          "type": "string",
+          "description": "Shared display name stored verbatim."
+        }
+      ]
+    },
+    {
+      "name": "RegistrarStaff",
+      "role": "Roster of appointed registrar and deputy registrar who may sign permit decisions.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference rows returned by list_reference_data. Only an active REGISTRAR or DEPUTY_REGISTRAR id may be used as registrar_id on a permit decision.",
+      "fields": [
+        {
+          "name": "registrar_id",
+          "type": "string",
+          "description": "Staff id used as registrar_id on decisions, e.g. REG-0031."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "REGISTRAR or DEPUTY_REGISTRAR."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "True when the appointee may currently sign permit decisions."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "book_cremation_record",
+      "goal": "Book a current cremation filing version against the permit version it cites and record any authority exceptions, closing the permit's disposition when the booking is clean.",
+      "behavior": "Requires the filing_id and filing_version to exist and be current, the supplied permit_id to equal the filing's permit_id, and no current PermitBooking for that filing version. Creates a PermitBooking with booking_id BKG-YYYY-NNNN, booked_at set from current_time, and exception_codes computed in this order: PERMIT_NOT_FOUND when no decision exists for the filing's permit_id; PERMIT_VERSION_NOT_FOUND when the cited permit_version does not exist; PERMIT_VERSION_NOT_CURRENT when it is not the highest version for that permit_id; PERMIT_NOT_ISSUED when its outcome is not ISSUED or permit_number is null; DISPOSITION_TYPE_MISMATCH when its disposition_type is not CREMATION; CASE_REF_MISMATCH when the filing case_ref differs; CREMATED_BEFORE_PERMIT_ISSUED when cremated_at is earlier than the cited permit version's issued_at; CREMATED_AFTER_VALID_THROUGH when the America/New_York calendar date of cremated_at is after valid_through; and CREMATION_REFERENCE_CHANGED when filing_version is above 1 and the cremation_id or cremation_version differs from the immediately preceding filing version. The booking is stored even when exception_codes is non-empty; it is never discarded. Returns the booking with booking_status CURRENT and exception_codes. Refuses a non-current filing version, a supplied permit_id that differs from the filing's permit_id, and a duplicate current booking.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permit decision id that must match the filing's cited permit_id.",
+          "name": "permit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cremation filing id to book, e.g. CF-2026-0033.",
+          "name": "filing_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Filing version to book; must be the current version for the filing_id.",
+          "name": "filing_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_id": "BKG-2026-0001",
+            "permit_id": "PMT-2026-0451",
+            "permit_version": 1,
+            "filing_id": "CF-2026-0033",
+            "filing_version": 1,
+            "booked_at": "2026-03-13T14:20:00Z",
+            "exception_codes": [],
+            "booking_status": "CURRENT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALREADY_BOOKED",
+              "message": "A current booking already exists for this filing version.",
+              "field": "filing_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_permit_decision",
+      "goal": "Record a corrected permit decision as a new permit_version of the same permit_id, including application revisions, personal-fact repairs, invalidation by a medical-examiner hold, and later re-issuance.",
+      "behavior": "Preconditions: permit_id exists; supersedes_version equals the current highest permit_version; application_id equals the permit's application_id; the cited application_version exists; registrar_id is active; issued_at is no later than current_time and no earlier than the superseded version's issued_at. The new permit_version is current plus 1 and supersedes_version is the supplied value. If the cited application version is WITHDRAW, the new outcome must be DENIED; otherwise an ISSUED or REVISION_REQUIRED correction must cite the current non-WITHDRAW application version. If the superseded version is ISSUED, a non-ISSUED correction must be DENIED rather than REVISION_REQUIRED because an issued application is closed to application corrections. ISSUED requires the issuance gate and certified_copies >= 1, outcome_reason null, and valid_through supplied or defaulted as in record_permit_decision; if the superseded version was ISSUED, keep its permit_number, otherwise allocate a new permit_number. DENIED and REVISION_REQUIRED require outcome_reason, permit_number null, valid_through null, and certified_copies 0; MEDICAL_EXAMINER_HOLD is allowed only with DENIED. A DENIED version voids prior ISSUED authority; a later ISSUED version re-issues with a new permit_number because the old number is not reused. Prior versions remain readable. Returns the stored decision.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permit decision family being corrected, e.g. PMT-2026-0451.",
+          "name": "permit_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The current permit_version being superseded; must be the highest for the permit_id.",
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must equal the permit's existing application_id.",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Application version to cite.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISSUED, DENIED, or REVISION_REQUIRED.",
+          "enum": [
+            "ISSUED",
+            "DENIED",
+            "REVISION_REQUIRED"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for ISSUED; otherwise a closed reason code (MEDICAL_EXAMINER_HOLD only with DENIED).",
+          "enum": [
+            "INCOMPLETE_CERTIFICATE_FACTS",
+            "DISPOSITION_NOT_PERMITTED",
+            "MEDICAL_EXAMINER_HOLD",
+            "MISSING_RELEASE_REFERENCE",
+            "OTHER"
+          ],
+          "nullable": true,
+          "name": "outcome_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active registrar or deputy registrar id from list_reference_data.",
+          "name": "registrar_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer >= 1 for ISSUED; 0 for DENIED or REVISION_REQUIRED.",
+          "name": "certified_copies",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z, no later than current_time and no earlier than the superseded version's issued_at or the cited application version's submitted_at.",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date, inclusive; ISSUED only, null otherwise. Omit to default.",
+          "nullable": true,
+          "name": "valid_through",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_invalidation",
+          "return": {
+            "permit_id": "PMT-2026-0451",
+            "permit_version": 2,
+            "supersedes_version": 1,
+            "application_id": "DPA-2026-0217",
+            "application_version": 1,
+            "case_ref": "DEC-2026-0146",
+            "disposition_type": "CREMATION",
+            "outcome": "DENIED",
+            "permit_number": null,
+            "valid_through": null,
+            "certified_copies": 0,
+            "outcome_reason": "MEDICAL_EXAMINER_HOLD",
+            "issued_at": "2026-03-11T15:00:00Z",
+            "registrar_id": "REG-0031",
+            "revision_deadline": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUPERSEDES_VERSION_NOT_CURRENT",
+              "message": "supersedes_version must equal the current highest permit_version.",
+              "field": "supersedes_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_permit_decision",
+      "goal": "Produce the flat permit-decision wire for a stored permit version so the funeral home can import the normal record or a correction through the declared handoff.",
+      "behavior": "Read-only. Requires permit_id and permit_version. Returns exactly the agreed flat wire keys with no wrapper, no local audit fields, and no payload object. The projection is identical to the stored decision fields. Any stored version may be exported, including a corrected version with permit_version above 1 and supersedes_version naming its predecessor; the recipient applies highest-version currentness. Refuses an unknown permit_id or permit_version and does not mutate.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Permit decision family to export, e.g. PMT-2026-0451.",
+          "name": "permit_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact permit_version to export, integer >= 1.",
+          "name": "permit_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_id": "PMT-2026-0451",
+            "permit_version": 1,
+            "supersedes_version": null,
+            "application_id": "DPA-2026-0217",
+            "application_version": 1,
+            "case_ref": "DEC-2026-0146",
+            "disposition_type": "CREMATION",
+            "outcome": "ISSUED",
+            "permit_number": "CR-2026-0451",
+            "valid_through": "2026-06-30",
+            "certified_copies": 2,
+            "outcome_reason": null,
+            "issued_at": "2026-03-10T16:45:00Z",
+            "registrar_id": "REG-0031"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PERMIT_DECISION_NOT_FOUND",
+              "message": "No permit decision version matches the supplied permit_id and permit_version.",
+              "field": "permit_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_cremation_record",
+      "goal": "Receive Green Mountain Crematory's versioned cremation record filing wire, store it verbatim, and mark any prior booking for the same filing_id superseded.",
+      "behavior": "Accepts the flat handoff payload with no wrapper and stores every wire key unchanged. filing_version 1 must have supersedes_version null; later versions must have filing_version equal to current plus 1 and supersedes_version equal to the current version. Refuses a duplicate filing_id plus filing_version with no write, a version gap or branch, cremated_at or filed_at later than current_time, or cremated_at later than filed_at. On success, if a current PermitBooking exists for this filing_id, sets its superseded_at to current_time and superseded_by_filing_version to the new filing_version, leaving it readable. Returns the stored filing plus is_current and superseded_booking_ids. The filing is not booked by this tool; call book_cremation_record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cremation filing business id, e.g. CF-2026-0033.",
+          "name": "filing_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer >= 1; version 1 starts a new filing family.",
+          "name": "filing_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1; on later versions the immediately preceding filing_version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Crematory completion id cited by the filing, e.g. CRM-2026-0061.",
+          "name": "cremation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of the cited completion, integer >= 1.",
+          "name": "cremation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Permit decision id cited by the filing.",
+          "name": "permit_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Permit decision version cited by the filing, integer >= 1.",
+          "name": "permit_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DEC-YYYY-NNNN carried verbatim.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z, no later than current_time.",
+          "name": "cremated_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CR-01 or CR-02.",
+          "enum": [
+            "CR-01",
+            "CR-02"
+          ],
+          "name": "retort_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer number of grams.",
+          "name": "cremains_weight_grams",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Crematory staff id that filed the record.",
+          "name": "filed_by_staff_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z, no later than current_time and no earlier than cremated_at.",
+          "name": "filed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filing_id": "CF-2026-0033",
+            "filing_version": 1,
+            "supersedes_version": null,
+            "cremation_id": "CRM-2026-0061",
+            "cremation_version": 1,
+            "permit_id": "PMT-2026-0451",
+            "permit_version": 1,
+            "case_ref": "DEC-2026-0146",
+            "cremated_at": "2026-03-12T16:20:00Z",
+            "retort_id": "CR-02",
+            "cremains_weight_grams": 2380,
+            "filed_by_staff_id": "CRM-OP-04",
+            "filed_at": "2026-03-13T14:15:00Z",
+            "is_current": true,
+            "superseded_booking_ids": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Cremation record filing CF-2026-0033 version 1 already exists.",
+              "field": "filing_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_permit_application",
+      "goal": "Receive Cedar Brook Funeral Home's versioned disposition permit application wire and store it verbatim; the current application version is what preview_permit_application and record_permit_decision evaluate.",
+      "behavior": "Accepts the flat handoff payload with no wrapper and stores every wire key unchanged. Version 1 must have record_action SUBMIT and supersedes_version null; later versions must use CORRECT or WITHDRAW, have application_version equal to current plus 1, and have supersedes_version equal to the current version. Refuses an unknown application_id on CORRECT or WITHDRAW, a duplicate application_id plus application_version with no write, a version gap or branch, any new version when the current decision is ISSUED or DENIED, any new version after a WITHDRAW current version, and a CORRECT or WITHDRAW that changes case_ref, decedent_name, decedent_date_of_birth, or disposition_type. Also refuses submitted_at later than current_time, death_date later than the America/New_York date of submitted_at, or decedent_date_of_birth later than death_date. On success returns the stored application plus is_current. Prior versions stay readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Application business id from the funeral-home wire, e.g. DPA-2026-0217.",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer >= 1; version 1 starts a new application family.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1; on later versions the immediately preceding application_version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMIT, CORRECT, or WITHDRAW.",
+          "enum": [
+            "SUBMIT",
+            "CORRECT",
+            "WITHDRAW"
+          ],
+          "name": "record_action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DEC-YYYY-NNNN carried verbatim; a citation, not a lookup key.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BURIAL or CREMATION.",
+          "enum": [
+            "BURIAL",
+            "CREMATION"
+          ],
+          "name": "disposition_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provider id named on the application, e.g. FAC-CRM-02.",
+          "name": "requested_provider_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provider display name carried verbatim.",
+          "name": "requested_provider_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "State EDRS death-certificate number, VT-YYYY-NNNNNN.",
+          "name": "state_file_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Decedent name as filed by the funeral home.",
+          "name": "decedent_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date in America/New_York, YYYY-MM-DD.",
+          "name": "decedent_date_of_birth",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date of death in America/New_York, YYYY-MM-DD.",
+          "name": "death_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HOSPITAL, RESIDENCE, HOSPICE_FACILITY, or OTHER.",
+          "enum": [
+            "HOSPITAL",
+            "RESIDENCE",
+            "HOSPICE_FACILITY",
+            "OTHER"
+          ],
+          "name": "death_place_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Facility id; non-null for HOSPITAL or HOSPICE_FACILITY and null otherwise.",
+          "nullable": true,
+          "name": "death_place_facility_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Citation to the release that authorized custody.",
+          "name": "release_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of the cited release, integer >= 1.",
+          "name": "release_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Funeral-home staff id as supplied on the wire.",
+          "name": "requested_by_staff_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z, no later than current_time.",
+          "name": "submitted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "DPA-2026-0217",
+            "application_version": 1,
+            "supersedes_version": null,
+            "record_action": "SUBMIT",
+            "case_ref": "DEC-2026-0146",
+            "disposition_type": "CREMATION",
+            "requested_provider_id": "FAC-CRM-02",
+            "requested_provider_name": "Green Mountain Crematory",
+            "state_file_number": "VT-2026-011482",
+            "decedent_name": "Margaret A. Doyle",
+            "decedent_date_of_birth": "1941-07-02",
+            "death_date": "2026-03-09",
+            "death_place_type": "HOSPITAL",
+            "death_place_facility_id": "FAC-WVM-01",
+            "release_id": "REL-2026-0092",
+            "release_version": 1,
+            "requested_by_staff_id": "FH-ARR-07",
+            "submitted_at": "2026-03-10T13:20:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Application DPA-2026-0217 version 1 already exists.",
+              "field": "application_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cremation_records",
+      "goal": "List and read retained cremation filing versions with every wire field and their booking history so the registrar can verify disposition evidence.",
+      "behavior": "Read-only. Returns items, total, limit, and offset. Each item includes every ReceivedCremationRecord field plus is_current and bookings. bookings is an array of all PermitBooking rows for the filing_id, including superseded ones, each with booking_id, permit_id, permit_version, filing_id, filing_version, booked_at, exception_codes, superseded_at, superseded_by_filing_version, permit_version_current, and booking_status. Filters are optional: filing_id, permit_id, and case_ref match exactly; current_only limits results to the highest filing_version per filing_id. Default limit is 50, maximum 200, and offset is zero-based. Refuses invalid pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional filing family id filter, e.g. CF-2026-0033.",
+          "nullable": true,
+          "name": "filing_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact permit_id filter.",
+          "nullable": true,
+          "name": "permit_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact case_ref filter, DEC-YYYY-NNNN.",
+          "nullable": true,
+          "name": "case_ref",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest filing_version per filing_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "filing_id": "CF-2026-0033",
+                "filing_version": 1,
+                "supersedes_version": null,
+                "cremation_id": "CRM-2026-0061",
+                "cremation_version": 1,
+                "permit_id": "PMT-2026-0451",
+                "permit_version": 1,
+                "case_ref": "DEC-2026-0146",
+                "cremated_at": "2026-03-12T16:20:00Z",
+                "retort_id": "CR-02",
+                "cremains_weight_grams": 2380,
+                "filed_by_staff_id": "CRM-OP-04",
+                "filed_at": "2026-03-13T14:15:00Z",
+                "is_current": true,
+                "bookings": []
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PAGINATION",
+              "message": "limit must be between 1 and 200 and offset must be non-negative.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_permit_applications",
+      "goal": "List and read retained permit application versions with every wire field so the registrar can find records by application_id, case_ref, decedent name, or state file number.",
+      "behavior": "Read-only. Returns items, total, limit, and offset. Each item includes every ReceivedPermitApplication field plus is_current. Filters are optional: application_id returns all versions for that family unless current_only is true; case_ref and state_file_number match exactly; decedent_name matches case-insensitively as a substring. current_only limits results to the highest version per application_id. Default limit is 50, maximum 200, and offset is zero-based. Refuses limit below 1, limit above 200, or negative offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional application family id filter.",
+          "nullable": true,
+          "name": "application_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact case_ref filter, DEC-YYYY-NNNN.",
+          "nullable": true,
+          "name": "case_ref",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional case-insensitive substring filter on decedent_name.",
+          "nullable": true,
+          "name": "decedent_name",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact state file number filter, VT-YYYY-NNNNNN.",
+          "nullable": true,
+          "name": "state_file_number",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest application_version per application_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "application_id": "DPA-2026-0217",
+                "application_version": 1,
+                "supersedes_version": null,
+                "record_action": "SUBMIT",
+                "case_ref": "DEC-2026-0146",
+                "disposition_type": "CREMATION",
+                "requested_provider_id": "FAC-CRM-02",
+                "requested_provider_name": "Green Mountain Crematory",
+                "state_file_number": "VT-2026-011482",
+                "decedent_name": "Margaret A. Doyle",
+                "decedent_date_of_birth": "1941-07-02",
+                "death_date": "2026-03-09",
+                "death_place_type": "HOSPITAL",
+                "death_place_facility_id": "FAC-WVM-01",
+                "release_id": "REL-2026-0092",
+                "release_version": 1,
+                "requested_by_staff_id": "FH-ARR-07",
+                "submitted_at": "2026-03-10T13:20:00Z",
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PAGINATION",
+              "message": "limit must be between 1 and 200 and offset must be non-negative.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_permit_decisions",
+      "goal": "List and read retained permit decision versions, including each permit's bookings, so the registrar can verify authority, expiry, and whether the disposition is evidenced.",
+      "behavior": "Read-only. Returns items, total, limit, and offset. Each item includes every PermitDecision field plus is_current, is_expired, application_version_current, disposition_evidenced, and bookings. is_expired is true only for an ISSUED current decision whose valid_through is before the America/New_York date of current_time; valid_through is inclusive. application_version_current is true when the cited application_version is still the current version for its application_id. disposition_evidenced is true only when the current decision is ISSUED and there is a current booking whose permit_version equals the current permit_version, whose exception_codes is empty, and whose filing_version is the current filing version. bookings is an array of all PermitBooking rows for the permit_id, including superseded ones, each with booking_id, permit_id, permit_version, filing_id, filing_version, booked_at, exception_codes, superseded_at, superseded_by_filing_version, permit_version_current, and booking_status. Filters are optional: permit_id, application_id, case_ref, and outcome match exactly; current_only limits results to the highest permit_version per permit_id. Default limit is 50, maximum 200, and offset is zero-based. Refuses invalid pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional permit family id filter.",
+          "nullable": true,
+          "name": "permit_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional application id filter.",
+          "nullable": true,
+          "name": "application_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact case_ref filter.",
+          "nullable": true,
+          "name": "case_ref",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional outcome filter: ISSUED, DENIED, or REVISION_REQUIRED.",
+          "enum": [
+            "ISSUED",
+            "DENIED",
+            "REVISION_REQUIRED"
+          ],
+          "nullable": true,
+          "name": "outcome",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest permit_version per permit_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "permit_id": "PMT-2026-0451",
+                "permit_version": 1,
+                "supersedes_version": null,
+                "application_id": "DPA-2026-0217",
+                "application_version": 1,
+                "case_ref": "DEC-2026-0146",
+                "disposition_type": "CREMATION",
+                "outcome": "ISSUED",
+                "permit_number": "CR-2026-0451",
+                "valid_through": "2026-06-30",
+                "certified_copies": 2,
+                "outcome_reason": null,
+                "issued_at": "2026-03-10T16:45:00Z",
+                "registrar_id": "REG-0031",
+                "revision_deadline": null,
+                "is_current": true,
+                "is_expired": false,
+                "application_version_current": true,
+                "disposition_evidenced": false,
+                "bookings": []
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PAGINATION",
+              "message": "limit must be between 1 and 200 and offset must be non-negative.",
+              "field": "offset"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Return the registrar's provider registrations, verbatim facility rows, active registrar and deputy roster, and closed vocabularies used by permit decisions.",
+      "behavior": "Read-only. Returns providers, facilities, staff, and vocabularies. Providers include FAC-CRM-02 Green Mountain Crematory as an active CREMATORY and FAC-CEM-07 Willow Rest Cemetery as an active CEMETERY; facilities include FAC-FH-014, FAC-CRM-02, and FAC-CEM-07; staff includes REG-0031 as REGISTRAR and REG-0042 as DEPUTY_REGISTRAR, both active. The vocabularies are the closed record_action, disposition_type, outcome, outcome_reason, death_place_type, and retort_id lists. No parameters and no writes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "providers": [
+              {
+                "provider_id": "FAC-CRM-02",
+                "provider_name": "Green Mountain Crematory",
+                "provider_type": "CREMATORY",
+                "active": true,
+                "registration_basis": "26 V.S.A. § 1211"
+              },
+              {
+                "provider_id": "FAC-CEM-07",
+                "provider_name": "Willow Rest Cemetery",
+                "provider_type": "CEMETERY",
+                "active": true,
+                "registration_basis": "Reference only; no interment record exchanged."
+              }
+            ],
+            "facilities": [
+              {
+                "facility_id": "FAC-FH-014",
+                "facility_name": "Cedar Brook Funeral Home"
+              },
+              {
+                "facility_id": "FAC-CRM-02",
+                "facility_name": "Green Mountain Crematory"
+              },
+              {
+                "facility_id": "FAC-CEM-07",
+                "facility_name": "Willow Rest Cemetery"
+              }
+            ],
+            "staff": [
+              {
+                "registrar_id": "REG-0031",
+                "name": "County Registrar",
+                "role": "REGISTRAR",
+                "active": true
+              },
+              {
+                "registrar_id": "REG-0042",
+                "name": "Deputy Registrar",
+                "role": "DEPUTY_REGISTRAR",
+                "active": true
+              }
+            ],
+            "vocabularies": {
+              "record_action": [
+                "SUBMIT",
+                "CORRECT",
+                "WITHDRAW"
+              ],
+              "disposition_type": [
+                "BURIAL",
+                "CREMATION"
+              ],
+              "outcome": [
+                "ISSUED",
+                "DENIED",
+                "REVISION_REQUIRED"
+              ],
+              "outcome_reason": [
+                "INCOMPLETE_CERTIFICATE_FACTS",
+                "DISPOSITION_NOT_PERMITTED",
+                "MEDICAL_EXAMINER_HOLD",
+                "MISSING_RELEASE_REFERENCE",
+                "OTHER"
+              ],
+              "death_place_type": [
+                "HOSPITAL",
+                "RESIDENCE",
+                "HOSPICE_FACILITY",
+                "OTHER"
+              ],
+              "retort_id": [
+                "CR-01",
+                "CR-02"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_permit_application",
+      "goal": "Compute whether a cited application version can be issued and list ordered defects so the registrar can choose ISSUED, DENIED, or REVISION_REQUIRED before recording a decision.",
+      "behavior": "Read-only. Loads the cited application version and returns is_current, record_action, eligible_for_issuance, defects, corrections_acceptable, current_decision, revision_deadline, and revision_deadline_passed. Defects are ordered as application-version-current, not-withdrawn, core certificate facts, state_file_number format, release citation, permitted provider for the disposition, then medical-examiner-hold. Each defect has outcome_reason from the closed outcome_reason set, a field name, and a message. current_decision is null or an object with permit_id, permit_version, outcome, outcome_reason, permit_number, valid_through, and revision_deadline. corrections_acceptable is true only when the cited application version is current and not WITHDRAW and there is either no decision or the current decision outcome is REVISION_REQUIRED. revision_deadline is the current REVISION_REQUIRED decision deadline; revision_deadline_passed is computed from current_time and does not block corrections. Refuses unknown application_id or application_version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Application business id to preview.",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact application version to preview.",
+          "name": "application_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "DPA-2026-0217",
+            "application_version": 1,
+            "is_current": true,
+            "record_action": "SUBMIT",
+            "eligible_for_issuance": true,
+            "defects": [],
+            "corrections_acceptable": true,
+            "current_decision": null,
+            "revision_deadline": null,
+            "revision_deadline_passed": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "APPLICATION_NOT_FOUND",
+              "message": "No permit application version matches the supplied id and version.",
+              "field": "application_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_permit_decision",
+      "goal": "Record the registrar's initial versioned permit decision for a current application version, allocating a permit_id and, only on ISSUED, a permit_number and validity date.",
+      "behavior": "Preconditions: application_id exists; application_version is current; record_action is not WITHDRAW; no permit decision exists yet for this application_id; registrar_id is active in RegistrarStaff; issued_at is ISO 8601 UTC ending in Z, no later than current_time and no earlier than the application's submitted_at. ISSUED requires the same issuance gate as preview_permit_application and refuses APPLICATION_NOT_ELIGIBLE with an errors array if any defect exists; ISSUED also requires certified_copies >= 1, outcome_reason null, and valid_through either supplied as a date no earlier than the America/New_York issuance date or omitted, in which case the default is the last day of the third calendar month after the issuance local date. Allocates permit_id PMT-YYYY-NNNN and permit_version 1 with supersedes_version null. Allocates permit_number CR-YYYY-NNNN for CREMATION or BR-YYYY-NNNN for BURIAL using the next unused four-digit sequence for that prefix and year. DENIED and REVISION_REQUIRED require a non-null outcome_reason, permit_number null, valid_through null, and certified_copies 0; MEDICAL_EXAMINER_HOLD is allowed only with DENIED. REVISION_REQUIRED sets revision_deadline to the local date 14 calendar days after issued_at. Returns the stored decision; refusal leaves all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Application business id being decided.",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current application version being decided.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISSUED, DENIED, or REVISION_REQUIRED.",
+          "enum": [
+            "ISSUED",
+            "DENIED",
+            "REVISION_REQUIRED"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for ISSUED; otherwise a closed reason code (MEDICAL_EXAMINER_HOLD only with DENIED).",
+          "enum": [
+            "INCOMPLETE_CERTIFICATE_FACTS",
+            "DISPOSITION_NOT_PERMITTED",
+            "MEDICAL_EXAMINER_HOLD",
+            "MISSING_RELEASE_REFERENCE",
+            "OTHER"
+          ],
+          "nullable": true,
+          "name": "outcome_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active registrar or deputy registrar id from list_reference_data.",
+          "name": "registrar_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer >= 1 for ISSUED; 0 for DENIED or REVISION_REQUIRED.",
+          "name": "certified_copies",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z, no later than current_time and no earlier than submitted_at.",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date, inclusive; ISSUED only, null otherwise. Omit to default.",
+          "nullable": true,
+          "name": "valid_through",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_id": "PMT-2026-0451",
+            "permit_version": 1,
+            "supersedes_version": null,
+            "application_id": "DPA-2026-0217",
+            "application_version": 1,
+            "case_ref": "DEC-2026-0146",
+            "disposition_type": "CREMATION",
+            "outcome": "ISSUED",
+            "permit_number": "CR-2026-0451",
+            "valid_through": "2026-06-30",
+            "certified_copies": 2,
+            "outcome_reason": null,
+            "issued_at": "2026-03-10T16:45:00Z",
+            "registrar_id": "REG-0031",
+            "revision_deadline": null
+          }
+        },
+        {
+          "label": "refusal_gate",
+          "return": {
+            "error": {
+              "code": "APPLICATION_NOT_ELIGIBLE",
+              "message": "Application does not meet issuance requirements.",
+              "errors": [
+                {
+                  "outcome_reason": "MISSING_RELEASE_REFERENCE",
+                  "field": "release_id",
+                  "message": "release_id and release_version are required for issuance."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

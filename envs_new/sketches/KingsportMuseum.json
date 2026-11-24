@@ -1,0 +1,1373 @@
+{
+  "name": "KingsportMuseum",
+  "description": "Kingsport Museum's lender-side collections registrar workspace for the 2026-27 Harborlight loan exhibition. It receives versioned loan requests, orders condition assessments from Pinewood Conservation, records lending evaluations, and issues, amends or cancels versioned loan agreements; it does not insure, transport or take custody.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "CatalogObject",
+      "role": "Kingsport's authoritative outgoing-loan object catalog: identity, descriptive data and appraised value for each loanable object.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data; read by list_catalog_objects and consumed by import validation, condition-request scoping, condition-report validation and the agreement insurance requirement. Never created, edited or overwritten by peer wires.",
+      "fields": [
+        {
+          "name": "object_id",
+          "type": "string",
+          "description": "Lender catalog identifier, such as OBJ-K-114; used in every wire and validated against this catalog."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Object title used by the registrar to identify the loaned work."
+        },
+        {
+          "name": "object_date",
+          "type": "string",
+          "description": "Date or date range of the object, such as 1841."
+        },
+        {
+          "name": "medium",
+          "type": "string",
+          "description": "Materials or medium of the object."
+        },
+        {
+          "name": "dimensions",
+          "type": "string",
+          "description": "Object dimensions as recorded in the lender catalog."
+        },
+        {
+          "name": "accession_number",
+          "type": "string",
+          "description": "Kingsport accession number for the object."
+        },
+        {
+          "name": "lender_museum_id",
+          "type": "string",
+          "description": "Owning lender museum; always KM-GB-014 in this scope."
+        },
+        {
+          "name": "appraised_value_usd",
+          "type": "integer",
+          "description": "Appraised value in whole USD; used to derive insurance_required_usd as an exact integer sum with no rounding."
+        }
+      ]
+    },
+    {
+      "name": "LoanRequest",
+      "role": "Immutable inbound Harborlight wire and its version history; the authority for requested objects, dates, venue and the borrower-proposed insurance limit.",
+      "visibility": "direct",
+      "lifecycle": "import_loan_request stores each wire verbatim and marks the highest version of a business ID current; list_loan_requests reads all versions and currentness. export_condition_request requires a current PENDING request; export_loan_agreement requires a current PENDING request. WITHDRAWN versions remain readable. Opening record: LR-2026-0007 v1 PENDING, predecessor_version null, replaces_id null, requested 2026-09-08 through 2027-01-10, limit 12000000, requested_at 2026-08-03T13:00:00Z, held as received and unprocessed. No local edit changes a received wire.",
+      "fields": [
+        {
+          "name": "loan_request_id",
+          "type": "string",
+          "description": "Business identifier of the loan-request document; versions share this ID."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Document version; currentness is the highest version for the same loan_request_id, never the latest requested_at."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior version of the same loan_request_id; null only at version 1."
+        },
+        {
+          "name": "replaces_id",
+          "type": "string",
+          "description": "Terminal prior loan_request_id replaced by this new business ID; null when not a replacement."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PENDING or WITHDRAWN."
+        },
+        {
+          "name": "exhibition_id",
+          "type": "string",
+          "description": "Borrowing exhibition identifier, EXH-2026-03 in this scope."
+        },
+        {
+          "name": "exhibition_title",
+          "type": "string",
+          "description": "Borrowing exhibition title, Harborlight and the Sea in this scope."
+        },
+        {
+          "name": "borrower_museum_id",
+          "type": "string",
+          "description": "Borrowing museum; must be HM-US-001."
+        },
+        {
+          "name": "lender_museum_id",
+          "type": "string",
+          "description": "Lending museum; must be KM-GB-014."
+        },
+        {
+          "name": "object_ids",
+          "type": "array",
+          "description": "Requested lender catalog object_ids; each must exist in CatalogObject."
+        },
+        {
+          "name": "requested_from",
+          "type": "string",
+          "description": "First requested loan date as a calendar date in America/New_York."
+        },
+        {
+          "name": "requested_through",
+          "type": "string",
+          "description": "Last requested loan date as a calendar date in America/New_York; inclusive when later checked against agreement dates."
+        },
+        {
+          "name": "venue_site_id",
+          "type": "string",
+          "description": "Borrower display venue; must be HM-GALLERY-2."
+        },
+        {
+          "name": "insurance_limit_usd",
+          "type": "integer",
+          "description": "Borrower-proposed coverage limit in whole USD; read and retained, but not used as a cap on Kingsport's insurance requirement."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp when the request version was issued by Harborlight."
+        }
+      ]
+    },
+    {
+      "name": "ConditionRequest",
+      "role": "Outbound Pinewood condition-assessment order, versioned by Kingsport; defines the object scope and due date for condition reports.",
+      "visibility": "direct",
+      "lifecycle": "No condition request exists at opening. export_condition_request creates v1 PENDING, corrects requested_by at version+1, withdraws to WITHDRAWN, or replaces a withdrawn ID with a new v1; list_condition_requests reads versions, currentness and computed overdue. import_condition_report consumes the exported ID/version; export_loan_agreement consumes the current non-WITHDRAWN request for coverage.",
+      "fields": [
+        {
+          "name": "condition_request_id",
+          "type": "string",
+          "description": "Business identifier of the condition-request document; versions share this ID."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Document version; currentness is the highest version for the same condition_request_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior version of the same condition_request_id; null only at version 1."
+        },
+        {
+          "name": "replaces_id",
+          "type": "string",
+          "description": "Terminal prior condition_request_id replaced by this new business ID; null when not a replacement."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PENDING or WITHDRAWN; WITHDRAWN is terminal."
+        },
+        {
+          "name": "loan_request_id",
+          "type": "string",
+          "description": "Loan-request business ID that this assessment supports."
+        },
+        {
+          "name": "loan_request_version",
+          "type": "integer",
+          "description": "Version of the loan request used when the condition request was created."
+        },
+        {
+          "name": "borrower_museum_id",
+          "type": "string",
+          "description": "Borrowing museum copied from the loan request; HM-US-001."
+        },
+        {
+          "name": "lender_museum_id",
+          "type": "string",
+          "description": "Lending museum; KM-GB-014."
+        },
+        {
+          "name": "object_ids",
+          "type": "array",
+          "description": "Objects to be assessed; a nonempty subset of the referenced loan request version's object_ids, each existing in CatalogObject."
+        },
+        {
+          "name": "requested_by",
+          "type": "string",
+          "description": "Assessment due date as a calendar date in America/New_York; brief-derived interpretation of the wire key."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp when this condition-request version was issued; generated from current_time."
+        }
+      ]
+    },
+    {
+      "name": "ConditionReport",
+      "role": "Immutable inbound Pinewood condition evidence, one object per report; the sole condition evidence usable for a lending decision.",
+      "visibility": "direct",
+      "lifecycle": "No condition report exists at opening. import_condition_report stores FINAL or VOID versions and marks the highest version current; list_condition_reports reads history and currentness. record_lending_evaluation and export_loan_agreement consume current FINAL non-VOID reports; VOID and historical versions remain readable.",
+      "fields": [
+        {
+          "name": "condition_report_id",
+          "type": "string",
+          "description": "Business identifier of the condition report; versions share this ID."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Document version; currentness is the highest version for the same condition_report_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior version of the same condition_report_id; null only at version 1."
+        },
+        {
+          "name": "replaces_id",
+          "type": "string",
+          "description": "Terminal prior condition_report_id replaced by this new business ID; null when not a replacement."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL or VOID; VOID is terminal and never usable as evidence."
+        },
+        {
+          "name": "condition_request_id",
+          "type": "string",
+          "description": "Condition-request business ID that this report answers."
+        },
+        {
+          "name": "condition_request_version",
+          "type": "integer",
+          "description": "Exported condition-request version referenced by the report."
+        },
+        {
+          "name": "lender_museum_id",
+          "type": "string",
+          "description": "Lending museum; must be KM-GB-014."
+        },
+        {
+          "name": "object_id",
+          "type": "string",
+          "description": "Exactly one catalog object assessed by this report; must be inside the referenced condition request version's object_ids."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of the conservator's observation; must not be before the referenced condition request version's requested_at or after issued_at."
+        },
+        {
+          "name": "condition_grade",
+          "type": "string",
+          "description": "STABLE, FRAGILE or UNSTABLE; evidence for the registrar's documented evaluation, not an automatic refusal."
+        },
+        {
+          "name": "observation",
+          "type": "string",
+          "description": "Conservator's free-text condition observation."
+        },
+        {
+          "name": "next_review_date",
+          "type": "string",
+          "description": "Calendar date for the next condition review, in America/New_York."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp when Pinewood issued the report; must not exceed current_time on receipt."
+        }
+      ]
+    },
+    {
+      "name": "LoanEvaluation",
+      "role": "Local registrar decision record over the current loan request and condition evidence; the only place a refusal (DECLINED) or hold (ON_HOLD) is recorded because the loan-request wire has no such status.",
+      "visibility": "direct",
+      "lifecycle": "No evaluation exists at opening. record_lending_evaluation creates a new evaluation, supersedes the prior active evaluation for the same loan request, and stores the exact report versions considered; list_lending_evaluations reads currentness and computes is_stale; export_loan_agreement requires the latest active APPROVED evaluation.",
+      "fields": [
+        {
+          "name": "evaluation_id",
+          "type": "string",
+          "description": "Local evaluation identifier in EVAL-YYYY-NNNN form."
+        },
+        {
+          "name": "loan_request_id",
+          "type": "string",
+          "description": "Loan request being evaluated."
+        },
+        {
+          "name": "loan_request_version",
+          "type": "integer",
+          "description": "Current loan-request version at the time of evaluation."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "APPROVED, ON_HOLD or DECLINED; the registrar's documented business decision."
+        },
+        {
+          "name": "rationale",
+          "type": "string",
+          "description": "Required registrar explanation; read later through list_lending_evaluations."
+        },
+        {
+          "name": "condition_report_ids",
+          "type": "array",
+          "description": "Current FINAL report IDs considered, in the current loan request's object order where available."
+        },
+        {
+          "name": "condition_report_versions",
+          "type": "object",
+          "description": "Local audit mapping each considered condition_report_id to the exact version relied on; drives computed is_stale and agreement evaluation matching."
+        },
+        {
+          "name": "evaluated_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp set from current_time when the evaluation was recorded."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Later evaluation_id that superseded this one for the same loan request; null when current."
+        }
+      ]
+    },
+    {
+      "name": "LoanAgreement",
+      "role": "Outbound Kingsport legal instrument authorizing the loan for a specific request version, object set, term, relied-on condition reports and insurance requirement.",
+      "visibility": "direct",
+      "lifecycle": "No agreement exists at opening. export_loan_agreement issues v1 ISSUED, amends dates/evidence references at version+1 AMENDED, cancels at version+1 CANCELLED, or replaces a cancelled ID with a new v1; list_loan_agreements reads versions, currentness and computed condition_evidence_stale. CANCELLED is terminal and readable. The agreement authorizes the loan but records no custody, insurance or shipment event.",
+      "fields": [
+        {
+          "name": "loan_agreement_id",
+          "type": "string",
+          "description": "Business identifier of the loan-agreement document; versions share this ID."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Document version; currentness is the highest version for the same loan_agreement_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior version of the same loan_agreement_id; null only at version 1."
+        },
+        {
+          "name": "replaces_id",
+          "type": "string",
+          "description": "Terminal prior loan_agreement_id replaced by this new business ID; null when not a replacement."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED, AMENDED or CANCELLED; CANCELLED is terminal."
+        },
+        {
+          "name": "loan_request_id",
+          "type": "string",
+          "description": "Loan-request business ID relied on by the agreement."
+        },
+        {
+          "name": "loan_request_version",
+          "type": "integer",
+          "description": "Current loan-request version referenced at issuance or amendment."
+        },
+        {
+          "name": "exhibition_id",
+          "type": "string",
+          "description": "Exhibition identifier copied from the current loan request; EXH-2026-03 in this scope."
+        },
+        {
+          "name": "borrower_museum_id",
+          "type": "string",
+          "description": "Borrowing museum copied from the current loan request; HM-US-001."
+        },
+        {
+          "name": "lender_museum_id",
+          "type": "string",
+          "description": "Lending museum; KM-GB-014."
+        },
+        {
+          "name": "object_ids",
+          "type": "array",
+          "description": "Exactly the current loan request's object_ids; one condition_report_id is derived for each object."
+        },
+        {
+          "name": "approved_from",
+          "type": "string",
+          "description": "First approved loan date as a calendar date in America/New_York; inclusive endpoint inside the referenced request window."
+        },
+        {
+          "name": "approved_through",
+          "type": "string",
+          "description": "Last approved loan date as a calendar date in America/New_York; inclusive endpoint inside the referenced request window."
+        },
+        {
+          "name": "condition_report_ids",
+          "type": "string",
+          "description": "Wire-carried report IDs only, one per loaned object, in object_ids order; reliance versions are kept in local audit field condition_report_versions."
+        },
+        {
+          "name": "insurance_required_usd",
+          "type": "integer",
+          "description": "Lender requirement in whole USD, derived as the exact integer sum of the loaned objects' appraised_value_usd; not capped by the borrower's insurance_limit_usd."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp set from current_time when this agreement version was issued."
+        },
+        {
+          "name": "condition_report_versions",
+          "type": "object",
+          "description": "Internal reliance audit mapping each condition_report_id to the exact version relied on at issuance or amendment; not part of the wire, used only to compute condition_evidence_stale."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_condition_request",
+      "goal": "Create, correct, withdraw or replace the versioned condition-assessment request sent to Pinewood Conservation.",
+      "behavior": "CREATE requires omitted condition_request_id and supplied loan_request_id, object_ids and requested_by. The current loan request version must exist and be PENDING; no current non-WITHDRAWN condition request may already exist for that loan_request_id; object_ids must be a nonempty subset of the current request's object_ids and all known in CatalogObject. Generates CRQ-YYYY-NNNN with the next sequence, version 1, predecessor_version null, replaces_id null, status PENDING, borrower/lender copied from the request, loan_request_version from the current request version, requested_at from current_time. CORRECT requires condition_request_id naming the current PENDING condition request; optional requested_by replaces the due date; loan_request_id and object_ids may be supplied only if unchanged, otherwise returns REPLACEMENT_REQUIRED; no change returns NO_CHANGE. Emits version+1 PENDING with predecessor_version equal to the prior version, replaces_id null, and new requested_at from current_time; date-only corrections keep the same ID and do not invalidate reports already tied to that ID. WITHDRAW requires condition_request_id naming the current PENDING request and no other fields; emits version+1 WITHDRAWN, predecessor_version prior, replaces_id null, terminal. REPLACE requires condition_request_id naming a current WITHDRAWN request that has not already been replaced, plus loan_request_id, object_ids and requested_by; the current loan request must be PENDING and object_ids must be a nonempty subset of its object_ids; generates a new condition_request_id at version 1, predecessor_version null, replaces_id the withdrawn ID, status PENDING, requested_at from current_time. All validation is atomic; errors write nothing. Returns the emitted wire with exactly the wire keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CREATE, CORRECT, WITHDRAW or REPLACE.",
+          "enum": [
+            "CREATE",
+            "CORRECT",
+            "WITHDRAW",
+            "REPLACE"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for CORRECT and WITHDRAW (current PENDING request) and for REPLACE (current WITHDRAWN request); omit for CREATE.",
+          "nullable": true,
+          "name": "condition_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required for CREATE and REPLACE; for CORRECT it may be supplied only if unchanged.",
+          "nullable": true,
+          "name": "loan_request_id",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Required for CREATE and REPLACE as a non-empty subset of the current loan request's object_ids; for CORRECT it may be supplied only if the scope is unchanged.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "object_ids",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Assessment due date, YYYY-MM-DD, in America/New_York; required for CREATE and REPLACE, optional new value for CORRECT.",
+          "nullable": true,
+          "name": "requested_by",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "condition_request_id": "CRQ-2026-0014",
+            "version": 1,
+            "predecessor_version": null,
+            "replaces_id": null,
+            "status": "PENDING",
+            "loan_request_id": "LR-2026-0007",
+            "loan_request_version": 1,
+            "borrower_museum_id": "HM-US-001",
+            "lender_museum_id": "KM-GB-014",
+            "object_ids": [
+              "OBJ-K-114",
+              "OBJ-K-118",
+              "OBJ-K-121"
+            ],
+            "requested_by": "2026-08-14",
+            "requested_at": "2026-08-04T15:30:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_loan_agreement",
+      "goal": "Issue, amend, cancel or replace the versioned loan agreement sent to Harborlight Museum, enforcing the current-request and current-condition issuance gate.",
+      "behavior": "CREATE requires omitted loan_agreement_id and supplied loan_request_id, approved_from and approved_through; no prior loan agreement may exist for that loan_request_id. AMEND requires loan_agreement_id naming the current ISSUED or AMENDED agreement; loan_request_id, if supplied, must match the existing agreement; approved_from and approved_through may replace existing dates; a changed object set returns REPLACEMENT_REQUIRED. CANCEL requires loan_agreement_id naming the current ISSUED or AMENDED agreement and no other fields; it emits version+1 CANCELLED, predecessor_version prior, replaces_id null, preserves the prior wire fields, sets issued_at from current_time, and does not require the issuance gate. REPLACE requires loan_agreement_id naming a current CANCELLED agreement not already replaced, plus loan_request_id, approved_from and approved_through; it emits a new loan_agreement_id at version 1 with predecessor_version null, replaces_id the cancelled ID, and status ISSUED. For CREATE, AMEND and REPLACE the current loan request version must exist and be PENDING; the current non-WITHDRAWN condition request for that loan_request_id must exist; every object_id in the current request must have a current FINAL non-VOID condition report under that condition request ID; the latest active loan evaluation for the loan_request_id must be APPROVED and its condition_report_versions must exactly match those current report versions, otherwise EVALUATION_STALE is returned; approved_from and approved_through must be inclusive endpoints inside the current request's requested_from and requested_through, with approved_from <= approved_through. Derives object_ids from the current request in order, exhibition_id, borrower_museum_id and lender_museum_id from the request, loan_request_version from the current request version, condition_report_ids one per object, insurance_required_usd as the exact integer sum of the loaned objects' appraised_value_usd with no rounding, and issued_at from current_time. A CANCELLED current agreement cannot be amended; a replacement is required. All errors are atomic. Returns the emitted wire with exactly the wire keys. Contrast: with LR-2026-0007 v1 PENDING and current FINAL CRP-2026-0009, CRP-2026-0010 and CRP-2026-0011, CREATE with approved_from 2026-09-08 and approved_through 2027-01-10 returns LA-2026-0031 v1 ISSUED. If CRP-2026-0009 later arrives as v2 VOID, list_condition_reports marks v2 current, list_loan_agreements marks condition_evidence_stale true, and AMEND returns MISSING_FINAL_REPORT for OBJ-K-114 until a replacement CRP-2026-0012 v1 FINAL with replaces_id CRP-2026-0009 is imported and a new APPROVED evaluation is recorded; AMEND then returns v2 AMENDED with condition_report_ids [CRP-2026-0012, CRP-2026-0010, CRP-2026-0011].",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CREATE (first agreement for a request), AMEND (same ID, version+1), CANCEL (terminal version+1) or REPLACE (new ID for a cancelled agreement). REPLACE must name the cancelled agreement's own loan request or a withdrawal/replacement request derived from it, and is refused with AGREEMENT_EXISTS when that request already holds a current ISSUED or AMENDED agreement.",
+          "enum": [
+            "CREATE",
+            "AMEND",
+            "CANCEL",
+            "REPLACE"
+          ],
+          "name": "action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for AMEND and CANCEL as the current agreement ID; for REPLACE the current CANCELLED agreement ID; omit for CREATE.",
+          "nullable": true,
+          "name": "loan_agreement_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required for CREATE and REPLACE; for AMEND only if it matches the existing agreement.",
+          "nullable": true,
+          "name": "loan_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "First approved loan date, YYYY-MM-DD; required for CREATE and REPLACE, optional for AMEND.",
+          "nullable": true,
+          "name": "approved_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Last approved loan date, YYYY-MM-DD, inclusive; required for CREATE and REPLACE, optional for AMEND.",
+          "nullable": true,
+          "name": "approved_through",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_agreement_id": "LA-2026-0031",
+            "version": 1,
+            "predecessor_version": null,
+            "replaces_id": null,
+            "status": "ISSUED",
+            "loan_request_id": "LR-2026-0007",
+            "loan_request_version": 1,
+            "exhibition_id": "EXH-2026-03",
+            "borrower_museum_id": "HM-US-001",
+            "lender_museum_id": "KM-GB-014",
+            "object_ids": [
+              "OBJ-K-114",
+              "OBJ-K-118",
+              "OBJ-K-121"
+            ],
+            "approved_from": "2026-09-08",
+            "approved_through": "2027-01-10",
+            "condition_report_ids": [
+              "CRP-2026-0009",
+              "CRP-2026-0010",
+              "CRP-2026-0011"
+            ],
+            "insurance_required_usd": 12000000,
+            "issued_at": "2026-08-18T17:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_condition_report",
+      "goal": "Receive Pinewood Conservation's versioned condition-report wire, preserving each FINAL or VOID report and marking the highest version of a report ID current.",
+      "behavior": "Accepts the flat wire keys exactly, with no payload wrapper and no extra keys. Validates status FINAL or VOID, condition_grade STABLE, FRAGILE or UNSTABLE, lender_museum_id KM-GB-014, condition_request_id known and condition_request_version exactly an exported version of that ID, object_id known in CatalogObject and present in that condition-request version's object_ids, observed_at at or after that condition-request version's requested_at, issued_at at or after observed_at and at or before current_time, version >= 1, predecessor_version null iff version is 1 and otherwise equal to version-1. For version > 1 when the prior version is held, object_id and observed_at must be unchanged from that prior version; a changed object or observation time returns REPLACEMENT_REQUIRED. A new business ID with replaces_id must name a condition_report_id whose current version is terminal VOID and which has not already been replaced; its issued_at must be at or after the prior VOID version's issued_at. Stores the wire verbatim; highest version becomes current, lower later arrivals are retained but not current. Exact duplicate returns DUPLICATE_IMPORT with no write; same ID and version with different content returns VERSION_CONFLICT with no write; unknown or unusable references return an error with no write. Returns the stored wire with exactly the wire keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of the report, such as CRP-2026-0009.",
+          "name": "condition_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Document version, starting at 1 and incrementing by 1 per correction or VOID.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version of the same ID; null only at version 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Terminal VOID condition_report_id this new ID replaces; null when not a replacement.",
+          "nullable": true,
+          "name": "replaces_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL or VOID; VOID is terminal and never usable as evidence.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Condition-request business ID this report answers.",
+          "name": "condition_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "A condition-request version Kingsport actually exported.",
+          "name": "condition_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lending museum; must be KM-GB-014.",
+          "name": "lender_museum_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The single catalog object assessed; must be inside that condition-request version.",
+          "name": "object_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC observation timestamp, not before the request's requested_at.",
+          "name": "observed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "STABLE, FRAGILE or UNSTABLE.",
+          "name": "condition_grade",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Conservator's free-text observation.",
+          "name": "observation",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Next review calendar date, YYYY-MM-DD.",
+          "name": "next_review_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC issuance timestamp, not before observed_at nor after current_time.",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "condition_report_id": "CRP-2026-0009",
+            "version": 1,
+            "predecessor_version": null,
+            "replaces_id": null,
+            "status": "FINAL",
+            "condition_request_id": "CRQ-2026-0014",
+            "condition_request_version": 1,
+            "lender_museum_id": "KM-GB-014",
+            "object_id": "OBJ-K-114",
+            "observed_at": "2026-08-10T14:00:00Z",
+            "condition_grade": "STABLE",
+            "observation": "Minor surface oxidation at hinge; stable for travel.",
+            "next_review_date": "2027-02-01",
+            "issued_at": "2026-08-11T16:45:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_loan_request",
+      "goal": "Receive Harborlight Museum's versioned loan-request wire into Kingsport's immutable file and make the highest received version current.",
+      "behavior": "Accepts the flat wire keys exactly, with no payload wrapper and no extra keys. Validates required values, version >= 1, predecessor_version null iff version is 1 and otherwise equal to version-1, replaces_id null unless this new business ID replaces an existing loan_request_id whose current status is WITHDRAWN and which has not already been replaced, status PENDING or WITHDRAWN, borrower_museum_id HM-US-001, lender_museum_id KM-GB-014, venue_site_id HM-GALLERY-2, exhibition_id EXH-2026-03, requested_from <= requested_through, object_ids nonempty and each known in CatalogObject, requested_at at or before current_time, and integer USD. Stores the wire verbatim; same-ID versions share history and the highest version becomes current even if issued_at is equal or earlier. A lower version arriving later is retained but not current. An exact duplicate import returns DUPLICATE_IMPORT with no write; the same business ID and version with different content returns VERSION_CONFLICT with no write. Same-ID versions are stored as received; currentness is by version, not requested_at. Returns the stored wire with exactly the wire keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of the request document, such as LR-2026-0007.",
+          "name": "loan_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Document version, starting at 1 and incrementing by 1 per correction.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version of the same ID; null only at version 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Terminal withdrawn loan_request_id this new ID replaces; null when not a replacement.",
+          "nullable": true,
+          "name": "replaces_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PENDING or WITHDRAWN.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Borrowing exhibition; must be EXH-2026-03.",
+          "name": "exhibition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Borrowing exhibition title, retained verbatim.",
+          "name": "exhibition_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Borrowing museum; must be HM-US-001.",
+          "name": "borrower_museum_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lending museum; must be KM-GB-014.",
+          "name": "lender_museum_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Requested catalog object IDs, each present in the lender catalog.",
+          "items": {
+            "type": "string"
+          },
+          "name": "object_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First requested loan date, YYYY-MM-DD.",
+          "name": "requested_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last requested loan date, YYYY-MM-DD, inclusive.",
+          "name": "requested_through",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Borrower display venue; must be HM-GALLERY-2.",
+          "name": "venue_site_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Borrower-proposed coverage limit in whole USD.",
+          "name": "insurance_limit_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of this request version, not after current_time.",
+          "name": "requested_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_request_id": "LR-2026-0007",
+            "version": 1,
+            "predecessor_version": null,
+            "replaces_id": null,
+            "status": "PENDING",
+            "exhibition_id": "EXH-2026-03",
+            "exhibition_title": "Harborlight and the Sea",
+            "borrower_museum_id": "HM-US-001",
+            "lender_museum_id": "KM-GB-014",
+            "object_ids": [
+              "OBJ-K-114",
+              "OBJ-K-118",
+              "OBJ-K-121"
+            ],
+            "requested_from": "2026-09-08",
+            "requested_through": "2027-01-10",
+            "venue_site_id": "HM-GALLERY-2",
+            "insurance_limit_usd": 12000000,
+            "requested_at": "2026-08-03T13:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Loan request LR-2026-0007 version 1 has already been received.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_catalog_objects",
+      "goal": "Read Kingsport's loanable object catalog, including appraised values and lender identity, for loan and condition validation.",
+      "behavior": "Pure read. Filters by exact object_id. Returns objects with object_id, title, object_date, medium, dimensions, accession_number, lender_museum_id and appraised_value_usd. Pagination uses limit and offset and returns total, limit and offset. Values are whole USD integers and are not rounded or reformatted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact catalog object ID to filter; omit to list the whole catalog.",
+          "nullable": true,
+          "name": "object_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum objects to return; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "objects": [
+              {
+                "object_id": "OBJ-K-114",
+                "title": "Bronze sextant",
+                "object_date": "1841",
+                "medium": "bronze",
+                "dimensions": "22 x 18 x 9 cm",
+                "accession_number": "KM-1841-114",
+                "lender_museum_id": "KM-GB-014",
+                "appraised_value_usd": 5200000
+              }
+            ],
+            "total": 3,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_condition_reports",
+      "goal": "Read received condition reports by ID, request, object, status or currentness, retaining every wire field and version history.",
+      "behavior": "Pure read. Filters by condition_report_id, condition_request_id, object_id, status FINAL or VOID, and current_only. Returns condition_reports, each with current_version, is_current, and versions containing every received wire object with all nulls retained. A lower version received later appears in versions but not as current. Pagination uses limit and offset and returns total, limit and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact business ID to filter; omit to list all.",
+          "nullable": true,
+          "name": "condition_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Only return reports whose current version answers this condition request.",
+          "nullable": true,
+          "name": "condition_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Only return reports whose current version assesses this catalog object.",
+          "nullable": true,
+          "name": "object_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by FINAL or VOID on the current version; omit for either.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, skip business IDs already replaced by a newer replacement ID.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum business IDs to return; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "condition_reports": [
+              {
+                "condition_report_id": "CRP-2026-0009",
+                "current_version": 1,
+                "is_current": true,
+                "versions": [
+                  {
+                    "condition_report_id": "CRP-2026-0009",
+                    "version": 1,
+                    "predecessor_version": null,
+                    "replaces_id": null,
+                    "status": "FINAL",
+                    "condition_request_id": "CRQ-2026-0014",
+                    "condition_request_version": 1,
+                    "lender_museum_id": "KM-GB-014",
+                    "object_id": "OBJ-K-114",
+                    "observed_at": "2026-08-10T14:00:00Z",
+                    "condition_grade": "STABLE",
+                    "observation": "Minor surface oxidation at hinge; stable for travel.",
+                    "next_review_date": "2027-02-01",
+                    "issued_at": "2026-08-11T16:45:00Z"
+                  }
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_condition_requests",
+      "goal": "Read produced condition requests by ID, loan request, status or currentness, with every wire field and version history.",
+      "behavior": "Pure read. Filters by condition_request_id, loan_request_id, status PENDING or WITHDRAWN, and current_only. Returns condition_requests, each with current_version, is_current, computed overdue, and versions containing every emitted wire object. overdue is true only when the current version is PENDING and the current America/New_York calendar date is after requested_by; it is a read-only flag and never blocks a later step. Pagination uses limit and offset and returns total, limit and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact business ID to filter; omit to list all.",
+          "nullable": true,
+          "name": "condition_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Only return requests supporting this loan_request_id.",
+          "nullable": true,
+          "name": "loan_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by PENDING or WITHDRAWN on the current version; omit for either.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, skip business IDs already replaced by a newer replacement ID.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum business IDs to return; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "condition_requests": [
+              {
+                "condition_request_id": "CRQ-2026-0014",
+                "current_version": 1,
+                "is_current": true,
+                "overdue": false,
+                "versions": [
+                  {
+                    "condition_request_id": "CRQ-2026-0014",
+                    "version": 1,
+                    "predecessor_version": null,
+                    "replaces_id": null,
+                    "status": "PENDING",
+                    "loan_request_id": "LR-2026-0007",
+                    "loan_request_version": 1,
+                    "borrower_museum_id": "HM-US-001",
+                    "lender_museum_id": "KM-GB-014",
+                    "object_ids": [
+                      "OBJ-K-114",
+                      "OBJ-K-118",
+                      "OBJ-K-121"
+                    ],
+                    "requested_by": "2026-08-14",
+                    "requested_at": "2026-08-04T15:30:00Z"
+                  }
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lending_evaluations",
+      "goal": "Read lending evaluations by ID, loan request or currentness, showing the decision, rationale, report versions considered and computed staleness.",
+      "behavior": "Pure read. Filters by evaluation_id, loan_request_id and current_only. Returns evaluations in stable order with all stored fields plus is_current, true when superseded_by is null, and is_stale, true for a current evaluation whose stored condition_report_versions do not exactly match the current usable FINAL report versions for its loan_request_id under the current non-WITHDRAWN condition request. A stale evaluation remains readable and blocks agreement export until a new evaluation is recorded. Pagination uses limit and offset and returns total, limit and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact evaluation ID to filter; omit to list all.",
+          "nullable": true,
+          "name": "evaluation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Only return evaluations for this loan request.",
+          "nullable": true,
+          "name": "loan_request_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, skip evaluations already superseded by a later decision.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum evaluations to return; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evaluations": [
+              {
+                "evaluation_id": "EVAL-2026-0001",
+                "loan_request_id": "LR-2026-0007",
+                "loan_request_version": 1,
+                "decision": "APPROVED",
+                "rationale": "All three requested objects have current FINAL reports; approve for the exhibition term.",
+                "condition_report_ids": [
+                  "CRP-2026-0009",
+                  "CRP-2026-0010",
+                  "CRP-2026-0011"
+                ],
+                "condition_report_versions": {
+                  "CRP-2026-0009": 1,
+                  "CRP-2026-0010": 1,
+                  "CRP-2026-0011": 1
+                },
+                "evaluated_at": "2026-08-11T18:00:00Z",
+                "superseded_by": null,
+                "is_current": true,
+                "is_stale": false
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_loan_agreements",
+      "goal": "Read produced loan agreements by ID, loan request, status or currentness, retaining every wire field, version history and computed evidence staleness.",
+      "behavior": "Pure read. Filters by loan_agreement_id, loan_request_id, status ISSUED, AMENDED or CANCELLED, and current_only. Returns loan_agreements, each with current_version, is_current, computed condition_evidence_stale, and versions containing every emitted wire object. For a current ISSUED or AMENDED agreement, condition_evidence_stale is true when any condition_report_id lacks a current FINAL report under the current non-WITHDRAWN condition request for the agreement's loan_request_id or when the current report version differs from the stored reliance version; CANCELLED agreements report false. Pagination uses limit and offset and returns total, limit and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact business ID to filter; omit to list all.",
+          "nullable": true,
+          "name": "loan_agreement_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Only return agreements for this loan request.",
+          "nullable": true,
+          "name": "loan_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by ISSUED, AMENDED or CANCELLED on the current version; omit for any.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, skip business IDs already replaced by a newer replacement ID.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum business IDs to return; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_agreements": [
+              {
+                "loan_agreement_id": "LA-2026-0031",
+                "current_version": 1,
+                "is_current": true,
+                "condition_evidence_stale": false,
+                "versions": [
+                  {
+                    "loan_agreement_id": "LA-2026-0031",
+                    "version": 1,
+                    "predecessor_version": null,
+                    "replaces_id": null,
+                    "status": "ISSUED",
+                    "loan_request_id": "LR-2026-0007",
+                    "loan_request_version": 1,
+                    "exhibition_id": "EXH-2026-03",
+                    "borrower_museum_id": "HM-US-001",
+                    "lender_museum_id": "KM-GB-014",
+                    "object_ids": [
+                      "OBJ-K-114",
+                      "OBJ-K-118",
+                      "OBJ-K-121"
+                    ],
+                    "approved_from": "2026-09-08",
+                    "approved_through": "2027-01-10",
+                    "condition_report_ids": [
+                      "CRP-2026-0009",
+                      "CRP-2026-0010",
+                      "CRP-2026-0011"
+                    ],
+                    "insurance_required_usd": 12000000,
+                    "issued_at": "2026-08-18T17:00:00Z"
+                  }
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_loan_requests",
+      "goal": "Read received loan requests by ID, object, status or currentness, retaining every wire field and the full version history.",
+      "behavior": "Pure read. Filters by loan_request_id, object membership, status PENDING or WITHDRAWN, and current_only. Returns loan_requests in a stable order, each with current_version, is_current, and versions containing every received wire object with all nulls retained. Unknown filter values return an empty list rather than an error. Pagination uses limit and offset and returns total, limit and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact business ID to filter; omit to list all received requests.",
+          "nullable": true,
+          "name": "loan_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Only return requests whose current version contains this object_id.",
+          "nullable": true,
+          "name": "object_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Filter by PENDING or WITHDRAWN on the current version; omit for either.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, skip business IDs already replaced by a newer replacement ID.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum business IDs to return; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "loan_requests": [
+              {
+                "loan_request_id": "LR-2026-0007",
+                "current_version": 1,
+                "is_current": true,
+                "versions": [
+                  {
+                    "loan_request_id": "LR-2026-0007",
+                    "version": 1,
+                    "predecessor_version": null,
+                    "replaces_id": null,
+                    "status": "PENDING",
+                    "exhibition_id": "EXH-2026-03",
+                    "exhibition_title": "Harborlight and the Sea",
+                    "borrower_museum_id": "HM-US-001",
+                    "lender_museum_id": "KM-GB-014",
+                    "object_ids": [
+                      "OBJ-K-114",
+                      "OBJ-K-118",
+                      "OBJ-K-121"
+                    ],
+                    "requested_from": "2026-09-08",
+                    "requested_through": "2027-01-10",
+                    "venue_site_id": "HM-GALLERY-2",
+                    "insurance_limit_usd": 12000000,
+                    "requested_at": "2026-08-03T13:00:00Z"
+                  }
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_lending_evaluation",
+      "goal": "Record the registrar's documented lending decision over the current loan request and current condition evidence, superseding the prior active evaluation for that request.",
+      "behavior": "Requires the current loan request to exist and be PENDING. loan_request_version is taken from the current request version. Derives the current non-WITHDRAWN condition request for that loan_request_id and, for each requested object, the current FINAL non-VOID report under that condition request; stores the IDs and exact report versions considered. APPROVED requires a current FINAL report for every requested object and returns MISSING_FINAL_REPORT naming uncovered object_ids otherwise. ON_HOLD and DECLINED may be recorded with partial or no condition evidence. Generates EVAL-YYYY-NNNN, sets evaluated_at from current_time, and marks the prior active evaluation for the same loan_request_id superseded_by the new evaluation_id. A nonempty rationale is required. The decision never mutates the received loan request or condition reports. Returns the stored evaluation with computed is_current true and is_stale false.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current loan request being evaluated; must be PENDING.",
+          "name": "loan_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, ON_HOLD or DECLINED; APPROVED requires a current FINAL report for every requested object.",
+          "enum": [
+            "APPROVED",
+            "ON_HOLD",
+            "DECLINED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required registrar explanation, stored and read back through list_lending_evaluations.",
+          "name": "rationale",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evaluation_id": "EVAL-2026-0001",
+            "loan_request_id": "LR-2026-0007",
+            "loan_request_version": 1,
+            "decision": "APPROVED",
+            "rationale": "All three requested objects have current FINAL reports; approve for the exhibition term.",
+            "condition_report_ids": [
+              "CRP-2026-0009",
+              "CRP-2026-0010",
+              "CRP-2026-0011"
+            ],
+            "condition_report_versions": {
+              "CRP-2026-0009": 1,
+              "CRP-2026-0010": 1,
+              "CRP-2026-0011": 1
+            },
+            "evaluated_at": "2026-08-11T18:00:00Z",
+            "superseded_by": null,
+            "is_current": true,
+            "is_stale": false
+          }
+        }
+      ]
+    }
+  ]
+}

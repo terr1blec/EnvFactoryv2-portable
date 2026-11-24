@@ -1,0 +1,1097 @@
+{
+  "name": "NorthReefMarine",
+  "description": "Marine underwriting desk for Sable Point Harbor renewals: holds policies, orders condition surveys, imports versioned survey reports, and exports versioned coverage confirmations, including bound, declined, and withdrawn outcomes.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Policy",
+      "role": "Held marine insurance contract record; the subject that survey orders and coverage confirmations must reference.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data read by list_policies and get_policy; never created, amended, or deleted by a tool. A coverage confirmation authorizes renewal of the named policy but does not change the policy term. Policy expiration is a date boundary, not a coverage-confirmation status.",
+      "fields": [
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Business key in the shared POL-YYYY-#### format."
+        },
+        {
+          "name": "vessel_id",
+          "type": "string",
+          "description": "Shared vessel-register reference; must match the insured vessel."
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "Shared owner-register reference; must match the named insured."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Calendar date in America/New_York; inclusive start of the policy term."
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "Calendar date in America/New_York; inclusive end of the policy term."
+        }
+      ]
+    },
+    {
+      "name": "VesselReference",
+      "role": "Shared read-only vessel row used to display and validate the insured vessel on policy readback.",
+      "visibility": "indirect",
+      "lifecycle": "Read only through get_policy for the policy's vessel; never created or amended by this environment.",
+      "fields": [
+        {
+          "name": "vessel_id",
+          "type": "string",
+          "description": "Shared vessel-register key, e.g. VSL-0107."
+        },
+        {
+          "name": "vessel_name",
+          "type": "string",
+          "description": "Vessel name from the shared register."
+        },
+        {
+          "name": "vessel_length_ft",
+          "type": "number",
+          "description": "Decimal feet from the shared register."
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "Shared owner-register key for the vessel."
+        },
+        {
+          "name": "home_slip",
+          "type": "string",
+          "description": "Home slip code from the shared register, e.g. B-14."
+        }
+      ]
+    },
+    {
+      "name": "SurveyOrderDraft",
+      "role": "Local unexported survey request being prepared; allows a known-wrong draft to be discarded before any wire is sent.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_survey_order_draft; listed as DRAFT by list_survey_orders and as a pending ID by get_policy; removed by discard_survey_order_draft or converted by export_survey_order. A discarded draft ID may be reused.",
+      "fields": [
+        {
+          "name": "survey_order_id",
+          "type": "string",
+          "description": "Business key in SO-YYYY-#### format; fixed when the draft is created."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Always DRAFT for this entity."
+        },
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Held policy selected for the survey order."
+        },
+        {
+          "name": "vessel_id",
+          "type": "string",
+          "description": "Derived from the selected policy."
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "Derived from the selected policy."
+        },
+        {
+          "name": "survey_type",
+          "type": "string",
+          "description": "CONDITION_AND_VALUATION, PRE_PURCHASE, or DAMAGE_CLAIM."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Calendar target date in America/New_York; not a validity cutoff."
+        }
+      ]
+    },
+    {
+      "name": "SurveyOrder",
+      "role": "Exported immutable request commissioning a survey from KeelLineSurvey; evidence that a survey was ordered, not that coverage exists.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_survey_order from a draft at revision 1; read by list_survey_orders and get_policy. Exported orders are immutable and have no withdrawal status in the supplied wire; a known-wrong order is discarded before export, and a wrong exported order is handled by issuing a new business ID and leaving the original as historical request.",
+      "fields": [
+        {
+          "name": "survey_order_id",
+          "type": "string",
+          "description": "Business key in SO-YYYY-#### format; fixed across the order's life."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Integer revision; export creates revision 1 in this scope."
+        },
+        {
+          "name": "previous_revision",
+          "type": "integer",
+          "description": "null for revision 1; no later survey-order revisions are created in this scope."
+        },
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Held policy referenced by the order."
+        },
+        {
+          "name": "vessel_id",
+          "type": "string",
+          "description": "Insured vessel matching the policy."
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "Named owner matching the policy."
+        },
+        {
+          "name": "survey_type",
+          "type": "string",
+          "description": "CONDITION_AND_VALUATION, PRE_PURCHASE, or DAMAGE_CLAIM."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Calendar target date in America/New_York; reports arriving later are accepted but flagged late."
+        },
+        {
+          "name": "ordered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z; set to the actual export time."
+        }
+      ]
+    },
+    {
+      "name": "SurveyReport",
+      "role": "Imported immutable inspection evidence from KeelLineSurvey; the underwriting basis for coverage confirmations.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_survey_report; immutable thereafter; current is the highest revision held for a survey_report_id, independent of finalized_at or arrival order. Read by list_survey_reports and consumed by coverage draft and export validation. There is no local void; later revisions supersede and earlier revisions remain history. Importing a newer report creates a review obligation but does not auto-change an existing coverage confirmation.",
+      "fields": [
+        {
+          "name": "survey_report_id",
+          "type": "string",
+          "description": "Business key in SR-YYYY-#### format; fixed across revisions."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Integer revision starting at 1."
+        },
+        {
+          "name": "previous_revision",
+          "type": "integer",
+          "description": "null for revision 1; otherwise revision - 1 for the same survey_report_id."
+        },
+        {
+          "name": "survey_order_id",
+          "type": "string",
+          "description": "Held survey order fulfilled by this report."
+        },
+        {
+          "name": "survey_order_revision",
+          "type": "integer",
+          "description": "Revision of the held survey order fulfilled by this report."
+        },
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Policy that must match the survey order."
+        },
+        {
+          "name": "vessel_id",
+          "type": "string",
+          "description": "Vessel that must match the survey order."
+        },
+        {
+          "name": "survey_date",
+          "type": "string",
+          "description": "Calendar inspection date in America/New_York."
+        },
+        {
+          "name": "overall_condition",
+          "type": "string",
+          "description": "EXCELLENT, GOOD, FAIR, or POOR."
+        },
+        {
+          "name": "market_value_cents",
+          "type": "integer",
+          "description": "Integer count of US cents; nonnegative; no decimals or rounding."
+        },
+        {
+          "name": "recommendation",
+          "type": "string",
+          "description": "BIND, BIND_WITH_REQUIREMENTS, or DECLINE."
+        },
+        {
+          "name": "findings",
+          "type": "array",
+          "description": "Array of objects; each has finding_code (string), severity (REQUIRED, RECOMMENDED, or ADVISORY), and note (string). May be empty."
+        },
+        {
+          "name": "surveyor_license",
+          "type": "string",
+          "description": "Opaque surveyor license identifier; no external license lookup is available."
+        },
+        {
+          "name": "finalized_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z; when the report was finalized."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local import timestamp, ISO 8601 UTC ending in Z; not part of the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Computed: true when this revision has the highest revision number held for its survey_report_id."
+        },
+        {
+          "name": "late",
+          "type": "boolean",
+          "description": "Computed: true when received_at's America/New_York date is after the cited survey order's due_date. Late reports remain valid evidence."
+        }
+      ]
+    },
+    {
+      "name": "CoverageConfirmationDraft",
+      "role": "Local unexported coverage confirmation or withdrawal revision being prepared; allows a known-wrong draft to be discarded before export.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_coverage_confirmation_draft for a new or reissued confirmation, or by create_coverage_withdrawal_draft for a withdrawal. Read by list_coverage_confirmation_drafts and as a pending ID by get_policy. Removed by discard_coverage_confirmation_draft or exported by export_coverage_confirmation. At most one pending draft exists per coverage_confirmation_id.",
+      "fields": [
+        {
+          "name": "coverage_confirmation_id",
+          "type": "string",
+          "description": "Business key in CC-YYYY-#### format; fixed across revisions."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Always DRAFT for this entity."
+        },
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Held policy selected for the confirmation."
+        },
+        {
+          "name": "vessel_id",
+          "type": "string",
+          "description": "Derived from the selected policy."
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "Derived from the selected policy."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "BOUND, BOUND_WITH_REQUIREMENTS, DECLINED, or WITHDRAWN."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Calendar date in America/New_York; inclusive start of the proposed renewal term."
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "Calendar date in America/New_York; inclusive end of the proposed renewal term."
+        },
+        {
+          "name": "annual_premium_cents",
+          "type": "integer",
+          "description": "Integer count of US cents; required for non-withdrawal drafts; no rate formula or rounding. Withdrawal drafts copy the prior value."
+        },
+        {
+          "name": "survey_report_id",
+          "type": "string",
+          "description": "Survey report relied on for the decision."
+        },
+        {
+          "name": "survey_report_revision",
+          "type": "integer",
+          "description": "Revision of the relied-on survey report."
+        }
+      ]
+    },
+    {
+      "name": "CoverageConfirmation",
+      "role": "Exported versioned underwriting authorization for renewal; the coverage wire the marina's launch gate consumes.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_coverage_confirmation from a pending draft; immutable. Current is the highest revision held for the business ID. WITHDRAWN is terminal for that revision, not the business ID; DECLINED is final for that revision until withdrawn and replaced. At most one current non-WITHDRAWN confirmation may exist per policy. Read by list_coverage_confirmations. Status changes only through export_coverage_confirmation; dates are evaluated externally by the marina's gate.",
+      "fields": [
+        {
+          "name": "coverage_confirmation_id",
+          "type": "string",
+          "description": "Business key in CC-YYYY-#### format; fixed across revisions."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Integer revision starting at 1; export assigns the next revision."
+        },
+        {
+          "name": "previous_revision",
+          "type": "integer",
+          "description": "null for revision 1; otherwise the immediately preceding revision of the same coverage_confirmation_id."
+        },
+        {
+          "name": "policy_id",
+          "type": "string",
+          "description": "Held policy whose renewal is authorized."
+        },
+        {
+          "name": "vessel_id",
+          "type": "string",
+          "description": "Insured vessel matching the policy."
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "Named owner matching the policy."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "BOUND, BOUND_WITH_REQUIREMENTS, DECLINED, or WITHDRAWN."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Calendar date in America/New_York; inclusive start of the proposed renewal term."
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "Calendar date in America/New_York; inclusive end of the proposed renewal term."
+        },
+        {
+          "name": "annual_premium_cents",
+          "type": "integer",
+          "description": "Integer count of US cents; no decimals or rounding."
+        },
+        {
+          "name": "survey_report_id",
+          "type": "string",
+          "description": "Survey report relied on for this revision."
+        },
+        {
+          "name": "survey_report_revision",
+          "type": "integer",
+          "description": "Revision of the relied-on survey report."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z; actual export time."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Computed: true when this revision has the highest revision number held for its coverage_confirmation_id."
+        },
+        {
+          "name": "evidence_review_required",
+          "type": "boolean",
+          "description": "Computed: true when this revision is current, its status is not WITHDRAWN, and the held survey report revision for survey_report_id is no longer the highest revision held for that report ID."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_coverage_confirmation_draft",
+      "goal": "Prepare a new or reissued coverage confirmation from current survey evidence and a held policy.",
+      "behavior": "Requires an existing policy_id; derives vessel_id and owner_id. status must be BOUND, BOUND_WITH_REQUIREMENTS or DECLINED; WITHDRAWN uses create_coverage_withdrawal_draft. effective_date and expiration_date must be valid America/New_York dates with expiration_date after effective_date. annual_premium_cents is required for every non-withdrawal draft, including DECLINED, and is a nonnegative integer count of cents with no formula or rounding. survey_report_id and survey_report_revision must identify the current held revision for that report ID and must fulfil a held survey order for the same policy and vessel. Positive statuses are refused when the current report recommendation is DECLINE; BOUND is refused when the recommendation is BIND_WITH_REQUIREMENTS or the report has any REQUIRED finding, so such cases use BOUND_WITH_REQUIREMENTS. DECLINED is allowed for any recommendation. coverage_confirmation_id is optional: omit to auto-assign the lowest unused CC-YYYY-####; provide an unused ID for a new business ID or an existing WITHDRAWN ID for reissue. For an existing ID, policy/vessel/owner must match and the current revision must be WITHDRAWN. A new or reissue draft is refused while another current non-WITHDRAWN confirmation exists for the same policy, or while a pending draft exists for the ID. Stores one pending draft and returns it; no wire is sent. Contrast: with CC-2026-0088 revision 1 current BOUND_WITH_REQUIREMENTS, a draft for the same ID and policy with status BOUND is refused; create_coverage_withdrawal_draft then export_coverage_confirmation produces revision 2 WITHDRAWN, after which a reissue draft for CC-2026-0088 is accepted and can export as revision 3.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Held policy key from `list_policies` or `get_policy`.",
+          "name": "policy_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BOUND, BOUND_WITH_REQUIREMENTS or DECLINED; WITHDRAWN uses `create_coverage_withdrawal_draft`.",
+          "enum": [
+            "BOUND",
+            "BOUND_WITH_REQUIREMENTS",
+            "DECLINED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive renewal-term start, YYYY-MM-DD in America/New_York.",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive renewal-term end, YYYY-MM-DD; must be after the effective date.",
+          "name": "expiration_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer count of US cents, nonnegative, explicit input.",
+          "name": "annual_premium_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current survey-report key from `list_survey_reports`.",
+          "name": "survey_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision relied on; must be the current revision.",
+          "name": "survey_report_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional CC-YYYY-#### key. Omit to auto-assign the lowest unused key; supply an unused key for a new confirmation or an existing fully WITHDRAWN key to reissue.",
+          "nullable": true,
+          "name": "coverage_confirmation_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverage_confirmation_id": "CC-2026-0088",
+            "state": "DRAFT",
+            "policy_id": "POL-2026-4412",
+            "vessel_id": "VSL-0107",
+            "owner_id": "OWN-0231",
+            "status": "BOUND_WITH_REQUIREMENTS",
+            "effective_date": "2026-06-01",
+            "expiration_date": "2027-05-31",
+            "annual_premium_cents": 186500,
+            "survey_report_id": "SR-2026-0012",
+            "survey_report_revision": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_coverage_withdrawal_draft",
+      "goal": "Prepare a withdrawal of the current coverage confirmation revision for explicit export.",
+      "behavior": "Requires coverage_confirmation_id with an existing current revision whose status is not WITHDRAWN. Refuses if the current revision is already WITHDRAWN or if a pending draft already exists for the ID. Copies policy_id, vessel_id, owner_id, effective_date, expiration_date, annual_premium_cents, survey_report_id and survey_report_revision from the current revision and sets status WITHDRAWN. No survey-evidence revalidation is required, so stale or expired coverage can still be withdrawn. Stores and returns the pending withdrawal draft; no wire is sent until export_coverage_confirmation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing CC-YYYY-#### key from `list_coverage_confirmations`.",
+          "name": "coverage_confirmation_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverage_confirmation_id": "CC-2026-0088",
+            "state": "DRAFT",
+            "policy_id": "POL-2026-4412",
+            "vessel_id": "VSL-0107",
+            "owner_id": "OWN-0231",
+            "status": "WITHDRAWN",
+            "effective_date": "2026-06-01",
+            "expiration_date": "2027-05-31",
+            "annual_premium_cents": 186500,
+            "survey_report_id": "SR-2026-0012",
+            "survey_report_revision": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_survey_order_draft",
+      "goal": "Prepare an unexported survey order for a held policy so a known-wrong draft can be discarded before export.",
+      "behavior": "Requires an existing policy_id; derives vessel_id and owner_id from that policy. survey_type must be CONDITION_AND_VALUATION, PRE_PURCHASE or DAMAGE_CLAIM. due_date must be a valid America/New_York calendar date and not before the current America/New_York date. survey_order_id is optional: omit to assign the lowest unused SO-YYYY-#### for the current year, or provide a specific unused SO-YYYY-####. Stores one DRAFT and returns it; no wire is sent. A duplicate draft or already-used business ID refuses with the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Held policy key from `list_policies` or `get_policy`.",
+          "name": "policy_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of CONDITION_AND_VALUATION, PRE_PURCHASE, DAMAGE_CLAIM.",
+          "enum": [
+            "CONDITION_AND_VALUATION",
+            "PRE_PURCHASE",
+            "DAMAGE_CLAIM"
+          ],
+          "name": "survey_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target completion date, YYYY-MM-DD in America/New_York; must not precede the desk's current local date.",
+          "name": "due_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional SO-YYYY-#### key. Omit to auto-assign the lowest unused key for the current year.",
+          "nullable": true,
+          "name": "survey_order_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "survey_order_id": "SO-2026-0004",
+            "state": "DRAFT",
+            "policy_id": "POL-2026-4412",
+            "vessel_id": "VSL-0107",
+            "owner_id": "OWN-0231",
+            "survey_type": "CONDITION_AND_VALUATION",
+            "due_date": "2026-05-01"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_coverage_confirmation_draft",
+      "goal": "Discard a known-wrong unexported coverage confirmation or withdrawal draft without sending it to the marina.",
+      "behavior": "Requires coverage_confirmation_id naming a pending draft. Deletes that draft and returns state DISCARDED. An unexported new business ID is released for reuse; an existing WITHDRAWN ID remains withdrawn. Exported revisions are never changed. If no pending draft exists, refuses with the shared error envelope and writes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pending draft key from `create_coverage_confirmation_draft`, `create_coverage_withdrawal_draft` or `get_policy`.",
+          "name": "coverage_confirmation_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverage_confirmation_id": "CC-2026-0088",
+            "state": "DISCARDED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_survey_order_draft",
+      "goal": "Discard a known-wrong unexported survey order without sending it to KeelLineSurvey.",
+      "behavior": "Requires survey_order_id naming a DRAFT. Deletes the draft, releases the unexported business ID for reuse, and returns state DISCARDED. If no draft exists or the order has already been exported, refuses with the shared error envelope and writes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft key from `create_survey_order_draft` or `list_survey_orders`.",
+          "name": "survey_order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "survey_order_id": "SO-2026-0004",
+            "state": "DISCARDED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_coverage_confirmation",
+      "goal": "Declared producer operation that exports coverage confirmations, including normal decisions, withdrawals and reissues, to SablePointMarina.",
+      "behavior": "Requires coverage_confirmation_id naming a pending draft. For a WITHDRAWN draft, the current revision must exist and be non-WITHDRAWN; exports the next revision with previous_revision set to the current revision, copying the withdrawal draft's fields, without survey-evidence revalidation. For a normal or reissue draft, revalidates that the draft's survey_report_revision is still current for that report ID, fulfils a held survey order for the same policy/vessel, and obeys the underwriting rule: positive statuses are refused against a current DECLINE recommendation, and BOUND is refused against BIND_WITH_REQUIREMENTS or any REQUIRED finding. If the ID has no prior revisions, revision is 1 and previous_revision is null; if the current prior revision is WITHDRAWN, revision is current+1 and previous_revision is that current revision. A non-WITHDRAWN export is refused if another current non-WITHDRAWN confirmation exists for the same policy. issued_at is set to current_time as an ISO 8601 UTC timestamp ending in Z. Creates an immutable wire with exactly the agreed keys, removes the draft and returns the wire. DECLINED is a successful underwriting outcome and is exported normally. WITHDRAWN is terminal for that revision, not the business ID. Missing draft or stale evidence refuses with the shared error envelope and writes nothing. This is the only tool that emits a coverage-confirmation wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pending draft key from `create_coverage_confirmation_draft`, `create_coverage_withdrawal_draft` or `get_policy`.",
+          "name": "coverage_confirmation_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverage_confirmation_id": "CC-2026-0088",
+            "revision": 1,
+            "previous_revision": null,
+            "policy_id": "POL-2026-4412",
+            "vessel_id": "VSL-0107",
+            "owner_id": "OWN-0231",
+            "status": "BOUND_WITH_REQUIREMENTS",
+            "effective_date": "2026-06-01",
+            "expiration_date": "2027-05-31",
+            "annual_premium_cents": 186500,
+            "survey_report_id": "SR-2026-0012",
+            "survey_report_revision": 1,
+            "issued_at": "2026-05-02T13:40:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_survey_order",
+      "goal": "Declared producer operation that creates the survey-order handoff to KeelLineSurvey from an unexported draft.",
+      "behavior": "Requires survey_order_id naming a pending DRAFT. Revalidates the policy, derived vessel/owner, and that due_date is not before the current America/New_York date. Creates SurveyOrder revision 1 with previous_revision null and ordered_at set to current_time as an ISO 8601 UTC timestamp ending in Z. Removes the draft and returns exactly the agreed wire keys. If the draft is missing, already exported, or now has a past due_date, refuses with the shared error envelope and writes nothing. This is the only tool that creates a survey-order wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pending draft key from `create_survey_order_draft` or `list_survey_orders`.",
+          "name": "survey_order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "survey_order_id": "SO-2026-0004",
+            "revision": 1,
+            "previous_revision": null,
+            "policy_id": "POL-2026-4412",
+            "vessel_id": "VSL-0107",
+            "owner_id": "OWN-0231",
+            "survey_type": "CONDITION_AND_VALUATION",
+            "due_date": "2026-05-01",
+            "ordered_at": "2026-04-06T12:05:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_policy",
+      "goal": "Read one held policy and discover its exported survey orders, coverage confirmations and pending draft IDs.",
+      "behavior": "Requires policy_id. Returns the policy fields joined with vessel_name, vessel_length_ft and home_slip from VesselReference, plus survey_order_ids, coverage_confirmation_ids, pending_survey_order_draft_ids and pending_coverage_confirmation_draft_ids. Unknown policy_id refuses with the shared error envelope. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Policy business key from `list_policies`, e.g. POL-2026-4412.",
+          "name": "policy_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "policy_id": "POL-2026-4412",
+            "vessel_id": "VSL-0107",
+            "owner_id": "OWN-0231",
+            "effective_date": "2025-06-01",
+            "expiration_date": "2026-05-31",
+            "vessel_name": "Aster",
+            "vessel_length_ft": 32.5,
+            "home_slip": "B-14",
+            "survey_order_ids": [
+              "SO-2026-0003"
+            ],
+            "coverage_confirmation_ids": [],
+            "pending_survey_order_draft_ids": [],
+            "pending_coverage_confirmation_draft_ids": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "POLICY_NOT_FOUND",
+              "message": "No held policy matches policy_id.",
+              "field": "policy_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_survey_report",
+      "goal": "Receive a versioned survey report from KeelLineSurvey as the evidence used for coverage underwriting.",
+      "behavior": "Flat receiving contract: every agreed wire key is a top-level parameter and no extra fields are required. Validates all types and enums; survey_order_id must exist at survey_order_revision; policy_id and vessel_id must match that order; survey_date must not precede the order's ordered_at America/New_York date; finalized_at must not be before survey_date in America/New_York and must not be after current_time; market_value_cents must be a nonnegative integer. revision must be at least 1 and previous_revision must be null for revision 1 or revision-1 otherwise. Missing predecessors are allowed; currentness is the highest revision held, so a lower revision arriving later remains history and never becomes current. An exact duplicate import refuses with the shared error envelope and writes nothing; a same-revision import with different content also refuses. A valid import stores an immutable revision with received_at set to current_time and computes late from received_at against the survey order's due_date, without blocking acceptance. Returns exactly the received wire. Contrast: import SR-2026-0012 revision 3 with previous_revision 2; list_survey_reports shows revision 3 as current even though revision 2 is absent. Then import revision 2 with previous_revision 1; revision 3 remains current and revision 2 is history.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business key in SR-YYYY-#### format.",
+          "name": "survey_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer revision starting at 1.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "null for revision 1; otherwise revision - 1 for the same survey_report_id. Pass JSON null for revision 1.",
+          "nullable": true,
+          "name": "previous_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Held exported survey-order key from `list_survey_orders`.",
+          "name": "survey_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Revision of that held survey order.",
+          "name": "survey_order_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Policy that must match the survey order, e.g. POL-2026-4412.",
+          "name": "policy_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vessel that must match the survey order, e.g. VSL-0107.",
+          "name": "vessel_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inspection date, YYYY-MM-DD in America/New_York.",
+          "name": "survey_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EXCELLENT, GOOD, FAIR or POOR.",
+          "enum": [
+            "EXCELLENT",
+            "GOOD",
+            "FAIR",
+            "POOR"
+          ],
+          "name": "overall_condition",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer count of US cents; nonnegative.",
+          "name": "market_value_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BIND, BIND_WITH_REQUIREMENTS or DECLINE.",
+          "enum": [
+            "BIND",
+            "BIND_WITH_REQUIREMENTS",
+            "DECLINE"
+          ],
+          "name": "recommendation",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "List of objects with `finding_code`, `severity` (REQUIRED, RECOMMENDED or ADVISORY) and `note`; may be empty.",
+          "name": "findings",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque license identifier from the surveyor.",
+          "name": "surveyor_license",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z when the report was finalized.",
+          "name": "finalized_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "survey_report_id": "SR-2026-0012",
+            "revision": 1,
+            "previous_revision": null,
+            "survey_order_id": "SO-2026-0003",
+            "survey_order_revision": 1,
+            "policy_id": "POL-2026-4412",
+            "vessel_id": "VSL-0107",
+            "survey_date": "2026-04-28",
+            "overall_condition": "FAIR",
+            "market_value_cents": 4800000,
+            "recommendation": "BIND_WITH_REQUIREMENTS",
+            "findings": [
+              {
+                "finding_code": "SHAFT_LOG_HOSE",
+                "severity": "REQUIRED",
+                "note": "Replace corroded shaft log hose before launch"
+              }
+            ],
+            "surveyor_license": "ME-MI-1187",
+            "finalized_at": "2026-04-29T20:05:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_coverage_confirmation_drafts",
+      "goal": "Read pending coverage confirmation and withdrawal drafts so every caller-supplied draft value remains available before export.",
+      "behavior": "Optional policy_id filters by policy; optional coverage_confirmation_id filters one business ID. Returns each pending draft with coverage_confirmation_id, state DRAFT, policy_id, vessel_id, owner_id, status, effective_date, expiration_date, annual_premium_cents, survey_report_id and survey_report_revision. No mutation and no pagination. Unknown filters return an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional held policy key to filter pending drafts.",
+          "nullable": true,
+          "name": "policy_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional CC-YYYY-#### key to filter one draft.",
+          "nullable": true,
+          "name": "coverage_confirmation_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "coverage_confirmation_id": "CC-2026-0088",
+                "state": "DRAFT",
+                "policy_id": "POL-2026-4412",
+                "vessel_id": "VSL-0107",
+                "owner_id": "OWN-0231",
+                "status": "BOUND_WITH_REQUIREMENTS",
+                "effective_date": "2026-06-01",
+                "expiration_date": "2027-05-31",
+                "annual_premium_cents": 186500,
+                "survey_report_id": "SR-2026-0012",
+                "survey_report_revision": 1
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_coverage_confirmations",
+      "goal": "Read coverage-confirmation revisions, currentness and stale-evidence flags for audit and marina handoff verification.",
+      "behavior": "Optional policy_id filters by policy; optional coverage_confirmation_id returns all revisions for that business ID; optional current_only defaults false and returns only current revisions when true. Every item retains every wire key and adds is_current and evidence_review_required. evidence_review_required is true only for a current non-WITHDRAWN revision whose survey_report_revision is no longer the highest revision held for its survey_report_id. WITHDRAWN, DECLINED and superseded revisions remain readable as history. No mutation and no pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional held policy key to filter confirmations.",
+          "nullable": true,
+          "name": "policy_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional CC-YYYY-#### key to return all revisions.",
+          "nullable": true,
+          "name": "coverage_confirmation_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Optional; defaults to false. When true, return only the highest revision held for each coverage_confirmation_id.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "coverage_confirmation_id": "CC-2026-0088",
+                "revision": 1,
+                "previous_revision": null,
+                "policy_id": "POL-2026-4412",
+                "vessel_id": "VSL-0107",
+                "owner_id": "OWN-0231",
+                "status": "BOUND_WITH_REQUIREMENTS",
+                "effective_date": "2026-06-01",
+                "expiration_date": "2027-05-31",
+                "annual_premium_cents": 186500,
+                "survey_report_id": "SR-2026-0012",
+                "survey_report_revision": 1,
+                "issued_at": "2026-05-02T13:40:00Z",
+                "is_current": true,
+                "evidence_review_required": false
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_policies",
+      "goal": "Discover the policies held by the underwriting desk before ordering a survey or preparing coverage.",
+      "behavior": "Returns every held policy as an item with policy_id, vessel_id, owner_id, effective_date and expiration_date. Read-only, no filtering and no pagination.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "policy_id": "POL-2026-4412",
+                "vessel_id": "VSL-0107",
+                "owner_id": "OWN-0231",
+                "effective_date": "2025-06-01",
+                "expiration_date": "2026-05-31"
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_survey_orders",
+      "goal": "Read exported survey orders and discover pending survey-order drafts by policy.",
+      "behavior": "Optional policy_id filters by policy. Optional state DRAFT or EXPORTED filters by record state; omit to return both. Draft items include survey_order_id, state DRAFT, policy_id, vessel_id, owner_id, survey_type and due_date. Exported items include every wire key plus state EXPORTED. No pagination. Invalid state refuses with the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional held policy key to filter related survey orders.",
+          "nullable": true,
+          "name": "policy_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional DRAFT or EXPORTED; omit to return both.",
+          "enum": [
+            "DRAFT",
+            "EXPORTED"
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "survey_order_id": "SO-2026-0003",
+                "state": "EXPORTED",
+                "revision": 1,
+                "previous_revision": null,
+                "policy_id": "POL-2026-4412",
+                "vessel_id": "VSL-0107",
+                "owner_id": "OWN-0231",
+                "survey_type": "CONDITION_AND_VALUATION",
+                "due_date": "2026-05-01",
+                "ordered_at": "2026-04-02T15:00:00Z"
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_survey_reports",
+      "goal": "Read imported survey-report revisions, currentness and late-receipt flags for underwriting review.",
+      "behavior": "Optional survey_report_id returns all revisions for that business ID; optional survey_order_id filters reports fulfilling that order; optional current_only defaults false and returns only current revisions when true. Every item retains every wire key and adds is_current, received_at and late. No mutation and no pagination. Unknown filters return an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional SR-YYYY-#### key to return all its revisions.",
+          "nullable": true,
+          "name": "survey_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional survey-order key to filter fulfilling reports.",
+          "nullable": true,
+          "name": "survey_order_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Optional; defaults to false. When true, return only the highest revision held for each survey_report_id.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "survey_report_id": "SR-2026-0012",
+                "revision": 1,
+                "previous_revision": null,
+                "survey_order_id": "SO-2026-0003",
+                "survey_order_revision": 1,
+                "policy_id": "POL-2026-4412",
+                "vessel_id": "VSL-0107",
+                "survey_date": "2026-04-28",
+                "overall_condition": "FAIR",
+                "market_value_cents": 4800000,
+                "recommendation": "BIND_WITH_REQUIREMENTS",
+                "findings": [
+                  {
+                    "finding_code": "SHAFT_LOG_HOSE",
+                    "severity": "REQUIRED",
+                    "note": "Replace corroded shaft log hose before launch"
+                  }
+                ],
+                "surveyor_license": "ME-MI-1187",
+                "finalized_at": "2026-04-29T20:05:00Z",
+                "received_at": "2026-04-29T21:00:00Z",
+                "is_current": true,
+                "late": false
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    }
+  ]
+}

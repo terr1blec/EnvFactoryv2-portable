@@ -1,0 +1,1559 @@
+{
+  "name": "CoastlineColdChain",
+  "description": "CoastlineColdChain is the courier dispatch environment for Coastline Medical Courier. The dispatch coordinator imports versioned component shipments from NorthCoastBloodBank, records pickup and transport temperatures, exports versioned delivery confirmations to Seabrook Medical Center, and records delivery exceptions.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "ReceivedShipmentRevision",
+      "role": "Immutable courier copy of one Shipment wire version from NorthCoastBloodBank; the sole authority for which units the courier may handle for the named order version.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_component_shipment; never edited. Later versions append only when they name the current prior version and keep order_id, order_version, hospital_id and courier_id fixed. Currentness is the highest version per shipment_id, not arrival time. Read by list_received_shipments, record_pickup, create_delivery_confirmation_draft, record_delivery_exception and export_delivery_confirmation.",
+      "fields": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Business identifier of the shipment wire."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer revision, starting at 1 and increasing by 1 for each correction."
+        },
+        {
+          "name": "predecessor",
+          "type": "object",
+          "description": "Null on version 1; otherwise an object with shipment_id and version naming the immediately prior version of the same shipment."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Hospital component order identifier that this shipment fulfills; fixed under all versions of the shipment_id."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Version of the hospital component order that this shipment fulfills; fixed under all versions of the shipment_id."
+        },
+        {
+          "name": "hospital_id",
+          "type": "string",
+          "description": "Receiving hospital facility code; SMC-SEABROOK in this scope, fixed under all versions of the shipment_id."
+        },
+        {
+          "name": "courier_id",
+          "type": "string",
+          "description": "Courier facility code; must be CCC-DISPATCH, fixed under all versions of the shipment_id."
+        },
+        {
+          "name": "packed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant when the blood center packed the shipment."
+        },
+        {
+          "name": "total_units",
+          "type": "integer",
+          "description": "Integer count of component units; must equal the length of components."
+        },
+        {
+          "name": "components",
+          "type": "array",
+          "description": "Array of component objects, each with unit_id string, product_code RBC|FFP|PLT, abo_rh A+|A-|B+|B-|AB+|AB-|O+|O-, expiration_date YYYY-MM-DD in America/Los_Angeles, and storage_temp_c number in degrees Celsius."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Producer shipment status: PACKED, IN_TRANSIT, DELIVERED, CANCELLED or EXCEPTION."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC instant when the courier stored this revision; not part of the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived true only for the highest version received for this shipment_id."
+        }
+      ]
+    },
+    {
+      "name": "CustodyRecord",
+      "role": "Records that physical custody began for exactly the units in a shipment version, with the handover seal observation and baseline temperature.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_pickup; immutable. Read by list_custody_records, record_transport_temperature, record_delivery_exception and create_delivery_confirmation_draft.",
+      "fields": [
+        {
+          "name": "pickup_id",
+          "type": "string",
+          "description": "Local custody record identifier issued by record_pickup."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Shipment identifier whose units were picked up."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Shipment revision that was current when custody began."
+        },
+        {
+          "name": "picked_up_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant of physical pickup."
+        },
+        {
+          "name": "units_taken",
+          "type": "integer",
+          "description": "Integer count of units physically taken; must equal the selected shipment revision total_units."
+        },
+        {
+          "name": "container_seal_intact",
+          "type": "boolean",
+          "description": "Whether the validated container seal was intact at handover; false makes the later delivery condition REJECTED."
+        },
+        {
+          "name": "baseline_temp_c",
+          "type": "number",
+          "description": "Handover temperature in degrees Celsius, used as the first reading in the effective temperature series."
+        }
+      ]
+    },
+    {
+      "name": "TransportTemperatureLog",
+      "role": "Append-only courier temperature readings in transit; effective readings determine delivery confirmation minimum, maximum and condition.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_transport_temperature. A wrong reading is not edited: a later log names it in supersedes_log_id, the old log receives superseded_by_log_id, and only logs without superseded_by_log_id are effective. Read by list_temperature_logs and consumed by create_delivery_confirmation_draft and prepare_delivery_confirmation_correction.",
+      "fields": [
+        {
+          "name": "log_id",
+          "type": "string",
+          "description": "Local identifier of the temperature reading."
+        },
+        {
+          "name": "pickup_id",
+          "type": "string",
+          "description": "Custody record this reading belongs to."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Shipment identifier copied from the custody record for lookup."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Shipment revision copied from the custody record for lookup."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the reading was taken."
+        },
+        {
+          "name": "temperature_c",
+          "type": "number",
+          "description": "Transport temperature in degrees Celsius, stored at the supplied precision."
+        },
+        {
+          "name": "supersedes_log_id",
+          "type": "string",
+          "description": "Optional identifier of the same pickup's effective log that this reading replaces; omitted for a normal append."
+        },
+        {
+          "name": "superseded_by_log_id",
+          "type": "string",
+          "description": "Optional identifier of the later log that replaced this reading; omitted while this reading is effective."
+        },
+        {
+          "name": "effective",
+          "type": "boolean",
+          "description": "Derived true only when superseded_by_log_id is absent."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryConfirmationDraft",
+      "role": "Unsent courier working revision that previews the full DeliveryConfirmation wire before export.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_delivery_confirmation_draft, prepare_delivery_confirmation_correction or prepare_delivery_confirmation_void. NEW and CORRECTION drafts may be updated or discarded; VOID drafts are export-only. Consumed by export_delivery_confirmation. A never-exported NEW draft releases its delivery_id when discarded.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local working identifier, not part of the wire."
+        },
+        {
+          "name": "draft_kind",
+          "type": "string",
+          "description": "NEW, CORRECTION or VOID."
+        },
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Courier-issued delivery business identifier; previewed in the wire and kept across correction versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Wire version that would be exported; 1 for a new delivery, current plus 1 for correction or void."
+        },
+        {
+          "name": "predecessor",
+          "type": "object",
+          "description": "Null for version 1; otherwise an object with delivery_id and version naming the immediately prior exported version."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Shipment identifier copied from the selected current shipment revision."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Current shipment revision being confirmed."
+        },
+        {
+          "name": "hospital_id",
+          "type": "string",
+          "description": "Receiving hospital facility code copied from the shipment; SMC-SEABROOK."
+        },
+        {
+          "name": "courier_id",
+          "type": "string",
+          "description": "Courier facility code copied from the shipment; CCC-DISPATCH."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant of delivery; fixed under one delivery_id after export."
+        },
+        {
+          "name": "temperature_min_c",
+          "type": "number",
+          "description": "Derived exact minimum of baseline and effective logs up to delivered_at, in degrees Celsius."
+        },
+        {
+          "name": "temperature_max_c",
+          "type": "number",
+          "description": "Derived exact maximum of baseline and effective logs up to delivered_at, in degrees Celsius."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "Derived ACCEPTABLE, EXCURSION or REJECTED from seal, open reject exceptions and transport bands."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Wire status: DELIVERED for NEW and CORRECTION drafts, VOID for void drafts."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC instant the draft was created."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryConfirmationRevision",
+      "role": "Immutable exported DeliveryConfirmation wire history sent to SeabrookTransfusion, including corrections and terminal VOID withdrawals.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_delivery_confirmation; never edited. Currentness is the highest version per delivery_id, not arrival time. A VOID revision is terminal and cannot become current again. Read by list_delivery_confirmations and used to compute local shipment state and evidence_current.",
+      "fields": [
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Delivery business identifier kept across correction and void versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Exported wire version, starting at 1 and increasing by 1."
+        },
+        {
+          "name": "predecessor",
+          "type": "object",
+          "description": "Null on version 1; otherwise an object with delivery_id and version naming the immediately prior exported version."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Shipment identifier; fixed under this delivery_id."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Shipment revision confirmed; fixed under this delivery_id."
+        },
+        {
+          "name": "hospital_id",
+          "type": "string",
+          "description": "Receiving hospital facility code; fixed under this delivery_id."
+        },
+        {
+          "name": "courier_id",
+          "type": "string",
+          "description": "Courier facility code; fixed under this delivery_id."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC delivery instant; fixed under this delivery_id."
+        },
+        {
+          "name": "temperature_min_c",
+          "type": "number",
+          "description": "Exported minimum transport temperature in degrees Celsius."
+        },
+        {
+          "name": "temperature_max_c",
+          "type": "number",
+          "description": "Exported maximum transport temperature in degrees Celsius."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "Exported ACCEPTABLE, EXCURSION or REJECTED condition."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Exported DELIVERED or VOID status."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC instant the revision was exported; not part of the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived true only for the highest version exported for this delivery_id."
+        },
+        {
+          "name": "evidence_current",
+          "type": "boolean",
+          "description": "Derived flag: false when a DELIVERED revision's shipment_version is no longer current or its condition/temperature values differ from current effective evidence; VOID revisions report true."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryExceptionRecord",
+      "role": "Courier-local record of a delivery problem; reject kinds drive REJECTED condition and all records remain auditable.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_delivery_exception and voided by void_delivery_exception. OPEN exceptions of kinds SEAL_BREACH, REFUSAL, MISSING_UNITS and WRONG_DESTINATION make a draft or correction condition REJECTED. Read by list_delivery_exceptions. Never changes an imported shipment wire or an exported confirmation.",
+      "fields": [
+        {
+          "name": "exception_id",
+          "type": "string",
+          "description": "Local exception identifier."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Shipment identifier the exception concerns."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Current shipment revision against which the exception was recorded."
+        },
+        {
+          "name": "exception_kind",
+          "type": "string",
+          "description": "DELAY, SEAL_BREACH, TEMPERATURE_EXCURSION, REFUSAL, MISSING_UNITS or WRONG_DESTINATION."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the problem was observed."
+        },
+        {
+          "name": "affected_units",
+          "type": "array",
+          "description": "Non-empty array of unit_id strings drawn from the current shipment revision."
+        },
+        {
+          "name": "narrative",
+          "type": "string",
+          "description": "Required operator explanation retained for local audit and readback."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN or VOID."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Optional ISO 8601 UTC instant when the exception was voided; omitted while OPEN."
+        }
+      ]
+    },
+    {
+      "name": "ShipmentCustodyState",
+      "role": "Derived local custody state for a shipment, exposed with received shipment readback; never a wire and never caller-set.",
+      "visibility": "indirect",
+      "lifecycle": "Computed on read by list_received_shipments from the current received revision, custody records, OPEN exceptions and current exported confirmations. CANCELLED takes precedence; otherwise EXCEPTION for an open exception or false seal, DELIVERED for a non-voided current DELIVERED confirmation on the current shipment version, IN_TRANSIT when any custody record exists, and PACKED otherwise.",
+      "fields": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Shipment whose custody state is being computed."
+        },
+        {
+          "name": "current_version",
+          "type": "integer",
+          "description": "Highest received shipment version."
+        },
+        {
+          "name": "local_state",
+          "type": "string",
+          "description": "PACKED, IN_TRANSIT, DELIVERED, EXCEPTION or CANCELLED as derived from local records."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceData",
+      "role": "Static shared facility, courier, product, ABO/Rh, transport-band and storage-band rows used for import validation and condition derivation.",
+      "visibility": "direct",
+      "lifecycle": "Read-only via get_reference_data. Transport bands drive condition; storage bands are labelled separately and are never used as transport limits.",
+      "fields": [
+        {
+          "name": "facilities",
+          "type": "array",
+          "description": "Array of facility objects with facility_id, name and role; includes NCB-EUREKA and SMC-SEABROOK."
+        },
+        {
+          "name": "couriers",
+          "type": "array",
+          "description": "Array of courier objects with courier_id and name; includes CCC-DISPATCH."
+        },
+        {
+          "name": "product_codes",
+          "type": "array",
+          "description": "Array of allowed product code strings: RBC, FFP, PLT."
+        },
+        {
+          "name": "abo_rh_codes",
+          "type": "array",
+          "description": "Array of allowed ABO/Rh strings: A+, A-, B+, B-, AB+, AB-, O+, O-."
+        },
+        {
+          "name": "transport_bands",
+          "type": "array",
+          "description": "Array of transport band objects with product_code, optional lower_bound_c, optional upper_bound_c and basis TRANSPORT."
+        },
+        {
+          "name": "storage_bands",
+          "type": "array",
+          "description": "Array of storage band objects with product_code, optional lower_bound_c, optional upper_bound_c and basis STORAGE; informational only."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_delivery_confirmation_draft",
+      "goal": "Create an unsent first-version DeliveryConfirmation draft with a courier-issued delivery_id, deriving temperatures and condition from pickup and effective transport evidence.",
+      "behavior": "Requires shipment_id and shipment_version to be the current received revision, status not CANCELLED, and a usable custody record. The exact current-version custody is preferred; otherwise the most recent custody record for the shipment_id is usable only when its shipment version has the identical unit_id set. delivered_at must be at or after the selected picked_up_at and not later than current_time. Assigns a new delivery_id and draft_id, version 1, predecessor null, hospital_id and courier_id from the shipment, status DELIVERED. temperature_min_c and temperature_max_c are the exact no-rounding minimum and maximum of baseline_temp_c and all effective logs with recorded_at at or before delivered_at. condition is REJECTED when the selected custody seal is false or any OPEN exception for the current shipment version is SEAL_BREACH, REFUSAL, MISSING_UNITS or WRONG_DESTINATION; otherwise EXCURSION when any included reading is outside the product transport band, where RBC is 1 to 10 inclusive, PLT is 20 to 24 inclusive, and FFP is -18 or colder with any value above -18 outside; otherwise ACCEPTABLE. Returns draft_id, draft_kind NEW, and the full 12-key wire preview. Refuses with no write when shipment is not current, CANCELLED, unpicked, or times are invalid. Contrast: with an RBC pickup baseline 4.0 C, a log of 11.0 C makes the draft EXCURSION with maximum 11.0; recording a superseding log of 5.0 C and calling update_delivery_confirmation_draft makes the same draft ACCEPTABLE with maximum 5.0, while list_temperature_logs still shows the 11.0 C log with superseded_by_log_id and export uses only the effective series.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shipment identifier from a received shipment.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current received shipment version being delivered.",
+          "name": "shipment_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC delivery instant; at or after the selected pickup and not later than current time.",
+          "name": "delivered_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DF-2026-0311",
+            "draft_kind": "NEW",
+            "preview": {
+              "delivery_id": "DL-2026-0311",
+              "version": 1,
+              "predecessor": null,
+              "shipment_id": "SH-2026-0311",
+              "shipment_version": 1,
+              "hospital_id": "SMC-SEABROOK",
+              "courier_id": "CCC-DISPATCH",
+              "delivered_at": "2026-07-21T17:05:00Z",
+              "temperature_min_c": 3.1,
+              "temperature_max_c": 5.4,
+              "condition": "ACCEPTABLE",
+              "status": "DELIVERED"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_delivery_confirmation_draft",
+      "goal": "Discard an unsent draft and release a never-exported delivery_id for reuse.",
+      "behavior": "Requires draft_id of an unsent draft. Deletes the draft. If draft_kind is NEW and no revision has ever been exported under its delivery_id, that delivery_id is released for reuse by a later create_delivery_confirmation_draft. Correction and VOID drafts keep their delivery_id because it already has exported history. Returns draft_id, delivery_id, discarded true and delivery_id_released boolean. Refuses with no write if the draft is missing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Unsent draft identifier from any draft creation tool or list_delivery_confirmation_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DF-2026-0311",
+            "delivery_id": "DL-2026-0311",
+            "discarded": true,
+            "delivery_id_released": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_delivery_confirmation",
+      "goal": "Export the complete current DeliveryConfirmation wire to SeabrookTransfusion, including first issues, corrections and terminal VOID withdrawals, through the declared handoff edge.",
+      "behavior": "Requires draft_id of an unsent NEW, CORRECTION or VOID draft. NEW revalidates that shipment_id and shipment_version are the current received revision, status is not CANCELLED, a usable custody record exists, and delivered_at is at or after pickup and not later than current_time; it recomputes temperatures and condition from current effective evidence and exports version 1 with predecessor null and status DELIVERED. CORRECTION requires the current exported revision for delivery_id to equal the draft predecessor, have status DELIVERED, and have version equal to draft version minus 1; it recomputes temperatures and condition up to the fixed delivered_at and exports DELIVERED. VOID requires the current revision to equal the draft predecessor and be DELIVERED; it exports the draft's copied fields with status VOID. On success appends an immutable revision with exported_at equal to current_time and deletes the draft. Returns exactly the 12-key wire object and no local metadata. Refuses with no write when the draft is missing, a version already exists, the draft is stale relative to the current revision, shipment is not current or CANCELLED, or a VOID would revive a voided delivery. Contrast: after SH-2026-0311 version 2 CANCELLED is imported, create_delivery_confirmation_draft for shipment_version 1 refuses as SHIPMENT_VERSION_NOT_CURRENT and does not retarget the draft to version 2.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Unsent draft identifier from create_delivery_confirmation_draft, prepare_delivery_confirmation_correction or prepare_delivery_confirmation_void.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DL-2026-0311",
+            "version": 1,
+            "predecessor": null,
+            "shipment_id": "SH-2026-0311",
+            "shipment_version": 1,
+            "hospital_id": "SMC-SEABROOK",
+            "courier_id": "CCC-DISPATCH",
+            "delivered_at": "2026-07-21T17:05:00Z",
+            "temperature_min_c": 3.1,
+            "temperature_max_c": 5.4,
+            "condition": "ACCEPTABLE",
+            "status": "DELIVERED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Read the shared facility, courier, product, ABO/Rh, transport-band and storage-band reference rows used for import validation and condition derivation.",
+      "behavior": "Returns facilities, couriers, product_codes, abo_rh_codes, transport_bands and storage_bands. transport_bands carry product_code, optional lower_bound_c, optional upper_bound_c and basis TRANSPORT. storage_bands carry basis STORAGE and are never used by condition derivation. Read-only.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "facilities": [
+              {
+                "facility_id": "NCB-EUREKA",
+                "name": "North Coast Blood Center, Eureka",
+                "role": "PRODUCER"
+              },
+              {
+                "facility_id": "SMC-SEABROOK",
+                "name": "Seabrook Medical Center transfusion service",
+                "role": "RECIPIENT"
+              }
+            ],
+            "couriers": [
+              {
+                "courier_id": "CCC-DISPATCH",
+                "name": "Coastline Medical Courier"
+              }
+            ],
+            "product_codes": [
+              "RBC",
+              "FFP",
+              "PLT"
+            ],
+            "abo_rh_codes": [
+              "A+",
+              "A-",
+              "B+",
+              "B-",
+              "AB+",
+              "AB-",
+              "O+",
+              "O-"
+            ],
+            "transport_bands": [
+              {
+                "product_code": "RBC",
+                "lower_bound_c": 1,
+                "upper_bound_c": 10,
+                "basis": "TRANSPORT"
+              },
+              {
+                "product_code": "FFP",
+                "upper_bound_c": -18,
+                "basis": "TRANSPORT"
+              },
+              {
+                "product_code": "PLT",
+                "lower_bound_c": 20,
+                "upper_bound_c": 24,
+                "basis": "TRANSPORT"
+              }
+            ],
+            "storage_bands": [
+              {
+                "product_code": "RBC",
+                "lower_bound_c": 1,
+                "upper_bound_c": 6,
+                "basis": "STORAGE"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_component_shipment",
+      "goal": "Receive one complete versioned Shipment wire from NorthCoastBloodBank and store it as an immutable courier copy; this is the only way a shipment enters CoastlineColdChain.",
+      "behavior": "Accepts exactly the shared Shipment wire keys as top-level parameters and no extra wire fields. Validates courier_id CCC-DISPATCH, hospital_id SMC-SEABROOK, product and ABO/Rh codes in the reference catalogs, total_units equal to the components length, packed_at as an ISO 8601 UTC instant not later than current_time, and every component with unit_id, product_code, abo_rh, expiration_date as an America/Los_Angeles calendar date, and storage_temp_c. For version 1 predecessor must be null; for version greater than 1 predecessor must name the immediately prior version of the same shipment_id and must equal the current received version, with order_id, order_version, hospital_id and courier_id unchanged from that prior version. An existing shipment_id plus version is an exact duplicate and is refused without writes. On success appends one immutable revision with received_at equal to current_time; currentness is highest version, never arrival time. Returns exactly the stored 12-key wire object and no local receipt metadata. Refusals use the shared envelope and leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shipment business identifier, for example SH-2026-0311.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Shipment revision integer starting at 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "None on version 1; otherwise {\"shipment_id\": shipment_id, \"version\": version - 1} naming the immediately prior version.",
+          "nullable": true,
+          "name": "predecessor",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hospital component order identifier this shipment fulfills.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of that hospital component order.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receiving facility code; must be SMC-SEABROOK.",
+          "name": "hospital_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Courier facility code; must be CCC-DISPATCH.",
+          "name": "courier_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC instant the blood center packed the shipment; not later than current time.",
+          "name": "packed_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer unit count; must equal the number of components.",
+          "name": "total_units",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list of {\"unit_id\", \"product_code\", \"abo_rh\", \"expiration_date\", \"storage_temp_c\"} objects. product_code is RBC, FFP or PLT; abo_rh is one of the eight shared codes; expiration_date is an America/Los_Angeles YYYY-MM-DD date; storage_temp_c is degrees Celsius.",
+          "items": {
+            "type": "object"
+          },
+          "name": "components",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer status PACKED, IN_TRANSIT, DELIVERED, CANCELLED or EXCEPTION.",
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_id": "SH-2026-0311",
+            "version": 1,
+            "predecessor": null,
+            "order_id": "BO-2026-0203",
+            "order_version": 1,
+            "hospital_id": "SMC-SEABROOK",
+            "courier_id": "CCC-DISPATCH",
+            "packed_at": "2026-07-21T14:20:00Z",
+            "total_units": 2,
+            "components": [
+              {
+                "unit_id": "U-2026-0417-RBC",
+                "product_code": "RBC",
+                "abo_rh": "O+",
+                "expiration_date": "2026-08-24",
+                "storage_temp_c": 4.0
+              },
+              {
+                "unit_id": "U-2026-0421-RBC",
+                "product_code": "RBC",
+                "abo_rh": "O+",
+                "expiration_date": "2026-08-28",
+                "storage_temp_c": 4.0
+              }
+            ],
+            "status": "PACKED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_SHIPMENT_VERSION",
+              "message": "Shipment SH-2026-0311 version 1 has already been received.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_custody_records",
+      "goal": "Read pickup and custody records retaining the picked-up shipment version, unit count, seal observation, baseline temperature and pickup time.",
+      "behavior": "Returns custody records filtered by pickup_id, shipment_id and shipment_version, newest pickup first. Each item has pickup_id, shipment_id, shipment_version, picked_up_at, units_taken, container_seal_intact and baseline_temp_c. The envelope is items, total, limit and offset. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional custody record identifier filter.",
+          "nullable": true,
+          "name": "pickup_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional shipment identifier filter.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional shipment version filter.",
+          "nullable": true,
+          "name": "shipment_version",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "pickup_id": "PK-2026-0311",
+                "shipment_id": "SH-2026-0311",
+                "shipment_version": 1,
+                "picked_up_at": "2026-07-21T14:35:00Z",
+                "units_taken": 2,
+                "container_seal_intact": true,
+                "baseline_temp_c": 4.0
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_confirmation_drafts",
+      "goal": "Read unsent NEW, CORRECTION and VOID drafts with their exact full wire preview so draft identity and derived values can be verified before export.",
+      "behavior": "Returns drafts filtered by draft_id, delivery_id, shipment_id and draft_kind, newest created first. Each item has draft_id, draft_kind, created_at and preview containing all 12 wire keys exactly as they would be exported. The envelope is items, total, limit and offset. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional draft identifier filter.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional delivery identifier filter.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional shipment identifier filter.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional draft kind filter: NEW, CORRECTION or VOID.",
+          "nullable": true,
+          "name": "draft_kind",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "draft_id": "DF-2026-0311",
+                "draft_kind": "NEW",
+                "created_at": "2026-07-21T17:06:00Z",
+                "preview": {
+                  "delivery_id": "DL-2026-0311",
+                  "version": 1,
+                  "predecessor": null,
+                  "shipment_id": "SH-2026-0311",
+                  "shipment_version": 1,
+                  "hospital_id": "SMC-SEABROOK",
+                  "courier_id": "CCC-DISPATCH",
+                  "delivered_at": "2026-07-21T17:05:00Z",
+                  "temperature_min_c": 3.1,
+                  "temperature_max_c": 5.4,
+                  "condition": "ACCEPTABLE",
+                  "status": "DELIVERED"
+                }
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_confirmations",
+      "goal": "Read exported DeliveryConfirmation revisions with every wire field, export time, currentness and a flag when later evidence or a later shipment version makes the revision stale.",
+      "behavior": "Returns exported revisions filtered by delivery_id, shipment_id, shipment_version, status, condition and current_only. Each item contains all 12 wire keys exactly as exported plus exported_at, is_current as the highest version per delivery_id, and evidence_current. For a DELIVERED item evidence_current is true only when its shipment_version is still the current received version and its condition and temperature values still equal what current effective evidence up to delivered_at would derive; VOID items report true. Newest exported first. The envelope is items, total, limit and offset. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional delivery identifier filter.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional shipment identifier filter.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional shipment version filter.",
+          "nullable": true,
+          "name": "shipment_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: DELIVERED or VOID.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional condition filter: ACCEPTABLE, EXCURSION or REJECTED.",
+          "nullable": true,
+          "name": "condition",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "If true, only the highest exported version per delivery_id; if false, all exported revisions. Defaults to true.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "delivery_id": "DL-2026-0311",
+                "version": 1,
+                "predecessor": null,
+                "shipment_id": "SH-2026-0311",
+                "shipment_version": 1,
+                "hospital_id": "SMC-SEABROOK",
+                "courier_id": "CCC-DISPATCH",
+                "delivered_at": "2026-07-21T17:05:00Z",
+                "temperature_min_c": 3.1,
+                "temperature_max_c": 5.4,
+                "condition": "ACCEPTABLE",
+                "status": "DELIVERED",
+                "exported_at": "2026-07-21T17:06:00Z",
+                "is_current": true,
+                "evidence_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_exceptions",
+      "goal": "Read courier-local delivery exception records and their OPEN or VOID status so condition derivation and correction history are visible.",
+      "behavior": "Returns exceptions filtered by exception_id, shipment_id, shipment_version, exception_kind and status, newest observed first. Each item has exception_id, shipment_id, shipment_version, exception_kind, observed_at, affected_units, narrative, status and optional voided_at. The envelope is items, total, limit and offset. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exception identifier filter.",
+          "nullable": true,
+          "name": "exception_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional shipment identifier filter.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional shipment version filter.",
+          "nullable": true,
+          "name": "shipment_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional kind filter: DELAY, SEAL_BREACH, TEMPERATURE_EXCURSION, REFUSAL, MISSING_UNITS or WRONG_DESTINATION.",
+          "nullable": true,
+          "name": "exception_kind",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: OPEN or VOID.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "exception_id": "EX-2026-0311",
+                "shipment_id": "SH-2026-0311",
+                "shipment_version": 1,
+                "exception_kind": "REFUSAL",
+                "observed_at": "2026-07-21T17:10:00Z",
+                "affected_units": [
+                  "U-2026-0417-RBC",
+                  "U-2026-0421-RBC"
+                ],
+                "narrative": "Dock refused shipment.",
+                "status": "OPEN"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_shipments",
+      "goal": "Read imported Shipment revisions with every wire field, receipt time, currentness and derived local custody state.",
+      "behavior": "Returns a paginated list filtered by shipment_id, order_id, status and current_only. Each item contains all 12 wire keys exactly as received plus received_at as an ISO 8601 UTC instant, is_current as the highest version per shipment_id, and local_state computed as CANCELLED when the current revision is CANCELLED; otherwise EXCEPTION for an OPEN exception on the current version or a false seal in any custody record for the shipment; otherwise DELIVERED for a non-voided current DELIVERED confirmation on the current shipment version; otherwise IN_TRANSIT when any custody record exists for the shipment; otherwise PACKED. Newest received first. The envelope is items, total, limit and offset. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional shipment identifier filter.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional hospital component order identifier filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional producer status filter: PACKED, IN_TRANSIT, DELIVERED, CANCELLED or EXCEPTION.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "If true, only the highest received version per shipment_id; if false, every received revision. Defaults to true.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "shipment_id": "SH-2026-0311",
+                "version": 1,
+                "predecessor": null,
+                "order_id": "BO-2026-0203",
+                "order_version": 1,
+                "hospital_id": "SMC-SEABROOK",
+                "courier_id": "CCC-DISPATCH",
+                "packed_at": "2026-07-21T14:20:00Z",
+                "total_units": 2,
+                "components": [
+                  {
+                    "unit_id": "U-2026-0417-RBC",
+                    "product_code": "RBC",
+                    "abo_rh": "O+",
+                    "expiration_date": "2026-08-24",
+                    "storage_temp_c": 4.0
+                  },
+                  {
+                    "unit_id": "U-2026-0421-RBC",
+                    "product_code": "RBC",
+                    "abo_rh": "O+",
+                    "expiration_date": "2026-08-28",
+                    "storage_temp_c": 4.0
+                  }
+                ],
+                "status": "PACKED",
+                "received_at": "2026-07-21T14:22:00Z",
+                "is_current": true,
+                "local_state": "PACKED"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_temperature_logs",
+      "goal": "Read transport temperature logs, including superseded readings and replacement links, so the effective series behind a delivery confirmation is auditable.",
+      "behavior": "Returns logs filtered by pickup_id, shipment_id, shipment_version and include_superseded. Each item has log_id, pickup_id, shipment_id, shipment_version, recorded_at, temperature_c, optional supersedes_log_id, optional superseded_by_log_id, and effective true only when superseded_by_log_id is absent. Newest recorded first. The envelope is items, total, limit and offset. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional custody record identifier filter.",
+          "nullable": true,
+          "name": "pickup_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional shipment identifier filter.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional shipment version filter.",
+          "nullable": true,
+          "name": "shipment_version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "If true, include superseded readings; if false, only effective readings. Defaults to true.",
+          "name": "include_superseded",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "log_id": "TL-2026-0311-02",
+                "pickup_id": "PK-2026-0311",
+                "shipment_id": "SH-2026-0311",
+                "shipment_version": 1,
+                "recorded_at": "2026-07-21T15:05:00Z",
+                "temperature_c": 5.0,
+                "supersedes_log_id": "TL-2026-0311-01",
+                "effective": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_delivery_confirmation_correction",
+      "goal": "Create or refresh an unsent next-version correction draft for an already exported DELIVERED confirmation, keeping delivery_id and fixed delivery identity.",
+      "behavior": "Requires delivery_id with an exported current revision whose status is DELIVERED. Refuses if current is VOID or if an unsent VOID draft exists. If no correction draft exists, creates one with version equal to current version plus 1, predecessor naming the current version, same shipment_id, shipment_version, hospital_id, courier_id and delivered_at, and status DELIVERED. Recomputes temperature_min_c, temperature_max_c and condition from the effective evidence up to the fixed delivered_at. If an unsent correction draft already exists, refreshes its derived values and returns it. Fixed fields cannot be changed in this draft; a wrong shipment_id, shipment_version, hospital_id or delivered_at requires prepare_delivery_confirmation_void plus a new delivery_id. Returns draft_id, draft_kind CORRECTION, and the full 12-key wire preview.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exported delivery identifier from export_delivery_confirmation or list_delivery_confirmations.",
+          "name": "delivery_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DF-2026-0312",
+            "draft_kind": "CORRECTION",
+            "preview": {
+              "delivery_id": "DL-2026-0311",
+              "version": 2,
+              "predecessor": {
+                "delivery_id": "DL-2026-0311",
+                "version": 1
+              },
+              "shipment_id": "SH-2026-0311",
+              "shipment_version": 1,
+              "hospital_id": "SMC-SEABROOK",
+              "courier_id": "CCC-DISPATCH",
+              "delivered_at": "2026-07-21T17:05:00Z",
+              "temperature_min_c": 3.1,
+              "temperature_max_c": 5.4,
+              "condition": "ACCEPTABLE",
+              "status": "DELIVERED"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_delivery_confirmation_void",
+      "goal": "Create an unsent next-version VOID draft that withdraws an exported DELIVERED confirmation without reusing its delivery_id for a new physical delivery.",
+      "behavior": "Requires delivery_id with an exported current revision whose status is DELIVERED. Refuses if current is already VOID or if an unsent correction draft exists. Creates or returns a VOID draft with version equal to current version plus 1, predecessor naming the current version, and all wire fields copied from the current revision including shipment_id, shipment_version, hospital_id, courier_id, delivered_at, temperature_min_c, temperature_max_c and condition, with status VOID. VOID drafts are not updatable; they may be exported or discarded. Returns draft_id, draft_kind VOID, and the full 12-key wire preview.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exported delivery identifier from export_delivery_confirmation or list_delivery_confirmations.",
+          "name": "delivery_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DF-2026-0313",
+            "draft_kind": "VOID",
+            "preview": {
+              "delivery_id": "DL-2026-0311",
+              "version": 2,
+              "predecessor": {
+                "delivery_id": "DL-2026-0311",
+                "version": 1
+              },
+              "shipment_id": "SH-2026-0311",
+              "shipment_version": 1,
+              "hospital_id": "SMC-SEABROOK",
+              "courier_id": "CCC-DISPATCH",
+              "delivered_at": "2026-07-21T17:05:00Z",
+              "temperature_min_c": 3.1,
+              "temperature_max_c": 5.4,
+              "condition": "ACCEPTABLE",
+              "status": "VOID"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_exception",
+      "goal": "Record a courier-local delivery problem against the current shipment version; reject kinds drive REJECTED condition and all kinds remain auditable.",
+      "behavior": "Requires shipment_id and shipment_version to be the current received revision. Requires at least one custody record for the shipment_id; observed_at must be at or after the latest such picked_up_at and not later than current_time. affected_units must be a non-empty subset of unit_id values in the current shipment revision. exception_kind is one of DELAY, SEAL_BREACH, TEMPERATURE_EXCURSION, REFUSAL, MISSING_UNITS or WRONG_DESTINATION. TEMPERATURE_EXCURSION requires at least one effective baseline or log reading at or before observed_at outside the transport band of an affected product. Creates an OPEN exception with generated exception_id, narrative and status OPEN, and returns it. Does not alter the imported shipment wire or any exported confirmation. Refuses with no write on invalid time, unit, kind or missing temperature evidence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shipment identifier from a received shipment.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current received shipment version the exception concerns.",
+          "name": "shipment_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELAY, SEAL_BREACH, TEMPERATURE_EXCURSION, REFUSAL, MISSING_UNITS or WRONG_DESTINATION.",
+          "name": "exception_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC instant the problem was observed; at or after the latest pickup for the shipment and not later than current time.",
+          "name": "observed_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list of unit_id strings from the current shipment version.",
+          "items": {
+            "type": "string"
+          },
+          "name": "affected_units",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required operator explanation of the delivery problem.",
+          "name": "narrative",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exception_id": "EX-2026-0311",
+            "shipment_id": "SH-2026-0311",
+            "shipment_version": 1,
+            "exception_kind": "REFUSAL",
+            "observed_at": "2026-07-21T17:10:00Z",
+            "affected_units": [
+              "U-2026-0417-RBC",
+              "U-2026-0421-RBC"
+            ],
+            "narrative": "Dock refused shipment.",
+            "status": "OPEN"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_pickup",
+      "goal": "Record physical pickup and the handover baseline temperature for exactly the units in an actionable current shipment version.",
+      "behavior": "Requires a received revision for shipment_id and shipment_version that is current and has status PACKED, with no custody record for the same shipment_id and shipment_version. Also refuses a pickup for a later version when an existing custody record for the same shipment_id already covers an identical unit_id set, because that custody is reused for the later version. picked_up_at must be at or after packed_at and not later than current_time; units_taken must equal total_units. On success creates an immutable custody record with generated pickup_id and returns it. A false container_seal_intact is recorded and later makes the delivery condition REJECTED; it does not block pickup. Does not change the imported shipment wire. Refuses with no write on missing, non-current, non-PACKED, already-picked, unit-count or time violations.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shipment identifier from an imported received shipment.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current received shipment version being picked up.",
+          "name": "shipment_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC pickup instant; at or after packed_at and not later than current time.",
+          "name": "picked_up_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer units physically taken; must equal the shipment total_units.",
+          "name": "units_taken",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the validated container seal was intact at handover.",
+          "name": "container_seal_intact",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Handover temperature in degrees Celsius.",
+          "name": "baseline_temp_c",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_id": "PK-2026-0311",
+            "shipment_id": "SH-2026-0311",
+            "shipment_version": 1,
+            "picked_up_at": "2026-07-21T14:35:00Z",
+            "units_taken": 2,
+            "container_seal_intact": true,
+            "baseline_temp_c": 4.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_transport_temperature",
+      "goal": "Append a transport temperature reading to an existing custody record; effective readings drive delivery confirmation minimum, maximum and condition.",
+      "behavior": "Requires pickup_id of an existing custody record. recorded_at must be strictly after picked_up_at and not later than current_time. Appends an immutable log with generated log_id. If supersedes_log_id is supplied, that log must belong to the same pickup and must not already be superseded; the old log receives superseded_by_log_id equal to the new log_id and the new log receives supersedes_log_id. Effective logs are those without superseded_by_log_id. No edit or delete. Refuses with no write when custody is missing, time is out of bounds, or the supersession target is invalid. Returns the appended log with effective true.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Custody record identifier returned by record_pickup.",
+          "name": "pickup_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC reading instant; strictly after picked_up_at and not later than current time.",
+          "name": "recorded_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Transport temperature in degrees Celsius.",
+          "name": "temperature_c",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional effective log of the same custody record that this corrected reading replaces; omit for a normal append.",
+          "nullable": true,
+          "name": "supersedes_log_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "log_id": "TL-2026-0311-02",
+            "pickup_id": "PK-2026-0311",
+            "shipment_id": "SH-2026-0311",
+            "shipment_version": 1,
+            "recorded_at": "2026-07-21T15:05:00Z",
+            "temperature_c": 5.0,
+            "supersedes_log_id": "TL-2026-0311-01",
+            "effective": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_delivery_confirmation_draft",
+      "goal": "Correct an unsent NEW draft's delivered_at or refresh a NEW or CORRECTION draft's derived temperatures and condition after new transport evidence.",
+      "behavior": "Requires draft_id of an unsent NEW or CORRECTION draft. For NEW, delivered_at may be changed and must be at or after the selected picked_up_at and not later than current_time; the draft's shipment_version must still be current. For CORRECTION, delivered_at is fixed and a differing value is refused; the draft's predecessor must still be the current exported revision. Recomputes temperature_min_c, temperature_max_c and condition from the current baseline, effective logs up to delivered_at, selected custody seal and OPEN reject exceptions. VOID drafts are immutable and refused. Returns the updated draft_id, draft_kind and full 12-key wire preview. Refuses with no write when the draft is missing, stale, VOID, or a new delivered_at is invalid.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Unsent draft identifier from create_delivery_confirmation_draft, prepare_delivery_confirmation_correction or list_delivery_confirmation_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional new ISO 8601 UTC delivery instant for a NEW draft only; omit to refresh derived values without changing the time.",
+          "nullable": true,
+          "name": "delivered_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DF-2026-0311",
+            "draft_kind": "NEW",
+            "preview": {
+              "delivery_id": "DL-2026-0311",
+              "version": 1,
+              "predecessor": null,
+              "shipment_id": "SH-2026-0311",
+              "shipment_version": 1,
+              "hospital_id": "SMC-SEABROOK",
+              "courier_id": "CCC-DISPATCH",
+              "delivered_at": "2026-07-21T17:05:00Z",
+              "temperature_min_c": 3.1,
+              "temperature_max_c": 5.0,
+              "condition": "ACCEPTABLE",
+              "status": "DELIVERED"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_delivery_exception",
+      "goal": "Void a mistaken local delivery exception so it no longer affects condition derivation.",
+      "behavior": "Requires exception_id of an OPEN exception. Sets status VOID and voided_at equal to current_time, then returns the updated record. Refuses with no write if the exception is missing or already VOID. Exported delivery confirmations are unchanged; a later correction draft recomputes condition from the remaining OPEN exceptions.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exception identifier returned by record_delivery_exception or list_delivery_exceptions.",
+          "name": "exception_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "exception_id": "EX-2026-0311",
+            "shipment_id": "SH-2026-0311",
+            "shipment_version": 1,
+            "exception_kind": "REFUSAL",
+            "observed_at": "2026-07-21T17:10:00Z",
+            "affected_units": [
+              "U-2026-0417-RBC",
+              "U-2026-0421-RBC"
+            ],
+            "narrative": "Dock refused shipment.",
+            "status": "VOID",
+            "voided_at": "2026-07-21T17:20:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

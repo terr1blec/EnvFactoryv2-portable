@@ -1,0 +1,1242 @@
+{
+  "name": "CallowayArchitects",
+  "description": "Architect-of-record certification desk for the Harborview monthly draw. The project architect imports Lakeside Builders' draw request, records a site observation, decides full, reduced, or rejected certification, and exports the versioned AIA G702-style certificate to Northgate Lending.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "DrawRequestVersion",
+      "role": "Received, immutable draw-request wire from LakesideBuilders; the authoritative certification input and source of the draw completed value and supporting application references.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_draw_request; the highest draw_version per draw_id is current, lower versions are retained, and WITHDRAWN is terminal for that draw_id. Read by list_draw_requests, consumed by prepare_certificate and prepare_certificate_correction, and required for export_certificate. Import validates schema, scheduled period, version chain and contract references but does not adjudicate arithmetic.",
+      "fields": [
+        {
+          "name": "draw_id",
+          "type": "string",
+          "description": "Business identifier scoped by project_id, from the wire; all versions of the same draw share it."
+        },
+        {
+          "name": "draw_version",
+          "type": "integer",
+          "description": "Integer version >= 1; the highest version received for a draw_id is current."
+        },
+        {
+          "name": "prior_version",
+          "type": "integer",
+          "description": "Nullable; null exactly at draw_version 1, otherwise the immediately preceding draw_version."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Fixed HRB-2026 from the wire."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Billing period start, YYYY-MM-DD in America/Chicago."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Billing period end, YYYY-MM-DD in America/Chicago; must match one scheduled monthly period."
+        },
+        {
+          "name": "requested_amount_cents",
+          "type": "integer",
+          "description": "USD cents requested; by source convention the sum of applications[].amount_cents, but not adjudicated at import."
+        },
+        {
+          "name": "retainage_cents",
+          "type": "integer",
+          "description": "USD cents of the GC draw retainage; used only to derive draw completed value = requested_amount_cents + retainage_cents."
+        },
+        {
+          "name": "applications",
+          "type": "array",
+          "description": "Supporting application references stored verbatim; each item has contract_id string, application_id string, application_version integer, and amount_cents integer USD cents. The architect receives no PA-* wire."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN; WITHDRAWN is terminal for the draw_id."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp from the wire; not after current_time."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived readback flag: true only for the highest draw_version received for the draw_id."
+        }
+      ]
+    },
+    {
+      "name": "SiteObservation",
+      "role": "Architect-owned evidence of a site visit and evaluation for a billing period; the required support for a certification representation and any reduction.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_site_observation; a replacement with supersedes_observation_id marks the prior ACTIVE record SUPERSEDED while retaining it for audit. An ACTIVE observation matching the draw period is required by prepare_certificate, prepare_certificate_correction and export_certificate; superseded observations remain readable but cannot support a new draft.",
+      "fields": [
+        {
+          "name": "observation_id",
+          "type": "string",
+          "description": "Local identifier assigned by record_site_observation."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "HRB-2026."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "SITE-001."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Billing period start this observation supports, YYYY-MM-DD America/Chicago."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Billing period end this observation supports, YYYY-MM-DD America/Chicago."
+        },
+        {
+          "name": "observation_date",
+          "type": "string",
+          "description": "Date of the site visit, YYYY-MM-DD America/Chicago; not before period_start and not after current_time's Chicago date."
+        },
+        {
+          "name": "observer_party_id",
+          "type": "string",
+          "description": "Fixed AR-001 Calloway Architects PA."
+        },
+        {
+          "name": "findings",
+          "type": "string",
+          "description": "Non-empty architect findings on progress and quality, including any stored materials or work not in place that support a reduction."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or SUPERSEDED; only ACTIVE observations can be a certificate basis."
+        },
+        {
+          "name": "supersedes_observation_id",
+          "type": "string",
+          "description": "Nullable; id of the ACTIVE observation this record replaces, or null for a new observation."
+        }
+      ]
+    },
+    {
+      "name": "CertificateDraft",
+      "role": "Unsent architect decision for a specific current draw version; editable until export, then converted into an immutable CertificateVersion.",
+      "visibility": "direct",
+      "lifecycle": "Created by prepare_certificate as version 1 or by prepare_certificate_correction as a higher version; edited by update_certificate_draft; removed by discard_certificate_draft; exported by export_certificate, which revalidates all evidence, writes an immutable CertificateVersion and removes the draft. Drafts never reach NorthgateLending.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local identifier assigned by prepare_certificate or prepare_certificate_correction."
+        },
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Business identifier the draft will use on export; a new id for version 1 or the existing id for a correction."
+        },
+        {
+          "name": "proposed_version",
+          "type": "integer",
+          "description": "Certificate version the draft will export as; 1 for a new certificate, current certificate_version + 1 for a correction."
+        },
+        {
+          "name": "prior_version",
+          "type": "integer",
+          "description": "Nullable; null for proposed_version 1, otherwise the current certificate_version being corrected."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "HRB-2026, derived from the draw."
+        },
+        {
+          "name": "draw_id",
+          "type": "string",
+          "description": "Draw request business identifier the draft certifies."
+        },
+        {
+          "name": "draw_version",
+          "type": "integer",
+          "description": "Draw request version the draft pins; it must remain current until export."
+        },
+        {
+          "name": "approved_completed_cents",
+          "type": "integer",
+          "description": "Computed completed value approved by the architect: draw completed value minus reduction_cents."
+        },
+        {
+          "name": "retainage_cents",
+          "type": "integer",
+          "description": "Computed 5% retainage on approved_completed_cents, rounded half-up on cents."
+        },
+        {
+          "name": "certified_amount_cents",
+          "type": "integer",
+          "description": "Computed approved_completed_cents minus retainage_cents."
+        },
+        {
+          "name": "reduction_cents",
+          "type": "integer",
+          "description": "Gross reduction from the draw's completed value, USD cents; 0 for full certification, full completed value for REJECTED."
+        },
+        {
+          "name": "reduction_reason",
+          "type": "string",
+          "description": "Nullable; null exactly when reduction_cents is 0, otherwise a non-empty written reason."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CERTIFIED, CERTIFIED_AS_REDUCED, or REJECTED, validated against reduction_cents."
+        },
+        {
+          "name": "certified_at",
+          "type": "string",
+          "description": "ISO 8601 UTC certification event; not after current_time and not before draw.submitted_at or observation_date."
+        },
+        {
+          "name": "basis_observation_id",
+          "type": "string",
+          "description": "ACTIVE SiteObservation used as the certification evidence."
+        }
+      ]
+    },
+    {
+      "name": "CertificateVersion",
+      "role": "Exported immutable certificate wire to NorthgateLending; the architect's versioned certification decision and amount.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_certificate; the highest certificate_version per certificate_id is current, lower versions are retained. CERTIFIED and CERTIFIED_AS_REDUCED may be corrected through prepare_certificate_correction and export_certificate with the same certificate_id; REJECTED is terminal and replacement requires a new certificate_id. Read by list_certificates; no tool edits an exported version.",
+      "fields": [
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Business identifier scoped by project_id; shared by its versions."
+        },
+        {
+          "name": "certificate_version",
+          "type": "integer",
+          "description": "Integer version >= 1; the highest exported version is current."
+        },
+        {
+          "name": "prior_version",
+          "type": "integer",
+          "description": "Nullable; null at version 1, otherwise the immediately preceding certificate_version."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "HRB-2026."
+        },
+        {
+          "name": "draw_id",
+          "type": "string",
+          "description": "Draw request business identifier certified."
+        },
+        {
+          "name": "draw_version",
+          "type": "integer",
+          "description": "Explicit draw request version certified."
+        },
+        {
+          "name": "approved_completed_cents",
+          "type": "integer",
+          "description": "Architect-approved completed value in USD cents."
+        },
+        {
+          "name": "retainage_cents",
+          "type": "integer",
+          "description": "Recalculated 5% retainage on approved_completed_cents, USD cents."
+        },
+        {
+          "name": "certified_amount_cents",
+          "type": "integer",
+          "description": "Net amount certified, approved_completed_cents minus retainage_cents."
+        },
+        {
+          "name": "reduction_cents",
+          "type": "integer",
+          "description": "Gross reduction from the draw's completed value, USD cents."
+        },
+        {
+          "name": "reduction_reason",
+          "type": "string",
+          "description": "Nullable; null exactly when reduction_cents is 0, otherwise the written reason."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CERTIFIED, CERTIFIED_AS_REDUCED, or REJECTED; REJECTED is terminal."
+        },
+        {
+          "name": "certified_at",
+          "type": "string",
+          "description": "ISO 8601 UTC certification event."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived readback flag: true only for the highest certificate_version for the certificate_id."
+        }
+      ]
+    },
+    {
+      "name": "ProjectReference",
+      "role": "Static project, site, party, retainage and draw-schedule lookup used to validate draw and observation periods and to supply certification context.",
+      "visibility": "indirect",
+      "lifecycle": "Static lookup read by list_reference_data; its draw_schedule validates import_draw_request and record_site_observation, and its party_ids and retainage_bps supply certification context. No tool creates or changes it.",
+      "fields": [
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "HRB-2026."
+        },
+        {
+          "name": "project_name",
+          "type": "string",
+          "description": "Harborview."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "SITE-001."
+        },
+        {
+          "name": "site_address",
+          "type": "string",
+          "description": "400 Quarry Street, Duluth, Minnesota, United States."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/Chicago; used for billing-period and observation-date boundaries."
+        },
+        {
+          "name": "retainage_bps",
+          "type": "integer",
+          "description": "500 basis points (5%) applied to approved completed work."
+        },
+        {
+          "name": "party_ids",
+          "type": "object",
+          "description": "Object mapping owner OWN-001, gc GC-001, subcontractor SUB-001, architect AR-001, lender LN-001, title_agent TI-001."
+        },
+        {
+          "name": "draw_schedule",
+          "type": "array",
+          "description": "14 monthly periods May 2026 through June 2027; each item has period_index integer, period_start YYYY-MM-DD, period_end YYYY-MM-DD. Used to validate periods without mapping draw_id to a period."
+        }
+      ]
+    },
+    {
+      "name": "ContractReference",
+      "role": "Static contract and schedule-of-values lookup for the GMP and subcontracts appearing in draw requests; used to validate application contract ids and provide reduction context.",
+      "visibility": "indirect",
+      "lifecycle": "Static lookup read by list_reference_data; import_draw_request validates applications[].contract_id against it and prepare_certificate uses contract context for the reduction reason. No tool creates or changes it.",
+      "fields": [
+        {
+          "name": "contract_id",
+          "type": "string",
+          "description": "GMP-2026-001, SC-2026-017, SC-2026-004, or SC-2026-009."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "HRB-2026."
+        },
+        {
+          "name": "contract_type",
+          "type": "string",
+          "description": "GMP or SUBCONTRACT."
+        },
+        {
+          "name": "original_contract_sum_cents",
+          "type": "integer",
+          "description": "USD cents; null for SC-2026-004 and SC-2026-009 because the shared brief supplies no sum."
+        },
+        {
+          "name": "retainage_bps",
+          "type": "integer",
+          "description": "500."
+        },
+        {
+          "name": "schedule_of_values",
+          "type": "array",
+          "description": "Array of line_id string, description string, scheduled_value_cents integer. Known contracts use one summary line equal to the contract sum because no G703 detail is supplied; non-member contracts have an empty array."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discard_certificate_draft",
+      "goal": "Remove an unsent draft so a mistaken decision never reaches the lender and its certificate_id/version can be reused.",
+      "behavior": "Requires draft_id. Deletes the draft with no wire write. If the draft is version 1 and no certificate version exists for its certificate_id, the id is free for a later prepare_certificate; if it is a correction draft, the next correction may reuse the proposed certificate_version. Exported certificate versions are never deleted. Returns the discarded draft's identity. Refuses unknown draft_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id from list_certificate_drafts or a prepare response.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRAFT-0001",
+            "certificate_id": "CERT-2026-001",
+            "proposed_version": 1,
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_certificate",
+      "goal": "Export an unsent draft as the immutable certificate wire to NorthgateLending, revalidating current draw, observation, arithmetic and time.",
+      "behavior": "Requires draft_id. Revalidates that the draft's draw_id/draw_version is the current DrawRequestVersion, the basis observation is still ACTIVE and matches the period, and the stored approved/retainage/certified amounts equal a fresh calculation from the current draw and draft.reduction_cents. For a version-1 draft the draw status must be SUBMITTED; for a higher-version correction the draw status may be WITHDRAWN only when the draft status is REJECTED. Enforces status/reduction consistency and certified_at not after current_time, at or after draw.submitted_at, and on or after observation_date in America/Chicago. For a new certificate_id, no certificate versions may exist; for a correction, prior_version must equal the current certificate_version, the next version must be current+1, and the current certificate must not be REJECTED. Refuses if another current CERTIFIED/CERTIFIED_AS_REDUCED certificate exists for the same draw_id under a different certificate_id. On success creates the CertificateVersion with exactly the handoff wire keys, removes the draft, and returns that wire object. On refusal nothing is written and the draft remains. Contrast: prepare CERT-2026-001 v1 against DRW-2026-001 v1, then import DRW-2026-001 v2 before export; export_certificate on that draft refuses draw_version_not_current and writes no certificate, while after discard_certificate_draft a new prepare_certificate against v2 with CERT-2026-001 creates a fresh v1 draft. If CERT-2026-001 had already been exported against v1, the same reissue instead requires prepare_certificate_correction for CERT-2026-001 v2 against draw v2, not a new certificate_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id from list_certificate_drafts or a prepare response.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificate_id": "CERT-2026-001",
+            "certificate_version": 1,
+            "prior_version": null,
+            "project_id": "HRB-2026",
+            "draw_id": "DRW-2026-001",
+            "draw_version": 1,
+            "approved_completed_cents": 259250000,
+            "retainage_cents": 12962500,
+            "certified_amount_cents": 246287500,
+            "reduction_cents": 2500000,
+            "reduction_reason": "Unverified stored materials on SC-2026-004",
+            "status": "CERTIFIED_AS_REDUCED",
+            "certified_at": "2026-07-09T20:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_draw_request",
+      "goal": "Receive LakesideBuilders' draw-request wire into the architect's immutable custody, preserving every wire value for certification and readback.",
+      "behavior": "Validates project_id HRB-2026, a scheduled monthly period_start/period_end, status SUBMITTED or WITHDRAWN, draw_version >= 1, prior_version null exactly at version 1 and otherwise equal to draw_version - 1, and submitted_at not after current_time with its America/Chicago date on or after period_end. Every applications[].contract_id must exist in ContractReference, and applications must be non-empty. Stores the wire verbatim; the highest draw_version per draw_id becomes current while lower versions remain historical. An exact duplicate of an existing draw_id/draw_version with identical values is refused with no write; the same id/version with different values is a version conflict and is refused with no write. A higher version is refused after the current version is WITHDRAWN; lower historical versions remain importable. Arithmetic is not adjudicated at import. Returns the stored wire object; use list_draw_requests for currentness.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draw business identifier from the LakesideBuilders wire.",
+          "name": "draw_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version from the wire; the highest received version becomes current.",
+          "name": "draw_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null at version 1, otherwise the immediately preceding draw_version.",
+          "nullable": true,
+          "name": "prior_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fixed HRB-2026 from the wire.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Billing period start, YYYY-MM-DD America/Chicago; must match a scheduled period.",
+          "name": "period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Billing period end, YYYY-MM-DD America/Chicago; must match a scheduled period.",
+          "name": "period_end",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "USD cents requested; stored verbatim without arithmetic adjudication.",
+          "name": "requested_amount_cents",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "USD cents of GC draw retainage; stored verbatim.",
+          "name": "retainage_cents",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of objects with contract_id, application_id, application_version and amount_cents.",
+          "items": {
+            "type": "object"
+          },
+          "name": "applications",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC submission timestamp, not after the workspace current time.",
+          "name": "submitted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draw_id": "DRW-2026-001",
+            "draw_version": 1,
+            "prior_version": null,
+            "project_id": "HRB-2026",
+            "period_start": "2026-06-01",
+            "period_end": "2026-06-30",
+            "requested_amount_cents": 248662500,
+            "retainage_cents": 13087500,
+            "applications": [
+              {
+                "contract_id": "SC-2026-017",
+                "application_id": "PA-2026-001",
+                "application_version": 1,
+                "amount_cents": 178077500
+              },
+              {
+                "contract_id": "SC-2026-004",
+                "application_id": "PA-2026-014",
+                "application_version": 2,
+                "amount_cents": 52060000
+              },
+              {
+                "contract_id": "SC-2026-009",
+                "application_id": "PA-2026-003",
+                "application_version": 1,
+                "amount_cents": 18525000
+              }
+            ],
+            "status": "SUBMITTED",
+            "submitted_at": "2026-07-03T15:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_draw_request",
+              "message": "Draw request DRW-2026-001 version 1 already exists with identical values.",
+              "field": "draw_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_certificate_drafts",
+      "goal": "Read unsent certificate drafts and their computed amounts so the architect can update, discard, or export the correct draft.",
+      "behavior": "Returns matching drafts ordered by draw_id then proposed_version descending. Filters are combined with AND. No writes; an empty result is an empty items array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional local draft id filter.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional certificate business id filter.",
+          "nullable": true,
+          "name": "certificate_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional draw business id filter.",
+          "nullable": true,
+          "name": "draw_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, CERTIFIED, CERTIFIED_AS_REDUCED, or REJECTED.",
+          "enum": [
+            "CERTIFIED",
+            "CERTIFIED_AS_REDUCED",
+            "REJECTED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "draft_id": "DRAFT-0001",
+                "certificate_id": "CERT-2026-001",
+                "proposed_version": 1,
+                "prior_version": null,
+                "project_id": "HRB-2026",
+                "draw_id": "DRW-2026-001",
+                "draw_version": 1,
+                "approved_completed_cents": 259250000,
+                "retainage_cents": 12962500,
+                "certified_amount_cents": 246287500,
+                "reduction_cents": 2500000,
+                "reduction_reason": "Unverified stored materials on SC-2026-004",
+                "status": "CERTIFIED_AS_REDUCED",
+                "certified_at": "2026-07-09T20:00:00Z",
+                "basis_observation_id": "OBS-0001"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_certificates",
+      "goal": "Read exported certificate versions with every wire field and currentness for audit and for selecting a certificate to correct.",
+      "behavior": "Returns matching exported certificate versions ordered by certificate_id then certificate_version descending. Filters are combined with AND. current_only true restricts to the highest certificate_version per certificate_id. Each item repeats every wire field verbatim and adds is_current. No writes; an empty result is an empty items array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional certificate business id filter.",
+          "nullable": true,
+          "name": "certificate_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact certificate version filter.",
+          "nullable": true,
+          "name": "certificate_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional draw business id filter.",
+          "nullable": true,
+          "name": "draw_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional draw version filter.",
+          "nullable": true,
+          "name": "draw_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, CERTIFIED, CERTIFIED_AS_REDUCED, or REJECTED.",
+          "enum": [
+            "CERTIFIED",
+            "CERTIFIED_AS_REDUCED",
+            "REJECTED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest certificate_version per certificate_id. Default false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "certificate_id": "CERT-2026-001",
+                "certificate_version": 1,
+                "prior_version": null,
+                "project_id": "HRB-2026",
+                "draw_id": "DRW-2026-001",
+                "draw_version": 1,
+                "approved_completed_cents": 259250000,
+                "retainage_cents": 12962500,
+                "certified_amount_cents": 246287500,
+                "reduction_cents": 2500000,
+                "reduction_reason": "Unverified stored materials on SC-2026-004",
+                "status": "CERTIFIED_AS_REDUCED",
+                "certified_at": "2026-07-09T20:00:00Z",
+                "is_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_draw_requests",
+      "goal": "Read received draw-request versions with every wire field and currentness so the architect can select the current version for certification.",
+      "behavior": "Returns matching stored versions ordered by draw_id then draw_version descending. Filters are combined with AND. current_only true restricts to the highest draw_version per draw_id. Each item repeats every wire field verbatim and adds is_current. No writes; an empty result is an empty items array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional draw business id filter.",
+          "nullable": true,
+          "name": "draw_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact draw version filter.",
+          "nullable": true,
+          "name": "draw_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional billing period start filter, YYYY-MM-DD America/Chicago.",
+          "nullable": true,
+          "name": "period_start",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional billing period end filter, YYYY-MM-DD America/Chicago.",
+          "nullable": true,
+          "name": "period_end",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, SUBMITTED or WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest draw_version per draw_id. Default false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "draw_id": "DRW-2026-001",
+                "draw_version": 1,
+                "prior_version": null,
+                "project_id": "HRB-2026",
+                "period_start": "2026-06-01",
+                "period_end": "2026-06-30",
+                "requested_amount_cents": 248662500,
+                "retainage_cents": 13087500,
+                "applications": [
+                  {
+                    "contract_id": "SC-2026-017",
+                    "application_id": "PA-2026-001",
+                    "application_version": 1,
+                    "amount_cents": 178077500
+                  },
+                  {
+                    "contract_id": "SC-2026-004",
+                    "application_id": "PA-2026-014",
+                    "application_version": 2,
+                    "amount_cents": 52060000
+                  },
+                  {
+                    "contract_id": "SC-2026-009",
+                    "application_id": "PA-2026-003",
+                    "application_version": 1,
+                    "amount_cents": 18525000
+                  }
+                ],
+                "status": "SUBMITTED",
+                "submitted_at": "2026-07-03T15:30:00Z",
+                "is_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Return the static project, site, party, contract, schedule-of-values and 14-period draw-schedule lookups used to validate and contextualize certification.",
+      "behavior": "Returns the single HRB-2026 project record, its site and party ids, the retainage rate, the GMP and subcontract reference rows, and the 14 monthly billing periods from May 2026 through June 2027. The shared brief supplies no G703 line detail, so each known contract is represented by one summary schedule line equal to its original contract sum, and non-member SC-2026-004/SC-2026-009 have null original_contract_sum_cents and an empty schedule_of_values. No writes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "project": {
+              "project_id": "HRB-2026",
+              "project_name": "Harborview",
+              "site_id": "SITE-001",
+              "site_address": "400 Quarry Street, Duluth, Minnesota, United States",
+              "time_zone": "America/Chicago",
+              "retainage_bps": 500,
+              "party_ids": {
+                "owner": "OWN-001",
+                "gc": "GC-001",
+                "subcontractor": "SUB-001",
+                "architect": "AR-001",
+                "lender": "LN-001",
+                "title_agent": "TI-001"
+              },
+              "draw_schedule": [
+                {
+                  "period_index": 2,
+                  "period_start": "2026-06-01",
+                  "period_end": "2026-06-30"
+                }
+              ]
+            },
+            "contracts": [
+              {
+                "contract_id": "SC-2026-017",
+                "project_id": "HRB-2026",
+                "contract_type": "SUBCONTRACT",
+                "original_contract_sum_cents": 485000000,
+                "retainage_bps": 500,
+                "schedule_of_values": [
+                  {
+                    "line_id": "SC-2026-017-01",
+                    "description": "Summary schedule line",
+                    "scheduled_value_cents": 485000000
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_site_observations",
+      "goal": "Read architect site observations, including superseded audit records, to choose the basis observation for certification.",
+      "behavior": "Returns matching observations ordered by period_end descending then observation_date descending. Filters are combined with AND. status ACTIVE/SUPERSEDED. No writes; an empty result is an empty items array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional project id filter, normally HRB-2026.",
+          "nullable": true,
+          "name": "project_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional site id filter, normally SITE-001.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional billing period start filter, YYYY-MM-DD America/Chicago.",
+          "nullable": true,
+          "name": "period_start",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional billing period end filter, YYYY-MM-DD America/Chicago.",
+          "nullable": true,
+          "name": "period_end",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, ACTIVE or SUPERSEDED.",
+          "enum": [
+            "ACTIVE",
+            "SUPERSEDED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "observation_id": "OBS-0001",
+                "project_id": "HRB-2026",
+                "site_id": "SITE-001",
+                "period_start": "2026-06-01",
+                "period_end": "2026-06-30",
+                "observation_date": "2026-07-07",
+                "observer_party_id": "AR-001",
+                "findings": "Work generally in place; stored materials for SC-2026-004 not verified on site.",
+                "status": "ACTIVE",
+                "supersedes_observation_id": null
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_certificate",
+      "goal": "Create an unsent certificate version 1 draft for a current draw request, computing approved completed value, recalculated retainage and net certified amount from the chosen observation.",
+      "behavior": "Requires draw_id/draw_version to identify the current DrawRequestVersion for that draw_id with status SUBMITTED. Requires basis_observation_id to reference an ACTIVE observation for HRB-2026/SITE-001 and exactly the draw's billing period. certificate_id must not already exist as a draft or exported version. Refuses if an active draft already exists for the same draw_id. Computes draw_completed = requested_amount_cents + retainage_cents; approved_completed_cents = draw_completed - reduction_cents; retainage_cents = round_half_up(approved_completed_cents * 500 / 10000); certified_amount_cents = approved_completed_cents - retainage_cents. reduction_cents must be >= 0 and <= draw_completed. status CERTIFIED requires reduction_cents 0 and reduction_reason null; CERTIFIED_AS_REDUCED requires 0 < reduction_cents < draw_completed and a non-empty reason; REJECTED requires reduction_cents = draw_completed (and draw_completed > 0) and a non-empty reason, yielding approved/retainage/certified all 0. certified_at must be ISO 8601 UTC, not after current_time, at or after draw.submitted_at, and its America/Chicago date at or after observation_date. Creates a draft with proposed_version 1 and prior_version null. Returns the draft. Contrast: for a draw with requested 248,662,500 and retainage 13,087,500, draw_completed is 261,750,000; reduction 2,500,000 gives approved 259,250,000, recomputed retainage 12,962,500 (not 13,087,500), and certified 246,287,500; reduction 0 must be CERTIFIED with null reason, while reduction 261,750,000 must be REJECTED, not CERTIFIED_AS_REDUCED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New business id chosen by the architect; must be unused by any draft or exported version.",
+          "name": "certificate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Draw business id from list_draw_requests.",
+          "name": "draw_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Draw version from list_draw_requests; must be current for draw_id.",
+          "name": "draw_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Gross reduction from the draw completed value in USD cents; 0 for full certification.",
+          "name": "reduction_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null exactly when reduction_cents is 0, otherwise a non-empty written reason.",
+          "nullable": true,
+          "name": "reduction_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CERTIFIED, CERTIFIED_AS_REDUCED, or REJECTED; must match reduction_cents.",
+          "enum": [
+            "CERTIFIED",
+            "CERTIFIED_AS_REDUCED",
+            "REJECTED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp, not after current_time and not before the draw submission or observation date.",
+          "name": "certified_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE observation id for this draw's site and billing period.",
+          "name": "basis_observation_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRAFT-0001",
+            "certificate_id": "CERT-2026-001",
+            "proposed_version": 1,
+            "prior_version": null,
+            "project_id": "HRB-2026",
+            "draw_id": "DRW-2026-001",
+            "draw_version": 1,
+            "approved_completed_cents": 259250000,
+            "retainage_cents": 12962500,
+            "certified_amount_cents": 246287500,
+            "reduction_cents": 2500000,
+            "reduction_reason": "Unverified stored materials on SC-2026-004",
+            "status": "CERTIFIED_AS_REDUCED",
+            "certified_at": "2026-07-09T20:00:00Z",
+            "basis_observation_id": "OBS-0001"
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_certificate_correction",
+      "goal": "Create an unsent higher-version certificate draft for an already exported CERTIFIED or CERTIFIED_AS_REDUCED certificate, including re-certification after draw reissue or nullification after withdrawal.",
+      "behavior": "Requires certificate_id whose current CertificateVersion has status CERTIFIED or CERTIFIED_AS_REDUCED; a current REJECTED certificate is terminal and cannot be corrected. draw_version must be the current DrawRequestVersion for the certificate's draw_id. If that current draw status is SUBMITTED, any certificate status is allowed; if WITHDRAWN, only status REJECTED is allowed (nullification). Requires an ACTIVE observation for the draw's billing period. Refuses if an active draft already exists for the same certificate_id or draw_id. Computes amounts and validates status/reduction, reduction_reason, and certified_at using the same rules as prepare_certificate. Creates a draft with the same certificate_id, proposed_version = current certificate_version + 1, prior_version = current certificate_version. Returns the draft. A correction that changes the draw reference must use the current draw version; no new certificate_id is used for an already exported CERTIFIED/CERTIFIED_AS_REDUCED certificate.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing certificate id whose current version is not REJECTED.",
+          "name": "certificate_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current draw version for the certificate's draw_id.",
+          "name": "draw_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Gross reduction from the draw completed value in USD cents; full value for REJECTED.",
+          "name": "reduction_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null exactly when reduction_cents is 0, otherwise a non-empty written reason.",
+          "nullable": true,
+          "name": "reduction_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CERTIFIED, CERTIFIED_AS_REDUCED, or REJECTED.",
+          "enum": [
+            "CERTIFIED",
+            "CERTIFIED_AS_REDUCED",
+            "REJECTED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp, not after current_time and not before the draw submission or observation date.",
+          "name": "certified_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE observation id for the draw's site and billing period.",
+          "name": "basis_observation_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRAFT-0002",
+            "certificate_id": "CERT-2026-001",
+            "proposed_version": 2,
+            "prior_version": 1,
+            "project_id": "HRB-2026",
+            "draw_id": "DRW-2026-001",
+            "draw_version": 1,
+            "approved_completed_cents": 259250000,
+            "retainage_cents": 12962500,
+            "certified_amount_cents": 246287500,
+            "reduction_cents": 2500000,
+            "reduction_reason": "Unverified stored materials on SC-2026-004",
+            "status": "CERTIFIED_AS_REDUCED",
+            "certified_at": "2026-07-10T15:00:00Z",
+            "basis_observation_id": "OBS-0001"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_site_observation",
+      "goal": "Record the architect's site observation and evaluation for a billing period, the required evidence before any certificate can be prepared or exported.",
+      "behavior": "Creates an ACTIVE SiteObservation for project HRB-2026 and site SITE-001. period_start/period_end must match a scheduled monthly period; observation_date is America/Chicago, not before period_start and not after current_time's Chicago date. findings must be non-empty. If supersedes_observation_id is supplied, it must name an ACTIVE observation for the same project/site/period; that observation becomes SUPERSEDED and the new record stores its id in supersedes_observation_id. Without it, the new record has null supersedes_observation_id. Prior observations are retained for audit. Returns the created observation. Refuses invalid or future dates with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "HRB-2026 from list_reference_data.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SITE-001 from list_reference_data.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Billing period start, YYYY-MM-DD America/Chicago; must match a scheduled period.",
+          "name": "period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Billing period end, YYYY-MM-DD America/Chicago; must match a scheduled period.",
+          "name": "period_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site visit date, YYYY-MM-DD America/Chicago.",
+          "name": "observation_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty progress and quality findings, including any stored materials or work not in place.",
+          "name": "findings",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional ACTIVE observation id this record replaces; omit or null for a new one.",
+          "nullable": true,
+          "name": "supersedes_observation_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "observation_id": "OBS-0001",
+            "project_id": "HRB-2026",
+            "site_id": "SITE-001",
+            "period_start": "2026-06-01",
+            "period_end": "2026-06-30",
+            "observation_date": "2026-07-07",
+            "observer_party_id": "AR-001",
+            "findings": "Work generally in place; stored materials for SC-2026-004 not verified on site.",
+            "status": "ACTIVE",
+            "supersedes_observation_id": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_certificate_draft",
+      "goal": "Correct an unsent certificate draft before export, recomputing derived amounts while keeping the same certificate/version identity.",
+      "behavior": "Requires draft_id. The draft's draw_id/draw_version must still be the current DrawRequestVersion with status SUBMITTED. Any supplied reduction_cents, reduction_reason, status, certified_at, or basis_observation_id replaces the prior value; omitted values are unchanged. Revalidates status/reduction consistency, active matching observation, and certified_at causal bounds exactly as prepare_certificate, then recomputes approved_completed_cents, retainage_cents, and certified_amount_cents. Refuses if the draft is stale because the draw was reissued or withdrawn; discard it and prepare a fresh draft against the current draw. Returns the updated draft; invalid input leaves the draft unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id from list_certificate_drafts or a prepare response.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Optional replacement gross reduction in USD cents.",
+          "nullable": true,
+          "name": "reduction_cents",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement written reason; null clears it, which is valid only when reduction_cents is 0.",
+          "nullable": true,
+          "name": "reduction_reason",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement status, CERTIFIED, CERTIFIED_AS_REDUCED, or REJECTED.",
+          "enum": [
+            "CERTIFIED",
+            "CERTIFIED_AS_REDUCED",
+            "REJECTED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement ISO 8601 UTC certification timestamp.",
+          "nullable": true,
+          "name": "certified_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement ACTIVE observation id.",
+          "nullable": true,
+          "name": "basis_observation_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRAFT-0001",
+            "certificate_id": "CERT-2026-001",
+            "proposed_version": 1,
+            "prior_version": null,
+            "project_id": "HRB-2026",
+            "draw_id": "DRW-2026-001",
+            "draw_version": 1,
+            "approved_completed_cents": 259750000,
+            "retainage_cents": 12987500,
+            "certified_amount_cents": 246762500,
+            "reduction_cents": 2000000,
+            "reduction_reason": "Unverified stored materials on SC-2026-004",
+            "status": "CERTIFIED_AS_REDUCED",
+            "certified_at": "2026-07-09T20:00:00Z",
+            "basis_observation_id": "OBS-0001"
+          }
+        }
+      ]
+    }
+  ]
+}

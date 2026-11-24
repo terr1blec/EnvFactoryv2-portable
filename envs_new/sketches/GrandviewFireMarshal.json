@@ -1,0 +1,1566 @@
+{
+  "name": "GrandviewFireMarshal",
+  "description": "Fire prevention officer's pyrotechnic permit desk for the 2026 Longview Lake display. Receives versioned Skyline permit applications, records safety reviews and issues versioned APPROVED, CONDITIONAL, DENIED or REVOKED decisions, then receives versioned post-display reports naming the exact decision version.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ShowReference",
+      "role": "Shared show identity and schedule used to validate permit applications and decision effective windows.",
+      "visibility": "indirect",
+      "lifecycle": "Read-only seeded reference row; read by get_show_context and consumed by import_permit_application and export_permit_decision. Never created or changed by this member.",
+      "fields": [
+        {
+          "name": "show_id",
+          "type": "string",
+          "description": "Shared show ID; SHW-GV-2026-0704 for the Grandview Independence Day Display 2026."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Display name: Grandview Independence Day Display 2026."
+        },
+        {
+          "name": "display_date",
+          "type": "string",
+          "description": "Display date in America/Chicago; 2026-07-04."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Shared site ID; SITE-LLP-04."
+        },
+        {
+          "name": "setup_start_at",
+          "type": "string",
+          "description": "Earliest permitted setup instant; 2026-07-03T20:00:00Z."
+        },
+        {
+          "name": "teardown_end_at",
+          "type": "string",
+          "description": "Latest permitted teardown instant; 2026-07-05T04:00:00Z."
+        }
+      ]
+    },
+    {
+      "name": "SiteReference",
+      "role": "Shared site identity and time zone used to validate application site values and calendar-date evaluation.",
+      "visibility": "indirect",
+      "lifecycle": "Read-only seeded reference row; read by get_show_context and consumed by import_permit_application and credential checks.",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Shared site ID; SITE-LLP-04."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Longview Lake Park, North Lawn and Boat Ramp 4."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Longview Lake Park, Grandview, Jackson County, Missouri, United States."
+        },
+        {
+          "name": "county",
+          "type": "string",
+          "description": "Jackson."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "MO."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA time zone America/Chicago used for every calendar date in this environment."
+        }
+      ]
+    },
+    {
+      "name": "CodeReference",
+      "role": "Adopted code and separation guidance used by the officer during permit review.",
+      "visibility": "indirect",
+      "lifecycle": "Read-only seeded reference rows; read by get_show_context; the NFPA row's separation_ft_per_in is consumed by export_permit_decision.",
+      "fields": [
+        {
+          "name": "code_reference_id",
+          "type": "string",
+          "description": "Local code-reference key, such as IFC-2012-CH56 or NFPA-1123-2000."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Code or guidance title."
+        },
+        {
+          "name": "edition",
+          "type": "string",
+          "description": "Edition or year of the referenced code."
+        },
+        {
+          "name": "authority",
+          "type": "string",
+          "description": "Adopting authority, such as Grandview Ordinance 6668 or 11 CSR 40-3.010."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "Why the reference is used in review."
+        },
+        {
+          "name": "separation_ft_per_in",
+          "type": "integer",
+          "description": "Separation guidance in feet per inch of largest aerial shell; 70 for NFPA-1123-2000 and null where not applicable."
+        }
+      ]
+    },
+    {
+      "name": "PermitApplication",
+      "role": "Received versioned permit application from Skyline Pyrotechnics; authoritative source for the show, site, date, fallout radius, shell counts and named operator/company credentials.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_permit_application; versions are immutable complete replacements. The current version is the highest non-WITHDRAWN version; a WITHDRAWN version is terminal for that version only. Read by list_permit_applications; consumed by export_permit_decision and import_display_report.",
+      "fields": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Producer business ID for the application chain, such as PYR-2026-0031."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "Positive integer version; highest non-WITHDRAWN version is current."
+        },
+        {
+          "name": "show_id",
+          "type": "string",
+          "description": "Shared show ID; must match the reference show."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Shared site ID; must match the reference show's site."
+        },
+        {
+          "name": "display_company",
+          "type": "string",
+          "description": "Display company name, such as Skyline Pyrotechnics."
+        },
+        {
+          "name": "display_license",
+          "type": "string",
+          "description": "Company display permit number, such as MO-PYRO-2026-0142."
+        },
+        {
+          "name": "display_date",
+          "type": "string",
+          "description": "Display date in America/Chicago; YYYY-MM-DD."
+        },
+        {
+          "name": "setup_start_at",
+          "type": "string",
+          "description": "Requested setup start instant."
+        },
+        {
+          "name": "teardown_end_at",
+          "type": "string",
+          "description": "Requested teardown end instant."
+        },
+        {
+          "name": "fallout_radius_ft",
+          "type": "integer",
+          "description": "Requested closed fallout-zone radius in whole feet from the launch-area center."
+        },
+        {
+          "name": "aerial_shell_count",
+          "type": "integer",
+          "description": "Total aerial shells requested; zero or greater."
+        },
+        {
+          "name": "ground_device_count",
+          "type": "integer",
+          "description": "Total ground devices requested; zero or greater, with at least one device across both counts."
+        },
+        {
+          "name": "largest_shell_in",
+          "type": "integer",
+          "description": "Largest aerial shell diameter in inches; greater than zero when aerial_shell_count is greater than zero."
+        },
+        {
+          "name": "net_explosive_weight_lb",
+          "type": "number",
+          "description": "Total net explosive weight in decimal pounds; greater than zero."
+        },
+        {
+          "name": "lead_operator",
+          "type": "string",
+          "description": "Lead display operator name, such as Marisol Vega."
+        },
+        {
+          "name": "lead_operator_license",
+          "type": "string",
+          "description": "Missouri display operator license number, such as PYRO-MO-4471."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Producer submission instant; cannot be later than local receipt time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN; WITHDRAWN retires that application version."
+        }
+      ]
+    },
+    {
+      "name": "PermitDecision",
+      "role": "Versioned Fire Marshal decision authorizing, conditioning, denying or revoking an exact application version; exported to Skyline and used to validate display reports.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_permit_decision; versions are immutable; the highest version is current for its decision_id. A later version supersedes earlier versions. A REVOKED version is terminal for its decision_id. Read by list_permit_decisions; consumed by import_display_report.",
+      "fields": [
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Local decision-chain ID in the form FW-YYYY-NNNN, such as FW-2026-0087."
+        },
+        {
+          "name": "decision_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version is current for the decision_id."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application chain this decision names."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "Exact application version this decision authorizes or denies."
+        },
+        {
+          "name": "show_id",
+          "type": "string",
+          "description": "Show ID copied from the named application."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site ID copied from the named application."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "APPROVED, CONDITIONAL, DENIED or REVOKED."
+        },
+        {
+          "name": "conditions",
+          "type": "array",
+          "description": "Array of condition strings; non-empty for CONDITIONAL, empty for APPROVED, and may be empty for DENIED or REVOKED."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Authorization start instant for APPROVED or CONDITIONAL; null for DENIED or REVOKED."
+        },
+        {
+          "name": "effective_until",
+          "type": "string",
+          "description": "Authorization end instant for APPROVED or CONDITIONAL; null for DENIED or REVOKED."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Instant the decision version was issued; set from current_time."
+        },
+        {
+          "name": "decision_note",
+          "type": "string",
+          "description": "Officer note; may be empty."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Always ISSUED."
+        }
+      ]
+    },
+    {
+      "name": "PermitReview",
+      "role": "Immutable local safety-review snapshot for one decision version; preserves the evidence used or observed when that version was issued.",
+      "visibility": "direct",
+      "lifecycle": "Created atomically by export_permit_decision for every decision version, including REVOKED; immutable; read inside list_permit_decisions under the decision chain.",
+      "fields": [
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Decision chain this review snapshot supports."
+        },
+        {
+          "name": "decision_version",
+          "type": "integer",
+          "description": "Exact decision version this review snapshot supports."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application chain reviewed."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "Exact application version reviewed."
+        },
+        {
+          "name": "reviewed_at",
+          "type": "string",
+          "description": "Instant the review snapshot was created; set from current_time."
+        },
+        {
+          "name": "operator_license_verified",
+          "type": "boolean",
+          "description": "Derived at decision time from the local operator-license register against the application's operator name, license number and display date."
+        },
+        {
+          "name": "company_permit_verified",
+          "type": "boolean",
+          "description": "Derived at decision time from the local company-permit register against the application's company, permit number, site and display year."
+        },
+        {
+          "name": "supporting_documents_verified",
+          "type": "boolean",
+          "description": "Officer's recorded verification that the insurance and detailed site-plan supporting documents were checked."
+        },
+        {
+          "name": "measured_spectator_separation_ft",
+          "type": "integer",
+          "description": "Measured separation from launch center to spectator/viewing area in whole feet; null when not measured."
+        },
+        {
+          "name": "required_separation_ft",
+          "type": "integer",
+          "description": "70 times largest_shell_in, in whole feet."
+        },
+        {
+          "name": "fallout_radius_ft",
+          "type": "integer",
+          "description": "Requested fallout radius copied from the application."
+        },
+        {
+          "name": "separation_assessment",
+          "type": "string",
+          "description": "PASS when measured separation is at least required_separation_ft, FAIL when below, NOT_ASSESSED when null."
+        },
+        {
+          "name": "fallout_assessment",
+          "type": "string",
+          "description": "PASS when measured separation is at least fallout_radius_ft, FAIL when below, NOT_ASSESSED when null."
+        },
+        {
+          "name": "timeliness_finding",
+          "type": "string",
+          "description": "TIMELY, LATE or UNVERIFIED; recorded as an officer finding and not a hard approval condition."
+        },
+        {
+          "name": "findings",
+          "type": "string",
+          "description": "Free-text review findings or revocation/denial reason."
+        }
+      ]
+    },
+    {
+      "name": "DisplayReport",
+      "role": "Received versioned post-display report evidence naming the exact permit decision version under which the display was conducted.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_display_report; versions are immutable. The first version must be FINAL; later versions may be CORRECTED or VOID; VOID is terminal. The highest version is current for the report_id. Read by list_display_reports.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Producer business ID for the report chain, such as PDR-2026-0031."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Positive integer version; first version must be FINAL."
+        },
+        {
+          "name": "show_id",
+          "type": "string",
+          "description": "Show ID; must match the named decision's application."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site ID; must match the named decision's application."
+        },
+        {
+          "name": "permit_decision_id",
+          "type": "string",
+          "description": "Exact decision chain under which the display was conducted."
+        },
+        {
+          "name": "permit_decision_version",
+          "type": "integer",
+          "description": "Exact decision version under which the display was conducted."
+        },
+        {
+          "name": "display_date",
+          "type": "string",
+          "description": "Display date in America/Chicago; must match the named decision's application."
+        },
+        {
+          "name": "first_shell_at",
+          "type": "string",
+          "description": "Instant of first shell for FINAL or CORRECTED; null for VOID."
+        },
+        {
+          "name": "last_shell_at",
+          "type": "string",
+          "description": "Instant of last shell for FINAL or CORRECTED; null for VOID."
+        },
+        {
+          "name": "aerial_shells_fired",
+          "type": "integer",
+          "description": "Aerial shells fired; zero for VOID."
+        },
+        {
+          "name": "ground_devices_fired",
+          "type": "integer",
+          "description": "Ground devices fired; zero for VOID."
+        },
+        {
+          "name": "misfire_count",
+          "type": "integer",
+          "description": "Misfire count; zero for VOID."
+        },
+        {
+          "name": "duds_recovered",
+          "type": "integer",
+          "description": "Recovered duds; zero for VOID and not greater than aerial_shells_fired when FINAL or CORRECTED."
+        },
+        {
+          "name": "unfired_returned_count",
+          "type": "integer",
+          "description": "Unfired devices returned; zero for VOID."
+        },
+        {
+          "name": "site_sweep_completed_at",
+          "type": "string",
+          "description": "Instant site sweep completed for FINAL or CORRECTED; null for VOID."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID."
+        }
+      ]
+    },
+    {
+      "name": "OperatorLicense",
+      "role": "Local mutable eligibility register for Missouri display-operator licenses checked during permit review.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with PYRO-MO-4471; added or updated by upsert_operator_license; read by list_credentials; checked by export_permit_decision. A non-active, non-matching or non-covering row makes a current authorization visibly stale in list_permit_decisions.",
+      "fields": [
+        {
+          "name": "license_number",
+          "type": "string",
+          "description": "Missouri display-operator license number; business key for upsert."
+        },
+        {
+          "name": "holder_name",
+          "type": "string",
+          "description": "License holder name."
+        },
+        {
+          "name": "license_type",
+          "type": "string",
+          "description": "License type, such as MO_DISPLAY_OPERATOR."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, SUSPENDED, EXPIRED or REVOKED."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Date the license becomes effective, in America/Chicago."
+        },
+        {
+          "name": "expires_on",
+          "type": "string",
+          "description": "Date the license expires, in America/Chicago."
+        }
+      ]
+    },
+    {
+      "name": "CompanyPermit",
+      "role": "Local mutable eligibility register for display-company permits checked during permit review.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with MO-PYRO-2026-0142; added or updated by upsert_company_permit; read by list_credentials; checked by export_permit_decision. A non-active, non-matching or non-covering row makes a current authorization visibly stale in list_permit_decisions.",
+      "fields": [
+        {
+          "name": "permit_number",
+          "type": "string",
+          "description": "State display-fireworks permit number; business key for upsert."
+        },
+        {
+          "name": "company_name",
+          "type": "string",
+          "description": "Permitted company name."
+        },
+        {
+          "name": "permit_type",
+          "type": "string",
+          "description": "Permit type, such as STATE_DISPLAY_FIREWORKS."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site covered by the permit; must match the application site."
+        },
+        {
+          "name": "calendar_year",
+          "type": "integer",
+          "description": "Calendar year covered by the permit, evaluated in America/Chicago."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, SUSPENDED, EXPIRED or REVOKED."
+        },
+        {
+          "name": "expires_on",
+          "type": "string",
+          "description": "Date the permit expires, in America/Chicago."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_permit_decision",
+      "goal": "Issue a new immutable versioned permit decision for the current application version, record the safety-review snapshot and return the exact decision wire that Skyline imports.",
+      "behavior": "Flat producing contract with no payload object. decision_id is optional: omit to allocate a new local FW-YYYY-NNNN chain; provide an existing decision_id to add a later version, and an unknown provided ID is refused. application_id and application_version must identify an existing SUBMITTED application version that is current (highest non-WITHDRAWN). For a later version of the same decision_id, application_id must match the chain and application_version may advance only to the then-current application version. A decision_id that already has a REVOKED version is terminal and refuses further versions. decision_version is 1 for a new chain or highest+1. decided_at is current_time and status is always ISSUED. APPROVED and CONDITIONAL require effective_from and effective_until non-null with effective_from before effective_until, effective_from at or before application.setup_start_at, and effective_until at or after application.teardown_end_at; a first APPROVED or CONDITIONAL version for the decision_id also requires decided_at at or before effective_from. They also require measured_spectator_separation_ft to be non-null and at least max(70 times application.largest_shell_in, application.fallout_radius_ft), supporting_documents_verified true, an ACTIVE operator license matching lead_operator and lead_operator_license with effective_from at or before display_date and expires_on at or after display_date, an ACTIVE company permit matching display_company, display_license, site_id and the display-date calendar year with display_date at or before expires_on, and no other decision_id for the show holding a current APPROVED or CONDITIONAL naming the current application version. CONDITIONAL requires at least one non-empty condition; APPROVED requires an empty conditions array. DENIED requires effective_from and effective_until null. REVOKED requires an existing decision_id, requires the chain's highest version to be APPROVED or CONDITIONAL naming the same current application version, sets effective fields null, and is terminal for that decision_id. Every successful call atomically creates an immutable PermitReview snapshot keyed by decision_id and decision_version, including for REVOKED. Invalid input returns the shared error envelope and writes nothing; success returns only the 13 decision wire keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Application chain to decide; must exist and match an existing decision chain.",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact application version; must be the current non-WITHDRAWN version.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, CONDITIONAL, DENIED or REVOKED.",
+          "enum": [
+            "APPROVED",
+            "CONDITIONAL",
+            "DENIED",
+            "REVOKED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Condition strings; CONDITIONAL needs at least one, APPROVED needs an empty array.",
+          "items": {
+            "type": "string"
+          },
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Authorization start instant for APPROVED or CONDITIONAL; null for DENIED or REVOKED.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "effective_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Authorization end instant for APPROVED or CONDITIONAL; null for DENIED or REVOKED.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "effective_until",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Officer note; may be empty.",
+          "name": "decision_note",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Measured launch-center to spectator-area distance in whole feet; required and passing for APPROVED or CONDITIONAL, may be null otherwise.",
+          "nullable": true,
+          "name": "measured_spectator_separation_ft",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when the insurance and site-plan documents were checked; must be true for APPROVED or CONDITIONAL.",
+          "name": "supporting_documents_verified",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TIMELY, LATE or UNVERIFIED; recorded only as a review finding.",
+          "enum": [
+            "TIMELY",
+            "LATE",
+            "UNVERIFIED"
+          ],
+          "name": "timeliness_finding",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text review, denial or revocation findings; may be empty.",
+          "name": "review_findings",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing decision chain to version; omit to allocate a new FW-YYYY-NNNN chain.",
+          "nullable": true,
+          "name": "decision_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_id": "FW-2026-0087",
+            "decision_version": 1,
+            "application_id": "PYR-2026-0031",
+            "application_version": 1,
+            "show_id": "SHW-GV-2026-0704",
+            "site_id": "SITE-LLP-04",
+            "decision": "CONDITIONAL",
+            "conditions": [
+              "Fallout zone closed to public 2026-07-04 20:00 to 23:30 CDT",
+              "Fire watch on site until 30 minutes after final shell",
+              "Maximum aerial shell size 8 in"
+            ],
+            "effective_from": "2026-07-03T20:00:00Z",
+            "effective_until": "2026-07-05T04:00:00Z",
+            "decided_at": "2026-06-24T16:40:00Z",
+            "decision_note": "Approved with conditions; fallout zone and fire watch required.",
+            "status": "ISSUED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "Decision was not issued; state unchanged.",
+              "errors": [
+                {
+                  "field": "application_version",
+                  "message": "Application version is not current or does not exist."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_show_context",
+      "goal": "Read the shared show and site reference rows and the adopted code references used to validate applications and reviews.",
+      "behavior": "Requires a known show_id. Returns the show row, its site row and all code_references. Read-only. Unknown show_id returns show_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared show ID whose context is requested (SHW-GV-2026-0704).",
+          "name": "show_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "show": {
+              "show_id": "SHW-GV-2026-0704",
+              "display_name": "Grandview Independence Day Display 2026",
+              "display_date": "2026-07-04",
+              "site_id": "SITE-LLP-04",
+              "setup_start_at": "2026-07-03T20:00:00Z",
+              "teardown_end_at": "2026-07-05T04:00:00Z"
+            },
+            "site": {
+              "site_id": "SITE-LLP-04",
+              "name": "Longview Lake Park, North Lawn and Boat Ramp 4",
+              "address": "Longview Lake Park, Grandview, Jackson County, Missouri, United States",
+              "county": "Jackson",
+              "state": "MO",
+              "time_zone": "America/Chicago"
+            },
+            "code_references": [
+              {
+                "code_reference_id": "IFC-2012-CH56",
+                "title": "International Fire Code, Chapter 56",
+                "edition": "2012",
+                "authority": "Grandview Ordinance 6668",
+                "purpose": "Local Fire Prevention Bureau permit framework",
+                "separation_ft_per_in": null
+              },
+              {
+                "code_reference_id": "NFPA-1123-2000",
+                "title": "NFPA 1123, Code for Outdoor Fireworks Display",
+                "edition": "2000",
+                "authority": "11 CSR 40-3.010",
+                "purpose": "Separation, fallout and post-display inspection guidance",
+                "separation_ft_per_in": 70
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "show_not_found",
+              "message": "The requested show_id is not in the reference data.",
+              "errors": [
+                {
+                  "field": "show_id",
+                  "message": "Unknown show."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_display_report",
+      "goal": "Receive Skyline's complete versioned post-display report exactly as exported, validate the named decision version and preserve FINAL, CORRECTED and VOID versions for readback.",
+      "behavior": "Flat receiving contract: every parameter is a wire key, with no payload object and no extra fields. Validate required fields, positive report_version, known show_id and site_id, exact status enum, and that permit_decision_id and permit_decision_version name an existing decision version issued by this member; the decision's show_id and site_id must match the report and its application's display_date must equal report.display_date. The named decision may be historical, superseded, DENIED or REVOKED. For FINAL or CORRECTED, all three event instants must be non-null and first_shell_at at or before last_shell_at at or before site_sweep_completed_at, all event instants at or before current_time, first_shell_at at or after the application's setup_start_at, counts non-negative integers, and duds_recovered not greater than aerial_shells_fired. For VOID, first_shell_at, last_shell_at and site_sweep_completed_at must be null and all five counts must be 0. The first report version must be FINAL; later versions may be CORRECTED or VOID; no version may follow VOID. Count reconciliation with the application is a review finding, not a refusal. For the same report_id, a version at or below the highest existing is refused: an exact duplicate returns duplicate_display_report with no write; any other same or stale version returns report_version_conflict or stale_report_version. A higher version is stored immutably. Return the stored wire record exactly.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Producer report chain ID, exact string (for example PDR-2026-0031).",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; the first version is 1 and the highest version is current.",
+          "name": "report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Show ID; must match the named decision's application.",
+          "name": "show_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site ID; must match the named decision's application.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact decision chain the display was conducted under; must exist here.",
+          "name": "permit_decision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact decision version the display was conducted under; must exist here.",
+          "name": "permit_decision_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display date YYYY-MM-DD in America/Chicago; must match the named application.",
+          "name": "display_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant of the first shell for FINAL or CORRECTED; null for VOID.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "first_shell_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant of the last shell for FINAL or CORRECTED; null for VOID.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "last_shell_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Aerial shells fired; zero or more, zero for VOID.",
+          "name": "aerial_shells_fired",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Ground devices fired; zero or more, zero for VOID.",
+          "name": "ground_devices_fired",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Misfires; zero or more, zero for VOID.",
+          "name": "misfire_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Recovered duds; never more than aerial_shells_fired, zero for VOID.",
+          "name": "duds_recovered",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Unfired devices returned; zero or more, zero for VOID.",
+          "name": "unfired_returned_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the site sweep completed for FINAL or CORRECTED; null for VOID.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "site_sweep_completed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "PDR-2026-0031",
+            "report_version": 1,
+            "show_id": "SHW-GV-2026-0704",
+            "site_id": "SITE-LLP-04",
+            "permit_decision_id": "FW-2026-0087",
+            "permit_decision_version": 1,
+            "display_date": "2026-07-04",
+            "first_shell_at": "2026-07-05T02:10:00Z",
+            "last_shell_at": "2026-07-05T02:38:00Z",
+            "aerial_shells_fired": 57,
+            "ground_devices_fired": 20,
+            "misfire_count": 1,
+            "duds_recovered": 1,
+            "unfired_returned_count": 2,
+            "site_sweep_completed_at": "2026-07-05T03:10:00Z",
+            "status": "FINAL"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_display_report",
+              "message": "The exact report version is already stored; no write occurred.",
+              "errors": [
+                {
+                  "field": "report_version",
+                  "message": "Duplicate import refused."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_permit_application",
+      "goal": "Receive Skyline's complete versioned permit application exactly as exported and store it for review, decision issuance and readback.",
+      "behavior": "Flat receiving contract: every parameter is a wire key, with no payload object and no extra fields. Validate required fields, exact enums, positive integer version, known show_id and site_id, show/site consistency, display_date equal to the show's display_date, setup_start_at at or after show.setup_start_at, teardown_end_at at or before show.teardown_end_at, setup_start_at before teardown_end_at, fallout_radius_ft greater than zero, non-negative aerial and ground counts with at least one device, largest_shell_in greater than zero when aerial_shell_count is greater than zero, net_explosive_weight_lb greater than zero, non-empty company/operator/license strings, and submitted_at not later than current_time. For the same application_id, a version at or below the highest existing is refused: an exact duplicate of every wire value returns duplicate_application with no write; any other same or stale version returns application_version_conflict or stale_application_version. A higher version is stored immutably; a higher SUBMITTED version becomes current, while a higher WITHDRAWN version is terminal for that version and leaves current as the highest non-WITHDRAWN version. Return the stored wire record exactly.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Producer application chain ID, exact string (for example PYR-2026-0031).",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; the highest non-WITHDRAWN version is current.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared show ID; must be SHW-GV-2026-0704.",
+          "name": "show_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared site ID; must equal the show's SITE-LLP-04.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display company name, non-empty.",
+          "name": "display_company",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Company display-fireworks permit number, non-empty.",
+          "name": "display_license",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display date YYYY-MM-DD in America/Chicago; must equal the show date.",
+          "name": "display_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requested setup start, ISO 8601 instant with offset.",
+          "format": "date-time",
+          "name": "setup_start_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requested teardown end, ISO 8601 instant with offset, after setup.",
+          "format": "date-time",
+          "name": "teardown_end_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Requested closed fallout-zone radius in whole feet; at least 1.",
+          "name": "fallout_radius_ft",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Aerial shells requested; zero or more.",
+          "name": "aerial_shell_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Ground devices requested; zero or more, at least one device in total.",
+          "name": "ground_device_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Largest aerial shell diameter in whole inches; above zero when shells are requested.",
+          "name": "largest_shell_in",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Total net explosive weight in decimal pounds; above zero.",
+          "name": "net_explosive_weight_lb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lead display operator name, non-empty.",
+          "name": "lead_operator",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Missouri display operator license number, non-empty.",
+          "name": "lead_operator_license",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer submission instant; must not be later than the current desk time.",
+          "format": "date-time",
+          "name": "submitted_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "PYR-2026-0031",
+            "application_version": 1,
+            "show_id": "SHW-GV-2026-0704",
+            "site_id": "SITE-LLP-04",
+            "display_company": "Skyline Pyrotechnics",
+            "display_license": "MO-PYRO-2026-0142",
+            "display_date": "2026-07-04",
+            "setup_start_at": "2026-07-03T20:00:00Z",
+            "teardown_end_at": "2026-07-05T04:00:00Z",
+            "fallout_radius_ft": 420,
+            "aerial_shell_count": 60,
+            "ground_device_count": 20,
+            "largest_shell_in": 8,
+            "net_explosive_weight_lb": 194.6,
+            "lead_operator": "Marisol Vega",
+            "lead_operator_license": "PYRO-MO-4471",
+            "submitted_at": "2026-06-19T20:15:00Z",
+            "status": "SUBMITTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_application",
+              "message": "The exact application version is already stored; no write occurred.",
+              "errors": [
+                {
+                  "field": "application_version",
+                  "message": "Duplicate import refused."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_credentials",
+      "goal": "List local operator-license and company-permit eligibility records used to verify a display application.",
+      "behavior": "Returns all OperatorLicense and CompanyPermit rows. Read-only; no filtering or pagination. Credential status changes take effect for future export_permit_decision calls and for current_authorization credential_recheck.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "operator_licenses": [
+              {
+                "license_number": "PYRO-MO-4471",
+                "holder_name": "Marisol Vega",
+                "license_type": "MO_DISPLAY_OPERATOR",
+                "status": "ACTIVE",
+                "effective_from": "2025-01-15",
+                "expires_on": "2028-01-14"
+              }
+            ],
+            "company_permits": [
+              {
+                "permit_number": "MO-PYRO-2026-0142",
+                "company_name": "Skyline Pyrotechnics",
+                "permit_type": "STATE_DISPLAY_FIREWORKS",
+                "site_id": "SITE-LLP-04",
+                "calendar_year": 2026,
+                "status": "ACTIVE",
+                "expires_on": "2026-12-31"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The credential register could not be read.",
+              "errors": [
+                {
+                  "field": "credential_type",
+                  "message": "Invalid credential request."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_display_reports",
+      "goal": "Read every stored version of one or all display-report chains for a show, retaining counts, instants and exact decision references, including voided reports.",
+      "behavior": "Requires a known show_id; optional report_id filters one chain. Returns reports sorted by report_id; each has report_id, current_version (highest version), versions (all exact wire records ascending), and decision_check for the current version: decision_authorized_display is true only when the named decision is APPROVED or CONDITIONAL; decision_is_current_now is true only when that decision is the highest version for its decision_id and names the current non-WITHDRAWN application version. Read-only; VOID versions remain readable with null instants and zero counts.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared show ID whose display-report chains are requested.",
+          "name": "show_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional report chain ID; omit to list every chain for the show.",
+          "nullable": true,
+          "name": "report_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "show_id": "SHW-GV-2026-0704",
+            "reports": [
+              {
+                "report_id": "PDR-2026-0031",
+                "current_version": 1,
+                "versions": [
+                  {
+                    "report_id": "PDR-2026-0031",
+                    "report_version": 1,
+                    "show_id": "SHW-GV-2026-0704",
+                    "site_id": "SITE-LLP-04",
+                    "permit_decision_id": "FW-2026-0087",
+                    "permit_decision_version": 1,
+                    "display_date": "2026-07-04",
+                    "first_shell_at": "2026-07-05T02:10:00Z",
+                    "last_shell_at": "2026-07-05T02:38:00Z",
+                    "aerial_shells_fired": 57,
+                    "ground_devices_fired": 20,
+                    "misfire_count": 1,
+                    "duds_recovered": 1,
+                    "unfired_returned_count": 2,
+                    "site_sweep_completed_at": "2026-07-05T03:10:00Z",
+                    "status": "FINAL"
+                  }
+                ],
+                "decision_check": {
+                  "decision_authorized_display": true,
+                  "decision_is_current_now": true
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "show_not_found",
+              "message": "The requested show_id is not in the reference data.",
+              "errors": [
+                {
+                  "field": "show_id",
+                  "message": "Unknown show."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_permit_applications",
+      "goal": "Read every stored version of one or all permit applications for a show, retaining all received wire values and identifying the current non-withdrawn version.",
+      "behavior": "Requires a known show_id; optional application_id filters one chain. Returns applications sorted by application_id; each has application_id, current_version (highest non-WITHDRAWN version or null), current_application (exact wire record or null), and versions (all exact wire records ascending). Read-only; no state change. Unknown show_id returns show_not_found; an unknown application_id filter yields an empty applications array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared show ID whose application chains are requested.",
+          "name": "show_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional application chain ID; omit to list every chain for the show.",
+          "nullable": true,
+          "name": "application_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "show_id": "SHW-GV-2026-0704",
+            "applications": [
+              {
+                "application_id": "PYR-2026-0031",
+                "current_version": 1,
+                "current_application": {
+                  "application_id": "PYR-2026-0031",
+                  "application_version": 1,
+                  "show_id": "SHW-GV-2026-0704",
+                  "site_id": "SITE-LLP-04",
+                  "display_company": "Skyline Pyrotechnics",
+                  "display_license": "MO-PYRO-2026-0142",
+                  "display_date": "2026-07-04",
+                  "setup_start_at": "2026-07-03T20:00:00Z",
+                  "teardown_end_at": "2026-07-05T04:00:00Z",
+                  "fallout_radius_ft": 420,
+                  "aerial_shell_count": 60,
+                  "ground_device_count": 20,
+                  "largest_shell_in": 8,
+                  "net_explosive_weight_lb": 194.6,
+                  "lead_operator": "Marisol Vega",
+                  "lead_operator_license": "PYRO-MO-4471",
+                  "submitted_at": "2026-06-19T20:15:00Z",
+                  "status": "SUBMITTED"
+                },
+                "versions": [
+                  {
+                    "application_id": "PYR-2026-0031",
+                    "application_version": 1,
+                    "show_id": "SHW-GV-2026-0704",
+                    "site_id": "SITE-LLP-04",
+                    "display_company": "Skyline Pyrotechnics",
+                    "display_license": "MO-PYRO-2026-0142",
+                    "display_date": "2026-07-04",
+                    "setup_start_at": "2026-07-03T20:00:00Z",
+                    "teardown_end_at": "2026-07-05T04:00:00Z",
+                    "fallout_radius_ft": 420,
+                    "aerial_shell_count": 60,
+                    "ground_device_count": 20,
+                    "largest_shell_in": 8,
+                    "net_explosive_weight_lb": 194.6,
+                    "lead_operator": "Marisol Vega",
+                    "lead_operator_license": "PYRO-MO-4471",
+                    "submitted_at": "2026-06-19T20:15:00Z",
+                    "status": "SUBMITTED"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "show_not_found",
+              "message": "The requested show_id is not in the reference data.",
+              "errors": [
+                {
+                  "field": "show_id",
+                  "message": "Unknown show."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_permit_decisions",
+      "goal": "Read all versions and review snapshots for one or all permit decision chains for a show, and expose the show's current authorization with a credential recheck.",
+      "behavior": "Requires a known show_id; optional decision_id filters one chain. Returns decisions sorted by decision_id; each has decision_id, current_version (highest version), versions (all exact wire records ascending), and reviews (immutable PermitReview snapshots for that chain, ascending; every version has one). current_authorization is the single highest version that is APPROVED or CONDITIONAL, names the current non-WITHDRAWN application version, and has no competing current approval for the show; it is null otherwise, or if more than one version qualifies. When present, current_authorization wraps the exact wire decision plus credential_recheck recomputed from the current OperatorLicense and CompanyPermit rows for the application's display_date; stale is true if either is not ACTIVE, matching, and covering that date, but no state is changed. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared show ID whose decision chains are requested.",
+          "name": "show_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional decision chain ID; omit to list every chain for the show.",
+          "nullable": true,
+          "name": "decision_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "show_id": "SHW-GV-2026-0704",
+            "current_authorization": {
+              "decision": {
+                "decision_id": "FW-2026-0087",
+                "decision_version": 1,
+                "application_id": "PYR-2026-0031",
+                "application_version": 1,
+                "show_id": "SHW-GV-2026-0704",
+                "site_id": "SITE-LLP-04",
+                "decision": "CONDITIONAL",
+                "conditions": [
+                  "Fallout zone closed to public 2026-07-04 20:00 to 23:30 CDT",
+                  "Fire watch on site until 30 minutes after final shell",
+                  "Maximum aerial shell size 8 in"
+                ],
+                "effective_from": "2026-07-03T20:00:00Z",
+                "effective_until": "2026-07-05T04:00:00Z",
+                "decided_at": "2026-06-24T16:40:00Z",
+                "decision_note": "Approved with conditions; fallout zone and fire watch required.",
+                "status": "ISSUED"
+              },
+              "credential_recheck": {
+                "operator_license_valid": true,
+                "company_permit_valid": true,
+                "stale": false
+              }
+            },
+            "decisions": [
+              {
+                "decision_id": "FW-2026-0087",
+                "current_version": 1,
+                "versions": [
+                  {
+                    "decision_id": "FW-2026-0087",
+                    "decision_version": 1,
+                    "application_id": "PYR-2026-0031",
+                    "application_version": 1,
+                    "show_id": "SHW-GV-2026-0704",
+                    "site_id": "SITE-LLP-04",
+                    "decision": "CONDITIONAL",
+                    "conditions": [
+                      "Fallout zone closed to public 2026-07-04 20:00 to 23:30 CDT",
+                      "Fire watch on site until 30 minutes after final shell",
+                      "Maximum aerial shell size 8 in"
+                    ],
+                    "effective_from": "2026-07-03T20:00:00Z",
+                    "effective_until": "2026-07-05T04:00:00Z",
+                    "decided_at": "2026-06-24T16:40:00Z",
+                    "decision_note": "Approved with conditions; fallout zone and fire watch required.",
+                    "status": "ISSUED"
+                  }
+                ],
+                "reviews": [
+                  {
+                    "decision_id": "FW-2026-0087",
+                    "decision_version": 1,
+                    "application_id": "PYR-2026-0031",
+                    "application_version": 1,
+                    "reviewed_at": "2026-06-24T16:40:00Z",
+                    "operator_license_verified": true,
+                    "company_permit_verified": true,
+                    "supporting_documents_verified": true,
+                    "measured_spectator_separation_ft": 600,
+                    "required_separation_ft": 560,
+                    "fallout_radius_ft": 420,
+                    "separation_assessment": "PASS",
+                    "fallout_assessment": "PASS",
+                    "timeliness_finding": "TIMELY",
+                    "findings": "Separation and fallout zone acceptable."
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "show_not_found",
+              "message": "The requested show_id is not in the reference data.",
+              "errors": [
+                {
+                  "field": "show_id",
+                  "message": "Unknown show."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "upsert_company_permit",
+      "goal": "Add or update a local display-company permit eligibility row when a state display-fireworks permit is verified, suspended, expired or reinstated.",
+      "behavior": "Upserts by permit_number. Validates known site_id, non-empty company_name and permit_type, status in ACTIVE, SUSPENDED, EXPIRED or REVOKED, positive calendar_year, and expires_on as a date. Returns the complete stored row. This does not alter issued decisions; list_permit_decisions recomputes credential_recheck and flags a current authorization stale when the company permit is no longer active, matching or covering the display_date.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "State display-fireworks permit number; business key, non-empty.",
+          "name": "permit_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Permitted company name; non-empty.",
+          "name": "company_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Permit type, such as STATE_DISPLAY_FIREWORKS; non-empty.",
+          "name": "permit_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site covered by the permit; must exist in the site reference data.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Calendar year covered by the permit; positive integer.",
+          "name": "calendar_year",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, SUSPENDED, EXPIRED or REVOKED.",
+          "enum": [
+            "ACTIVE",
+            "SUSPENDED",
+            "EXPIRED",
+            "REVOKED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Expiry date YYYY-MM-DD in America/Chicago.",
+          "name": "expires_on",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_number": "MO-PYRO-2026-0142",
+            "company_name": "Skyline Pyrotechnics",
+            "permit_type": "STATE_DISPLAY_FIREWORKS",
+            "site_id": "SITE-LLP-04",
+            "calendar_year": 2026,
+            "status": "ACTIVE",
+            "expires_on": "2026-12-31"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "Company permit was not stored; state unchanged.",
+              "errors": [
+                {
+                  "field": "site_id",
+                  "message": "Unknown site reference."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "upsert_operator_license",
+      "goal": "Add or update a local operator-license eligibility row when a Missouri display-operator license is verified, suspended, expired or reinstated.",
+      "behavior": "Upserts by license_number. Validates non-empty holder_name and license_type, status in ACTIVE, SUSPENDED, EXPIRED or REVOKED, and effective_from at or before expires_on. A new license_number creates a row; an existing one replaces its mutable fields. Returns the complete stored row. This does not alter issued decisions; list_permit_decisions recomputes credential_recheck and flags a current authorization stale when the operator is no longer active, matching or covering the display_date.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Missouri display-operator license number; business key, non-empty.",
+          "name": "license_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "License holder name; non-empty.",
+          "name": "holder_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "License type, such as MO_DISPLAY_OPERATOR; non-empty.",
+          "name": "license_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, SUSPENDED, EXPIRED or REVOKED.",
+          "enum": [
+            "ACTIVE",
+            "SUSPENDED",
+            "EXPIRED",
+            "REVOKED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First covered date YYYY-MM-DD in America/Chicago.",
+          "name": "effective_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last covered date YYYY-MM-DD in America/Chicago; at or after effective_from.",
+          "name": "expires_on",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "license_number": "PYRO-MO-4471",
+            "holder_name": "Marisol Vega",
+            "license_type": "MO_DISPLAY_OPERATOR",
+            "status": "SUSPENDED",
+            "effective_from": "2025-01-15",
+            "expires_on": "2028-01-14"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "Operator license was not stored; state unchanged.",
+              "errors": [
+                {
+                  "field": "expires_on",
+                  "message": "Must be at or after effective_from."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

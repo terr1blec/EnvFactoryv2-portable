@@ -1,0 +1,1703 @@
+{
+  "name": "CratewayFineArt",
+  "description": "Crateway Fine Art is the climate-controlled fine-art logistics desk for the Harborlight exhibition. The coordinator receives versioned transport requests, assigns vehicles, couriers and crates, records signed pickup and delivery custody with temperatures and condition-on-arrival, and exports versioned shipment confirmations.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "TransportRequest",
+      "role": "Immutable receipt history of Harborlight Museum's versioned transport requests; its current version authorizes scheduling and pickup.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_transport_request and never edited. Highest version per transport_request_id is current; CANCELLED is terminal. Read by get_transport_request and list_transport_requests; consumed by schedule_pickup, record_pickup and export_shipment_confirmation. A pre-pickup CANCELLED current version cancels the active schedule.",
+      "fields": [
+        {
+          "name": "transport_request_id",
+          "type": "string",
+          "description": "Business ID of the producer's transport request."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version of this business ID; >= 1 and increments by 1 for a correction or status change."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior version of this same ID; null only at version 1."
+        },
+        {
+          "name": "replaces_id",
+          "type": "string",
+          "description": "Terminal prior business ID when this record is a replacement; null otherwise."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REQUESTED or CANCELLED; CANCELLED is terminal for this transport_request_id."
+        },
+        {
+          "name": "loan_agreement_id",
+          "type": "string",
+          "description": "Opaque loan-agreement reference copied from the wire; Crateway checks presence only."
+        },
+        {
+          "name": "loan_agreement_version",
+          "type": "integer",
+          "description": "Opaque loan-agreement version copied from the wire."
+        },
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Opaque coverage-certificate reference copied from the wire; Crateway checks presence only."
+        },
+        {
+          "name": "certificate_version",
+          "type": "integer",
+          "description": "Opaque coverage-certificate version copied from the wire."
+        },
+        {
+          "name": "lender_museum_id",
+          "type": "string",
+          "description": "Lender museum ID; KM-GB-014 in the supplied reference."
+        },
+        {
+          "name": "object_ids",
+          "type": "array",
+          "description": "Object IDs in received order; each must be non-empty and all must be known locally before scheduling."
+        },
+        {
+          "name": "pickup_site_id",
+          "type": "string",
+          "description": "Origin site ID; KM-LOADING-1 in the supplied reference."
+        },
+        {
+          "name": "pickup_date",
+          "type": "string",
+          "description": "Calendar pickup date, evaluated in America/New_York."
+        },
+        {
+          "name": "delivery_site_id",
+          "type": "string",
+          "description": "Destination site ID; HM-GALLERY-2 in the supplied reference."
+        },
+        {
+          "name": "delivery_date",
+          "type": "string",
+          "description": "Calendar delivery date, evaluated in America/New_York."
+        },
+        {
+          "name": "crate_count",
+          "type": "integer",
+          "description": "Required number of unique crates; must be positive before scheduling."
+        },
+        {
+          "name": "climate_control_required",
+          "type": "boolean",
+          "description": "Whether the assigned vehicle must be climate-controlled."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "Producer's ISO 8601 UTC issuance timestamp; must not be later than current_time at import."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC receipt timestamp from current_time."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived local flag: true only for the highest version of this transport_request_id."
+        },
+        {
+          "name": "validation_issues",
+          "type": "array",
+          "description": "Local flags such as unknown_site, unknown_object, missing_loan_reference, missing_certificate_reference, empty_object_ids, invalid_crate_count, delivery_before_pickup, missing_predecessor, predecessor_not_terminal, replacement_after_pickup."
+        }
+      ]
+    },
+    {
+      "name": "PickupSchedule",
+      "role": "Local vehicle, courier and crate assignment against a current transport request; reserves resources for the pickup-to-delivery interval.",
+      "visibility": "direct",
+      "lifecycle": "Created by schedule_pickup; changed by update_pickup_schedule until pickup; cancelled by cancel_pickup_schedule or by a pre-pickup CANCELLED request import; set COMPLETED by record_delivery. schedule_id is returned by schedule_pickup and listed by list_pickup_schedules.",
+      "fields": [
+        {
+          "name": "schedule_id",
+          "type": "string",
+          "description": "Local schedule ID generated by schedule_pickup."
+        },
+        {
+          "name": "transport_request_id",
+          "type": "string",
+          "description": "Authorizing transport request business ID."
+        },
+        {
+          "name": "transport_request_version",
+          "type": "integer",
+          "description": "Authorizing request version; rebased by update_pickup_schedule and frozen by record_pickup."
+        },
+        {
+          "name": "pickup_window_start",
+          "type": "string",
+          "description": "ISO 8601 UTC start of the planned pickup appointment."
+        },
+        {
+          "name": "pickup_window_end",
+          "type": "string",
+          "description": "ISO 8601 UTC end of the planned pickup appointment."
+        },
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "description": "Assigned Crateway fleet vehicle ID."
+        },
+        {
+          "name": "courier_name",
+          "type": "string",
+          "description": "Assigned lead Crateway courier or art handler."
+        },
+        {
+          "name": "crate_ids",
+          "type": "array",
+          "description": "Assigned unique crate IDs; exactly transport_request.crate_count entries."
+        },
+        {
+          "name": "climate_setpoint_c",
+          "type": "number",
+          "description": "Vehicle setpoint in degrees Celsius; null for a non-climate vehicle."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PLANNED, CANCELLED or COMPLETED."
+        },
+        {
+          "name": "pickup_recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC pickup instant once record_pickup succeeds; null before pickup."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC creation timestamp from current_time."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 UTC last local update timestamp from current_time."
+        }
+      ]
+    },
+    {
+      "name": "CustodyEvent",
+      "role": "Signed local evidence of release at pickup or receipt at delivery; source for shipment confirmation event data.",
+      "visibility": "internal",
+      "lifecycle": "Created by record_pickup and record_delivery; its occurred_at, courier_name and linked temperature may be corrected by update_shipment_draft before export. Referenced by ShipmentDraft.source_custody_event_ids and reused by replacement drafts; never exposed as a wire field.",
+      "fields": [
+        {
+          "name": "custody_event_id",
+          "type": "string",
+          "description": "Local custody event ID."
+        },
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Draft that owns this custody event."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "PICKUP or DELIVERY."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "ISO 8601 UTC signed handoff instant."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "KM-LOADING-1 for pickup or HM-GALLERY-2 for delivery."
+        },
+        {
+          "name": "signed_by_name",
+          "type": "string",
+          "description": "Origin or destination contact who signed release or receipt."
+        },
+        {
+          "name": "courier_name",
+          "type": "string",
+          "description": "Crateway courier present at the handoff."
+        },
+        {
+          "name": "temperature_reading_id",
+          "type": "string",
+          "description": "Linked temperature reading for this event."
+        }
+      ]
+    },
+    {
+      "name": "TemperatureReading",
+      "role": "Local temperature log for each custody event; supplies the single wire temperature for the exported event.",
+      "visibility": "internal",
+      "lifecycle": "Created by record_pickup and record_delivery; updated by update_shipment_draft before export; selected by export according to event_type. temperature_c is stored to exactly one decimal without rounding.",
+      "fields": [
+        {
+          "name": "reading_id",
+          "type": "string",
+          "description": "Local temperature reading ID."
+        },
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Draft that owns this reading."
+        },
+        {
+          "name": "phase",
+          "type": "string",
+          "description": "PICKUP or DELIVERY."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC reading timestamp; normally the custody event instant."
+        },
+        {
+          "name": "temperature_c",
+          "type": "number",
+          "description": "Degrees Celsius to exactly one decimal."
+        }
+      ]
+    },
+    {
+      "name": "ShipmentDraft",
+      "role": "Unsent staging record for an initial pickup, delivery, correction, void or replacement; exported only by export_shipment_confirmation.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_pickup, record_delivery and prepare_shipment_revision; updated by update_shipment_draft for PICKUP/DELIVERY drafts; state OPEN until export marks it EXPORTED. A later prepare_shipment_revision for the same target and mode supersedes an OPEN draft. No draft is itself a wire record.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft ID."
+        },
+        {
+          "name": "draft_kind",
+          "type": "string",
+          "description": "PICKUP, DELIVERY, CORRECTION, VOID or REPLACEMENT."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Existing shipment ID for delivery-after-export, correction or void; null for a first export or replacement."
+        },
+        {
+          "name": "replaces_id",
+          "type": "string",
+          "description": "Terminal voided shipment ID for a replacement draft; null otherwise."
+        },
+        {
+          "name": "transport_request_id",
+          "type": "string",
+          "description": "Authorizing transport request business ID."
+        },
+        {
+          "name": "transport_request_version",
+          "type": "integer",
+          "description": "Authorizing request version frozen for this draft."
+        },
+        {
+          "name": "proposed_status",
+          "type": "string",
+          "description": "PICKED_UP, DELIVERED or VOID."
+        },
+        {
+          "name": "pickup_at",
+          "type": "string",
+          "description": "ISO 8601 UTC pickup instant."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC delivery instant; null until delivery."
+        },
+        {
+          "name": "crate_ids",
+          "type": "array",
+          "description": "Unique crate IDs in intended wire order."
+        },
+        {
+          "name": "courier_name",
+          "type": "string",
+          "description": "Crateway courier for the wire."
+        },
+        {
+          "name": "temperature_c",
+          "type": "number",
+          "description": "Event-appropriate degrees Celsius to exactly one decimal."
+        },
+        {
+          "name": "condition_on_arrival",
+          "type": "string",
+          "description": "GOOD, MINOR_DAMAGE or MAJOR_DAMAGE; null before delivery."
+        },
+        {
+          "name": "source_custody_event_ids",
+          "type": "array",
+          "description": "Local custody evidence reused by this draft and any replacement."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "OPEN or EXPORTED."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 UTC last local update timestamp from current_time."
+        }
+      ]
+    },
+    {
+      "name": "ShipmentConfirmation",
+      "role": "Exported, immutable, versioned shipment wire owned by Crateway and sent to Harborlight Museum; the public shipment record.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_shipment_confirmation; versions immutable. Highest version per shipment_id is current; VOID is terminal. Read by get_shipment and list_shipments; consumed by record_delivery (shipment_id path) and prepare_shipment_revision (correction, void or replacement).",
+      "fields": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Crateway shipment business ID."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version of this shipment_id; >= 1 and increments by 1 for a correction or status change."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately prior version of this same ID; null only at version 1."
+        },
+        {
+          "name": "replaces_id",
+          "type": "string",
+          "description": "Terminal prior shipment ID when this is a replacement; null otherwise."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PICKED_UP, DELIVERED or VOID."
+        },
+        {
+          "name": "transport_request_id",
+          "type": "string",
+          "description": "Authorizing transport request business ID."
+        },
+        {
+          "name": "transport_request_version",
+          "type": "integer",
+          "description": "Authorizing transport request version."
+        },
+        {
+          "name": "loan_agreement_id",
+          "type": "string",
+          "description": "Copied from the authorizing transport request; never interpreted."
+        },
+        {
+          "name": "object_ids",
+          "type": "array",
+          "description": "Copied in order from the authorizing transport request."
+        },
+        {
+          "name": "crate_ids",
+          "type": "array",
+          "description": "Unique crate IDs in exported order."
+        },
+        {
+          "name": "pickup_at",
+          "type": "string",
+          "description": "ISO 8601 UTC pickup instant."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "ISO 8601 UTC delivery instant; null on a PICKED_UP or pickup-only VOID record."
+        },
+        {
+          "name": "temperature_c",
+          "type": "number",
+          "description": "Degrees Celsius to exactly one decimal, selected for the exported event."
+        },
+        {
+          "name": "condition_on_arrival",
+          "type": "string",
+          "description": "GOOD, MINOR_DAMAGE or MAJOR_DAMAGE; null before delivery."
+        },
+        {
+          "name": "courier_name",
+          "type": "string",
+          "description": "Crateway courier for the wire."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC export timestamp from current_time; not part of the handoff wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived local flag: true only for the highest version of this shipment_id."
+        },
+        {
+          "name": "source_custody_event_ids",
+          "type": "array",
+          "description": "Internal local custody evidence references; not part of the handoff wire."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceItem",
+      "role": "Read-only local museums, sites, objects, vehicles, crates and couriers used to validate requests and assign resources.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with the opening reference data; read by list_reference_data; consumed by import validation and scheduling. No workflow mutates it.",
+      "fields": [
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "museum, site, object, vehicle, crate or courier."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Reference code such as HM-US-001, KM-LOADING-1, OBJ-K-114, CRW-V01, CRATE-8841 or M. Alvarez."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name or role."
+        },
+        {
+          "name": "attributes",
+          "type": "object",
+          "description": "Type-specific read-only attributes: vehicle climate_controlled, setpoint_c, capacity_crates, active; crate class, dimensions and max_kg; courier role and active; site appointment and access; museum display; object display."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_pickup_schedule",
+      "goal": "Cancels an unpicked PLANNED schedule and releases its vehicle, courier and crates.",
+      "behavior": "Sets a PLANNED schedule with no pickup_recorded_at to CANCELLED, releasing its vehicle, courier and crates. It does not cancel the transport request. Refuses a schedule that is already CANCELLED or COMPLETED or has pickup_recorded_at; the complete state is unchanged on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Schedule ID to cancel.",
+          "name": "schedule_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schedule_id": "SCH-2026-0001",
+            "transport_request_id": "TR-2026-0022",
+            "transport_request_version": 1,
+            "pickup_window_start": "2026-09-04T13:30:00Z",
+            "pickup_window_end": "2026-09-04T15:30:00Z",
+            "vehicle_id": "CRW-V02",
+            "courier_name": "J. Okafor",
+            "crate_ids": [
+              "CRATE-8841",
+              "CRATE-8842",
+              "CRATE-8843"
+            ],
+            "climate_setpoint_c": 20.0,
+            "status": "CANCELLED",
+            "pickup_recorded_at": null,
+            "created_at": "2026-08-21T13:05:00Z",
+            "updated_at": "2026-08-22T10:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_shipment_confirmation",
+      "goal": "Publishes an open shipment draft as the next full shipment-confirmation wire through the declared Crateway-to-Harborlight handoff.",
+      "behavior": "Publishes an OPEN draft as a full shipment-confirmation wire. For a draft with no shipment_id, allocates the next SHIP-2026-#### and writes version 1 with predecessor_version null; for an existing shipment_id, writes the next version with predecessor_version equal to the current highest version and refuses if current status is VOID. For a replacement draft, the new ID's replaces_id is the terminal voided ID; for correction or void, replaces_id is preserved from the current version. Builds exactly the 15 wire keys: loan_agreement_id and object_ids are copied from the draft's authorizing transport_request_version; status is PICKED_UP, DELIVERED or VOID; PICKED_UP has delivered_at and condition_on_arrival null; DELIVERED has both non-null; VOID preserves the last known delivered_at and condition_on_arrival. Requires unique crate_ids with count equal to that request's crate_count, one-decimal temperature_c, event dates matching the request dates in America/New_York, pickup_at <= current_time, delivered_at >= pickup_at and <= current_time, and existing source custody events. Refuses an unchanged full wire versus the current version as unchanged_export, a missing or invalid draft, a terminal same-ID VOID, or inconsistent evidence; no partial writes. On success marks prior versions is_current false and the draft EXPORTED. Returns only the exact wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN draft ID from record_pickup, record_delivery or prepare_shipment_revision.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_id": "SHIP-2026-0001",
+            "version": 1,
+            "predecessor_version": null,
+            "replaces_id": null,
+            "status": "DELIVERED",
+            "transport_request_id": "TR-2026-0022",
+            "transport_request_version": 1,
+            "loan_agreement_id": "LA-2026-0031",
+            "object_ids": [
+              "OBJ-K-114",
+              "OBJ-K-118",
+              "OBJ-K-121"
+            ],
+            "crate_ids": [
+              "CRATE-8841",
+              "CRATE-8842",
+              "CRATE-8843"
+            ],
+            "pickup_at": "2026-09-04T14:10:00Z",
+            "delivered_at": "2026-09-05T16:25:00Z",
+            "temperature_c": 19.6,
+            "condition_on_arrival": "GOOD",
+            "courier_name": "M. Alvarez"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_shipment",
+      "goal": "Reads one exported shipment-confirmation version by shipment ID and optional version.",
+      "behavior": "Returns the full wire plus exported_at and is_current. If version is omitted, returns the highest version for the shipment_id. Refuses an unknown ID or version with the shared 404 error envelope. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shipment business ID to read.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Specific version to read; omit to read the current highest version.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_id": "SHIP-2026-0001",
+            "version": 1,
+            "predecessor_version": null,
+            "replaces_id": null,
+            "status": "DELIVERED",
+            "transport_request_id": "TR-2026-0022",
+            "transport_request_version": 1,
+            "loan_agreement_id": "LA-2026-0031",
+            "object_ids": [
+              "OBJ-K-114",
+              "OBJ-K-118",
+              "OBJ-K-121"
+            ],
+            "crate_ids": [
+              "CRATE-8841",
+              "CRATE-8842",
+              "CRATE-8843"
+            ],
+            "pickup_at": "2026-09-04T14:10:00Z",
+            "delivered_at": "2026-09-05T16:25:00Z",
+            "temperature_c": 19.6,
+            "condition_on_arrival": "GOOD",
+            "courier_name": "M. Alvarez",
+            "exported_at": "2026-09-05T16:30:00Z",
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_shipment_draft",
+      "goal": "Reads an unsent or exported shipment draft by local draft ID.",
+      "behavior": "Returns the full local draft, including proposed_status, event data, source custody event IDs and state OPEN or EXPORTED. Refuses an unknown draft_id with the shared 404 error envelope. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft ID from record_pickup, record_delivery or prepare_shipment_revision.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-2026-0001",
+            "draft_kind": "PICKUP",
+            "shipment_id": null,
+            "replaces_id": null,
+            "transport_request_id": "TR-2026-0022",
+            "transport_request_version": 1,
+            "proposed_status": "PICKED_UP",
+            "pickup_at": "2026-09-04T14:10:00Z",
+            "delivered_at": null,
+            "crate_ids": [
+              "CRATE-8841",
+              "CRATE-8842",
+              "CRATE-8843"
+            ],
+            "courier_name": "M. Alvarez",
+            "temperature_c": 19.4,
+            "condition_on_arrival": null,
+            "source_custody_event_ids": [
+              "CUS-2026-0001"
+            ],
+            "state": "OPEN",
+            "updated_at": "2026-09-04T14:12:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_transport_request",
+      "goal": "Reads one received transport-request version by business ID and optional version for inspection before scheduling or correction.",
+      "behavior": "Returns the full stored wire plus received_at, is_current and validation_issues. If version is omitted, returns the highest version for the transport_request_id. Refuses an unknown ID or version with the shared 404 error envelope. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Transport-request business ID to read.",
+          "name": "transport_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Specific version to read; omit to read the current highest version.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transport_request_id": "TR-2026-0022",
+            "version": 1,
+            "predecessor_version": null,
+            "replaces_id": null,
+            "status": "REQUESTED",
+            "loan_agreement_id": "LA-2026-0031",
+            "loan_agreement_version": 1,
+            "certificate_id": "CERT-2026-0044",
+            "certificate_version": 1,
+            "lender_museum_id": "KM-GB-014",
+            "object_ids": [
+              "OBJ-K-114",
+              "OBJ-K-118",
+              "OBJ-K-121"
+            ],
+            "pickup_site_id": "KM-LOADING-1",
+            "pickup_date": "2026-09-04",
+            "delivery_site_id": "HM-GALLERY-2",
+            "delivery_date": "2026-09-05",
+            "crate_count": 3,
+            "climate_control_required": true,
+            "requested_at": "2026-08-21T13:00:00Z",
+            "received_at": "2026-08-21T13:00:00Z",
+            "is_current": true,
+            "validation_issues": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_transport_request",
+      "goal": "Imports Harborlight Museum's versioned transport-request wire from the declared handoff and stores each version for scheduling and readback.",
+      "behavior": "Accepts the exact 18-key transport-request wire as top-level parameters; no payload wrapper. Requires version >= 1, status REQUESTED or CANCELLED, parseable dates, and requested_at <= current_time. For version 1, predecessor_version must be null; for version > 1, predecessor_version must equal version - 1. Same-ID versions must keep lender_museum_id, object_ids order, pickup_site_id, delivery_site_id, pickup_date and delivery_date fixed; changes to any of those are refused with subject_identifier_immutable and require a new replacement ID. Same ID and version with identical wire is refused duplicate_import with no write; same ID and version with different wire is refused version_collision. A new version is stored immutably and becomes current only if it is the highest version; lower versions are retained with is_current false. A current CANCELLED ID is terminal and accepts no later same-ID version. If replaces_id is present: self-reference or a held predecessor whose current status is not CANCELLED is refused; an unheld predecessor is accepted with missing_predecessor; if the predecessor later arrives non-terminal, the replacement is flagged predecessor_not_terminal and cannot be scheduled until the predecessor is CANCELLED. Unknown sites, objects or lender museum, empty object_ids, crate_count < 1, missing loan or certificate references, and delivery_date before pickup_date are stored with validation_issues and block scheduling. Importing a CANCELLED version with no pickup for the request cancels its PLANNED schedule and invalidates any open draft; if pickup already exists, custody and shipment are untouched and the replacement is flagged replacement_after_pickup. Returns the stored version with received_at, is_current and validation_issues. All validation happens before writes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID from Harborlight's wire.",
+          "name": "transport_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of this business ID; >= 1 and increments by 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version of the same ID; null only at version 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Terminal prior business ID when this wire is a replacement; null otherwise.",
+          "nullable": true,
+          "name": "replaces_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUESTED or CANCELLED; CANCELLED is terminal for this ID.",
+          "enum": [
+            "REQUESTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque loan-agreement reference; empty string is retained and flagged.",
+          "name": "loan_agreement_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Opaque loan-agreement version; >= 1.",
+          "name": "loan_agreement_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque coverage-certificate reference; empty string is retained and flagged.",
+          "name": "certificate_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Opaque coverage-certificate version; >= 1.",
+          "name": "certificate_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lender museum ID such as KM-GB-014.",
+          "name": "lender_museum_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Object IDs in received order.",
+          "items": {
+            "type": "string"
+          },
+          "name": "object_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Origin site ID such as KM-LOADING-1.",
+          "name": "pickup_site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar pickup date in YYYY-MM-DD, evaluated in America/New_York.",
+          "name": "pickup_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destination site ID such as HM-GALLERY-2.",
+          "name": "delivery_site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar delivery date in YYYY-MM-DD, evaluated in America/New_York.",
+          "name": "delivery_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Required number of unique crates.",
+          "name": "crate_count",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the assigned vehicle must be climate-controlled.",
+          "name": "climate_control_required",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer's ISO 8601 UTC issuance timestamp; must not be later than current_time.",
+          "name": "requested_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transport_request_id": "TR-2026-0022",
+            "version": 1,
+            "predecessor_version": null,
+            "replaces_id": null,
+            "status": "REQUESTED",
+            "loan_agreement_id": "LA-2026-0031",
+            "loan_agreement_version": 1,
+            "certificate_id": "CERT-2026-0044",
+            "certificate_version": 1,
+            "lender_museum_id": "KM-GB-014",
+            "object_ids": [
+              "OBJ-K-114",
+              "OBJ-K-118",
+              "OBJ-K-121"
+            ],
+            "pickup_site_id": "KM-LOADING-1",
+            "pickup_date": "2026-09-04",
+            "delivery_site_id": "HM-GALLERY-2",
+            "delivery_date": "2026-09-05",
+            "crate_count": 3,
+            "climate_control_required": true,
+            "requested_at": "2026-08-21T13:00:00Z",
+            "received_at": "2026-08-21T13:00:00Z",
+            "is_current": true,
+            "validation_issues": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status": 422,
+            "errors": [
+              {
+                "field": "version",
+                "code": "duplicate_import",
+                "message": "transport_request_id and version have already been received with an identical payload."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pickup_schedules",
+      "goal": "Lists local pickup schedules to recover schedule IDs and inspect resource commitments.",
+      "behavior": "Returns {items, metadata}. Items contain schedule fields. Filters by transport_request_id and status. Pagination uses page and page_size, with page_size maximum 50. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional transport-request business ID filter.",
+          "nullable": true,
+          "name": "transport_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: PLANNED, CANCELLED or COMPLETED.",
+          "enum": [
+            "PLANNED",
+            "CANCELLED",
+            "COMPLETED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page number, 1-based; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 to 50; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "schedule_id": "SCH-2026-0001",
+                "transport_request_id": "TR-2026-0022",
+                "transport_request_version": 1,
+                "pickup_window_start": "2026-09-04T13:00:00Z",
+                "pickup_window_end": "2026-09-04T15:00:00Z",
+                "vehicle_id": "CRW-V01",
+                "courier_name": "M. Alvarez",
+                "crate_ids": [
+                  "CRATE-8841",
+                  "CRATE-8842",
+                  "CRATE-8843"
+                ],
+                "climate_setpoint_c": 20.0,
+                "status": "PLANNED",
+                "pickup_recorded_at": null,
+                "created_at": "2026-08-21T13:05:00Z",
+                "updated_at": "2026-08-21T13:05:00Z"
+              }
+            ],
+            "metadata": {
+              "page": 1,
+              "page_size": 20,
+              "total": 1,
+              "total_pages": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Reads local museums, sites, objects, vehicles, crates, couriers and the climate band needed to validate requests and assign resources.",
+      "behavior": "Returns items filtered by optional kind, plus the simulator-local climate band. Items contain kind, code, name and attributes. Read-only and never mutates reference data.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional reference kind filter: museum, site, object, vehicle, crate or courier.",
+          "enum": [
+            "museum",
+            "site",
+            "object",
+            "vehicle",
+            "crate",
+            "courier"
+          ],
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "kind": "vehicle",
+                "code": "CRW-V01",
+                "name": "ClimateGuard 26 ft",
+                "attributes": {
+                  "climate_controlled": true,
+                  "setpoint_c": 20.0,
+                  "capacity_crates": 6,
+                  "active": true
+                }
+              }
+            ],
+            "climate_band": {
+              "setpoint_min_c": 18.0,
+              "setpoint_max_c": 22.0,
+              "rh_min_pct": 45,
+              "rh_max_pct": 55
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipments",
+      "goal": "Lists exported shipment-confirmation versions for currentness, status and transport-request lookup.",
+      "behavior": "Returns {items, metadata}. Items are full wire records plus exported_at and is_current. Filters by shipment ID, transport request ID and status; current_only limits to highest versions. Pagination uses page and page_size, with page_size maximum 50. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional shipment business ID filter.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional authorizing transport-request ID filter.",
+          "nullable": true,
+          "name": "transport_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: PICKED_UP, DELIVERED or VOID.",
+          "enum": [
+            "PICKED_UP",
+            "DELIVERED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each shipment ID; default false.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page number, 1-based; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 to 50; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "shipment_id": "SHIP-2026-0001",
+                "version": 1,
+                "predecessor_version": null,
+                "replaces_id": null,
+                "status": "DELIVERED",
+                "transport_request_id": "TR-2026-0022",
+                "transport_request_version": 1,
+                "loan_agreement_id": "LA-2026-0031",
+                "object_ids": [
+                  "OBJ-K-114",
+                  "OBJ-K-118",
+                  "OBJ-K-121"
+                ],
+                "crate_ids": [
+                  "CRATE-8841",
+                  "CRATE-8842",
+                  "CRATE-8843"
+                ],
+                "pickup_at": "2026-09-04T14:10:00Z",
+                "delivered_at": "2026-09-05T16:25:00Z",
+                "temperature_c": 19.6,
+                "condition_on_arrival": "GOOD",
+                "courier_name": "M. Alvarez",
+                "exported_at": "2026-09-05T16:30:00Z",
+                "is_current": true
+              }
+            ],
+            "metadata": {
+              "page": 1,
+              "page_size": 20,
+              "total": 1,
+              "total_pages": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_transport_requests",
+      "goal": "Lists received transport-request versions for discovery and currentness checks.",
+      "behavior": "Returns {items, metadata}. Items are full stored records including all wire fields plus received_at, is_current and validation_issues. Filters by business ID and status; current_only limits to highest versions. Pagination uses page and page_size, with page_size maximum 50. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional business ID filter.",
+          "nullable": true,
+          "name": "transport_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, REQUESTED or CANCELLED.",
+          "enum": [
+            "REQUESTED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each business ID; default false.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page number, 1-based; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 to 50; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "transport_request_id": "TR-2026-0022",
+                "version": 1,
+                "predecessor_version": null,
+                "replaces_id": null,
+                "status": "REQUESTED",
+                "loan_agreement_id": "LA-2026-0031",
+                "loan_agreement_version": 1,
+                "certificate_id": "CERT-2026-0044",
+                "certificate_version": 1,
+                "lender_museum_id": "KM-GB-014",
+                "object_ids": [
+                  "OBJ-K-114",
+                  "OBJ-K-118",
+                  "OBJ-K-121"
+                ],
+                "pickup_site_id": "KM-LOADING-1",
+                "pickup_date": "2026-09-04",
+                "delivery_site_id": "HM-GALLERY-2",
+                "delivery_date": "2026-09-05",
+                "crate_count": 3,
+                "climate_control_required": true,
+                "requested_at": "2026-08-21T13:00:00Z",
+                "received_at": "2026-08-21T13:00:00Z",
+                "is_current": true,
+                "validation_issues": []
+              }
+            ],
+            "metadata": {
+              "page": 1,
+              "page_size": 20,
+              "total": 1,
+              "total_pages": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_shipment_revision",
+      "goal": "Stages the next same-ID correction or void, or a new-ID replacement, for an already exported shipment; export_shipment_confirmation publishes it.",
+      "behavior": "Stages a local OPEN draft for an exported shipment; it does not emit a wire. mode=CORRECTION creates a same-shipment_id next-version draft and allows only crate_ids, courier_name, temperature_c and condition_on_arrival changes; event times, transport request identity and object_ids are refused as field_requires_replacement. mode=VOID creates a same-shipment_id next-version draft with status VOID and preserves last known values; no correction fields are allowed. mode=REPLACEMENT requires shipment_id to be the current VOID version and creates a new-ID draft at version 1 with replaces_id equal to that voided ID, same status as the voided record (DELIVERED if delivered_at was non-null, else PICKED_UP), and may correct crate_ids, courier_name, temperature_c, condition_on_arrival, pickup_at, delivered_at and transport_request_id/version; a replacement that changes transport request must supply both request ID and version, and that request must be current REQUESTED. Replacement event dates must match the selected request dates; object_ids and loan_agreement_id are always derived from the selected request. A later preparation for the same target and mode supersedes an existing OPEN draft instead of creating a second. Refuses a non-terminal replacement predecessor, a VOID target for correction or void, a no-change correction, invalid field combinations, crate count mismatch, non-one-decimal temperature, or an inactive courier; no wire is written. Contrast: from a DELIVERED SHIP-2026-0001 v1 with crate_ids [CRATE-8841, CRATE-8842, CRATE-8843], prepare_shipment_revision(mode=CORRECTION, shipment_id=SHIP-2026-0001, crate_ids=[CRATE-8841, CRATE-8842, CRATE-8850]) then export_shipment_confirmation creates SHIP-2026-0001 v2 with predecessor_version 1, and get_shipment without version returns v2 as current. By contrast, prepare_shipment_revision(mode=CORRECTION, shipment_id=SHIP-2026-0001, pickup_at=2026-09-04T15:00:00Z) is refused with code field_requires_replacement; the operator must prepare VOID, export it as v3, then prepare REPLACEMENT and export a new SHIP-2026-#### v1 with replaces_id SHIP-2026-0001.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CORRECTION, VOID or REPLACEMENT.",
+          "enum": [
+            "CORRECTION",
+            "VOID",
+            "REPLACEMENT"
+          ],
+          "name": "mode",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current shipment ID for a correction or void; the current VOID ID for a replacement.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Corrected unique crate codes matching the selected request's crate_count.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "crate_ids",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected active courier name.",
+          "nullable": true,
+          "name": "courier_name",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Corrected temperature in degrees Celsius to exactly one decimal.",
+          "nullable": true,
+          "name": "temperature_c",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected arrival condition; DELIVERED records only.",
+          "enum": [
+            "GOOD",
+            "MINOR_DAMAGE",
+            "MAJOR_DAMAGE"
+          ],
+          "nullable": true,
+          "name": "condition_on_arrival",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected pickup instant; REPLACEMENT only.",
+          "nullable": true,
+          "name": "pickup_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected delivery instant; REPLACEMENT of a delivered record only.",
+          "nullable": true,
+          "name": "delivered_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected authorizing request ID; REPLACEMENT only, with its version.",
+          "nullable": true,
+          "name": "transport_request_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Corrected authorizing request version; must be the current REQUESTED version.",
+          "nullable": true,
+          "name": "transport_request_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-2026-0003",
+            "draft_kind": "CORRECTION",
+            "shipment_id": "SHIP-2026-0001",
+            "replaces_id": null,
+            "transport_request_id": "TR-2026-0022",
+            "transport_request_version": 1,
+            "proposed_status": "DELIVERED",
+            "pickup_at": "2026-09-04T14:10:00Z",
+            "delivered_at": "2026-09-05T16:25:00Z",
+            "crate_ids": [
+              "CRATE-8841",
+              "CRATE-8842",
+              "CRATE-8850"
+            ],
+            "courier_name": "M. Alvarez",
+            "temperature_c": 19.6,
+            "condition_on_arrival": "GOOD",
+            "source_custody_event_ids": [
+              "CUS-2026-0001",
+              "CUS-2026-0002"
+            ],
+            "state": "OPEN",
+            "updated_at": "2026-09-06T10:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery",
+      "goal": "Records signed receipt at HM-GALLERY-2, creates delivery custody and temperature evidence, and stages or updates a DELIVERED shipment draft.",
+      "behavior": "Exactly one of draft_id or shipment_id must be supplied. With draft_id, the draft must be OPEN, PICKUP kind, proposed_status PICKED_UP and have a PICKUP custody event. With shipment_id, the current confirmation must be PICKED_UP, not DELIVERED or VOID; a new OPEN DELIVERY draft is created from it. The authorizing request delivery_site_id must be HM-GALLERY-2. delivered_at must be <= current_time, >= the recorded pickup_at, and fall on the authorizing request delivery_date in America/New_York; signed_by_name must be non-empty; temperature_c must have exactly one decimal; condition_on_arrival must be GOOD, MINOR_DAMAGE or MAJOR_DAMAGE. Writes a DELIVERY custody event, a DELIVERY temperature reading, and updates or creates the DELIVERED draft with condition_on_arrival. Sets the matching PLANNED schedule to COMPLETED when found. Allows delivery after a post-pickup request CANCELLED or replacement because the shipment remains tied to the pickup-authorized request version. Refuses missing pickup, duplicate delivery, VOID terminal shipment, delivery before pickup, wrong date, invalid condition or temperature; no partial writes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Signed receipt instant in ISO 8601 UTC.",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destination contact who signed receipt of the crates.",
+          "name": "signed_by_name",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Delivery temperature in degrees Celsius to exactly one decimal.",
+          "name": "temperature_c",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "GOOD, MINOR_DAMAGE or MAJOR_DAMAGE.",
+          "enum": [
+            "GOOD",
+            "MINOR_DAMAGE",
+            "MAJOR_DAMAGE"
+          ],
+          "name": "condition_on_arrival",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OPEN PICKUP draft ID; supply exactly one of draft_id or shipment_id.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Current PICKED_UP shipment-confirmation ID.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-2026-0002",
+            "draft_kind": "DELIVERY",
+            "shipment_id": "SHIP-2026-0001",
+            "replaces_id": null,
+            "transport_request_id": "TR-2026-0022",
+            "transport_request_version": 1,
+            "proposed_status": "DELIVERED",
+            "pickup_at": "2026-09-04T14:10:00Z",
+            "delivered_at": "2026-09-05T16:25:00Z",
+            "crate_ids": [
+              "CRATE-8841",
+              "CRATE-8842",
+              "CRATE-8843"
+            ],
+            "courier_name": "M. Alvarez",
+            "temperature_c": 19.6,
+            "condition_on_arrival": "GOOD",
+            "source_custody_event_ids": [
+              "CUS-2026-0002"
+            ],
+            "state": "OPEN",
+            "updated_at": "2026-09-05T16:30:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_pickup",
+      "goal": "Records signed release at KM-LOADING-1, creates custody and temperature evidence, and stages a PICKED_UP shipment draft.",
+      "behavior": "Requires a PLANNED schedule with no pickup_recorded_at whose transport_request_version equals the current version of a REQUESTED request with no blocking validation_issues. pickup_at must be <= current_time, fall on the request pickup_date in America/New_York, and be at or after the schedule creation; signed_by_name must be non-empty; crate_ids must be a unique set equal to the schedule crate set with count equal to crate_count; temperature_c must be degrees Celsius with exactly one decimal. Writes a PICKUP custody event at the request pickup_site_id (KM-LOADING-1 in the supplied reference), a PICKUP temperature reading, and an OPEN PICKUP draft with proposed_status PICKED_UP, delivered_at null and condition_on_arrival null; sets schedule.pickup_recorded_at. Refuses duplicate pickup, stale schedule version, cancelled or replaced request, wrong site, crate mismatch, future or wrong-date pickup, and invalid temperature; no partial writes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "PLANNED schedule ID from schedule_pickup.",
+          "name": "schedule_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Signed release instant in ISO 8601 UTC.",
+          "name": "pickup_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Origin contact who signed release of the crates.",
+          "name": "signed_by_name",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Actual unique crate codes, equal to the scheduled crate set.",
+          "items": {
+            "type": "string"
+          },
+          "name": "crate_ids",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Pickup temperature in degrees Celsius to exactly one decimal.",
+          "name": "temperature_c",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-2026-0001",
+            "draft_kind": "PICKUP",
+            "shipment_id": null,
+            "replaces_id": null,
+            "transport_request_id": "TR-2026-0022",
+            "transport_request_version": 1,
+            "proposed_status": "PICKED_UP",
+            "pickup_at": "2026-09-04T14:10:00Z",
+            "delivered_at": null,
+            "crate_ids": [
+              "CRATE-8841",
+              "CRATE-8842",
+              "CRATE-8843"
+            ],
+            "courier_name": "M. Alvarez",
+            "temperature_c": 19.4,
+            "condition_on_arrival": null,
+            "source_custody_event_ids": [
+              "CUS-2026-0001"
+            ],
+            "state": "OPEN",
+            "updated_at": "2026-09-04T14:12:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_pickup",
+      "goal": "Creates a local pickup schedule that reserves a vehicle, courier and crates for a current REQUESTED transport request.",
+      "behavior": "Requires the named transport_request_version to be the current version for a REQUESTED request. Requires non-empty loan_agreement and certificate reference pairs, recognized pickup_site_id and delivery_site_id, every object_id known locally, crate_count > 0, delivery_date not before pickup_date, and climate_control_required satisfied by the selected active vehicle; a climate request also requires a vehicle setpoint within 18.0-22.0 C. pickup_window_start must precede pickup_window_end, both must fall on pickup_date in America/New_York, and pickup_window_end must be after current_time. crate_ids must contain exactly crate_count unique existing crates. The vehicle, courier and crates must not belong to another PLANNED schedule whose reserved interval overlaps. A schedule reserves [pickup_window_start, end_of_delivery_date) where end_of_delivery_date is the first instant after 23:59:59.999999 America/New_York on delivery_date; overlap is any positive intersection. At most one PLANNED schedule may exist for a transport_request_id. Writes a PLANNED schedule with the vehicle setpoint as climate_setpoint_c (null for a non-climate vehicle). Refuses stale or non-current requests, CANCELLED requests, blocking validation_issues, resource conflicts, invalid windows, or invalid crates without writes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current transport-request business ID to schedule.",
+          "name": "transport_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The current version of that transport request.",
+          "name": "transport_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC start of the planned pickup appointment.",
+          "name": "pickup_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC end of the planned pickup appointment.",
+          "name": "pickup_window_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active vehicle code from list_reference_data, climate-controlled when required.",
+          "name": "vehicle_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active courier name from list_reference_data.",
+          "name": "courier_name",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Exactly crate_count unique crate codes from list_reference_data.",
+          "items": {
+            "type": "string"
+          },
+          "name": "crate_ids",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schedule_id": "SCH-2026-0001",
+            "transport_request_id": "TR-2026-0022",
+            "transport_request_version": 1,
+            "pickup_window_start": "2026-09-04T13:00:00Z",
+            "pickup_window_end": "2026-09-04T15:00:00Z",
+            "vehicle_id": "CRW-V01",
+            "courier_name": "M. Alvarez",
+            "crate_ids": [
+              "CRATE-8841",
+              "CRATE-8842",
+              "CRATE-8843"
+            ],
+            "climate_setpoint_c": 20.0,
+            "status": "PLANNED",
+            "pickup_recorded_at": null,
+            "created_at": "2026-08-21T13:05:00Z",
+            "updated_at": "2026-08-21T13:05:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_pickup_schedule",
+      "goal": "Changes an unpicked PLANNED schedule's window or resource assignment and revalidates it against the current transport request version.",
+      "behavior": "Replaces the editable assignment of an existing PLANNED schedule that has no pickup_recorded_at. Revalidates against the current version of the same transport_request_id, rebases transport_request_version to that current version, and applies the same request eligibility, window, vehicle, courier, crate, climate and resource-conflict rules as schedule_pickup, excluding this schedule from conflict checks. It cannot change transport_request_id. Refuses after pickup, after cancellation or completion, when the current request is CANCELLED or has blocking validation_issues, and on resource conflict; no partial writes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Schedule ID from schedule_pickup or list_pickup_schedules.",
+          "name": "schedule_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New ISO 8601 UTC pickup-window start on the current request's pickup_date.",
+          "name": "pickup_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New ISO 8601 UTC pickup-window end after the start and after current_time.",
+          "name": "pickup_window_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New active vehicle code.",
+          "name": "vehicle_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New active courier name.",
+          "name": "courier_name",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "New unique crate codes, exactly the current request's crate_count.",
+          "items": {
+            "type": "string"
+          },
+          "name": "crate_ids",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schedule_id": "SCH-2026-0001",
+            "transport_request_id": "TR-2026-0022",
+            "transport_request_version": 1,
+            "pickup_window_start": "2026-09-04T13:30:00Z",
+            "pickup_window_end": "2026-09-04T15:30:00Z",
+            "vehicle_id": "CRW-V02",
+            "courier_name": "J. Okafor",
+            "crate_ids": [
+              "CRATE-8841",
+              "CRATE-8842",
+              "CRATE-8843"
+            ],
+            "climate_setpoint_c": 20.0,
+            "status": "PLANNED",
+            "pickup_recorded_at": null,
+            "created_at": "2026-08-21T13:05:00Z",
+            "updated_at": "2026-08-22T09:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_shipment_draft",
+      "goal": "Corrects an unsent PICKUP or DELIVERY draft's event data before export.",
+      "behavior": "Only OPEN PICKUP or DELIVERY drafts may be edited. At least one optional field must be supplied. pickup_at and delivered_at corrections must remain <= current_time, preserve the authorizing request pickup_date and delivery_date in America/New_York, and keep delivered_at >= pickup_at. crate_ids must be unique existing IDs with count equal to the request crate_count; courier_name must be an active courier; temperature_c must have exactly one decimal; condition_on_arrival is permitted only on a DELIVERED draft and must use GOOD, MINOR_DAMAGE or MAJOR_DAMAGE. Updates the draft and the linked custody event and event-appropriate temperature reading; a crate correction also updates the linked schedule crate set. It never emits a wire. Refuses an exported draft, a prepared CORRECTION, VOID or REPLACEMENT draft, a date outside the request date, or an invalid field combination; no partial writes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN PICKUP or DELIVERY draft ID.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected ISO 8601 UTC pickup instant.",
+          "nullable": true,
+          "name": "pickup_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected ISO 8601 UTC delivery instant.",
+          "nullable": true,
+          "name": "delivered_at",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Corrected unique crate codes, exactly the request crate_count.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "crate_ids",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected active courier name.",
+          "nullable": true,
+          "name": "courier_name",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Corrected event temperature in degrees Celsius to exactly one decimal.",
+          "nullable": true,
+          "name": "temperature_c",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected arrival condition on a DELIVERED draft.",
+          "enum": [
+            "GOOD",
+            "MINOR_DAMAGE",
+            "MAJOR_DAMAGE"
+          ],
+          "nullable": true,
+          "name": "condition_on_arrival",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-2026-0002",
+            "draft_kind": "DELIVERY",
+            "shipment_id": "SHIP-2026-0001",
+            "replaces_id": null,
+            "transport_request_id": "TR-2026-0022",
+            "transport_request_version": 1,
+            "proposed_status": "DELIVERED",
+            "pickup_at": "2026-09-04T14:10:00Z",
+            "delivered_at": "2026-09-05T16:25:00Z",
+            "crate_ids": [
+              "CRATE-8841",
+              "CRATE-8842",
+              "CRATE-8843"
+            ],
+            "courier_name": "M. Alvarez",
+            "temperature_c": 19.7,
+            "condition_on_arrival": "MINOR_DAMAGE",
+            "source_custody_event_ids": [
+              "CUS-2026-0002"
+            ],
+            "state": "OPEN",
+            "updated_at": "2026-09-05T17:00:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

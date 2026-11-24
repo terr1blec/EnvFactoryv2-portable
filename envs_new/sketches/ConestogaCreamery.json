@@ -1,0 +1,1814 @@
+{
+  "name": "ConestogaCreamery",
+  "description": "Conestoga Creamery's raw-milk receiving supervisor console for the 2026-27 Pennsylvania milk year. The supervisor imports versioned hauler delivery receipts, records dock intake and sample orders, imports laboratory results, and exports versioned ACCEPTED, HELD or REJECTED intake reports to the state and cooperative.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "ReferenceEntry",
+      "role": "Read-only shared institution, farm, tank, hauler, tanker, driver, laboratory, regulator, cooperative and local receiving-silo rows used to validate wires and display names.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and never changed by a tool; read by list_reference_data and used by import, intake, sampling and reporting validations.",
+      "fields": [
+        {
+          "name": "ref_id",
+          "type": "string",
+          "description": "Exact reference identifier such as PLANT-CON-01, FARM-0142, TANK-0142, HAULER-LMT-01, TRK-208, DRV-114, LAB-KEY-01, REG-PA-01, COOP-PEQ-01 or local SILO-01."
+        },
+        {
+          "name": "ref_type",
+          "type": "string",
+          "description": "One of PLANT, FARM, BULK_TANK, HAULER, TANKER, DRIVER, LABORATORY, REGULATOR, COOPERATIVE, SILO."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable name matching the shared reference catalog for shared rows; local silo names are simulator-local."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "True for every opening row; inactive rows are not used by this scope."
+        }
+      ]
+    },
+    {
+      "name": "ReceivingLimit",
+      "role": "Fixed receiving thresholds displayed to the supervisor and used to validate intake-report decisions.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and read-only; read by list_reference_data and applied by export_intake_report.",
+      "fields": [
+        {
+          "name": "limit_id",
+          "type": "string",
+          "description": "Simulator-local threshold row identifier, PMO-RAW-MILK."
+        },
+        {
+          "name": "max_temperature_f",
+          "type": "number",
+          "description": "45.0 °F; an arrival temperature above this value requires HELD or REJECTED with TEMPERATURE_EXCURSION and never ACCEPTED."
+        },
+        {
+          "name": "max_somatic_cell_count",
+          "type": "integer",
+          "description": "750000 cells/mL; displayed and flagged as producer evidence only, never a creamery acceptance blocker."
+        },
+        {
+          "name": "beta_lactam_positive_allowed",
+          "type": "boolean",
+          "description": "false; a POSITIVE antibiotic_residue requires REJECTED with ANTIBIOTIC_RESIDUE."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryReceiptVersion",
+      "role": "Verbatim local copy of LancasterMilkTransit custody evidence; the basis for dock intake and sampling.",
+      "visibility": "direct",
+      "lifecycle": "No row exists at opening. import_delivery_receipt creates each version; later versions supersede currentness, and a latest VOID is terminal. Read by list_delivery_receipts and consumed by record_dock_intake, export_sample_order and get_load_status.",
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Hauler business ID; new receipts start a new ID and corrections keep the same ID."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increases by exactly 1 for CORRECTED or VOID versions."
+        },
+        {
+          "name": "tender_id",
+          "type": "string",
+          "description": "Upstream cooperative tender ID exactly as sent by the hauler."
+        },
+        {
+          "name": "tender_version",
+          "type": "integer",
+          "description": "Upstream tender version exactly as sent by the hauler."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Farm reference from the receipt wire."
+        },
+        {
+          "name": "bulk_tank_id",
+          "type": "string",
+          "description": "Bulk-tank reference from the receipt wire."
+        },
+        {
+          "name": "plant_id",
+          "type": "string",
+          "description": "Must equal PLANT-CON-01 for this console."
+        },
+        {
+          "name": "hauler_id",
+          "type": "string",
+          "description": "Must equal HAULER-LMT-01 for this console."
+        },
+        {
+          "name": "tanker_id",
+          "type": "string",
+          "description": "Tanker reference from the receipt wire."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Driver reference from the receipt wire."
+        },
+        {
+          "name": "pickup_at",
+          "type": "string",
+          "description": "Timezone-aware instant of farm pickup; preserved unchanged on CORRECTED versions."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "Timezone-aware instant of plant delivery; must not be later than current_time when imported and is preserved unchanged on CORRECTED versions."
+        },
+        {
+          "name": "pounds",
+          "type": "integer",
+          "description": "Whole pounds from the hauler wire; the creamery does not overwrite this with its own scale reading."
+        },
+        {
+          "name": "temperature_f",
+          "type": "number",
+          "description": "Hauler temperature in °F with one decimal; stored without rounding."
+        },
+        {
+          "name": "seal_id",
+          "type": "string",
+          "description": "Seal identifier from the hauler wire, compared with the bay observation."
+        },
+        {
+          "name": "receipt_status",
+          "type": "string",
+          "description": "DELIVERED, CORRECTED or VOID."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local import instant; not part of the hauler wire."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Prior version for a correction; null for version 1."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the greatest version when that version is not VOID; a latest VOID leaves no current row."
+        },
+        {
+          "name": "is_terminal",
+          "type": "boolean",
+          "description": "True when the latest version is VOID; no later version is accepted."
+        }
+      ]
+    },
+    {
+      "name": "IntakeRecord",
+      "role": "Creamery-owned dock measurement and custody record for a receipt version; the source of received_at, received_pounds and temperature_f used in intake reports.",
+      "visibility": "direct",
+      "lifecycle": "record_dock_intake creates a RECORDED row; correct_intake_record supersedes it with a new revision and new intake_id; void_intake_record marks it VOID. Read by list_intake_records, get_load_status and export_intake_report.",
+      "fields": [
+        {
+          "name": "intake_id",
+          "type": "string",
+          "description": "Simulator-local intake row ID generated by the creamery."
+        },
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Delivery receipt business ID this measurement is against."
+        },
+        {
+          "name": "receipt_version",
+          "type": "integer",
+          "description": "Exact delivery receipt version received against."
+        },
+        {
+          "name": "plant_id",
+          "type": "string",
+          "description": "PLANT-CON-01."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Plant intake event instant; at least the receipt delivered_at and not later than current_time."
+        },
+        {
+          "name": "received_pounds",
+          "type": "integer",
+          "description": "Plant-scale whole pounds; may differ from the hauler pounds and the difference is retained."
+        },
+        {
+          "name": "temperature_f",
+          "type": "number",
+          "description": "Plant bay temperature in °F with one decimal, stored without rounding."
+        },
+        {
+          "name": "seal_observed_id",
+          "type": "string",
+          "description": "Seal identifier observed at the receiving bay."
+        },
+        {
+          "name": "seal_intact",
+          "type": "boolean",
+          "description": "Supervisor observation; false covers a broken seal or a mismatch with the receipt seal."
+        },
+        {
+          "name": "tanker_id",
+          "type": "string",
+          "description": "Tanker observed at the bay."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Driver observed at the bay."
+        },
+        {
+          "name": "silo_id",
+          "type": "string",
+          "description": "Local receiving silo or line reference."
+        },
+        {
+          "name": "intake_status",
+          "type": "string",
+          "description": "RECORDED, SUPERSEDED or VOID."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "1 for the first row; each correction creates a new row with the prior revision plus 1."
+        },
+        {
+          "name": "predecessor_intake_id",
+          "type": "string",
+          "description": "Prior intake row replaced by this correction; null for the first row."
+        },
+        {
+          "name": "superseded_by_intake_id",
+          "type": "string",
+          "description": "Replacement intake row ID after a correction; null while RECORDED or if VOID."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Local instant this row was created."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Local instant this row was voided; null unless VOID."
+        }
+      ]
+    },
+    {
+      "name": "SampleOrderVersion",
+      "role": "Creamery-owned outbound sample order to KeystoneMilkLab identifying the load, sampling plan and requested tests.",
+      "visibility": "direct",
+      "lifecycle": "No row exists at opening. export_sample_order creates SUBMITTED version 1, CORRECTED later versions under the same sample_order_id, or a terminal CANCELLED version. Read by list_sample_orders and consumed by import_lab_result and export_intake_report.",
+      "fields": [
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Creamery business ID generated on first submission; corrections and cancellation keep it."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increases by exactly 1 on CORRECTED or CANCELLED versions."
+        },
+        {
+          "name": "creamery_id",
+          "type": "string",
+          "description": "PLANT-CON-01."
+        },
+        {
+          "name": "lab_id",
+          "type": "string",
+          "description": "LAB-KEY-01."
+        },
+        {
+          "name": "delivery_receipt_id",
+          "type": "string",
+          "description": "Delivery receipt business ID this order samples."
+        },
+        {
+          "name": "delivery_receipt_version",
+          "type": "integer",
+          "description": "Exact receipt version this order samples; immutable on CORRECTED versions."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Derived from the referenced delivery receipt."
+        },
+        {
+          "name": "sample_type",
+          "type": "string",
+          "description": "RAW_MILK or SILO_COMPOSITE."
+        },
+        {
+          "name": "sample_count",
+          "type": "integer",
+          "description": "Integer number of samples, at least 1."
+        },
+        {
+          "name": "collected_at",
+          "type": "string",
+          "description": "Timezone-aware collection instant; immutable on CORRECTED versions and at least the receipt delivered_at."
+        },
+        {
+          "name": "requested_tests",
+          "type": "array",
+          "description": "Non-empty unique array drawn from SCC, BUTTERFAT, PROTEIN, ANTIBIOTIC."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "ROUTINE or PRIORITY."
+        },
+        {
+          "name": "order_status",
+          "type": "string",
+          "description": "SUBMITTED, CANCELLED or CORRECTED."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Local instant this version was exported."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Prior version for a correction or cancellation; null for version 1."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the greatest version when that version is not CANCELLED; a latest CANCELLED leaves no current row."
+        },
+        {
+          "name": "is_terminal",
+          "type": "boolean",
+          "description": "True when the latest version is CANCELLED; no later version is accepted."
+        }
+      ]
+    },
+    {
+      "name": "LabResultVersion",
+      "role": "Verbatim local copy of KeystoneMilkLab analytical evidence; a decision input that the creamery may not edit.",
+      "visibility": "direct",
+      "lifecycle": "No row exists at opening. import_lab_result creates FINAL version 1, CORRECTED later versions under the same lab_result_id, or a terminal VOID version. Read by list_lab_results and consumed by export_intake_report.",
+      "fields": [
+        {
+          "name": "lab_result_id",
+          "type": "string",
+          "description": "Laboratory business ID; corrections and void keep it."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increases by exactly 1 on CORRECTED or VOID versions."
+        },
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Creamery sample order ID this result answers."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Exact sample order version tested; must match the order current version for a new intake report."
+        },
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "Laboratory-assigned sample identifier; not present on the sample-order wire."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Farm reference from the result wire; must match the referenced sample order."
+        },
+        {
+          "name": "creamery_id",
+          "type": "string",
+          "description": "PLANT-CON-01."
+        },
+        {
+          "name": "delivery_receipt_id",
+          "type": "string",
+          "description": "Delivery receipt business ID from the result wire; must match the referenced sample order."
+        },
+        {
+          "name": "delivery_receipt_version",
+          "type": "integer",
+          "description": "Delivery receipt version from the result wire; must match the referenced sample order."
+        },
+        {
+          "name": "lab_id",
+          "type": "string",
+          "description": "LAB-KEY-01."
+        },
+        {
+          "name": "tested_at",
+          "type": "string",
+          "description": "Timezone-aware testing instant; preserved unchanged on CORRECTED versions."
+        },
+        {
+          "name": "somatic_cell_count",
+          "type": "integer",
+          "description": "Integer cells/mL."
+        },
+        {
+          "name": "butterfat_pct",
+          "type": "number",
+          "description": "Percentage 0-100 with at most two decimals."
+        },
+        {
+          "name": "protein_pct",
+          "type": "number",
+          "description": "Percentage 0-100 with at most two decimals."
+        },
+        {
+          "name": "antibiotic_residue",
+          "type": "string",
+          "description": "NEGATIVE, POSITIVE or INCONCLUSIVE."
+        },
+        {
+          "name": "result_status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local import instant; not part of the laboratory wire."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Prior version for a correction; null for version 1."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the greatest version when that version is not VOID; a latest VOID leaves no current row."
+        },
+        {
+          "name": "is_terminal",
+          "type": "boolean",
+          "description": "True when the latest version is VOID; no later version is accepted."
+        }
+      ]
+    },
+    {
+      "name": "IntakeReportVersion",
+      "role": "Creamery-owned acceptance decision exported to PennsylvaniaMilkSanitation and PequeaMilkCooperative; the auditable FINAL, CORRECTED or VOID record of plant custody and disposition.",
+      "visibility": "direct",
+      "lifecycle": "No row exists at opening. export_intake_report creates FINAL version 1, CORRECTED later versions under the same intake_report_id, or a terminal VOID version delivered to both recipients. Read by list_intake_reports and get_load_status.",
+      "fields": [
+        {
+          "name": "intake_report_id",
+          "type": "string",
+          "description": "Creamery business ID generated on first FINAL report; corrections and void keep it."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increases by exactly 1 on CORRECTED or VOID versions."
+        },
+        {
+          "name": "creamery_id",
+          "type": "string",
+          "description": "PLANT-CON-01."
+        },
+        {
+          "name": "delivery_receipt_id",
+          "type": "string",
+          "description": "Delivery receipt business ID cited by the report; retained on CORRECTED versions."
+        },
+        {
+          "name": "delivery_receipt_version",
+          "type": "integer",
+          "description": "Exact delivery receipt version cited; retained on CORRECTED versions."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Farm derived from the cited receipt version."
+        },
+        {
+          "name": "lab_result_id",
+          "type": "string",
+          "description": "Current laboratory result cited as decision evidence."
+        },
+        {
+          "name": "lab_result_version",
+          "type": "integer",
+          "description": "Exact laboratory result version cited."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Plant intake event instant taken from the current intake record; cannot change on CORRECTED versions."
+        },
+        {
+          "name": "received_pounds",
+          "type": "integer",
+          "description": "Plant-scale whole pounds taken from the current intake record."
+        },
+        {
+          "name": "accepted_pounds",
+          "type": "integer",
+          "description": "Whole pounds accepted; equals received_pounds for ACCEPTED and 0 for HELD or REJECTED."
+        },
+        {
+          "name": "temperature_f",
+          "type": "number",
+          "description": "Plant bay temperature in °F with one decimal taken from the current intake record."
+        },
+        {
+          "name": "acceptance_status",
+          "type": "string",
+          "description": "ACCEPTED, HELD or REJECTED."
+        },
+        {
+          "name": "hold_reason",
+          "type": "string",
+          "description": "Null only when ACCEPTED; otherwise ANTIBIOTIC_RESIDUE, TEMPERATURE_EXCURSION, SEAL_TAMPER or OTHER."
+        },
+        {
+          "name": "report_status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local instant this version was exported."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Prior version for a correction or void; null for version 1."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the greatest version when that version is not VOID; a latest VOID leaves no current row."
+        },
+        {
+          "name": "is_terminal",
+          "type": "boolean",
+          "description": "True when the latest version is VOID; no later version is accepted."
+        },
+        {
+          "name": "regulator_delivered_at",
+          "type": "string",
+          "description": "Local instant the version was exported to REG-PA-01; set in the same export call."
+        },
+        {
+          "name": "cooperative_delivered_at",
+          "type": "string",
+          "description": "Local instant the version was exported to COOP-PEQ-01; set in the same export call."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_intake_record",
+      "goal": "Correct measured pounds, temperature, seal observation or silo on the current intake record while preserving the prior local row and any already exported report.",
+      "behavior": "The intake_id must resolve to a current RECORDED intake row. Supply at least one of received_pounds, temperature_f, seal_observed_id, seal_intact or silo_id. Creates a new IntakeRecord row with a new intake_id, the same receipt_id, receipt_version, plant_id, received_at, tanker_id and driver_id, the supplied fields updated, revision equal to the prior revision plus 1, predecessor_intake_id equal to the prior intake_id, status RECORDED and recorded_at current_time. Marks the prior row SUPERSEDED and sets its superseded_by_intake_id. Does not change receipt identity or received_at; a wrong receipt, tanker/driver identity or event time requires void_intake_record and a new intake record. Already-exported intake reports are not rewritten. Refuse VOID or SUPERSEDED records, no-change calls, or invalid values; refusals leave state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current RECORDED intake row to correct.",
+          "name": "intake_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected plant-scale whole pounds, integer at least 0.",
+          "nullable": true,
+          "name": "received_pounds",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Corrected bay temperature in degrees Fahrenheit with at most one decimal.",
+          "nullable": true,
+          "name": "temperature_f",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected observed seal identifier.",
+          "nullable": true,
+          "name": "seal_observed_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Corrected seal-intact observation.",
+          "nullable": true,
+          "name": "seal_intact",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected receiving silo or line; must resolve to a SILO row.",
+          "nullable": true,
+          "name": "silo_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "intake_id": "IN-2026-0721-02",
+            "receipt_id": "DR-2026-0719-01",
+            "receipt_version": 1,
+            "plant_id": "PLANT-CON-01",
+            "received_at": "2026-07-21T07:38:00-04:00",
+            "received_pounds": 18362,
+            "temperature_f": 38.4,
+            "seal_observed_id": "SEAL-556201",
+            "seal_intact": true,
+            "tanker_id": "TRK-208",
+            "driver_id": "DRV-114",
+            "silo_id": "SILO-01",
+            "intake_status": "RECORDED",
+            "revision": 2,
+            "predecessor_intake_id": "IN-2026-0721-01",
+            "superseded_by_intake_id": null,
+            "recorded_at": "2026-07-21T11:42:00Z",
+            "voided_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_intake_report",
+      "goal": "Produce the ConestogaCreamery intake-report wire to PennsylvaniaMilkSanitation and PequeaMilkCooperative, recording FINAL, CORRECTED or terminal VOID acceptance decisions against current plant evidence.",
+      "behavior": "payload_path is [] so every success return is exactly the agreed wire object; every version is delivered to REG-PA-01 and COOP-PEQ-01 in the same call, setting both local delivery timestamps. report_status FINAL creates a new intake_report_id and version 1; CORRECTED creates version+1 under the same ID; VOID creates a terminal version and ends the ID. For FINAL, supply delivery_receipt_id and delivery_receipt_version for a current, non-VOID receipt version addressed to PLANT-CON-01, plus acceptance_status and hold_reason; omit intake_report_id. There must be a current RECORDED intake record for that receipt version, exactly one active non-CANCELLED sample order for it, and a current FINAL or CORRECTED lab result whose sample_order_id equals that order and sample_order_version equals the order current version; no current non-VOID intake report may already exist for that receipt version. For CORRECTED, supply intake_report_id, acceptance_status and hold_reason; omit delivery_receipt_id and delivery_receipt_version and all other fields. The report receipt identity and received_at are retained; if the current intake record received_at differs from the report being corrected, refuse and require VOID plus a new report ID. For VOID, supply only intake_report_id; copy the current wire values, set report_status VOID and version+1, and do not require current lab evidence. Derive received_at, received_pounds and temperature_f from the current intake record; derive accepted_pounds as received_pounds for ACCEPTED and 0 for HELD or REJECTED; derive farm_id, creamery_id, lab_result_id and lab_result_version from stored records. When more than one current result exists for the active order, select the result with greatest tested_at, then greatest received_at, then lexicographic lab_result_id. Validate the decision against current evidence in this precedence: POSITIVE antibiotic_residue requires REJECTED with ANTIBIOTIC_RESIDUE; else INCONCLUSIVE requires HELD with ANTIBIOTIC_RESIDUE; else a broken seal or seal_observed_id different from the receipt seal_id requires HELD with SEAL_TAMPER; else temperature_f above 45.0 requires HELD or REJECTED with TEMPERATURE_EXCURSION and never ACCEPTED; else ACCEPTED requires hold_reason null, while HELD or REJECTED require a non-null hold_reason. SCC, butterfat and protein do not constrain acceptance; SCC above 750000 is producer evidence only. Stored precision controls eligibility: integer lb, one-decimal °F, integer cells/mL, and no presentation rounding. Refusals leave state unchanged and use the shared error envelope. Contrast: a POSITIVE residue with acceptance_status ACCEPTED is refused; the same call with REJECTED and ANTIBIOTIC_RESIDUE succeeds and returns a REJECTED wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "FINAL for a new report, CORRECTED for a changed report, VOID to end it.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "report_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for CORRECTED and VOID; omit for FINAL.",
+          "nullable": true,
+          "name": "intake_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required for FINAL; omit for CORRECTED and VOID.",
+          "nullable": true,
+          "name": "delivery_receipt_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Required for FINAL; omit for CORRECTED and VOID.",
+          "nullable": true,
+          "name": "delivery_receipt_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, HELD or REJECTED; required for FINAL and CORRECTED, omit for VOID.",
+          "enum": [
+            "ACCEPTED",
+            "HELD",
+            "REJECTED"
+          ],
+          "nullable": true,
+          "name": "acceptance_status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Null only for ACCEPTED, otherwise ANTIBIOTIC_RESIDUE, TEMPERATURE_EXCURSION, SEAL_TAMPER or OTHER; required for FINAL and CORRECTED, omit for VOID.",
+          "enum": [
+            "ANTIBIOTIC_RESIDUE",
+            "TEMPERATURE_EXCURSION",
+            "SEAL_TAMPER",
+            "OTHER"
+          ],
+          "nullable": true,
+          "name": "hold_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "intake_report_id": "IR-2026-0719-01",
+            "version": 1,
+            "creamery_id": "PLANT-CON-01",
+            "delivery_receipt_id": "DR-2026-0719-01",
+            "delivery_receipt_version": 1,
+            "farm_id": "FARM-0142",
+            "lab_result_id": "LR-2026-0719-01",
+            "lab_result_version": 1,
+            "received_at": "2026-07-21T07:38:00-04:00",
+            "received_pounds": 18362,
+            "accepted_pounds": 18362,
+            "temperature_f": 38.6,
+            "acceptance_status": "ACCEPTED",
+            "hold_reason": null,
+            "report_status": "FINAL"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_sample_order",
+      "goal": "Produce the ConestogaCreamery to KeystoneMilkLab sample-order wire for a new, corrected or cancelled order, providing the laboratory with the exact load and test plan.",
+      "behavior": "payload_path is [] so every success return is exactly the agreed wire object. order_status SUBMITTED creates a new sample_order_id and version 1; CORRECTED creates version+1 under the same sample_order_id; CANCELLED creates a terminal version and ends the ID. For SUBMITTED, supply delivery_receipt_id, delivery_receipt_version, sample_type, sample_count, collected_at, requested_tests and priority; omit sample_order_id and all correction-only fields. The receipt version must be current, addressed to PLANT-CON-01 and status DELIVERED or CORRECTED; there must be no active non-CANCELLED sample order for that receipt version; collected_at must be at or after delivered_at and not later than current_time. For CORRECTED, supply sample_order_id and at least one of sample_type, sample_count, requested_tests or priority; omit delivery_receipt_id, delivery_receipt_version and collected_at. The order business must exist and not be terminal CANCELLED; receipt identity and collected_at are retained unchanged, and a wrong receipt or event time requires CANCELLED plus a new ID. For CANCELLED, supply only sample_order_id; the latest wire values are copied and order_status becomes CANCELLED at version+1. requested_tests must be non-empty, unique and drawn from SCC, BUTTERFAT, PROTEIN, ANTIBIOTIC; sample_count at least 1; sample_type RAW_MILK or SILO_COMPOSITE; priority ROUTINE or PRIORITY. farm_id, creamery_id and lab_id are derived, not caller parameters. Refusals leave state unchanged and use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SUBMITTED for a new order, CORRECTED for a changed order, CANCELLED to end it.",
+          "enum": [
+            "SUBMITTED",
+            "CORRECTED",
+            "CANCELLED"
+          ],
+          "name": "order_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for CORRECTED and CANCELLED; omit for SUBMITTED.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required for SUBMITTED; omit for CORRECTED and CANCELLED.",
+          "nullable": true,
+          "name": "delivery_receipt_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Required for SUBMITTED; omit for CORRECTED and CANCELLED.",
+          "nullable": true,
+          "name": "delivery_receipt_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "RAW_MILK or SILO_COMPOSITE; required for SUBMITTED.",
+          "enum": [
+            "RAW_MILK",
+            "SILO_COMPOSITE"
+          ],
+          "nullable": true,
+          "name": "sample_type",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Integer number of samples at least 1; required for SUBMITTED.",
+          "nullable": true,
+          "name": "sample_count",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Collection instant, timezone-aware ISO 8601, at or after delivered_at and not later than current_time; required for SUBMITTED.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "collected_at",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Non-empty unique list of SCC, BUTTERFAT, PROTEIN, ANTIBIOTIC; required for SUBMITTED.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "requested_tests",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ROUTINE or PRIORITY; required for SUBMITTED.",
+          "enum": [
+            "ROUTINE",
+            "PRIORITY"
+          ],
+          "nullable": true,
+          "name": "priority",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_order_id": "SO-2026-0719-01",
+            "version": 1,
+            "creamery_id": "PLANT-CON-01",
+            "lab_id": "LAB-KEY-01",
+            "delivery_receipt_id": "DR-2026-0719-01",
+            "delivery_receipt_version": 1,
+            "farm_id": "FARM-0142",
+            "sample_type": "RAW_MILK",
+            "sample_count": 1,
+            "collected_at": "2026-07-21T07:45:00-04:00",
+            "requested_tests": [
+              "SCC",
+              "BUTTERFAT",
+              "PROTEIN",
+              "ANTIBIOTIC"
+            ],
+            "priority": "ROUTINE",
+            "order_status": "SUBMITTED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_load_status",
+      "goal": "Show the receiving chain for one delivery receipt so the supervisor can see current evidence and unmet prerequisites before issuing or correcting an intake report.",
+      "behavior": "If receipt_version is omitted, uses the current non-VOID version for receipt_id. Returns the receipt wire plus is_current, the current RECORDED intake record, the active non-CANCELLED sample order, the selected current lab result, and the current non-VOID intake report, each with wire fields and local currentness. blockers is an array drawn from NO_CURRENT_RECEIPT, RECEIPT_VOID, RECEIPT_VERSION_NOT_CURRENT, NO_CURRENT_INTAKE, NO_ACTIVE_SAMPLE_ORDER and NO_CURRENT_LAB_RESULT. decision_ready is true only when the receipt, intake, active sample order and a current lab result for the order current version are all present. Refuse an unknown receipt_id with the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery receipt business ID to inspect.",
+          "name": "receipt_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact receipt version; omit to use the current non-VOID version.",
+          "nullable": true,
+          "name": "receipt_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "DR-2026-0719-01",
+            "receipt_version": 1,
+            "receipt": {
+              "receipt_id": "DR-2026-0719-01",
+              "version": 1,
+              "tender_id": "LT-2026-0719",
+              "tender_version": 1,
+              "farm_id": "FARM-0142",
+              "bulk_tank_id": "TANK-0142",
+              "plant_id": "PLANT-CON-01",
+              "hauler_id": "HAULER-LMT-01",
+              "tanker_id": "TRK-208",
+              "driver_id": "DRV-114",
+              "pickup_at": "2026-07-21T05:47:00-04:00",
+              "delivered_at": "2026-07-21T07:38:00-04:00",
+              "pounds": 18362,
+              "temperature_f": 38.6,
+              "seal_id": "SEAL-556201",
+              "receipt_status": "DELIVERED",
+              "is_current": true
+            },
+            "intake_record": {
+              "intake_id": "IN-2026-0721-01",
+              "receipt_id": "DR-2026-0719-01",
+              "receipt_version": 1,
+              "received_at": "2026-07-21T07:38:00-04:00",
+              "received_pounds": 18362,
+              "temperature_f": 38.6,
+              "seal_intact": true,
+              "intake_status": "RECORDED",
+              "revision": 1
+            },
+            "sample_order": {
+              "sample_order_id": "SO-2026-0719-01",
+              "version": 1,
+              "delivery_receipt_id": "DR-2026-0719-01",
+              "delivery_receipt_version": 1,
+              "order_status": "SUBMITTED",
+              "is_current": true
+            },
+            "lab_result": {
+              "lab_result_id": "LR-2026-0719-01",
+              "version": 1,
+              "sample_order_id": "SO-2026-0719-01",
+              "sample_order_version": 1,
+              "antibiotic_residue": "NEGATIVE",
+              "result_status": "FINAL",
+              "is_current": true
+            },
+            "intake_report": {
+              "intake_report_id": "IR-2026-0719-01",
+              "version": 1,
+              "acceptance_status": "ACCEPTED",
+              "hold_reason": null,
+              "report_status": "FINAL",
+              "is_current": true
+            },
+            "blockers": [],
+            "decision_ready": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_receipt",
+      "goal": "Receive the LancasterMilkTransit export_delivery_receipt wire for PLANT-CON-01 so dock intake and sampling can proceed, while preserving every source wire value for later readback.",
+      "behavior": "Accepts the flat receipt wire; payload_path is [] so these keys are top-level parameters and no other keys are required. Stores a local copy verbatim and never changes peer state. Refuse unless plant_id=PLANT-CON-01, hauler_id=HAULER-LMT-01, farm/tank/tanker/driver references exist, pickup_at <= delivered_at <= current_time, pounds is integer lb, temperature_f has at most one decimal without rounding, and seal_id is non-empty. For a new receipt_id, version must be 1 and receipt_status DELIVERED; otherwise version must equal the latest stored version + 1 and receipt_status must be CORRECTED or VOID. A CORRECTED or VOID version must keep tender_id, tender_version, farm_id, bulk_tank_id, plant_id, hauler_id, tanker_id, driver_id, pickup_at and delivered_at identical to the prior version; only pounds, temperature_f, seal_id and receipt_status may change. Refuse an exact duplicate with no write, the same version with different values, an older version, or any version after a terminal VOID. A new version supersedes prior currentness; a latest VOID leaves no current record. Refusals leave all state unchanged and use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Hauler business ID; a correction keeps the same ID.",
+          "name": "receipt_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1 for a new receipt, otherwise exactly the latest stored version plus one.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cooperative load tender ID exactly as sent by the hauler.",
+          "name": "tender_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cooperative load tender version exactly as sent by the hauler.",
+          "name": "tender_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Farm reference that must exist as a FARM row.",
+          "name": "farm_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bulk-tank reference that must exist as a BULK_TANK row.",
+          "name": "bulk_tank_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PLANT-CON-01.",
+          "name": "plant_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be HAULER-LMT-01.",
+          "name": "hauler_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tanker reference that must exist as a TANKER row.",
+          "name": "tanker_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Driver reference that must exist as a DRIVER row.",
+          "name": "driver_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Farm pickup instant, timezone-aware ISO 8601.",
+          "format": "date-time",
+          "name": "pickup_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plant delivery instant, timezone-aware ISO 8601, not later than current_time.",
+          "format": "date-time",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole pounds (integer lb) from the hauler wire.",
+          "name": "pounds",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Hauler temperature in degrees Fahrenheit with at most one decimal.",
+          "name": "temperature_f",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty seal identifier from the hauler wire.",
+          "name": "seal_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED for a new receipt, otherwise CORRECTED or VOID.",
+          "enum": [
+            "DELIVERED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "receipt_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "DR-2026-0719-01",
+            "version": 1,
+            "tender_id": "LT-2026-0719",
+            "tender_version": 1,
+            "farm_id": "FARM-0142",
+            "bulk_tank_id": "TANK-0142",
+            "plant_id": "PLANT-CON-01",
+            "hauler_id": "HAULER-LMT-01",
+            "tanker_id": "TRK-208",
+            "driver_id": "DRV-114",
+            "pickup_at": "2026-07-21T05:47:00-04:00",
+            "delivered_at": "2026-07-21T07:38:00-04:00",
+            "pounds": 18362,
+            "temperature_f": 38.6,
+            "seal_id": "SEAL-556201",
+            "receipt_status": "DELIVERED",
+            "received_at": "2026-07-21T11:38:12Z",
+            "predecessor_version": null,
+            "is_current": true,
+            "is_terminal": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "FUTURE_DELIVERY",
+              "message": "delivered_at is later than current_time.",
+              "field": "delivered_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_lab_result",
+      "goal": "Receive the KeystoneMilkLab export_lab_result wire as analytical evidence, preserving every source value and refusing duplicates without writes.",
+      "behavior": "Accepts the flat laboratory result wire; payload_path is [] so these keys are top-level parameters and no other keys are required. Stores a local copy verbatim and never edits laboratory values. Refuse unless creamery_id=PLANT-CON-01, lab_id=LAB-KEY-01, the referenced sample_order_id and sample_order_version exist as a creamery order whose business is not terminal CANCELLED and whose delivery_receipt_id, delivery_receipt_version and farm_id match the result, tested_at is at or after the order collected_at and not later than current_time, somatic_cell_count is an integer at least 0, butterfat_pct and protein_pct are 0-100 with at most two decimals without rounding, and antibiotic_residue/result_status use the closed enums. A new lab_result_id must start at version 1 with result_status FINAL; later versions must equal the latest stored version + 1 and be CORRECTED or VOID. A CORRECTED or VOID version must keep sample_order_id, sample_order_version, sample_id, farm_id, creamery_id, delivery_receipt_id, delivery_receipt_version, lab_id and tested_at identical to the prior version; only analyte/residue values and result_status may change. Refuse an exact duplicate with no write, the same version with different values, an older version, or any version after terminal VOID. The wire always carries all four analyte fields regardless of requested_tests; do not require them to match the order. A new version supersedes prior currentness; a latest VOID leaves no current result. Refusals leave state unchanged and use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Laboratory business ID; corrections keep it.",
+          "name": "lab_result_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1 for a new result, otherwise exactly the latest stored version plus one.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Creamery sample order ID this result answers.",
+          "name": "sample_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact exported sample order version tested.",
+          "name": "sample_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Laboratory-assigned sample identifier.",
+          "name": "sample_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Farm reference that must match the sample order.",
+          "name": "farm_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PLANT-CON-01.",
+          "name": "creamery_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery receipt business ID that must match the sample order.",
+          "name": "delivery_receipt_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Delivery receipt version that must match the sample order.",
+          "name": "delivery_receipt_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be LAB-KEY-01.",
+          "name": "lab_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Testing instant, timezone-aware ISO 8601, at or after collected_at and not later than current_time.",
+          "format": "date-time",
+          "name": "tested_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer cells/mL, at least 0.",
+          "name": "somatic_cell_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Butterfat percentage 0-100 with at most two decimals.",
+          "name": "butterfat_pct",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Protein percentage 0-100 with at most two decimals.",
+          "name": "protein_pct",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NEGATIVE, POSITIVE or INCONCLUSIVE.",
+          "enum": [
+            "NEGATIVE",
+            "POSITIVE",
+            "INCONCLUSIVE"
+          ],
+          "name": "antibiotic_residue",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL for a new result, otherwise CORRECTED or VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "result_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lab_result_id": "LR-2026-0719-01",
+            "version": 1,
+            "sample_order_id": "SO-2026-0719-01",
+            "sample_order_version": 1,
+            "sample_id": "S-2026-0719-A",
+            "farm_id": "FARM-0142",
+            "creamery_id": "PLANT-CON-01",
+            "delivery_receipt_id": "DR-2026-0719-01",
+            "delivery_receipt_version": 1,
+            "lab_id": "LAB-KEY-01",
+            "tested_at": "2026-07-21T10:12:00-04:00",
+            "somatic_cell_count": 182000,
+            "butterfat_pct": 3.82,
+            "protein_pct": 3.11,
+            "antibiotic_residue": "NEGATIVE",
+            "result_status": "FINAL",
+            "received_at": "2026-07-21T14:20:00Z",
+            "predecessor_version": null,
+            "is_current": true,
+            "is_terminal": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_receipts",
+      "goal": "Public readback of imported delivery receipts by receipt, farm or exact version, retaining every wire field and currentness.",
+      "behavior": "Filters are combined with AND. version selects one stored version. include_history true returns every stored version, false returns only is_current rows. Each row contains all import wire keys plus received_at, predecessor_version, is_current and is_terminal. Ordered by receipt_id then version ascending. An empty result is an empty array, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact receipt business ID filter.",
+          "nullable": true,
+          "name": "receipt_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact farm reference filter.",
+          "nullable": true,
+          "name": "farm_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact stored receipt version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns every stored version; false returns only is_current rows.",
+          "name": "include_history",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipts": [
+              {
+                "receipt_id": "DR-2026-0719-01",
+                "version": 1,
+                "tender_id": "LT-2026-0719",
+                "tender_version": 1,
+                "farm_id": "FARM-0142",
+                "bulk_tank_id": "TANK-0142",
+                "plant_id": "PLANT-CON-01",
+                "hauler_id": "HAULER-LMT-01",
+                "tanker_id": "TRK-208",
+                "driver_id": "DRV-114",
+                "pickup_at": "2026-07-21T05:47:00-04:00",
+                "delivered_at": "2026-07-21T07:38:00-04:00",
+                "pounds": 18362,
+                "temperature_f": 38.6,
+                "seal_id": "SEAL-556201",
+                "receipt_status": "DELIVERED",
+                "received_at": "2026-07-21T11:38:12Z",
+                "predecessor_version": null,
+                "is_current": true,
+                "is_terminal": false
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_intake_records",
+      "goal": "Public readback of local dock intake rows, including superseded and void history, retaining every caller-supplied measurement.",
+      "behavior": "Filters are combined with AND. include_void false omits VOID rows. Each row contains intake_id, receipt_id, receipt_version, plant_id, received_at, received_pounds, temperature_f, seal_observed_id, seal_intact, tanker_id, driver_id, silo_id, intake_status, revision, predecessor_intake_id, superseded_by_intake_id, recorded_at and voided_at. Ordered by receipt_id then revision ascending. Empty result is an empty array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact delivery receipt business ID filter.",
+          "nullable": true,
+          "name": "receipt_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact local intake row ID filter.",
+          "nullable": true,
+          "name": "intake_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True includes VOID rows; false omits them.",
+          "name": "include_void",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "intake_records": [
+              {
+                "intake_id": "IN-2026-0721-01",
+                "receipt_id": "DR-2026-0719-01",
+                "receipt_version": 1,
+                "plant_id": "PLANT-CON-01",
+                "received_at": "2026-07-21T07:38:00-04:00",
+                "received_pounds": 18362,
+                "temperature_f": 38.6,
+                "seal_observed_id": "SEAL-556201",
+                "seal_intact": true,
+                "tanker_id": "TRK-208",
+                "driver_id": "DRV-114",
+                "silo_id": "SILO-01",
+                "intake_status": "RECORDED",
+                "revision": 1,
+                "predecessor_intake_id": null,
+                "superseded_by_intake_id": null,
+                "recorded_at": "2026-07-21T11:40:00Z",
+                "voided_at": null
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_intake_reports",
+      "goal": "Public readback of intake-report versions by report, farm or receipt, retaining every wire field, local recipient delivery state and stale-evidence flags.",
+      "behavior": "Filters are combined with AND. include_history true returns every stored version, false returns only is_current rows. Each row contains all intake-report wire keys plus predecessor_version, is_current, is_terminal, exported_at, regulator_delivered_at, cooperative_delivered_at and computed evidence_current/evidence_issues. evidence_current is true only for a current non-VOID report whose receipt version, current intake received_at/received_pounds/temperature_f, active sample order and selected current lab result still match the cited evidence. Issues may include REPORT_VOID, SUPERSEDED_REPORT_VERSION, RECEIPT_VERSION_SUPERSEDED, INTAKE_MEASUREMENT_CHANGED, NO_ACTIVE_SAMPLE_ORDER, NO_CURRENT_LAB_RESULT and LAB_RESULT_NOT_CITED. A stale report remains readable and is not rewritten automatically. Empty result is an empty array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact intake-report business ID filter.",
+          "nullable": true,
+          "name": "intake_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact farm reference filter.",
+          "nullable": true,
+          "name": "farm_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact delivery receipt business ID filter.",
+          "nullable": true,
+          "name": "delivery_receipt_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns every stored version; false returns only is_current rows.",
+          "name": "include_history",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "intake_reports": [
+              {
+                "intake_report_id": "IR-2026-0719-01",
+                "version": 1,
+                "creamery_id": "PLANT-CON-01",
+                "delivery_receipt_id": "DR-2026-0719-01",
+                "delivery_receipt_version": 1,
+                "farm_id": "FARM-0142",
+                "lab_result_id": "LR-2026-0719-01",
+                "lab_result_version": 1,
+                "received_at": "2026-07-21T07:38:00-04:00",
+                "received_pounds": 18362,
+                "accepted_pounds": 18362,
+                "temperature_f": 38.6,
+                "acceptance_status": "ACCEPTED",
+                "hold_reason": null,
+                "report_status": "FINAL",
+                "predecessor_version": null,
+                "is_current": true,
+                "is_terminal": false,
+                "exported_at": "2026-07-21T14:25:00Z",
+                "regulator_delivered_at": "2026-07-21T14:25:00Z",
+                "cooperative_delivered_at": "2026-07-21T14:25:00Z",
+                "evidence_current": true,
+                "evidence_issues": []
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lab_results",
+      "goal": "Public readback of received laboratory results by result, sample order, farm or receipt, retaining every wire field and currentness.",
+      "behavior": "Filters are combined with AND. include_history true returns every stored version, false returns only is_current rows. Each row contains all laboratory wire keys plus received_at, predecessor_version, is_current and is_terminal. Ordered by lab_result_id then version ascending. An empty result is an empty array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact laboratory result business ID filter.",
+          "nullable": true,
+          "name": "lab_result_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact sample-order business ID filter.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact delivery receipt business ID filter.",
+          "nullable": true,
+          "name": "delivery_receipt_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact farm reference filter.",
+          "nullable": true,
+          "name": "farm_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns every stored version; false returns only is_current rows.",
+          "name": "include_history",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lab_results": [
+              {
+                "lab_result_id": "LR-2026-0719-01",
+                "version": 1,
+                "sample_order_id": "SO-2026-0719-01",
+                "sample_order_version": 1,
+                "sample_id": "S-2026-0719-A",
+                "farm_id": "FARM-0142",
+                "creamery_id": "PLANT-CON-01",
+                "delivery_receipt_id": "DR-2026-0719-01",
+                "delivery_receipt_version": 1,
+                "lab_id": "LAB-KEY-01",
+                "tested_at": "2026-07-21T10:12:00-04:00",
+                "somatic_cell_count": 182000,
+                "butterfat_pct": 3.82,
+                "protein_pct": 3.11,
+                "antibiotic_residue": "NEGATIVE",
+                "result_status": "FINAL",
+                "received_at": "2026-07-21T14:20:00Z",
+                "predecessor_version": null,
+                "is_current": true,
+                "is_terminal": false
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Discover the shared reference rows, local silos, receiving limits and closed enum values needed to build valid imports, intake records, sample orders and intake reports.",
+      "behavior": "ref_type filters ReferenceEntry by PLANT, FARM, BULK_TANK, HAULER, TANKER, DRIVER, LABORATORY, REGULATOR, COOPERATIVE or SILO; omitted returns all. Response includes references array of {ref_id, ref_type, name, active}, receiving_limits array with limit_id, max_temperature_f, max_somatic_cell_count and beta_lactam_positive_allowed, and enums object listing receipt_status, sample_type, requested_tests, priority, order_status, antibiotic_residue, result_status, acceptance_status, hold_reason, report_status and intake_status values. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional filter: PLANT, FARM, BULK_TANK, HAULER, TANKER, DRIVER, LABORATORY, REGULATOR, COOPERATIVE or SILO.",
+          "enum": [
+            "PLANT",
+            "FARM",
+            "BULK_TANK",
+            "HAULER",
+            "TANKER",
+            "DRIVER",
+            "LABORATORY",
+            "REGULATOR",
+            "COOPERATIVE",
+            "SILO"
+          ],
+          "nullable": true,
+          "name": "ref_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "references": [
+              {
+                "ref_id": "PLANT-CON-01",
+                "ref_type": "PLANT",
+                "name": "Conestoga Creamery",
+                "active": true
+              }
+            ],
+            "receiving_limits": [
+              {
+                "limit_id": "PMO-RAW-MILK",
+                "max_temperature_f": 45.0,
+                "max_somatic_cell_count": 750000,
+                "beta_lactam_positive_allowed": false
+              }
+            ],
+            "enums": {
+              "receipt_status": [
+                "DELIVERED",
+                "CORRECTED",
+                "VOID"
+              ],
+              "sample_type": [
+                "RAW_MILK",
+                "SILO_COMPOSITE"
+              ],
+              "requested_tests": [
+                "SCC",
+                "BUTTERFAT",
+                "PROTEIN",
+                "ANTIBIOTIC"
+              ],
+              "priority": [
+                "ROUTINE",
+                "PRIORITY"
+              ],
+              "order_status": [
+                "SUBMITTED",
+                "CANCELLED",
+                "CORRECTED"
+              ],
+              "antibiotic_residue": [
+                "NEGATIVE",
+                "POSITIVE",
+                "INCONCLUSIVE"
+              ],
+              "result_status": [
+                "FINAL",
+                "CORRECTED",
+                "VOID"
+              ],
+              "acceptance_status": [
+                "ACCEPTED",
+                "HELD",
+                "REJECTED"
+              ],
+              "hold_reason": [
+                "ANTIBIOTIC_RESIDUE",
+                "TEMPERATURE_EXCURSION",
+                "SEAL_TAMPER",
+                "OTHER"
+              ],
+              "report_status": [
+                "FINAL",
+                "CORRECTED",
+                "VOID"
+              ],
+              "intake_status": [
+                "RECORDED",
+                "SUPERSEDED",
+                "VOID"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sample_orders",
+      "goal": "Public readback of sample-order versions by order, receipt, farm or currentness, retaining every wire field.",
+      "behavior": "Filters are combined with AND. include_history true returns every stored version, false returns only is_current rows. Each row contains all sample-order wire keys plus submitted_at, predecessor_version, is_current and is_terminal. Ordered by sample_order_id then version ascending. An empty result is an empty array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact sample-order business ID filter.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact delivery receipt business ID filter.",
+          "nullable": true,
+          "name": "delivery_receipt_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact farm reference filter.",
+          "nullable": true,
+          "name": "farm_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns every stored version; false returns only is_current rows.",
+          "name": "include_history",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_orders": [
+              {
+                "sample_order_id": "SO-2026-0719-01",
+                "version": 1,
+                "creamery_id": "PLANT-CON-01",
+                "lab_id": "LAB-KEY-01",
+                "delivery_receipt_id": "DR-2026-0719-01",
+                "delivery_receipt_version": 1,
+                "farm_id": "FARM-0142",
+                "sample_type": "RAW_MILK",
+                "sample_count": 1,
+                "collected_at": "2026-07-21T07:45:00-04:00",
+                "requested_tests": [
+                  "SCC",
+                  "BUTTERFAT",
+                  "PROTEIN",
+                  "ANTIBIOTIC"
+                ],
+                "priority": "ROUTINE",
+                "order_status": "SUBMITTED",
+                "submitted_at": "2026-07-21T11:45:00Z",
+                "predecessor_version": null,
+                "is_current": true,
+                "is_terminal": false
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_dock_intake",
+      "goal": "Record the plant's own bay measurement against a current delivered receipt version, creating the local custody record used by intake reports.",
+      "behavior": "Requires the receipt_id and receipt_version to resolve to the current non-void version addressed to PLANT-CON-01. received_at must be at or after the receipt delivered_at and not later than current_time. received_pounds must be an integer at least 0; temperature_f must have at most one decimal; tanker_id, driver_id and silo_id must resolve to reference rows. There must be no current RECORDED intake record for the same receipt version. seal_intact is the supervisor observation; a mismatch between seal_observed_id and the receipt seal_id is retained, not corrected. The hauler pounds are not overwritten. Creates a new intake_id with intake_status RECORDED, revision 1, predecessor_intake_id null and recorded_at current_time. Refusals leave state unchanged and use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Imported delivery receipt business ID.",
+          "name": "receipt_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current delivery receipt version received against.",
+          "name": "receipt_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plant intake instant, timezone-aware ISO 8601.",
+          "format": "date-time",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Plant-scale whole pounds, integer at least 0.",
+          "name": "received_pounds",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Plant bay temperature in degrees Fahrenheit with at most one decimal.",
+          "name": "temperature_f",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty seal identifier observed at the bay.",
+          "name": "seal_observed_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True only when the observed seal is intact and matches the receipt seal.",
+          "name": "seal_intact",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tanker observed at the bay; must resolve to a TANKER row.",
+          "name": "tanker_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Driver observed at the bay; must resolve to a DRIVER row.",
+          "name": "driver_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receiving silo or line; must resolve to a SILO row.",
+          "name": "silo_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "intake_id": "IN-2026-0721-01",
+            "receipt_id": "DR-2026-0719-01",
+            "receipt_version": 1,
+            "plant_id": "PLANT-CON-01",
+            "received_at": "2026-07-21T07:38:00-04:00",
+            "received_pounds": 18362,
+            "temperature_f": 38.6,
+            "seal_observed_id": "SEAL-556201",
+            "seal_intact": true,
+            "tanker_id": "TRK-208",
+            "driver_id": "DRV-114",
+            "silo_id": "SILO-01",
+            "intake_status": "RECORDED",
+            "revision": 1,
+            "predecessor_intake_id": null,
+            "superseded_by_intake_id": null,
+            "recorded_at": "2026-07-21T11:40:00Z",
+            "voided_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_intake_record",
+      "goal": "Retire a current intake record so a correct record can be created against the same or a different receipt version.",
+      "behavior": "The intake_id must resolve to a current RECORDED intake row. Sets intake_status VOID and voided_at current_time, retaining every field for audit and deleting nothing. A new intake record for the same receipt version may then be created. Does not rewrite or void any already-exported intake report; if the report identity is wrong, export_intake_report VOID must be used separately. Refuse a VOID or SUPERSEDED row; refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current RECORDED intake row to retire.",
+          "name": "intake_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "intake_id": "IN-2026-0721-01",
+            "receipt_id": "DR-2026-0719-01",
+            "receipt_version": 1,
+            "plant_id": "PLANT-CON-01",
+            "received_at": "2026-07-21T07:38:00-04:00",
+            "received_pounds": 18362,
+            "temperature_f": 38.6,
+            "seal_observed_id": "SEAL-556201",
+            "seal_intact": true,
+            "tanker_id": "TRK-208",
+            "driver_id": "DRV-114",
+            "silo_id": "SILO-01",
+            "intake_status": "VOID",
+            "revision": 1,
+            "predecessor_intake_id": null,
+            "superseded_by_intake_id": null,
+            "recorded_at": "2026-07-21T11:40:00Z",
+            "voided_at": "2026-07-21T11:45:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

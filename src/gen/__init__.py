@@ -1,54 +1,208 @@
 import asyncio
+import contextvars
 import json
 import logging
 import os
+import random
+import re
+import time
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, replace
+from contextlib import contextmanager
+from copy import deepcopy
+from dataclasses import dataclass, field, fields, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, Optional, Tuple
+from typing import Callable, ClassVar, Dict, Optional, Tuple, Type, TypeVar
+from uuid import uuid4
 
 import aiofiles
+import litellm
+import yaml
 from dotenv import load_dotenv
-from openai import APIConnectionError
+from openai import APIConnectionError, APITimeoutError, AsyncOpenAI, InternalServerError, RateLimitError
+from openai.types.shared import Reasoning
 
-from agents import Agent, ModelSettings, Runner, SQLiteSession, set_tracing_disabled
+from agents import Agent, ModelSettings, RunConfig, Runner, SQLiteSession, set_tracing_disabled
 from agents.extensions.models.litellm_model import LitellmModel
 from agents.items import (
     MessageOutputItem, ReasoningItem, ToolCallItem, ToolCallOutputItem
 )
 from agents.result import RunResult
 
-from src.gen.prompts import FINALIZING_PROMPT, TOOL_PARSE_ERROR
+from src.gen.prompts import EMPTY_REPLY_PROMPT, FINALIZING_PROMPT, MISSING_TAG_PROMPT, TOOL_PARSE_ERROR
+from src.tools.tool_manager import AUTHOR_ENV
+from src.tools.world_author import WorldAuthor
 from src.tools.tool_template import get_template
-from src.utils.litellm import DegenGuardLitellmModel
-from src.utils.mapping import PROVIDER_MAPPING
-from src.utils.parser import parse_structured_output
+from src.utils.litellm import DegenGuardLitellmModel, DegenGuardResponsesModel
+from src.utils.mapping import PROVIDER_MAPPING, PROVIDER_MAX_TOKENS
+from src.utils.parser import json_error_context, json_object, parse_bare_json, parse_structured_output, strip_code_fences
 from src.utils.pricing import estimate_cost
+
+def runtime_overrides() -> dict:
+    """Serving settings from the environment, shared by every entry point that loads a Gen config."""
+    overrides = {}
+    if model := os.getenv("GEN_MODEL"):
+        overrides["model"] = model
+    if family := os.getenv("GEN_MODEL_FAMILY"):
+        overrides["model_family"] = family
+    for env, name in (("GEN_FREQUENCY_PENALTY", "frequency_penalty"), ("GEN_PRESENCE_PENALTY", "presence_penalty")):
+        if (value := os.getenv(env)) is not None:
+            overrides[name] = float(value)
+    if cap := os.getenv("GEN_MAX_TOKENS_CAP"):
+        overrides["max_tokens_cap"] = int(cap)
+    if effort := os.getenv("GEN_EFFORT_CAP"):
+        overrides["effort_cap"] = effort
+    if concurrency := os.getenv("GEN_MAX_CONCURRENT_REQUESTS"):
+        overrides["max_concurrent_agent_runs"] = int(concurrency)
+    if retries := os.getenv("GEN_CONNECTION_MAX_RETRIES"):
+        overrides["connection_max_retries"] = int(retries)
+    # Seconds: total cap per request (raised to max_tokens / 15) and longest silence between streamed chunks
+    for env, name in (("GEN_REQUEST_TIMEOUT", "request_timeout"), ("GEN_IDLE_TIMEOUT", "idle_timeout")):
+        if (value := os.getenv(env)) is not None:
+            overrides[name] = float(value)
+    return overrides
+
+
+_FENCED_CODE = re.compile(r"^```([\w-]*)[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 
 load_dotenv()
 set_tracing_disabled(True)
+litellm.drop_params = True
+
+ConfigT = TypeVar("ConfigT", bound="GenConfig")
+EFFORTS = ("none", "low", "medium", "high", "xhigh", "max")
+
+
+_BLOCKED_PLACEHOLDER = "specific unsupported requirement"  # The prompt's example reason, never a real one
+
+
+def _final_blocked_reason(final_output, parsed: dict) -> str:
+    """The reason of a <blocked> that ends the reply, else ''; a quoted instruction or a later <summary> is no block."""
+    text = str(final_output or "")
+    if "blocked" not in parsed or text.rfind("<blocked>") < text.rfind("<summary>"):
+        return ""
+    reason = parsed["blocked"]
+    reason = str(reason[-1] if isinstance(reason, list) and reason else reason).strip()
+    return "" if reason.lower() == _BLOCKED_PLACEHOLDER else reason or "no reason given"
+
+
+class WorldBlocked(Exception):
+    """A world-authoring agent replied <blocked>: the tools cannot make the requested facts true."""
+
+
+class WorldAuthoringExhausted(RuntimeError):
+    """Operational budget exhaustion, not evidence that a world is impossible."""
+
 
 # Configure logging from environment
 LOGGING_LEVEL = os.getenv("LOGGING_LEVEL", "INFO").upper()
 logging.getLogger("LiteLLM").setLevel(logging.WARNING)
 logging.basicConfig(
     level=getattr(logging, LOGGING_LEVEL, logging.INFO),
-    format="%(asctime)s | %(levelname)s | %(message)s",
+    format="%(asctime)s | %(levelname)s | %(batch)s%(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
 )
+# The batch a console line belongs to; run_gen sets it in each batch's task
+LOG_BATCH: contextvars.ContextVar[str] = contextvars.ContextVar("log_batch", default="")
+# time.monotonic() after which a batch starts no new phase or task evolution; run_gen sets it per batch
+BATCH_SOFT_DEADLINE: contextvars.ContextVar[Optional[float]] = contextvars.ContextVar("batch_soft_deadline", default=None)
+
+
+def past_soft_deadline() -> bool:
+    deadline = BATCH_SOFT_DEADLINE.get()
+    return deadline is not None and time.monotonic() > deadline
+
+
+class _BatchFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        batch = LOG_BATCH.get()
+        record.batch = f"{batch} | " if batch else ""
+        return True
+
+
+for _handler in logging.getLogger().handlers:
+    _handler.addFilter(_BatchFilter())
 
 
 class GenLogger:
-    def __init__(self, log_folder: str | Path):
+    def __init__(self, log_folder: str | Path, stage: str = ""):
         self.log_folder = Path(log_folder)
-        self.log_folder.mkdir(parents=True, exist_ok=True)
+        self.stage = stage or self.log_folder.name
+        # Lifecycle id -> its task's `logs/` folder; shared by the stages of one pipeline
+        self.task_logs: Dict[str, Path] = {}
         self.logs: Dict[str, Dict[str, list]] = {}
         self._usage_pending: Dict[Tuple[str, str], dict] = {}
         self._log_pending: Dict[Tuple[str, str], dict] = {}
+        # Reconciliation: what the provider billed (per model) vs what runs kept
+        self._models: list = []
+        self._logged_totals: Dict[str, dict] = {}
+        self._discarded_reported: Dict[str, dict] = {}
+        self._aborted_reported = 0
+        self._runs_in_flight = 0
 
         # Logger for terminal output
         self.logger = logging.getLogger(__name__)
+
+    def track_model(self, model) -> None:
+        """Follow a model's billed usage so discarded responses can be reconciled."""
+        self._models.append(model)
+
+    @contextmanager
+    def run_in_flight(self):
+        """Mark a run as executing: its tokens are billed before they are logged."""
+        self._runs_in_flight += 1
+        try:
+            yield
+        finally:
+            self._runs_in_flight -= 1
+
+    @staticmethod
+    def _empty_totals() -> dict:
+        return {
+            "requests": 0, "prompt_tokens": 0, "cache_hit_tokens": 0,
+            "completion_tokens": 0, "reasoning_tokens": 0,
+        }
+
+    def _record_logged(self, usage: dict) -> None:
+        """Accumulate one kept run's usage against its model."""
+        totals = self._logged_totals.setdefault(usage["model"], self._empty_totals())
+        for key in ("requests", "prompt_tokens", "completion_tokens", "reasoning_tokens"):
+            totals[key] += usage[key]
+        totals["cache_hit_tokens"] += usage["cache_hit_tokens"] or 0
+
+    def _discarded_delta(self) -> Dict[str, dict]:
+        """Per-model tokens billed but kept by no run, since the last call.
+
+        Billed minus logged: covers degenerate resamples, runs aborted by a turn
+        limit, and the completed turns of a run that later hit a connection error.
+        Empty while any run is executing, since its spend is not yet logged.
+        """
+        if self._runs_in_flight:
+            # A run bills its turns before it logs them; reporting the gap now would
+            # count them as discarded and then again as logged. A later dump takes it.
+            return {}
+
+        billed: Dict[str, dict] = {}
+        for model in self._models:
+            totals = billed.setdefault(model.model, self._empty_totals())
+            for key, value in model.billed.items():
+                totals[key] += value
+
+        delta = {}
+        for name, totals in billed.items():
+            logged = self._logged_totals.get(name, self._empty_totals())
+            reported = self._discarded_reported.setdefault(name, self._empty_totals())
+            # Floored: an untracked logged model must never make spend go negative
+            step = {k: max(0, totals[k] - logged[k] - reported[k]) for k in totals}
+            if step["requests"]:
+                for key, value in step.items():
+                    reported[key] += value
+                delta[name] = step
+        return delta
+
+    def aborted_requests(self) -> int:
+        """Requests killed by the wall-clock guard, whose usage never came back."""
+        return sum(model.aborted_requests for model in self._models)
 
     def add_log(self, id: str, sub_id: str, log: dict) -> None:
         if id not in self.logs:
@@ -59,15 +213,84 @@ class GenLogger:
 
         self.logs[id][sub_id].append(log)
 
+    def save_progress(self, id: str) -> None:
+        """Snapshot completed agent results without consuming logs or settling usage."""
+        if id not in self.logs:
+            return
+        path = self.folder(id) / "in_progress" / f"{id}.json"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # Replace a complete snapshot so readers never see half-written JSON.
+            pending = path.with_suffix(".tmp")
+            pending.write_text(json.dumps(self.logs[id], ensure_ascii=True, indent=2), encoding="utf-8")
+            pending.replace(path)
+        except OSError as exc:
+            self.logger.warning("Could not save progress log %s: %s", path, exc)
+
     async def dump_log(self, id: str, name: str):
         if id not in self.logs:
             return
 
-        log_path = self.log_folder / name
-        async with aiofiles.open(log_path, 'w', encoding='utf-8') as f:
-            await f.write(json.dumps(self.logs[id], ensure_ascii=True, indent=2))
+        self._log_discarded(id)
+        # Detach before the await. Concurrent work for the same id starts a new
+        # pending bucket instead of being deleted when this write completes.
+        payload = self.logs.pop(id)
+        folder = self.folder(id)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            async with aiofiles.open(folder / name, 'w', encoding='utf-8') as f:
+                await f.write(json.dumps(payload, ensure_ascii=True, indent=2))
+        except BaseException:
+            queued = self.logs.setdefault(id, {})
+            for sub_id, entries in payload.items():
+                queued.setdefault(sub_id, [])[:0] = entries
+            raise
+        if id not in self.logs:
+            # A Plan snapshot taken before the task folder existed sits in log_folder
+            for stale in {folder, self.log_folder}:
+                try:
+                    (stale / "in_progress" / f"{id}.json").unlink(missing_ok=True)
+                except OSError as exc:
+                    self.logger.warning("Could not remove progress log for %s: %s", id, exc)
 
-        self.logs.pop(id)
+    def folder(self, id: str) -> Path:
+        """A lifecycle's logs live in its task (`logs/<stage>`); other runs use log_folder."""
+        return self.task_logs[id] / self.stage if id in self.task_logs else self.log_folder
+
+    def _log_discarded(self, id: str) -> None:
+        """Attach the unkept spend since the last dump to this run's log.
+
+        Runs are dumped one id at a time while several execute concurrently, so the
+        delta lands on whichever run dumps next; only the per-batch total is exact.
+        """
+        for model, step in self._discarded_delta().items():
+            usage = {
+                "model": model,
+                **step,
+                "cache_miss_tokens": step["prompt_tokens"] - step["cache_hit_tokens"],
+                "total_tokens": step["prompt_tokens"] + step["completion_tokens"],
+                "cost": estimate_cost(
+                    model, step["prompt_tokens"], step["cache_hit_tokens"], step["completion_tokens"]
+                ),
+            }
+            self.add_log(id, "_discarded", {
+                "agent": "Discarded",
+                "system": "",
+                "input": "Responses the provider billed that no run kept: degenerate resamples, "
+                         "runs aborted by a turn limit, and turns of runs that hit a connection error.",
+                "messages": [],
+                "output": "",
+                "usage": usage,
+            })
+            self._print_usage("Discarded", usage)
+
+        aborted = self.aborted_requests() - self._aborted_reported
+        if aborted:
+            self._aborted_reported += aborted
+            self.logger.warning(
+                "⏱️ %d request(s) timed out before returning usage; their tokens are billed but unmeasurable.",
+                aborted,
+            )
 
     @staticmethod
     def _usage_summary(output: RunResult, agent: Agent) -> dict:
@@ -123,12 +346,13 @@ class GenLogger:
         }
 
     async def log_token_usage(
-        self, output: RunResult, agent: Agent, *, pending_key: Optional[Tuple[str, str]] = None
+        self, output: RunResult, agent: Agent, *, pending_key: Optional[Tuple[str, str]] = None, run: str = "",
     ) -> dict:
-        """Record a token-usage summary for the terminal and structured log."""
+        """Record a token-usage summary for the terminal and structured log; `run` labels concurrent runs."""
         usage_summary = self._usage_summary(output, agent)
+        self._record_logged(usage_summary)
         if pending_key is None:
-            self._print_usage(agent.name, usage_summary)
+            self._print_usage(f"{agent.name} [{run[:8]}]" if run else agent.name, usage_summary)
             return usage_summary
 
         pending = self._usage_pending.setdefault(
@@ -153,7 +377,7 @@ class GenLogger:
         pending = self._usage_pending.pop((id, sub_id), None)
         if pending is None or not pending["requests"]:
             return
-        self._print_usage(pending["agent"], pending)
+        self._print_usage(f"{pending['agent']} [{id[:8]}]", pending)
 
     def merge_log(self, id: str, sub_id: str, content: dict) -> None:
         """Merge one step into the run's single log entry (system prompt stored once)."""
@@ -177,27 +401,74 @@ class GenLogger:
 
 @dataclass
 class GenConfig:
-    """Base configuration for generation pipeline."""
+    """Shared defaults; children declare only their own generation controls."""
 
     # Model configuration
-    model_name: str = "deepseek"
+    agent_names: ClassVar[tuple[str, ...]] = ()
+    model: str = "deepseek" # Provider alias; agent_settings.<agent>.model overrides it
     temperature: float = 1.0
     top_p: float = 1.0
     presence_penalty: float = 0.0
-    frequency_penalty: float = 0.3
+    frequency_penalty: float = 0.0
     max_tokens: int = 131072
-    request_timeout: float = 1800.0
+    max_tokens_cap: Optional[int] = None  # Completion ceiling, including per-agent overrides
+    effort_cap: Optional[str] = None  # Serving limit: higher configured efforts run at this one
+    request_timeout: float = 900.0  # Total cap per request, floor of max_tokens / 15
+    idle_timeout: float = 300.0  # Longest silence between streamed chunks
     connection_retry_delay: float = 10.0
     connection_max_retries: int = 5
+    max_concurrent_agent_runs: int = 4 # Concurrent Runner.run calls per Gen; QueryGen shares its gate with GradeGen
+    max_sdk_turns: int = 15 # Internal SDK turns per Runner.run, not the host's interaction-step budget
+    reasoning_effort: str = "high" # Default for agents absent from agent_settings; "none" disables thinking
+    # Per agent: model, effort, max_tokens; omitted keys inherit the defaults above
+    agent_settings: Dict[str, Dict[str, object]] = field(default_factory=dict)
+
+    # Output-contract retries per agent stage (see utils.decorator.retry)
+    output_max_retries: int = 3
+
     # Log configuration
     log_folder: str = "log"
+    environment_config_path: str = "configs/environment_config.json"
 
     # Tool configuration
     model_family: str = "Qwen3"
 
     def __post_init__(self):
+        if not isinstance(self.model, str) or not self.model.strip():
+            raise ValueError("model must be a non-empty provider alias.")
+        if self.reasoning_effort not in EFFORTS:
+            raise ValueError(f"reasoning_effort must be one of {EFFORTS}")
+        if self.effort_cap is not None and self.effort_cap not in EFFORTS:
+            raise ValueError(f"effort_cap must be one of {EFFORTS}")
+        for name in ("output_max_retries", "connection_max_retries"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer.")
+        for name in ("max_tokens", "max_sdk_turns", "max_concurrent_agent_runs"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{name} must be a positive integer.")
+        if self.max_tokens_cap is not None and (type(self.max_tokens_cap) is not int or self.max_tokens_cap < 1):
+            raise ValueError("max_tokens_cap must be a positive integer or null.")
+        if not isinstance(self.agent_settings, dict):
+            raise ValueError("agent_settings must be a mapping.")
+        for name, setting in self.agent_settings.items():
+            if self.agent_names and name not in self.agent_names:
+                raise ValueError(f"Unknown agent_settings agent {name!r}; expected one of {self.agent_names}.")
+            if not isinstance(setting, dict) or set(setting) - {"model", "effort", "max_tokens"}:
+                raise ValueError(f"agent_settings.{name} accepts only model, effort and max_tokens.")
+            if "model" in setting and (not isinstance(setting["model"], str) or not setting["model"].strip()):
+                raise ValueError(f"agent_settings.{name}.model must be a non-empty provider alias.")
+            if "effort" in setting and setting["effort"] not in EFFORTS:
+                raise ValueError(f"agent_settings.{name}.effort must be one of {EFFORTS}")
+            if "max_tokens" in setting and (type(setting["max_tokens"]) is not int or setting["max_tokens"] < 1):
+                raise ValueError(f"agent_settings.{name}.max_tokens must be a positive integer.")
         self.log_folder = Path(self.log_folder)
-        self.log_folder.mkdir(parents=True, exist_ok=True)
+        self.environment_config_path = Path(self.environment_config_path)
+
+    def model_alias(self, agent: str) -> str:
+        """Resolve an agent's provider alias from its override or the shared default."""
+        return self.agent_settings.get(agent, {}).get("model", self.model)
 
 
 class GenContextManager:
@@ -205,6 +476,7 @@ class GenContextManager:
 
     def __init__(self):
         self.prompts: Dict[str, list] = {}
+        self.prompt_contracts: Dict[str, str] = {}
         self.sessions: Dict[str, SQLiteSession] = {}
         self.session_steps: Dict[str, int] = {}
 
@@ -223,12 +495,32 @@ class GenContextManager:
         except (KeyError, IndexError):
             return None
 
+    def remember_prompt_contract(self, id: str, sub_id: str, prompt: str) -> None:
+        """Keep the initial full stage prompt while its one-shot mailbox is consumed."""
+        self.prompt_contracts.setdefault(self._key(id, sub_id), prompt)
+
+    def get_prompt_contract(self, id: str, sub_id: str) -> Optional[str]:
+        """Return the full prompt retained for the active retry scope."""
+        return self.prompt_contracts.get(self._key(id, sub_id))
+
+    def clear_prompt_contract(self, id: str, sub_id: str) -> None:
+        """Discard a completed stage's retry contract."""
+        self.prompt_contracts.pop(self._key(id, sub_id), None)
+
     def get_session(self, id: str, sub_id: str) -> SQLiteSession:
         """Get or create a session."""
         key = self._key(id, sub_id)
         if key not in self.sessions:
             self.sessions[key] = SQLiteSession(session_id=key)
         return self.sessions[key]
+
+    def reset_session(self, id: str, sub_id: str) -> None:
+        """Replace one session while retaining its retry mailbox and contract."""
+        key = self._key(id, sub_id)
+        session = self.sessions.pop(key, None)
+        if session is not None:
+            session.close()
+        self.session_steps.pop(key, None)
 
     def get_session_steps(self, id: str, sub_id: str) -> Dict[str, int]:
         """Return a session's steps and turns."""
@@ -241,15 +533,6 @@ class GenContextManager:
         entry["steps"] += requests
         entry["turns"] += 1
 
-    def reset_session(self, id: str, sub_id: str) -> SQLiteSession:
-        """Close a session but keep its step accounting; return a fresh session."""
-        key = self._key(id, sub_id)
-        steps = self.session_steps.get(key)
-        self.close_session(id, sub_id)
-        if steps is not None:
-            self.session_steps[key] = steps
-        return self.get_session(id, sub_id)
-
     def close_session(self, id: str, sub_id: Optional[str] = None):
         """Close one session (with sub_id) or every session under id (without sub_id)."""
         if sub_id is not None:
@@ -257,7 +540,12 @@ class GenContextManager:
         else:
             prefix = f"{id}:"
             targets = {
-                k for k in (*self.sessions, *self.prompts, *self.session_steps)
+                k for k in (
+                    *self.sessions,
+                    *self.prompts,
+                    *self.prompt_contracts,
+                    *self.session_steps,
+                )
                 if k == id or k.startswith(prefix)
             }
 
@@ -266,6 +554,7 @@ class GenContextManager:
             if session is not None:
                 session.close()
             self.prompts.pop(key, None)
+            self.prompt_contracts.pop(key, None)
             self.session_steps.pop(key, None)
 
 
@@ -275,54 +564,151 @@ class Gen(ABC):
     def __init__(self, config: GenConfig):
         self.config = config
         self.context_manager = GenContextManager()
+        self._request_gate = asyncio.Semaphore(config.max_concurrent_agent_runs)
         self.logger = GenLogger(
             log_folder = self.config.log_folder,
+            stage = type(self).__name__,
         )
         self.template = get_template(self.config.model_family)
-
-        self.model_settings = self._load_model_setting()
-        self.non_think_model_settings = self._load_model_setting(enable_thinking=False)
 
         self.load_models()
         self.load_agents()
 
-    def _load_model(self, model_name: str, replay_reasoning: bool = True) -> LitellmModel:
-        """Load model through litellm entrypoint; `replay_reasoning=False` stops resending prior reasoning content."""
+    def _load_model(self, model_name: str, replay_reasoning: bool = True) -> LitellmModel | DegenGuardResponsesModel:
+        """Load the configured transport; LiteLLM can omit prior reasoning on replay."""
         if model_name in PROVIDER_MAPPING:
             MODEL_KEY, API_KEY, URL_KEY = PROVIDER_MAPPING[model_name]
             model = os.environ.get(MODEL_KEY)
             api_key = os.environ.get(API_KEY)
             base_url = os.environ.get(URL_KEY)
+            if model_name == "deepseek-hpc4":
+                missing = [name for name in (MODEL_KEY, API_KEY, URL_KEY) if not os.environ.get(name)]
+                if missing:
+                    raise ValueError(f"{model_name} requires {', '.join(missing)}")
         else:
             model = os.environ.get("BASE_MODEL")
             api_key = os.environ.get("BASE_API")
             base_url = os.environ.get("BASE_URL")
 
-        return DegenGuardLitellmModel(
-            model = model,
-            api_key = api_key,
-            base_url = base_url,
-            should_replay_reasoning_content = None if replay_reasoning else (lambda ctx: False),
-        )
+        if getattr(getattr(self, "template", None), "responses_api", False):
+            if not model:
+                raise ValueError("Responses transport requires a configured model identifier")
+            loaded = DegenGuardResponsesModel(
+                model=model.removeprefix("openai/"),
+                openai_client=AsyncOpenAI(api_key=api_key, base_url=base_url, max_retries=0),
+            )
+        else:
+            # Custom OpenAI aliases may be unknown to LiteLLM's model-name inference.
+            if model_name in ("openai", "deepseek-hpc4") and model and "/" not in model:
+                model = f"openai/{model}"
+            loaded = DegenGuardLitellmModel(
+                model = model,
+                api_key = api_key,
+                base_url = base_url,
+                # Native interleaved tool turns retain the reasoning attached to their calls.
+                should_replay_reasoning_content = None if replay_reasoning or self.template.native_tool_calls
+                else (lambda ctx: False),
+            )
+            loaded.hpc4_sse = model_name == "deepseek-hpc4"
+        loaded.idle_timeout = self.config.idle_timeout
+        self.logger.track_model(loaded)
+        return loaded
 
-    def _load_model_setting(self, enable_thinking: bool = True, max_tokens: Optional[int] = None) -> ModelSettings:
-        """Load model setting through litellm entrypoint; thinking is on unless explicitly disabled."""
-        extra_body = {"enable_thinking": enable_thinking}
-        if not enable_thinking:
-            extra_body["thinking"] = {"type": "disabled"}
+    def agent_model_settings(self, name: str) -> ModelSettings:
+        """Settings for one agent from config.agent_settings, falling back to the defaults."""
+        setting = self.config.agent_settings.get(name, {})
+        max_tokens = setting.get("max_tokens", self.config.max_tokens)
+        if cap := PROVIDER_MAX_TOKENS.get(self.config.model_alias(name)):
+            max_tokens = min(max_tokens, cap)
+        return self._load_model_setting(effort=setting.get("effort"), max_tokens=max_tokens)
+
+    def _load_model_setting(self, effort: Optional[str] = None, max_tokens: Optional[int] = None) -> ModelSettings:
+        """Build settings for the selected transport and reasoning effort ("none" disables thinking)."""
+        effort = effort or self.config.reasoning_effort
+        if effort not in EFFORTS:
+            raise ValueError(f"Unsupported reasoning effort: {effort}")
+        if self.config.effort_cap and EFFORTS.index(effort) > EFFORTS.index(self.config.effort_cap):
+            effort = self.config.effort_cap
+        max_tokens = self.config.max_tokens if max_tokens is None else max_tokens
+        if self.config.max_tokens_cap:
+            max_tokens = min(max_tokens, self.config.max_tokens_cap)
+        if getattr(getattr(self, "template", None), "responses_api", False):
+            return ModelSettings(
+                reasoning=Reasoning(effort=effort), parallel_tool_calls=False,
+                max_tokens=max_tokens,
+                store=False, response_include=["reasoning.encrypted_content"],
+                extra_args={"timeout": self.config.request_timeout},
+            )
+        thinking = effort != "none"
+        extra_body = {"enable_thinking": thinking, "thinking": {"type": "enabled" if thinking else "disabled"}}
+        if thinking:
+            extra_body["reasoning_effort"] = effort
         return ModelSettings(
             temperature = self.config.temperature,
             top_p = self.config.top_p,
             presence_penalty = self.config.presence_penalty,
             frequency_penalty = self.config.frequency_penalty,
-            max_tokens = self.config.max_tokens if max_tokens is None else max_tokens,
+            max_tokens = max_tokens,
             extra_body = extra_body,
-            extra_args = {"timeout": self.config.request_timeout},
+            # These requests carry plain JSON; make encoding explicit for gateway decoders.
+            extra_headers = {"Content-Encoding": "identity", "Accept-Encoding": "identity"},
+            # Transport retries off: _run_agent_attempts is the only retry layer. The SDK lifts reasoning_effort
+            # to a top-level arg that drop_params strips for openai/* models; sglang only enables thinking from it
+            extra_args = {
+                "timeout": self.config.request_timeout, "num_retries": 0, "max_retries": 0,
+                "allowed_openai_params": ["reasoning_effort"],
+                # Keep the selected Chat Completions transport; GPT families use Responses explicitly.
+                "_skip_responses_api_bridge": True,
+            },
         )
 
+    @abstractmethod
     def load_models(self):
-        """Load models through litellm entrypoint."""
-        self.model = self._load_model(self.config.model_name)
+        """Load pipeline-specific models through the litellm entrypoint."""
+        raise NotImplementedError
+
+    @staticmethod
+    def load_config(config_cls: Type[ConfigT], path: str | Path, **overrides) -> ConfigT:
+        """Child defaults < sibling gen.yaml < child YAML < serving env < keywords.
+
+        Agent overrides merge per field, so changing effort keeps that agent's model and token limit.
+        A custom config without a sibling gen.yaml remains self-contained.
+        """
+        path = Path(path)
+        config_fields = fields(config_cls)
+        payload = {"agent_settings": {}}
+        common = path.with_name("gen.yaml")
+        sources = [(common, GenConfig)] if common != path and common.is_file() else []
+        sources.append((path, config_cls))
+        layers = []
+        for source, schema in sources:
+            values = yaml.safe_load(source.read_text(encoding="utf-8"))
+            if values is None:
+                values = {}
+            if not isinstance(values, dict):
+                raise ValueError(f"{source} must define a YAML mapping of {schema.__name__} fields")
+            if source != path and "agent_settings" in values:
+                raise ValueError(f"{source}: agent_settings belongs in the stage config, not gen.yaml")
+            unknown = sorted(set(values) - {f.name for f in fields(schema)})
+            if unknown:
+                raise ValueError(f"{source} sets unknown {schema.__name__} fields: {unknown}")
+            layers.append(values)
+        layers.extend((runtime_overrides(), overrides))
+        for values in layers:
+            values = dict(values)
+            if "agent_settings" in values:
+                settings = values.pop("agent_settings")
+                if not isinstance(settings, dict):
+                    raise ValueError("agent_settings must be a mapping.")
+                for name, setting in settings.items():
+                    if not isinstance(setting, dict):
+                        raise ValueError(f"agent_settings.{name} must be a mapping.")
+                    payload["agent_settings"][name] = {**payload["agent_settings"].get(name, {}), **setting}
+            payload.update(values)
+        unknown = sorted(set(payload) - {f.name for f in config_fields})
+        if unknown:
+            raise ValueError(f"{path} sets unknown {config_cls.__name__} fields: {unknown}")
+        return config_cls(**payload)
 
     def _replace_config(self, **overrides) -> GenConfig:
         """Apply per-run config overrides; an unknown key raises TypeError. Agents are not rebuilt."""
@@ -336,31 +722,179 @@ class Gen(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def gen(self, **overrides):
+    def gen(self):
         """Main generation pipeline."""
         raise NotImplementedError
 
-    async def _run_agent(self, agent: Agent, **kwargs) -> RunResult:
+    async def _run_agent(self, agent: Agent, *, tool_schemas=None, call_tool=None, shown_result=None, **kwargs) -> RunResult:
         """Runner.run with retries on connection errors; a session run resumes from its persisted turns instead of resending the input."""
+        if getattr(getattr(self, "template", None), "native_tool_calls", False):
+            kwargs["run_config"] = replace(
+                kwargs.get("run_config") or RunConfig(), tool_not_found_behavior="return_error_to_model",
+            )
+            if tool_schemas is not None:
+                agent = agent.clone(
+                    tools=self.template.build_tools(tool_schemas, call_tool),
+                    tool_use_behavior=self.template.pause_after_tools,
+                )
         session = kwargs.get("session")
         baseline = len(await session.get_items()) if session else None
+        with self.logger.run_in_flight():
+            output = await self._run_agent_attempts(agent, baseline, **kwargs)
+        if session and shown_result and getattr(self.template, "native_tool_calls", False):
+            # Runner already persisted the raw results. Cap only the model's session copy;
+            # RunResult and the replay/audit trajectory keep the full tool output.
+            call_ids = {item.raw_item["call_id"] for item in output.new_items
+                        if isinstance(item, ToolCallOutputItem)}
+            if call_ids:
+                items = await session.get_items()
+                changed = False
+                for item in items:
+                    if item.get("type") == "function_call_output" and item.get("call_id") in call_ids:
+                        raw = item.get("output")
+                        if isinstance(raw, str):
+                            item["output"] = shown_result(raw)
+                            changed |= item["output"] != raw
+                if changed:
+                    await session.clear_session()
+                    await session.add_items(items)
+        return output
+
+    async def _run_agent_attempts(self, agent: Agent, baseline: Optional[int], **kwargs) -> RunResult:
+        """The retry loop behind `_run_agent`; `session` stays in kwargs for Runner.run."""
+        session = kwargs.get("session")
+        stalled_requests = 0
+        progress = baseline
         for attempt in range(self.config.connection_max_retries + 1):
             try:
-                return await Runner.run(agent, **kwargs)
-            except (APIConnectionError, ConnectionError) as e:
-                if attempt == self.config.connection_max_retries:
+                # Bound case/Judge fan-out as well as task concurrency. Release before backoff.
+                async with self._request_gate:
+                    return await Runner.run(agent, **kwargs)
+            except (
+                APIConnectionError,
+                InternalServerError,
+                RateLimitError,
+                ConnectionError,
+                litellm.APIError, # Unparseable or empty provider responses; request errors are not subclasses
+                litellm.BadGatewayError,
+                litellm.ServiceUnavailableError,
+            ) as e:
+                current = len(await session.get_items()) if baseline is not None else None
+                if current is not None and current > progress:
+                    stalled_requests = 0 # Persisted turns advanced to a different request.
+                progress = current
+                # Give a stalled request one retry; successfully persisted turns reset the budget.
+                stalled_requests += isinstance(e, APITimeoutError) or getattr(e, "status_code", None) == 502
+                # A gateway content rejection refuses this payload every time; resending it only burns minutes
+                if attempt == self.config.connection_max_retries or stalled_requests > 1 or "unauthorized_access_rejected" in str(e):
                     raise
 
-                resume = baseline is not None and len(await session.get_items()) > baseline
+                resume = current is not None and current > baseline
                 if resume:
                     kwargs["input"] = [] # Resume generation from session and set input to empty
 
-                delay = self.config.connection_retry_delay * 2 ** attempt
+                # Jitter spreads the retries of concurrent batches after a shared outage
+                delay = min(self.config.connection_retry_delay * 2 ** attempt, 300.0) * random.uniform(0.5, 1.5)
                 self.logger.logger.warning(
                     "🔌 %s: %r; %s in %.0fs",
                     agent.name, e, "resuming from the session" if resume else "retrying the same request", delay,
                 )
                 await asyncio.sleep(delay)
+
+    async def _run_stage(
+        self,
+        agent: Agent,
+        *,
+        id: str,
+        sub_id: str,
+        context,
+        build_prompt: Callable[[], str],
+        tags: Tuple[str, ...] = (),
+        alternative_tag: Optional[str] = None,
+        bare_json_tag: Optional[str] = None,
+        bare_code_tag: Optional[str] = None,
+        max_turns: Optional[int] = None,
+    ) -> dict:
+        """Run one contract-bound agent turn: retry prompt or built prompt, run, log, tag checks.
+
+        `sub_id` keys the session and the retry mailbox; `@retry` deposits under the same key.
+        `bare_json_tag` / `bare_code_tag` accept an untagged JSON object / single fenced code block as that tag.
+        `alternative_tag` returns an alternate outcome before normal tag nudges; the caller validates it.
+        """
+        session = self.context_manager.get_session(id=id, sub_id=sub_id)
+        prompt = self.context_manager.get_prompt(id=id, sub_id=sub_id)
+        if prompt is None:
+            prompt = build_prompt()
+        # The stage's first prompt (built or pre-seeded) is the contract a fresh-session retry resends
+        self.context_manager.remember_prompt_contract(id, sub_id, prompt)
+
+        def fill_bare(output, output_json: dict) -> None:
+            # An alternate outcome must be deliberate, not a repaired tag mention in prose.
+            raw = strip_code_fences(str(getattr(output, "final_output", "") or "")).strip()
+            if alternative_tag and not re.fullmatch(
+                rf"<{re.escape(alternative_tag)}>.*?</{re.escape(alternative_tag)}>", raw, re.DOTALL,
+            ):
+                output_json.pop(alternative_tag, None)
+            # Repair only this stage's outer wrapper. Vendor XML inside a report
+            # must not be mistaken for the block whose closing tag is missing.
+            if (tags == ("research_report",) and "research_report" not in output_json
+                    and "<research_report>" in raw and "</research_report>" not in raw):
+                output_json.update(parse_structured_output(raw + "\n</research_report>"))
+            if (
+                bare_json_tag
+                and tags == (bare_json_tag,)
+                and bare_json_tag not in output_json
+            ):
+                try:
+                    bare = strip_code_fences(output.final_output.strip()) # A ```json fence is still bare JSON
+                    bare_payload = parse_bare_json(bare, bare_json_tag)
+                except json.JSONDecodeError as exc:
+                    if bare.startswith("{"):
+                        raise AssertionError(
+                            f"Your {bare_json_tag} packet must contain valid JSON: {exc.msg} at "
+                            f"{json_error_context(bare, exc)}. Check brackets and "
+                            "braces there, and escape quotes and line breaks inside strings."
+                        ) from exc
+                except AttributeError:
+                    pass
+                else:
+                    if isinstance(bare_payload, dict):
+                        output_json[bare_json_tag] = bare_payload
+
+            if bare_code_tag and bare_code_tag not in output_json:
+                blocks = [code for info, code in _FENCED_CODE.findall(str(output.final_output or ""))
+                          if info in ("", "python", "py", bare_code_tag)]
+                if len(blocks) == 1:
+                    # A fence that carries the stage tags keeps the code between them
+                    output_json[bare_code_tag] = re.sub(
+                        rf"\A\s*<{bare_code_tag}>[ \t]*\n?|\n?[ \t]*</{bare_code_tag}>\s*\Z", "", blocks[0],
+                    )
+
+        turn_limit = self.config.max_sdk_turns if max_turns is None else max_turns
+        output = await self._run_agent(
+            agent, input=prompt, session=session, context=context,
+            max_turns=turn_limit,
+        )
+        output_json = await self.log(id=id, sub_id=sub_id, agent=agent, output=output)
+        fill_bare(output, output_json)
+        if alternative_tag and alternative_tag in output_json:
+            return output_json
+
+        missing = [tag for tag in tags if tag not in output_json]
+        if missing and str(getattr(output, "final_output", "") or "").strip():
+            # A reply that reasoned up to its answer but never wrote the block gets one nudge, not a full retry
+            output = await self._run_agent(
+                agent, input=MISSING_TAG_PROMPT.format(tags=", ".join(f"<{tag}>...</{tag}>" for tag in missing)),
+                session=session, context=context, max_turns=turn_limit,
+            )
+            output_json.update(await self.log(id=id, sub_id=sub_id, agent=agent, output=output))
+            fill_bare(output, output_json)
+            if alternative_tag and alternative_tag in output_json:
+                return output_json
+
+        for tag in tags:
+            assert tag in output_json, f"Your final output must include the XML tag <{tag}></{tag}>."
+        return output_json
 
     @staticmethod
     def _extract_reasoning_content(item: ReasoningItem) -> str:
@@ -385,20 +919,32 @@ class Gen(ABC):
                     "tool_call": {
                         "name": item.raw_item.name,
                         "arguments": item.raw_item.arguments,
+                        "call_id": item.raw_item.call_id,
                     }
                 })
             elif isinstance(item, ToolCallOutputItem):
                 messages.append({
-                    "tool_response": item.raw_item.get("output", "")
+                    "tool_response": item.raw_item.get("output", ""),
+                    "call_id": item.raw_item.get("call_id"),
                 })
 
         return messages
 
     def _handle_agent_output(
-        self, trajectory: list, output: str, reasoning_content: str, call_tool: Callable[..., str]
-    ) -> Tuple[Optional[str], Optional[str]]:
-        """Process an agent output with tool manager."""
+        self, trajectory: list, output: str | RunResult, reasoning_content: str, call_tool: Callable[..., str],
+        shown_result: Optional[Callable[[str], str]] = None,
+    ) -> Tuple[Optional[str | list], Optional[str]]:
+        """Process an agent output with tool manager; `shown_result` shortens only what the model is sent back."""
         parser = self.template.tool_parser
+
+        if getattr(getattr(self, "template", None), "native_tool_calls", False):
+            if parser.extract_tool_calls(output):
+                trajectory.extend(parser.reconstruct_trajectory(output))
+                # Runner already executed the calls and persisted their native results.
+                if isinstance(output, RunResult) and str(output.final_output or "").strip():
+                    return None, "assistant_final"
+                return [], None
+            output = output.final_output if isinstance(output, RunResult) else output
 
         # Malformed tool calls: reasoning trap
         if not output:
@@ -413,12 +959,15 @@ class Gen(ABC):
                 "role": "assistant",
                 "content": parser.strip_tool_calls(source),
                 "reasoning_content": reasoning_content,
-                "tools": [{"name": tc.name, "arguments": tc.arguments} for tc in tool_calls],
+                "tools": [{"name": tc.name, "arguments": json_object(tc.arguments)} for tc in tool_calls],
             })
             tool_responses = [{"name": tc.name, "result": call_tool(tc)} for tc in tool_calls]
 
             trajectory.append({"role": "tool", "content": "", "tools": tool_responses})
-            formatted_tool_responses = parser.format_tool_responses(tool_responses)
+            formatted_tool_responses = parser.format_tool_responses([
+                {**response, "result": shown_result(response["result"])} if shown_result else response
+                for response in tool_responses
+            ])
             return formatted_tool_responses, None
 
         trajectory.append({"role": "assistant", "content": output, "reasoning_content": reasoning_content, "tools": []})
@@ -427,12 +976,17 @@ class Gen(ABC):
         if parser.is_tool_call_attempt(output) or (not output and parser.is_tool_call_attempt(reasoning_content)):
             trajectory.append({"role": "user", "content": TOOL_PARSE_ERROR})
             return TOOL_PARSE_ERROR, None
+        # An empty message (e.g. reasoning cut by the token cap) is not a final reply
+        if not (output or "").strip():
+            trajectory.append({"role": "user", "content": EMPTY_REPLY_PROMPT})
+            return EMPTY_REPLY_PROMPT, None
 
         return None, "assistant_final"
 
     async def _finalize(
         self, trajectory: list, agent: Agent, prompt: Optional[str], *,
         session, context, sub_id: str, max_turns: int, aggregate: bool = False,
+        id: Optional[str] = None,
     ) -> dict:
         """Finalize the output when the tool-calling budget is exhausted."""
         if isinstance(prompt, list):
@@ -443,7 +997,7 @@ class Gen(ABC):
             agent, input=final_prompt, session=session, context=context, max_turns=max_turns,
         )
         output_json = await self.log(
-            id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=aggregate,
+            id=id or context.id, sub_id=sub_id, agent=agent, output=output, aggregate=aggregate,
         )
         trajectory.append({
             "role": "assistant",
@@ -452,12 +1006,100 @@ class Gen(ABC):
         })
         return output_json
 
-    async def dump_log(self, id: str, *tags: str) -> str:
-        """Dump one run's accumulated agent logs to `{timestamp}_{tags}_id{id[:8]}.json` in the log folder."""
-        name = "_".join((datetime.now().strftime("%Y%m%d_%H%M%S"), *tags, f"id{id[:8]}")) + ".json"
+    async def _advance_world(
+        self, agent: Agent, *, id: str, sub_id: str, context, system_prompt: str, prompt: str,
+        state: Dict[str, dict], envs: list, max_steps: int, manifest_out: Optional[list] = None,
+    ) -> Tuple[str, Dict[str, dict], list]:
+        """Apply one later Event as replayable edits; return its summary, state and calls."""
+        mode = "advance"
+        author = WorldAuthor(self.tool_manager, state, envs, mode)
+        # A replan is a new construction, never a continuation of an abandoned candidate.
+        sub_id = f"{sub_id}:{uuid4().hex[:8]}"
+        contract = prompt + f"\n\n# Authoring mode\n{mode}\n\n# Runtime authoring policy\n" + json.dumps(author.policies, ensure_ascii=False)
+        tools = self.tool_manager.filter_tools([AUTHOR_ENV])
+        context.world_prompt = self.template.build_system(system_prompt, tools)
+        session = self.context_manager.get_session(id=id, sub_id=sub_id)
+        trajectory = [{"role": "user", "content": contract}]
+        calls = []
+        self.logger.reset_run(id, sub_id, agent)
+
+        def call_tool(tc):
+            try:
+                args = json.loads(tc.arguments) if isinstance(tc.arguments, str) else tc.arguments
+                if not isinstance(args, dict):
+                    raise ValueError("Arguments must be an object")
+                if tc.name == "author_inspect_state":
+                    return json.dumps(author.inspect(**args), ensure_ascii=False)
+                if tc.name != "author_apply_changes":
+                    raise ValueError("Only author_inspect_state and author_apply_changes are available")
+                if set(args) != {"edits"}:
+                    raise ValueError("apply_changes requires only edits")
+                result = author.apply(args["edits"])
+                calls.append({
+                    "name": tc.name,
+                    "arguments": deepcopy(args),
+                    "mode": mode,
+                    "envs": list(envs),
+                })
+                return json.dumps(result)
+            except (ValueError, KeyError, TypeError, IndexError) as exc:
+                return json.dumps({"error": str(exc)})
+
+        try:
+            prompt = contract
+            for _ in range(max_steps):
+                output = await self._run_agent(
+                    agent, input=prompt, session=session, context=context, max_turns=self.config.max_sdk_turns,
+                    tool_schemas=tools, call_tool=call_tool,
+                )
+                output_json = await self.log(id=id, sub_id=sub_id, agent=agent, output=output, aggregate=True)
+                prompt, _ = self._handle_agent_output(
+                    trajectory, output if getattr(getattr(self, "template", None), "native_tool_calls", False) else output.final_output,
+                    output_json["reasoning_content"], call_tool,
+                )
+                if prompt is not None:
+                    continue
+                if reason := _final_blocked_reason(output.final_output, output_json):
+                    raise WorldBlocked(reason)
+                try:
+                    author.validate()
+                except ValueError as exc:
+                    # The session and the applied edits stay: repair what validation rejected
+                    prompt = f"The authored world failed validation: {exc}\nApply corrective edits, then finish."
+                    trajectory.append({"role": "user", "content": prompt})
+                    continue
+                break
+            else:
+                raise WorldAuthoringExhausted(f"{agent.name} exhausted {max_steps} authoring rounds")
+        finally:
+            self.logger.flush_run(id, sub_id)
+
+        # Replay from this exact boundary baseline before any candidate can be published.
+        from src.gen.lifecycle.runtime import replay_author_calls
+        if replay_author_calls(self.tool_manager, state, calls, mode=mode, envs=envs) != author.state:
+            raise ValueError("World authoring replay diverged")
+        # A reply without <summary> still describes what it realized
+        summary = str(output_json.get("summary") or "").strip() or str(output.final_output or "").strip()[:4000]
+        if manifest_out is not None and "manifest" in output_json:
+            from src.gen.scen_gen import _seed_manifest
+            checked_manifest, _ = _seed_manifest(output_json.get("manifest"), author.state)
+            manifest_out[:] = checked_manifest
+        return summary, author.state, calls
+
+    async def dump_log(self, id: str, *tags: str) -> Optional[str]:
+        """Write a run's pending agent logs and return the filename when written."""
+        if id not in self.logger.logs:
+            return None
+        suffix = () if id in self.logger.task_logs else (f"id{id[:8]}",)
+        name = "_".join((datetime.now().strftime("%Y%m%d_%H%M%S"), *tags, *suffix)) + ".json"
         await self.logger.dump_log(id, name)
         self.logger.logger.info("💾 Logs dumped to %s", name)
         return name
+
+    async def dump_pending_logs(self, *tags: str) -> None:
+        """Write every run still in memory. Safe when some ids were already dumped."""
+        for id_ in list(self.logger.logs):
+            await self.dump_log(id_, *tags)
 
     async def log(
         self, id: str, sub_id: str, agent: Agent, output: RunResult, *, aggregate: bool = False
@@ -468,7 +1110,7 @@ class Gen(ABC):
 
         # Log token usage
         usage = await self.logger.log_token_usage(
-            output, agent, pending_key=(id, sub_id) if aggregate else None,
+            output, agent, pending_key=(id, sub_id) if aggregate else None, run=id,
         )
         self.context_manager.add_session_steps(id, sub_id, usage["requests"])
 
@@ -480,9 +1122,10 @@ class Gen(ABC):
         else:
             system_prompt = f"Unable to get system prompt for instruction type: {type(agent.instructions)}."
 
-        # Get user input
-        if isinstance(output.input, list):
-            user_input = output.input[-1].get("content", output.input)
+        # Get user input; a resumed step's input is the whole session, already logged step by step
+        if isinstance(output.input, list) and output.input:
+            last = output.input[-1]
+            user_input = last["content"] if isinstance(last, dict) and "content" in last else f"[resumed session: {len(output.input)} items]"
         else:
             user_input = output.input
 
@@ -503,6 +1146,7 @@ class Gen(ABC):
             self.logger.merge_log(id, sub_id, content)
         else:
             self.logger.add_log(id, sub_id, content)
+        self.logger.save_progress(id)
 
         # Parse the structured output and attach the latest reasoning content
         structured_output = parse_structured_output(output.final_output)

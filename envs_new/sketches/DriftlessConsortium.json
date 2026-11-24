@@ -1,0 +1,1355 @@
+{
+  "name": "DriftlessConsortium",
+  "description": "The Driftless Consortium resource-sharing coordinator's console: imports member ILL requests, exports and withdraws versioned routes to lending libraries, and issues, corrects or cancels versioned digital license orders to Lumen Content while importing Lumen's license confirmations. It holds no physical items and no vendor files.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "IllRequest",
+      "role": "Read-only imported copy of Vernon Public Library's versioned ILL request; the authority for borrower identity, title/format and the patron deadline that every route copies.",
+      "visibility": "direct",
+      "lifecycle": "Created and revised only by import_ill_request (VPL -> DLC handoff); read by list_ill_requests and get_ill_request; the current version is the sole authority consumed by export_routed_request and withdraw_route. The consortium never edits it and never rewrites its status to ROUTED (ROUTED is the route's status). A version that arrives after the current version is WITHDRAWN or CANCELLED is refused; recovery for a mistyped title_id or patron_token is a VPL withdrawal plus a new request_id.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Business key of the request; fixed under correction, e.g. ILL-2026-0042."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Positive version of this request_id; the highest stored version is current."
+        },
+        {
+          "name": "requesting_library_id",
+          "type": "string",
+          "description": "Borrowing library code; fixed at version 1 (VPL-01 in the opening record)."
+        },
+        {
+          "name": "requesting_library_name",
+          "type": "string",
+          "description": "Display name preserved exactly from the received wire (Vernon Public Library)."
+        },
+        {
+          "name": "pickup_location",
+          "type": "string",
+          "description": "Vernon's display label such as Main Circulation; never a shared site code and never forwarded on a route."
+        },
+        {
+          "name": "patron_token",
+          "type": "string",
+          "description": "Opaque patron token; fixed under correction, shown only to the signed-in coordinator, never placed on a route or license payload."
+        },
+        {
+          "name": "title_id",
+          "type": "string",
+          "description": "Bibliographic identifier; fixed under correction (OCLC-8842117 in the opening record)."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Bibliographic display title carried into the route."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Bibliographic display author carried into the route."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "One of BOOK, DVD, SCORE, MAP, KIT; decides lender eligibility and is copied to the route."
+        },
+        {
+          "name": "needed_by",
+          "type": "string",
+          "description": "Patron deadline as YYYY-MM-DD in America/Chicago; copied to the route and used as the routing deadline."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PENDING (routable), WITHDRAWN or CANCELLED (terminal for this request_id)."
+        },
+        {
+          "name": "prior_request_version",
+          "type": "integer",
+          "description": "Immediately preceding request_version, or null on version 1."
+        }
+      ]
+    },
+    {
+      "name": "Route",
+      "role": "The consortium's only ILL export: authorizes Ridgeway Library to create a dispatch against the request version it copied. It carries no item barcode, due date, condition or custody.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_routed_request (version 1, ROUTED) and thereafter revised only by export_routed_request with a route_id (correction) or by withdraw_route (terminal version); read by list_routes and get_route. Contrast: from ILL-2026-0042 v1 (needed_by 2026-10-15) export_routed_request(request_id ILL-2026-0042, lender_library_id RUL-02) writes RTE-2026-0117 v1 ROUTED with request_version 1 and needed_by 2026-10-15; after import_ill_request makes ILL-2026-0042 v2 current with needed_by 2026-10-22, export_routed_request with route_id RTE-2026-0117 writes v2 with request_version 2, needed_by 2026-10-22 and prior_route_version 1, whereas the same call with route_id omitted is refused (active_route_exists) because a ROUTED route already exists for that request.",
+      "fields": [
+        {
+          "name": "route_id",
+          "type": "string",
+          "description": "Business key allocated by export_routed_request as RTE-<Chicago year>-<4 digits>; fixed under correction (first 2026 allocation RTE-2026-0117)."
+        },
+        {
+          "name": "route_version",
+          "type": "integer",
+          "description": "Positive version of this route_id; the highest stored version is current."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "The routed request's business key; fixed under correction."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "The request version that was current when this route version was exported; the authority link the lender relies on."
+        },
+        {
+          "name": "lender_library_id",
+          "type": "string",
+          "description": "Lending library code chosen by the operator from the lender directory; fixed under correction (a wrong lender is withdrawn and reissued under a new route_id)."
+        },
+        {
+          "name": "lender_library_name",
+          "type": "string",
+          "description": "Display name copied from the directory entry at export."
+        },
+        {
+          "name": "borrower_library_id",
+          "type": "string",
+          "description": "Copied from the current request's requesting_library_id; fixed on the route."
+        },
+        {
+          "name": "borrower_library_name",
+          "type": "string",
+          "description": "Copied from the current request's requesting_library_name."
+        },
+        {
+          "name": "title_id",
+          "type": "string",
+          "description": "Copied from the current request version."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Copied from the current request version."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "description": "Copied from the current request version."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "Copied from the current request version; one of BOOK, DVD, SCORE, MAP, KIT."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "STANDARD or RUSH, chosen by the operator at export (default STANDARD) and preserved across withdrawal versions."
+        },
+        {
+          "name": "needed_by",
+          "type": "string",
+          "description": "Copied from the current request version as YYYY-MM-DD in America/Chicago."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ROUTED while active; WITHDRAWN or CANCELLED terminal. Never reactivated."
+        },
+        {
+          "name": "prior_route_version",
+          "type": "integer",
+          "description": "Immediately preceding route_version, or null on version 1."
+        }
+      ]
+    },
+    {
+      "name": "LicenseOrder",
+      "role": "The consortium's purchase request to Lumen Content for a digital package; the only license record the consortium exports and the authority Lumen confirms against.",
+      "visibility": "direct",
+      "lifecycle": "Created and corrected only by export_license_order, terminated only by cancel_license_order; read by list_license_orders and get_license_order; import_license_confirmation validates its current version. Contrast: export_license_order for PKG-DRIFTLESS-2026 writes LIC-2026-0031 v1 SUBMITTED; repeating it with license_order_id LIC-2026-0031 and annual_fee 49000 before any confirmation writes v2 SUBMITTED with prior_license_order_version 1, and Lumen must then cite license_order_version 2; once import_license_confirmation stores LCN-2026-0087 v1 ACTIVE citing order version 1, that identical 49000 correction and cancel_license_order are both refused (license_confirmed) and only a later Lumen license version can change the license.",
+      "fields": [
+        {
+          "name": "license_order_id",
+          "type": "string",
+          "description": "Business key allocated by export_license_order as LIC-<Chicago year>-<4 digits>; fixed under correction (first 2026 allocation LIC-2026-0031)."
+        },
+        {
+          "name": "license_order_version",
+          "type": "integer",
+          "description": "Positive version of this license_order_id; the highest stored version is current."
+        },
+        {
+          "name": "consortium_id",
+          "type": "string",
+          "description": "Always DLC-01, derived from the coordinator's own identity; fixed under correction."
+        },
+        {
+          "name": "package_code",
+          "type": "string",
+          "description": "Package being purchased (PKG-DRIFTLESS-2026); must match a package offer and is fixed under correction — a different package needs a new license_order_id."
+        },
+        {
+          "name": "title_count",
+          "type": "integer",
+          "description": "Positive count of titles covered by the order."
+        },
+        {
+          "name": "term_start",
+          "type": "string",
+          "description": "Term start as YYYY-MM-DD in America/Chicago; must precede term_end."
+        },
+        {
+          "name": "term_end",
+          "type": "string",
+          "description": "Term end as YYYY-MM-DD in America/Chicago."
+        },
+        {
+          "name": "annual_fee",
+          "type": "number",
+          "description": "Positive USD decimal amount entered by the operator; no per-title calculation applies."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD only."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED while active and confirmable; CANCELLED terminal."
+        },
+        {
+          "name": "prior_license_order_version",
+          "type": "integer",
+          "description": "Immediately preceding license_order_version, or null on version 1."
+        }
+      ]
+    },
+    {
+      "name": "License",
+      "role": "Read-only evidence of Lumen Content's confirmation, amendment or cancellation, holding the vendor's granted access URL, term and copy count as sent.",
+      "visibility": "direct",
+      "lifecycle": "Created and revised only by import_license_confirmation; read by list_license_confirmations and get_license_confirmation, which derives in_term from current_time without storing it. A current ACTIVE version blocks export_license_order corrections and cancel_license_order on the order version it cites. EXPIRED or CANCELLED arrives only as a Lumen version and is never derived into stored status at term_end.",
+      "fields": [
+        {
+          "name": "license_id",
+          "type": "string",
+          "description": "Lumen's business key for the license, e.g. LCN-2026-0087; fixed under correction."
+        },
+        {
+          "name": "license_version",
+          "type": "integer",
+          "description": "Positive version of this license_id; the highest stored version is current."
+        },
+        {
+          "name": "license_order_id",
+          "type": "string",
+          "description": "The order this license confirms; fixed under correction."
+        },
+        {
+          "name": "license_order_version",
+          "type": "integer",
+          "description": "The order version cited; must equal the current order version and that order must be SUBMITTED at import."
+        },
+        {
+          "name": "consortium_id",
+          "type": "string",
+          "description": "Must be DLC-01 and match the referenced order; fixed under correction."
+        },
+        {
+          "name": "package_code",
+          "type": "string",
+          "description": "Must match the referenced order; fixed under correction."
+        },
+        {
+          "name": "access_url",
+          "type": "string",
+          "description": "Vendor access URL preserved exactly; the consortium stores it as evidence but hosts no files."
+        },
+        {
+          "name": "term_start",
+          "type": "string",
+          "description": "Granted term start as YYYY-MM-DD in America/Chicago; never overwritten from the order."
+        },
+        {
+          "name": "term_end",
+          "type": "string",
+          "description": "Granted term end as YYYY-MM-DD in America/Chicago; not an automatic expiry trigger."
+        },
+        {
+          "name": "authorized_copies",
+          "type": "integer",
+          "description": "Granted positive copy count from Lumen; not assumed equal to the order's title_count."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, or terminal EXPIRED or CANCELLED."
+        },
+        {
+          "name": "prior_license_version",
+          "type": "integer",
+          "description": "Immediately preceding license_version, or null on version 1."
+        }
+      ]
+    },
+    {
+      "name": "DirectoryParty",
+      "role": "Member and vendor directory used to resolve borrower and lender identities and to decide whether a party may be selected as lender.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference rows (DLC-01, VPL-01, RUL-02, BCL-03, LUM-01); read by list_reference_data; consumed by export_routed_request for lender eligibility and lender display name. Never written by any tool.",
+      "fields": [
+        {
+          "name": "party_id",
+          "type": "string",
+          "description": "Directory code, e.g. RUL-02."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name copied into exports, e.g. Ridgeway Library."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "COORDINATOR, BORROWER, LENDER, COURIER or VENDOR; only a party whose role is LENDER can be routed to."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the party may currently be selected; an inactive lender is refused."
+        }
+      ]
+    },
+    {
+      "name": "LenderPolicy",
+      "role": "Per-library lending policy deciding which formats a lender accepts and its default priority, since no item-level holdings feed exists.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference rows read by list_reference_data and consulted by export_routed_request before a route is written. Never written by any tool.",
+      "fields": [
+        {
+          "name": "library_id",
+          "type": "string",
+          "description": "Directory code of the lending library, e.g. RUL-02."
+        },
+        {
+          "name": "returnable_lending",
+          "type": "boolean",
+          "description": "Whether the library lends returnable items at all; false makes it ineligible for routing."
+        },
+        {
+          "name": "formats",
+          "type": "array",
+          "description": "Format enums the library covers, e.g. [\"BOOK\"]; a request whose format is absent is refused for that lender."
+        },
+        {
+          "name": "default_priority",
+          "type": "string",
+          "description": "STANDARD or RUSH shown as the suggested priority for this lender."
+        }
+      ]
+    },
+    {
+      "name": "PackageOffer",
+      "role": "The digital package offer that supplies defaults for a license order and validates the package_code being purchased.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference row for PKG-DRIFTLESS-2026, read by list_reference_data and consumed by export_license_order for package validation. Never written by any tool.",
+      "fields": [
+        {
+          "name": "package_code",
+          "type": "string",
+          "description": "Package identifier, PKG-DRIFTLESS-2026."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Human-readable package name, Driftless Digital Package 2026-27."
+        },
+        {
+          "name": "default_title_count",
+          "type": "integer",
+          "description": "Suggested title count for a new order (1200)."
+        },
+        {
+          "name": "default_annual_fee",
+          "type": "number",
+          "description": "Suggested annual fee in USD (48500.00)."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Order currency, USD."
+        },
+        {
+          "name": "default_term_start",
+          "type": "string",
+          "description": "Suggested term start, 2026-09-01."
+        },
+        {
+          "name": "default_term_end",
+          "type": "string",
+          "description": "Suggested term end, 2027-08-31."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_license_order",
+      "goal": "Terminates an unconfirmed license order so Lumen can no longer confirm it, and frees the operator to place a new order under a new license_order_id.",
+      "behavior": "Preconditions: license_order_id exists, its current version status is SUBMITTED (terminal_order otherwise), and no current license with status ACTIVE cites that order version (license_confirmed otherwise). Writes version current + 1 with status CANCELLED, prior_license_order_version linking the previous current version, and every other field unchanged. The order is then terminal: further export_license_order corrections are refused and import_license_confirmation refuses any confirmation against it. Returns the cancelled order wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order to cancel, from export_license_order, list_license_orders or get_license_order.",
+          "name": "license_order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "license_order_id": "LIC-2026-0031",
+            "license_order_version": 2,
+            "consortium_id": "DLC-01",
+            "package_code": "PKG-DRIFTLESS-2026",
+            "title_count": 1200,
+            "term_start": "2026-09-01",
+            "term_end": "2027-08-31",
+            "annual_fee": 48500.0,
+            "currency": "USD",
+            "status": "CANCELLED",
+            "prior_license_order_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "license_confirmed",
+              "message": "Order LIC-2026-0031 version 1 is already confirmed by an ACTIVE license.",
+              "field": "license_order_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_license_order",
+      "goal": "Produces the exact DLC -> Lumen Content license-order handoff (payload_path flat): a first SUBMITTED order for a package, or a correction version of an existing order before Lumen confirms it.",
+      "behavior": "Validates package_code against the package offers (unknown_package), title_count as a positive integer, annual_fee as a positive decimal, currency 'USD' (unsupported_currency), and term_start/term_end as YYYY-MM-DD with term_start before term_end (invalid_term). With license_order_id omitted it allocates the next LIC-<Chicago year>-<4 digits> (first 2026 allocation LIC-2026-0031) and writes version 1, status SUBMITTED, consortium_id DLC-01, prior_license_order_version null. With license_order_id supplied it writes a correction: the order must exist and its current version must be SUBMITTED (terminal_order otherwise); package_code, license_order_id and consortium_id are fixed and a differing package_code is fixed_field_change; and no current license with status ACTIVE may cite the current order version (license_confirmed otherwise — after confirmation only a new Lumen license version or a new license_order_id changes anything). The correction writes version current + 1 with prior_license_order_version linking it and re-transmits every field. Returns the exported order wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Package to purchase, e.g. PKG-DRIFTLESS-2026; fixed on an existing order.",
+          "name": "package_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive count of titles covered.",
+          "name": "title_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term start as YYYY-MM-DD in America/Chicago, e.g. 2026-09-01.",
+          "name": "term_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term end as YYYY-MM-DD after term_start, e.g. 2027-08-31.",
+          "name": "term_end",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Positive USD decimal amount, e.g. 48500.00; no per-title calculation applies.",
+          "name": "annual_fee",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "USD only; defaults to USD.",
+          "name": "currency",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Omit to allocate a new id; supply the current id to correct it.",
+          "nullable": true,
+          "name": "license_order_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "license_order_id": "LIC-2026-0031",
+            "license_order_version": 1,
+            "consortium_id": "DLC-01",
+            "package_code": "PKG-DRIFTLESS-2026",
+            "title_count": 1200,
+            "term_start": "2026-09-01",
+            "term_end": "2027-08-31",
+            "annual_fee": 48500.0,
+            "currency": "USD",
+            "status": "SUBMITTED",
+            "prior_license_order_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "license_confirmed",
+              "message": "License LCN-2026-0087 is ACTIVE against order LIC-2026-0031 version 1; changes must come as a new license version.",
+              "field": "license_order_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_routed_request",
+      "goal": "Produces the exact DLC -> Ridgeway Library routed-request handoff (payload_path flat): the first export for a request, or a correction version of an existing route after the request changes.",
+      "behavior": "Preconditions: request_id names an existing request whose current version status is PENDING (request_not_routable otherwise); its needed_by is not before today's date in America/Chicago (needed_by_passed otherwise); lender_library_id is a DirectoryParty with role LENDER, active true, not equal to the borrower (ineligible_lender), and its LenderPolicy has returnable_lending true and lists the request's format (format_not_covered). With route_id omitted the tool allocates the next RTE-<Chicago year>-<4 digits> (first 2026 allocation RTE-2026-0117) and refuses when a current ROUTED route already exists for that request (active_route_exists). With route_id supplied the route must exist and its current version must be ROUTED (route_terminal otherwise) and its lender_library_id must equal the supplied lender (fixed_field_change — withdraw and export a new route_id). Every export copies request_id, request_version, borrower_library_id, borrower_library_name, title_id, title, author, format and needed_by from the current request version and lender_library_name from the directory; the operator cannot override them and cannot add item_barcode, due_date, package_count, condition or custody fields. A first export writes route_version 1, status ROUTED and prior_route_version null; a correction keeps route_id, writes version + 1 and links the previously current version, re-transmitting all fields. The ILL request itself is never modified. Returns the exported route wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request to route, e.g. ILL-2026-0042.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lender code from the directory, e.g. RUL-02.",
+          "name": "lender_library_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "STANDARD or RUSH; defaults to STANDARD.",
+          "enum": [
+            "STANDARD",
+            "RUSH"
+          ],
+          "name": "priority",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Omit to allocate a new route_id; supply the current route_id to correct it.",
+          "nullable": true,
+          "name": "route_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "route_id": "RTE-2026-0117",
+            "route_version": 1,
+            "request_id": "ILL-2026-0042",
+            "request_version": 1,
+            "lender_library_id": "RUL-02",
+            "lender_library_name": "Ridgeway Library",
+            "borrower_library_id": "VPL-01",
+            "borrower_library_name": "Vernon Public Library",
+            "title_id": "OCLC-8842117",
+            "title": "The Driftless Reader",
+            "author": "Maya Kessler",
+            "format": "BOOK",
+            "priority": "STANDARD",
+            "needed_by": "2026-10-15",
+            "status": "ROUTED",
+            "prior_route_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "active_route_exists",
+              "message": "Request ILL-2026-0042 already has a ROUTED route; pass its route_id to correct it.",
+              "field": "route_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_ill_request",
+      "goal": "Full readback for the coordinator: returns the current version of one imported request plus every stored version, including a later-arriving lower version, so corrections and history stay auditable.",
+      "behavior": "Looks up by request_id only. Returns current_version (integer) and versions sorted by request_version descending, each element carrying every received wire field exactly as stored. Refuses unknown_request without writing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business key to read, e.g. ILL-2026-0042.",
+          "name": "request_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "ILL-2026-0042",
+            "current_version": 1,
+            "versions": [
+              {
+                "request_id": "ILL-2026-0042",
+                "request_version": 1,
+                "requesting_library_id": "VPL-01",
+                "requesting_library_name": "Vernon Public Library",
+                "pickup_location": "Main Circulation",
+                "patron_token": "PT-7F3A",
+                "title_id": "OCLC-8842117",
+                "title": "The Driftless Reader",
+                "author": "Maya Kessler",
+                "format": "BOOK",
+                "needed_by": "2026-10-15",
+                "status": "PENDING",
+                "prior_request_version": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_license_confirmation",
+      "goal": "Full readback of one Lumen license: current version plus every stored version, showing which order version each license version relied on.",
+      "behavior": "Looks up by license_id only. Returns current_version, derived in_term (computed from current_time and the current version's granted dates, never stored) and versions sorted by license_version descending, each element carrying every received wire field exactly as stored. Refuses unknown_license without writing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Lumen license key to read, e.g. LCN-2026-0087.",
+          "name": "license_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "license_id": "LCN-2026-0087",
+            "current_version": 1,
+            "in_term": false,
+            "versions": [
+              {
+                "license_id": "LCN-2026-0087",
+                "license_version": 1,
+                "license_order_id": "LIC-2026-0031",
+                "license_order_version": 1,
+                "consortium_id": "DLC-01",
+                "package_code": "PKG-DRIFTLESS-2026",
+                "access_url": "https://lumen.example/driftless",
+                "term_start": "2026-09-01",
+                "term_end": "2027-08-31",
+                "authorized_copies": 1200,
+                "status": "ACTIVE",
+                "prior_license_version": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_license_order",
+      "goal": "Full readback of one license order: current version plus every stored version, so corrections remain auditable against the license that cites them.",
+      "behavior": "Looks up by license_order_id only. Returns current_version and versions sorted by license_order_version descending, each element carrying every wire field exactly as exported. Refuses unknown_order without writing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business key to read, e.g. LIC-2026-0031.",
+          "name": "license_order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "license_order_id": "LIC-2026-0031",
+            "current_version": 1,
+            "versions": [
+              {
+                "license_order_id": "LIC-2026-0031",
+                "license_order_version": 1,
+                "consortium_id": "DLC-01",
+                "package_code": "PKG-DRIFTLESS-2026",
+                "title_count": 1200,
+                "term_start": "2026-09-01",
+                "term_end": "2027-08-31",
+                "annual_fee": 48500.0,
+                "currency": "USD",
+                "status": "SUBMITTED",
+                "prior_license_order_version": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_route",
+      "goal": "Full readback of one route: current version plus every stored version, proving which request version each exported route version relied on.",
+      "behavior": "Looks up by route_id only. Returns current_version and versions sorted by route_version descending, each element carrying every wire field exactly as exported. Refuses unknown_route without writing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business key to read, e.g. RTE-2026-0117.",
+          "name": "route_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "route_id": "RTE-2026-0117",
+            "current_version": 1,
+            "versions": [
+              {
+                "route_id": "RTE-2026-0117",
+                "route_version": 1,
+                "request_id": "ILL-2026-0042",
+                "request_version": 1,
+                "lender_library_id": "RUL-02",
+                "lender_library_name": "Ridgeway Library",
+                "borrower_library_id": "VPL-01",
+                "borrower_library_name": "Vernon Public Library",
+                "title_id": "OCLC-8842117",
+                "title": "The Driftless Reader",
+                "author": "Maya Kessler",
+                "format": "BOOK",
+                "priority": "STANDARD",
+                "needed_by": "2026-10-15",
+                "status": "ROUTED",
+                "prior_route_version": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_ill_request",
+      "goal": "Receives Vernon Public Library's exact ILL request handoff (payload_path flat) into the inbound queue, including later versions that correct or withdraw it, so the coordinator can route or retract.",
+      "behavior": "Validates format in BOOK|DVD|SCORE|MAP|KIT, status in PENDING|WITHDRAWN|CANCELLED, needed_by as YYYY-MM-DD, a positive integer request_version, and prior_request_version null only on version 1. For an unseen request_id it requires request_version 1, prior_request_version null and status PENDING, and stores version 1 as current. For a known request_id: an exact duplicate (same request_version, every value identical) is refused as duplicate_import with no write; the same request_version with any differing value is refused as version_conflict; a new version must equal current version + 1 and carry prior_request_version equal to the current version (otherwise invalid_prior_version); requesting_library_id, patron_token and title_id must equal their version-1 values (otherwise fixed_field_change — Vernon must withdraw the request and reissue under a new request_id); no version may follow a WITHDRAWN or CANCELLED current version (terminal_record). A higher legal version becomes current; a lower version arriving after the current one is stored as history only and never becomes current. Requests, routes, orders and licenses are otherwise untouched and no route is auto-created. Returns the stored record exactly as received.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business key of the request, e.g. ILL-2026-0042.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version of this request_id; 1 for a new request.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Borrowing library code such as VPL-01.",
+          "name": "requesting_library_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Borrowing library display name, e.g. Vernon Public Library.",
+          "name": "requesting_library_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vernon's pickup display label such as Main Circulation.",
+          "name": "pickup_location",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque patron token such as PT-7F3A, fixed for the request_id.",
+          "name": "patron_token",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bibliographic identifier such as OCLC-8842117, fixed for the request_id.",
+          "name": "title_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bibliographic display title.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bibliographic display author.",
+          "name": "author",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of BOOK, DVD, SCORE, MAP, KIT.",
+          "enum": [
+            "BOOK",
+            "DVD",
+            "SCORE",
+            "MAP",
+            "KIT"
+          ],
+          "name": "format",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Patron deadline as YYYY-MM-DD in America/Chicago, e.g. 2026-10-15.",
+          "name": "needed_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PENDING, WITHDRAWN or CANCELLED; a first version must be PENDING.",
+          "enum": [
+            "PENDING",
+            "WITHDRAWN",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately preceding request version, or null on version 1.",
+          "nullable": true,
+          "name": "prior_request_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "ILL-2026-0042",
+            "request_version": 1,
+            "requesting_library_id": "VPL-01",
+            "requesting_library_name": "Vernon Public Library",
+            "pickup_location": "Main Circulation",
+            "patron_token": "PT-7F3A",
+            "title_id": "OCLC-8842117",
+            "title": "The Driftless Reader",
+            "author": "Maya Kessler",
+            "format": "BOOK",
+            "needed_by": "2026-10-15",
+            "status": "PENDING",
+            "prior_request_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "duplicate_import",
+              "message": "ILL-2026-0042 version 1 has already been imported with identical values.",
+              "field": "request_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_license_confirmation",
+      "goal": "Receives Lumen Content's exact license confirmation, amendment or cancellation handoff (payload_path flat), so the consortium holds the granted access URL, term and copy count as evidence.",
+      "behavior": "Validates status in ACTIVE|EXPIRED|CANCELLED, a positive integer license_version and authorized_copies, access_url non-empty, term_start/term_end as YYYY-MM-DD with term_start before term_end, and prior_license_version null only on version 1. The cited order must exist, its current version must equal license_order_version and be SUBMITTED (stale_order_version or order_not_submittable otherwise), and consortium_id and package_code must match that order (order_mismatch). For an unseen license_id it requires license_version 1 with null prior, and refuses when another license already cites that order version (order_already_confirmed); it stores version 1 as current. For a known license_id: an exact duplicate is refused as duplicate_import; the same license_version with any differing value is refused as version_conflict; a new version must equal current version + 1 and carry prior_license_version equal to the current version (otherwise invalid_prior_version); license_order_id, consortium_id and package_code cannot change (fixed_field_change); and no version may follow a CANCELLED or EXPIRED current version (terminal_record). The granted term_start, term_end, access_url and authorized_copies are stored exactly as sent and never replaced from the order. A higher legal version becomes current; a lower version arriving later is history only. Returns the stored confirmation exactly as received.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Lumen's license business key, e.g. LCN-2026-0087.",
+          "name": "license_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version of this license_id; 1 for a first confirmation.",
+          "name": "license_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Order being confirmed, e.g. LIC-2026-0031, fixed for the license_id.",
+          "name": "license_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Order version cited; must equal the order's current version.",
+          "name": "license_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Licensee code, DLC-01, matching the order.",
+          "name": "consortium_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Package code matching the order, e.g. PKG-DRIFTLESS-2026.",
+          "name": "package_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vendor access URL preserved exactly.",
+          "name": "access_url",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Granted term start as YYYY-MM-DD in America/Chicago.",
+          "name": "term_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Granted term end as YYYY-MM-DD after term_start.",
+          "name": "term_end",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Granted positive copy count from Lumen.",
+          "name": "authorized_copies",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, EXPIRED or CANCELLED.",
+          "enum": [
+            "ACTIVE",
+            "EXPIRED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately preceding license version, or null on version 1.",
+          "nullable": true,
+          "name": "prior_license_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "license_id": "LCN-2026-0087",
+            "license_version": 1,
+            "license_order_id": "LIC-2026-0031",
+            "license_order_version": 1,
+            "consortium_id": "DLC-01",
+            "package_code": "PKG-DRIFTLESS-2026",
+            "access_url": "https://lumen.example/driftless",
+            "term_start": "2026-09-01",
+            "term_end": "2027-08-31",
+            "authorized_copies": 1200,
+            "status": "ACTIVE",
+            "prior_license_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "stale_order_version",
+              "message": "Order LIC-2026-0031 is at version 2; the confirmation cites version 1.",
+              "field": "license_order_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_ill_requests",
+      "goal": "Inbound-queue discovery: lists the current version of each imported ILL request so the coordinator can pick a request_id to route, retract or inspect.",
+      "behavior": "Returns current request versions only, newest request_id order not guaranteed, with optional filters on requesting_library_id and status. No lookup by patron token or patron name exists. Unknown filter values simply return an empty page. limit defaults to 50 (1-200) and offset to 0; total counts all matching current records.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to one borrowing library code such as VPL-01.",
+          "nullable": true,
+          "name": "requesting_library_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to PENDING, WITHDRAWN or CANCELLED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching records to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "request_id": "ILL-2026-0042",
+                "request_version": 1,
+                "requesting_library_id": "VPL-01",
+                "requesting_library_name": "Vernon Public Library",
+                "pickup_location": "Main Circulation",
+                "patron_token": "PT-7F3A",
+                "title_id": "OCLC-8842117",
+                "title": "The Driftless Reader",
+                "author": "Maya Kessler",
+                "format": "BOOK",
+                "needed_by": "2026-10-15",
+                "status": "PENDING",
+                "prior_request_version": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_license_confirmations",
+      "goal": "License discovery: lists the current version of each Lumen confirmation or cancellation the consortium has received, with a derived in-term indicator.",
+      "behavior": "Returns current license versions only, optionally filtered by license_order_id and status (ACTIVE, EXPIRED, CANCELLED). Each item carries every received wire field plus derived in_term (term_start <= today's America/Chicago date <= term_end), computed for the response only and never stored. limit defaults to 50 (1-200), offset to 0; total counts all matching current records.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to licenses citing one order, e.g. LIC-2026-0031.",
+          "nullable": true,
+          "name": "license_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to ACTIVE, EXPIRED or CANCELLED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching records to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "license_id": "LCN-2026-0087",
+                "license_version": 1,
+                "license_order_id": "LIC-2026-0031",
+                "license_order_version": 1,
+                "consortium_id": "DLC-01",
+                "package_code": "PKG-DRIFTLESS-2026",
+                "access_url": "https://lumen.example/driftless",
+                "term_start": "2026-09-01",
+                "term_end": "2027-08-31",
+                "authorized_copies": 1200,
+                "status": "ACTIVE",
+                "prior_license_version": null,
+                "in_term": false
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_license_orders",
+      "goal": "License-order discovery: lists the current version of each order the consortium has exported, so the coordinator can find an order to correct, cancel, or confirm.",
+      "behavior": "Returns current order versions only, optionally filtered by status (SUBMITTED, CANCELLED). limit defaults to 50 (1-200), offset to 0; total counts all matching current records.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to SUBMITTED or CANCELLED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching records to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "license_order_id": "LIC-2026-0031",
+                "license_order_version": 1,
+                "consortium_id": "DLC-01",
+                "package_code": "PKG-DRIFTLESS-2026",
+                "title_count": 1200,
+                "term_start": "2026-09-01",
+                "term_end": "2027-08-31",
+                "annual_fee": 48500.0,
+                "currency": "USD",
+                "status": "SUBMITTED",
+                "prior_license_order_version": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Returns the member/vendor directory, lender format policies, package offer defaults and the shared closed vocabularies that every routing and licensing call depends on.",
+      "behavior": "Pure read of seeded reference rows; creates no business record and never changes state. category selects parties, lender_policies, packages or vocabularies, or all of them. Unknown category is refused as invalid_category.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "One of parties, lender_policies, packages, vocabularies, or all; defaults to all.",
+          "enum": [
+            "parties",
+            "lender_policies",
+            "packages",
+            "vocabularies",
+            "all"
+          ],
+          "name": "category",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lender_policies": [
+              {
+                "library_id": "RUL-02",
+                "returnable_lending": true,
+                "formats": [
+                  "BOOK"
+                ],
+                "default_priority": "STANDARD"
+              }
+            ],
+            "formats": [
+              "BOOK",
+              "DVD",
+              "SCORE",
+              "MAP",
+              "KIT"
+            ],
+            "priorities": [
+              "STANDARD",
+              "RUSH"
+            ],
+            "request_statuses": [
+              "PENDING",
+              "WITHDRAWN",
+              "CANCELLED"
+            ],
+            "route_statuses": [
+              "ROUTED",
+              "WITHDRAWN",
+              "CANCELLED"
+            ],
+            "license_order_statuses": [
+              "SUBMITTED",
+              "CANCELLED"
+            ],
+            "license_statuses": [
+              "ACTIVE",
+              "EXPIRED",
+              "CANCELLED"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_routes",
+      "goal": "Route discovery: lists the current version of each exported route so the coordinator can find a route_id to correct or withdraw, or confirm what Ridgeway currently holds authority for.",
+      "behavior": "Returns current route versions only, optionally filtered by request_id and status (ROUTED, WITHDRAWN, CANCELLED). limit defaults to 50 (1-200), offset to 0; total counts all matching current records.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to routes of one request, e.g. ILL-2026-0042.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to ROUTED, WITHDRAWN or CANCELLED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching records to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "route_id": "RTE-2026-0117",
+                "route_version": 1,
+                "request_id": "ILL-2026-0042",
+                "request_version": 1,
+                "lender_library_id": "RUL-02",
+                "lender_library_name": "Ridgeway Library",
+                "borrower_library_id": "VPL-01",
+                "borrower_library_name": "Vernon Public Library",
+                "title_id": "OCLC-8842117",
+                "title": "The Driftless Reader",
+                "author": "Maya Kessler",
+                "format": "BOOK",
+                "priority": "STANDARD",
+                "needed_by": "2026-10-15",
+                "status": "ROUTED",
+                "prior_route_version": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_route",
+      "goal": "Retires the current ROUTED version of a route by writing a terminal version, so Ridgeway can no longer dispatch against it after the request is withdrawn, cancelled, or the coordinator retracts a wrong route.",
+      "behavior": "Preconditions: route_id exists and its current version status is ROUTED (route_terminal otherwise — a terminal route is never reactivated). Writes version current + 1 with prior_route_version linking the previous current version, status CANCELLED when the request's current version status is CANCELLED, and WITHDRAWN otherwise (request WITHDRAWN, or a consortium-side retraction of a still-PENDING request). Every other field is re-transmitted: route_id, lender and borrower identity and priority are kept from the current route version, while request_version, title_id, title, author, format and needed_by are taken from the current request version. Custody already taken is not reversed and no dispatch or delivery record is created here; the terminal route only stops authorizing a future dispatch. When the request is still PENDING a later export_routed_request without route_id may allocate a new route_id. Returns the new terminal route wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Route to retire, from export_routed_request, list_routes or get_route.",
+          "name": "route_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "route_id": "RTE-2026-0117",
+            "route_version": 2,
+            "request_id": "ILL-2026-0042",
+            "request_version": 3,
+            "lender_library_id": "RUL-02",
+            "lender_library_name": "Ridgeway Library",
+            "borrower_library_id": "VPL-01",
+            "borrower_library_name": "Vernon Public Library",
+            "title_id": "OCLC-8842117",
+            "title": "The Driftless Reader",
+            "author": "Maya Kessler",
+            "format": "BOOK",
+            "priority": "STANDARD",
+            "needed_by": "2026-10-22",
+            "status": "WITHDRAWN",
+            "prior_route_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "route_terminal",
+              "message": "Route RTE-2026-0117 is already WITHDRAWN and cannot be revised.",
+              "field": "route_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

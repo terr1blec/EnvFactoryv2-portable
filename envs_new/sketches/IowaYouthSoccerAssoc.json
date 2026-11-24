@@ -1,0 +1,915 @@
+{
+  "name": "IowaYouthSoccerAssoc",
+  "description": "The Iowa Youth Soccer Association state registrar's desk. It receives tournament roster-verification requests, checks club, team and player-pass registration for the named season, and issues versioned VERIFIED, VERIFIED_WITH_EXCEPTIONS or REJECTED decisions that authorize only the named request version and listed player passes.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Club",
+      "role": "Association reference row used to test whether the request's club exists and is affiliated for the named season.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference exposed by list_clubs. No tool creates or updates clubs; an imported request naming an unknown club_id creates no club.",
+      "fields": [
+        {
+          "name": "club_id",
+          "type": "string",
+          "description": "Association club key such as CLB-0142; reference IDs are never reissued."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Legal club name."
+        },
+        {
+          "name": "affiliated_season_years",
+          "type": "array",
+          "description": "Array of integer season ending years for which the club is a member in good standing; 2026 for the three opening clubs."
+        }
+      ]
+    },
+    {
+      "name": "TeamRegistration",
+      "role": "Association's own team registration, used to match the request's association_team_id, club_id and season_year before any pass can be registered.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference exposed by list_team_registrations. Opening rows include IYSA-T-31207 (CLB-0142, U14G, 2026) and IYSA-T-31208 (CLB-0142, U12G, 2026); imports create no team.",
+      "fields": [
+        {
+          "name": "association_team_id",
+          "type": "string",
+          "description": "IYSA-T-... association team key."
+        },
+        {
+          "name": "club_id",
+          "type": "string",
+          "description": "Owning club key."
+        },
+        {
+          "name": "division_code",
+          "type": "string",
+          "description": "One of U12B, U12G, U14B, U14G, U16B, U16G; the team's registered age and gender division."
+        },
+        {
+          "name": "season_year",
+          "type": "integer",
+          "description": "Season ending year for the team registration."
+        }
+      ]
+    },
+    {
+      "name": "PlayerPass",
+      "role": "Association credential for a player, holding birth date locally for age eligibility and expiry date for pass validity.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference exposed by list_player_passes with joined registrations. Opening passes IYSA-P-884201, IYSA-P-884214 and IYSA-P-884233 are registered to IYSA-T-31207 and CLB-0142 for 2026; IYSA-P-884233 expires on 2026-06-30 and the other two expire after 2026-07-26. The same team has 23 distinct registered passes in total, and IYSA-T-31208 has 19, so a legitimate over-cap roster is representable from distinct player identities; all other seeded passes are valid for the tournament. Imports create no pass.",
+      "fields": [
+        {
+          "name": "player_pass_id",
+          "type": "string",
+          "description": "IYSA-P-... pass key."
+        },
+        {
+          "name": "player_name",
+          "type": "string",
+          "description": "Name on the pass."
+        },
+        {
+          "name": "birth_date",
+          "type": "string",
+          "description": "Local-only date of birth in YYYY-MM-DD; never transmitted on the wire."
+        },
+        {
+          "name": "expires_on",
+          "type": "string",
+          "description": "America/Chicago local date through which the pass is valid; expired only when strictly before the local date of the evaluation instant."
+        }
+      ]
+    },
+    {
+      "name": "PlayerRegistration",
+      "role": "Seasonal membership linking a pass to a club and team, supporting multiple rostering; the existence of a matching row is the affiliation check.",
+      "visibility": "indirect",
+      "lifecycle": "Read-only rows exposed inside list_player_passes registrations. Imports create none. Opening rows link all 23 IYSA-T-31207 passes to CLB-0142, IYSA-T-31207 and 2026, and all 19 IYSA-T-31208 passes to CLB-0142, IYSA-T-31208 and 2026.",
+      "fields": [
+        {
+          "name": "player_pass_id",
+          "type": "string",
+          "description": "Player pass key."
+        },
+        {
+          "name": "club_id",
+          "type": "string",
+          "description": "Club the pass is registered to for the season."
+        },
+        {
+          "name": "association_team_id",
+          "type": "string",
+          "description": "Team the pass is registered to for the season."
+        },
+        {
+          "name": "season_year",
+          "type": "integer",
+          "description": "Season ending year of the registration."
+        }
+      ]
+    },
+    {
+      "name": "DivisionPolicy",
+      "role": "Association policy table for age eligibility and roster limits by division and season.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference exposed by list_division_policies. Used by preview_roster_verification and export_roster_verification. For 2026: U12B and U12G accept birth years 2014-2016 and cap at 18; U14B and U14G accept 2012-2014 and cap at 22; U16B and U16G accept 2010-2012 and cap at 22.",
+      "fields": [
+        {
+          "name": "division_code",
+          "type": "string",
+          "description": "One of U12B, U12G, U14B, U14G, U16B, U16G."
+        },
+        {
+          "name": "season_year",
+          "type": "integer",
+          "description": "Season ending year; only 2026 ships in this environment."
+        },
+        {
+          "name": "age_group_number",
+          "type": "integer",
+          "description": "12, 14 or 16, matching the division number."
+        },
+        {
+          "name": "eligible_birth_years",
+          "type": "array",
+          "description": "Array of integer birth years accepted for the division, including the base year and permitted play-up years; playing down is never allowed."
+        },
+        {
+          "name": "max_roster_size",
+          "type": "integer",
+          "description": "Maximum number of roster entries; 18 for U12 and 22 for U14 and U16."
+        }
+      ]
+    },
+    {
+      "name": "RosterVerificationRequestVersion",
+      "role": "Immutable received version of a tournament roster-verification request; the evidence a decision answers.",
+      "visibility": "direct",
+      "lifecycle": "import_roster_verification_request stores each version verbatim; the highest received version is current. Opening RVR-2026-0142 v1 is stored and undecided. A current WITHDRAWN version is terminal for the request ID, so no higher version is accepted. Duplicate version imports refuse without writes. A roster may list each player_pass_id at most once; repeats are refused at import.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "RVR-... business identity; excludes version."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Version starting at 1; each correction or withdrawal is a new version."
+        },
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "PCC-2026 for this tournament."
+        },
+        {
+          "name": "association_team_id",
+          "type": "string",
+          "description": "IYSA-T-... supplied by the tournament; no team row is created if unknown."
+        },
+        {
+          "name": "tournament_registration_id",
+          "type": "string",
+          "description": "Tournament-owned ID, stored but not used in eligibility."
+        },
+        {
+          "name": "club_id",
+          "type": "string",
+          "description": "CLB-... supplied by the tournament; no club row is created if unknown."
+        },
+        {
+          "name": "division_code",
+          "type": "string",
+          "description": "One of U12B, U12G, U14B, U14G, U16B, U16G."
+        },
+        {
+          "name": "season_year",
+          "type": "integer",
+          "description": "Season ending year, 2026."
+        },
+        {
+          "name": "roster",
+          "type": "array",
+          "description": "Array of objects with player_pass_id (string), jersey_number (integer 1-99 unique within the roster) and player_name (string); each player_pass_id appears at most once and empty array allowed."
+        },
+        {
+          "name": "request_status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN; a current WITHDRAWN version is terminal."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC submission timestamp; versions must be causally ordered."
+        }
+      ]
+    },
+    {
+      "name": "RosterVerificationDecisionVersion",
+      "role": "Versioned outbound decision for one received request version; authorizes only its named request_version and verified_player_pass_ids.",
+      "visibility": "direct",
+      "lifecycle": "export_roster_verification creates version 1 of a new verification_id or the next version of a non-superseded existing verification_id; status and pass lists are derived. A new verification_id may answer the same current request version as a replacement and supersedes all earlier objects for that request version; a superseded object is frozen. A latest REJECTED decision may receive another version only when re-derivation is also REJECTED, so messages and decided_at can be repaired; changing REJECTED to a non-REJECTED outcome requires a new verification_id. list_roster_verifications reads all versions and computes is_current_authority and superseded_by_verification_id.",
+      "fields": [
+        {
+          "name": "verification_id",
+          "type": "string",
+          "description": "RVD-... decision object identity."
+        },
+        {
+          "name": "verification_version",
+          "type": "integer",
+          "description": "Version starting at 1; next version for the same verification_id on correction."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Named request identity."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "The exact request version answered."
+        },
+        {
+          "name": "association_team_id",
+          "type": "string",
+          "description": "Copied from the named request version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "VERIFIED, VERIFIED_WITH_EXCEPTIONS or REJECTED; derived from association records. REJECTED is terminal for authorization but may be versioned only to preserve the same REJECTED outcome."
+        },
+        {
+          "name": "verified_player_pass_ids",
+          "type": "array",
+          "description": "Array of authorized player_pass_id strings in roster order; empty when none. Disjoint from exceptions because a player_pass_id is unique within the request roster."
+        },
+        {
+          "name": "exceptions",
+          "type": "array",
+          "description": "Array of objects with player_pass_id (string), code (PASS_EXPIRED, NOT_REGISTERED, AGE_INELIGIBLE or ROSTER_LIMIT) and message (free text); ordered by roster position; empty array allowed."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "ISO 8601 UTC decision timestamp used to evaluate pass expiry; a correction may move it earlier or later within request.submitted_at and current_time."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_roster_verification",
+      "goal": "Issue the next versioned roster-verification decision for a current received request version, emitting the exact decision wire to the tournament; also supports replacement decisions for the same current request version.",
+      "behavior": "Writes a new decision version. Requires request_id and request_version to exist, to be the current version for that request_id, and to have request_status SUBMITTED; otherwise refuses with the shared error envelope and no write. Derives association_team_id, status, verified_player_pass_ids and every exception code from association records exactly as preview, evaluated at decided_at with pass expiry using the America/Chicago local date of decided_at. exception_messages must contain exactly one non-empty message for each derived exception player_pass_id and no other keys; codes and status are never caller-supplied. If verification_id is new, it must not already exist and creates version 1 for the named current request version; any earlier decision objects for the same request_id and request_version become superseded and non-authoritative but remain readable, and a superseded object cannot receive further versions. If verification_id exists, it must name the same request_id and request_version, must not have been superseded by a later verification_id, and the new version is latest plus 1; if its latest status is REJECTED, the newly derived status must also be REJECTED, otherwise the registrar must use a new verification_id. A non-REJECTED latest version may become REJECTED. decided_at must be ISO 8601 UTC, at least request.submitted_at, and not after current_time; it need not be later than an earlier version's decided_at, so a mistaken decision time can be corrected up or down within those bounds. A REJECTED result is a successful decision with terminal authorization status and is returned normally. Returns the exact decision wire.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RVD-... decision object ID; a new ID for an initial decision or for a replacement of the same current request version, or an existing non-superseded ID returned by list_roster_verifications to correct that object.",
+          "name": "verification_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RVR-... request identity of a current request version.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The exact current request version to answer.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC decision timestamp such as 2026-07-21T18:05:00Z, used to evaluate pass expiry on the America/Chicago local date.",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object mapping player_pass_id to a non-empty free-text message; keys must equal exactly the derived exception player_pass_ids, use {} when none.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "exception_messages",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verification_id": "RVD-2026-0142",
+            "verification_version": 1,
+            "request_id": "RVR-2026-0142",
+            "request_version": 1,
+            "association_team_id": "IYSA-T-31207",
+            "status": "VERIFIED_WITH_EXCEPTIONS",
+            "verified_player_pass_ids": [
+              "IYSA-P-884201",
+              "IYSA-P-884214"
+            ],
+            "exceptions": [
+              {
+                "player_pass_id": "IYSA-P-884233",
+                "code": "PASS_EXPIRED",
+                "message": "Player pass expired 2026-06-30"
+              }
+            ],
+            "decided_at": "2026-07-21T18:05:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_roster_verification_request",
+      "goal": "Receive one tournament roster-verification request version into the association's desk; the registrar then previews and decides it.",
+      "behavior": "Validates and stores the version verbatim. request_id is the business identity and request_version starts at 1; any already-stored request_id plus request_version is refused without a write. division_code must be U12B, U12G, U14B, U14G, U16B or U16G and must have a 2026 DivisionPolicy row; request_status must be SUBMITTED or WITHDRAWN; roster player_pass_id values must be unique within the roster, and jersey_number values must be integers 1-99 unique within the roster; submitted_at must be ISO 8601 UTC and not after current_time. A WITHDRAWN version must be the highest received version and is terminal, so no later version is accepted. For a higher version, submitted_at must be at least the submitted_at of every lower stored version; for a lower version it must be at most the submitted_at of every higher stored version. Unknown club_id, association_team_id or player_pass_id values are accepted and create no reference row. The highest received version becomes current; earlier versions are retained verbatim. Returns the stored request wire with every request key.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RVR-... business identity supplied by the tournament; excludes version.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number starting at 1; higher versions supersede lower ones.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tournament event ID, PCC-2026 for this competition.",
+          "name": "event_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IYSA-T-... team key supplied by the tournament.",
+          "name": "association_team_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tournament-owned team registration ID, stored verbatim.",
+          "name": "tournament_registration_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CLB-... club key supplied by the tournament.",
+          "name": "club_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of U12B, U12G, U14B, U14G, U16B, U16G.",
+          "enum": [
+            "U12B",
+            "U12G",
+            "U14B",
+            "U14G",
+            "U16B",
+            "U16G"
+          ],
+          "name": "division_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Season ending year; 2026 is the shipped policy year.",
+          "name": "season_year",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of objects with player_pass_id (string, at most once per roster), jersey_number (integer 1-99, unique within the roster) and player_name (string); an empty array is allowed.",
+          "items": {
+            "type": "object"
+          },
+          "name": "roster",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED, or WITHDRAWN which must be the highest version and ends the request for that request_id.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "name": "request_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp such as 2026-07-19T21:10:00Z, not after current_time and ordered consistently with stored versions.",
+          "name": "submitted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "RVR-2026-0142",
+            "request_version": 1,
+            "event_id": "PCC-2026",
+            "association_team_id": "IYSA-T-31207",
+            "tournament_registration_id": "PCC26-U14G-008",
+            "club_id": "CLB-0142",
+            "division_code": "U14G",
+            "season_year": 2026,
+            "roster": [
+              {
+                "player_pass_id": "IYSA-P-884201",
+                "jersey_number": 4,
+                "player_name": "Nora Ellison"
+              },
+              {
+                "player_pass_id": "IYSA-P-884214",
+                "jersey_number": 11,
+                "player_name": "Camille Voss"
+              },
+              {
+                "player_pass_id": "IYSA-P-884233",
+                "jersey_number": 17,
+                "player_name": "Ada Kwan"
+              }
+            ],
+            "request_status": "SUBMITTED",
+            "submitted_at": "2026-07-19T21:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_request_version",
+              "message": "request RVR-2026-0142 version 1 is already stored",
+              "field": "request_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_clubs",
+      "goal": "Read association club reference rows so club IDs and 2026 affiliation are discoverable.",
+      "behavior": "Read-only. Optional club_id and season_year filters combine with AND. Returns items sorted club_id, each with club_id, name and affiliated_season_years. Unknown filters return an empty items array. Arrays are empty, never null. Malformed filters use the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional CLB-... filter.",
+          "nullable": true,
+          "name": "club_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional season ending year; returns clubs affiliated for that season.",
+          "nullable": true,
+          "name": "season_year",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "club_id": "CLB-0142",
+                "name": "Ames Rush Soccer Club",
+                "affiliated_season_years": [
+                  2026
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_division_policies",
+      "goal": "Read the association's age-eligibility and roster-limit policy for each division and season, so decision inputs are transparent.",
+      "behavior": "Read-only. Optional division_code and season_year filters combine with AND. Returns items sorted division_code, each with division_code, season_year, age_group_number, eligible_birth_years and max_roster_size. Unknown filters return an empty items array. Arrays are empty, never null. Malformed filters use the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional division filter: U12B, U12G, U14B, U14G, U16B or U16G.",
+          "nullable": true,
+          "name": "division_code",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional season ending year filter; only 2026 ships.",
+          "nullable": true,
+          "name": "season_year",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "division_code": "U14G",
+                "season_year": 2026,
+                "age_group_number": 14,
+                "eligible_birth_years": [
+                  2012,
+                  2013,
+                  2014
+                ],
+                "max_roster_size": 22
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_player_passes",
+      "goal": "Read player passes and their seasonal registrations so pass IDs, local birth dates, expiry and club or team membership are discoverable, including enough distinct passes to form an over-cap roster.",
+      "behavior": "Read-only. Optional filters combine with AND. When club_id, association_team_id or season_year are supplied, returns passes having at least one matching PlayerRegistration but includes all registrations for each returned pass. Items are sorted player_pass_id and each contains player_pass_id, player_name, birth_date, expires_on and registrations, an array of objects with club_id, association_team_id and season_year. Arrays are empty, never null. Pagination limit is 1-200 with default 50; offset is 0 or greater with default 0. Unknown filters return an empty items array. Invalid pagination or malformed filters use the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional IYSA-P-... filter.",
+          "nullable": true,
+          "name": "player_pass_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional CLB-... registration filter.",
+          "nullable": true,
+          "name": "club_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional IYSA-T-... registration filter.",
+          "nullable": true,
+          "name": "association_team_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional registration season ending year filter.",
+          "nullable": true,
+          "name": "season_year",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200, default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching rows to skip, 0 or greater, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "player_pass_id": "IYSA-P-884233",
+                "player_name": "Ada Kwan",
+                "birth_date": "2013-04-18",
+                "expires_on": "2026-06-30",
+                "registrations": [
+                  {
+                    "club_id": "CLB-0142",
+                    "association_team_id": "IYSA-T-31207",
+                    "season_year": 2026
+                  }
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_roster_verification_requests",
+      "goal": "Read received request versions, including the opening RVR-2026-0142 v1, so the registrar can find the request to preview, decide or audit.",
+      "behavior": "Read-only. Filters are optional and combine with AND. Returns items in request_id ascending then request_version ascending. current_only true returns only the highest received version per request_id. Each item contains every stored request wire key plus computed is_current, true only for the highest received version of that request_id. Arrays are empty, never null. Pagination limit is 1-200 with default 50; offset is 0 or greater with default 0. Unknown filters return an empty items array. Invalid pagination or malformed filters use the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional RVR-... filter.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "request_version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, keep only the highest received version per request_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200, default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching rows to skip, 0 or greater, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "request_id": "RVR-2026-0142",
+                "request_version": 1,
+                "event_id": "PCC-2026",
+                "association_team_id": "IYSA-T-31207",
+                "tournament_registration_id": "PCC26-U14G-008",
+                "club_id": "CLB-0142",
+                "division_code": "U14G",
+                "season_year": 2026,
+                "roster": [
+                  {
+                    "player_pass_id": "IYSA-P-884201",
+                    "jersey_number": 4,
+                    "player_name": "Nora Ellison"
+                  },
+                  {
+                    "player_pass_id": "IYSA-P-884214",
+                    "jersey_number": 11,
+                    "player_name": "Camille Voss"
+                  },
+                  {
+                    "player_pass_id": "IYSA-P-884233",
+                    "jersey_number": 17,
+                    "player_name": "Ada Kwan"
+                  }
+                ],
+                "request_status": "SUBMITTED",
+                "submitted_at": "2026-07-19T21:10:00Z",
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_roster_verifications",
+      "goal": "Read issued decision versions and see which one currently authorizes the tournament request, including superseded and terminal evidence.",
+      "behavior": "Read-only. Filters are optional and combine with AND. Returns all matching versions unless filtered, sorted verification_id ascending then verification_version ascending. Each item contains every stored decision wire key plus computed is_current_authority and superseded_by_verification_id. For each request_id and request_version, the active decision object is the last verification_id issued for that request version, regardless of decided_at values; a new verification_id supersedes every earlier object for the same request version, and a superseded object cannot receive further versions. is_current_authority is true only for the latest version of the active object when its request_version equals the current received request version, that request is SUBMITTED, and status is VERIFIED or VERIFIED_WITH_EXCEPTIONS. superseded_by_verification_id is the replacing verification_id on every version of a superseded object and null otherwise. REJECTED, superseded and stale versions remain readable with is_current_authority false. Arrays are empty, never null. Pagination limit is 1-200 with default 50; offset is 0 or greater with default 0. Unknown filters return an empty items array. Invalid pagination or malformed filters use the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional RVD-... filter; returns every version of that decision object.",
+          "nullable": true,
+          "name": "verification_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional RVR-... filter.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact request version filter.",
+          "nullable": true,
+          "name": "request_version",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200, default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching rows to skip, 0 or greater, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "verification_id": "RVD-2026-0142",
+                "verification_version": 1,
+                "request_id": "RVR-2026-0142",
+                "request_version": 1,
+                "association_team_id": "IYSA-T-31207",
+                "status": "VERIFIED_WITH_EXCEPTIONS",
+                "verified_player_pass_ids": [
+                  "IYSA-P-884201",
+                  "IYSA-P-884214"
+                ],
+                "exceptions": [
+                  {
+                    "player_pass_id": "IYSA-P-884233",
+                    "code": "PASS_EXPIRED",
+                    "message": "Player pass expired 2026-06-30"
+                  }
+                ],
+                "decided_at": "2026-07-21T18:05:00Z",
+                "is_current_authority": true,
+                "superseded_by_verification_id": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_team_registrations",
+      "goal": "Read association team registrations so association_team_id, club_id, division and season are discoverable.",
+      "behavior": "Read-only. Optional filters combine with AND. Returns items sorted association_team_id, each with association_team_id, club_id, division_code and season_year. Unknown filters return an empty items array. Malformed filters use the shared error envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional IYSA-T-... filter.",
+          "nullable": true,
+          "name": "association_team_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional CLB-... filter.",
+          "nullable": true,
+          "name": "club_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional division filter: U12B, U12G, U14B, U14G, U16B or U16G.",
+          "nullable": true,
+          "name": "division_code",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional season ending year filter.",
+          "nullable": true,
+          "name": "season_year",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "association_team_id": "IYSA-T-31207",
+                "club_id": "CLB-0142",
+                "division_code": "U14G",
+                "season_year": 2026
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_roster_verification",
+      "goal": "Compute the association's per-player eligibility and resulting decision status for one received request version before issuing or correcting a decision.",
+      "behavior": "Read-only. Locates the exact request_id and request_version; refuses with the shared error envelope if absent. Evaluates at current_time. If no Club row matches club_id with season_year in affiliated_season_years, or no TeamRegistration matches association_team_id, club_id and season_year, every roster entry is NOT_REGISTERED. For each entry, finds the PlayerPass and a PlayerRegistration matching player_pass_id, club_id, association_team_id and season_year. Code precedence per entry is NOT_REGISTERED, then PASS_EXPIRED, then AGE_INELIGIBLE, then ROSTER_LIMIT. PASS_EXPIRED means expires_on is strictly before the America/Chicago local date of current_time; AGE_INELIGIBLE means birth_year is not in DivisionPolicy.eligible_birth_years for the request division_code and season_year; ROSTER_LIMIT applies only to otherwise-passing entries whose 1-based position in the roster exceeds max_roster_size. Overall status is REJECTED for an empty roster or when no entry passes, VERIFIED when every entry passes, and VERIFIED_WITH_EXCEPTIONS when at least one passes and at least one exception exists. can_decide is true only when the version is current and request_status is SUBMITTED; existing decisions do not block correction or replacement. decision_block_reason is null when can_decide is true, otherwise request_version_not_current or request_withdrawn. Returns request context, roster_count, roster_limit, players with found, registration_matches, pass_expired, birth_year, computed_age_group, age_eligible, result_code and eligible, plus resulting_status, verified_player_pass_ids, exceptions with code only, can_decide and decision_block_reason.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RVR-... request identity returned by list_roster_verification_requests.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact received request version returned by list_roster_verification_requests.",
+          "name": "request_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "RVR-2026-0142",
+            "request_version": 1,
+            "association_team_id": "IYSA-T-31207",
+            "division_code": "U14G",
+            "season_year": 2026,
+            "request_status": "SUBMITTED",
+            "is_current": true,
+            "roster_count": 3,
+            "roster_limit": 22,
+            "players": [
+              {
+                "player_pass_id": "IYSA-P-884201",
+                "jersey_number": 4,
+                "player_name": "Nora Ellison",
+                "found": true,
+                "registration_matches": true,
+                "pass_expired": false,
+                "birth_year": 2012,
+                "computed_age_group": "U14",
+                "age_eligible": true,
+                "result_code": null,
+                "eligible": true
+              },
+              {
+                "player_pass_id": "IYSA-P-884214",
+                "jersey_number": 11,
+                "player_name": "Camille Voss",
+                "found": true,
+                "registration_matches": true,
+                "pass_expired": false,
+                "birth_year": 2013,
+                "computed_age_group": "U13",
+                "age_eligible": true,
+                "result_code": null,
+                "eligible": true
+              },
+              {
+                "player_pass_id": "IYSA-P-884233",
+                "jersey_number": 17,
+                "player_name": "Ada Kwan",
+                "found": true,
+                "registration_matches": true,
+                "pass_expired": true,
+                "birth_year": 2013,
+                "computed_age_group": "U13",
+                "age_eligible": true,
+                "result_code": "PASS_EXPIRED",
+                "eligible": false
+              }
+            ],
+            "resulting_status": "VERIFIED_WITH_EXCEPTIONS",
+            "verified_player_pass_ids": [
+              "IYSA-P-884201",
+              "IYSA-P-884214"
+            ],
+            "exceptions": [
+              {
+                "player_pass_id": "IYSA-P-884233",
+                "code": "PASS_EXPIRED"
+              }
+            ],
+            "can_decide": true,
+            "decision_block_reason": null
+          }
+        }
+      ]
+    }
+  ]
+}

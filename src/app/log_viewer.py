@@ -8,9 +8,9 @@ _BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 if _BASE_DIR not in sys.path:
     sys.path.insert(0, _BASE_DIR)
 
-from flask import Blueprint, render_template, request, jsonify
+from flask import Blueprint, render_template, request, jsonify  # noqa: E402
 
-from src.utils.pricing import estimate_cost
+from src.utils.pricing import estimate_cost  # noqa: E402
 
 # Mounted at /logs by viewer.py, the single entry point for both viewers.
 log_bp = Blueprint('logs', __name__)
@@ -23,7 +23,10 @@ LOG_FILE_EXTENSION = ".json"
 # such as ``experiments/**/trace.json``, which would otherwise all collapse onto
 # the colliding ids "trace"/"result".
 _RUN_FILENAME_RE = re.compile(r'\d{8}_\d{6}')
-_LOG_ROOT = os.path.join(_BASE_DIR, "log")
+_LOG_ROOTS = (
+    os.path.join(_BASE_DIR, "log"),
+    os.path.join(_BASE_DIR, "log_v3"),
+)
 
 _scan_cache = {}              # cache_key -> {'files': [paths], 'ts': float}
 _SCAN_CACHE_TTL_SECONDS = 10
@@ -34,19 +37,22 @@ _MAX_LOG_CACHE_SIZE = 500
 
 # ---------- Log directory discovery ----------
 def get_available_log_directories():
-    """Return names of immediate sub-directories under ``log/``, sorted.
+    """Return names of immediate sub-directories under all log roots, sorted.
 
-    Logs are grouped per generator (``log/QueryGen_*``, ``log/EnvGen``, ...), so the
-    filter offers those groups rather than the single ``log/`` root.
+    Logs are grouped per generator (``log*/QueryGen_*``, ``log*/EnvGen``, ...), so
+    the filter offers those groups rather than the log roots. Same-named groups
+    across roots are exposed as one filter option.
     """
-    try:
-        return sorted(
-            name for name in os.listdir(_LOG_ROOT)
-            if os.path.isdir(os.path.join(_LOG_ROOT, name))
-        )
-    except OSError as e:
-        print(f"Error scanning for log directories: {e}")
-        return []
+    names = set()
+    for log_root in _LOG_ROOTS:
+        try:
+            names.update(
+                name for name in os.listdir(log_root)
+                if os.path.isdir(os.path.join(log_root, name))
+            )
+        except OSError as e:
+            print(f"Error scanning log root {log_root}: {e}")
+    return sorted(names)
 
 
 def resolve_selected_dirs(selected_log_dirs):
@@ -65,7 +71,11 @@ def resolve_selected_dirs(selected_log_dirs):
 def _selected_log_folders(selected_dirs):
     """Resolve selected dir names to existing absolute paths (None -> all dirs)."""
     names = get_available_log_directories() if selected_dirs is None else selected_dirs
-    folders = [os.path.join(_LOG_ROOT, name) for name in names]
+    folders = [
+        os.path.join(log_root, name)
+        for log_root in _LOG_ROOTS
+        for name in names
+    ]
     return [os.path.abspath(f) for f in folders if os.path.isdir(f)]
 
 
@@ -228,10 +238,10 @@ def _matches_agent(entry, selected_agent):
 def _matches_subq(sub_id, subq):
     """Segment-aware sub_id filter used by cross-links from the data viewer.
 
-    Sub_ids follow ``{Agent}:{turn}:{evolve_step}[:{attempt}]``; ``subq`` like
+    Sub_ids follow ``{Agent}:{turn}:{candidate_index}[:{attempt}]``; ``subq`` like
     ':0:1' matches sub_ids whose segments right after the agent name are
-    ('0', '1') — e.g. SolveAgent:0:1:3 and SelectAgent:0:1, but NOT
-    SolveAgent:0:10:3 (plain substring) or SolveAgent:0:0:1 (unanchored).
+    ('0', '1') — e.g. ProposeAgent:0:1:3 and BackwardJudgeAgent:0:1, but NOT
+    ProposeAgent:0:10:3 (plain substring) or ProposeAgent:0:0:1 (unanchored).
     """
     if not subq:
         return True
@@ -276,7 +286,9 @@ _USAGE_FIELDS = (
 def _sum_usage(items):
     """Sum the token usage fields across a list of entries."""
     usage = {field: sum(item['usage'].get(field, 0) for item in items) for field in _USAGE_FIELDS}
-    usage['cost'] = _sum_costs(item['usage'].get('cost') for item in items)
+    costs = [item['usage'].get('cost') for item in items]
+    usage['cost'] = _sum_costs(costs)
+    usage['cost_unpriced'] = sum(1 for cost in costs if cost is None)
     return usage
 
 
@@ -319,7 +331,12 @@ def build_run_outline(run_data, selected_sub_id, selected_agent, subq=''):
 
 def _with_hit_rate(usage):
     usage['cache_hit_rate'] = _cache_hit_rate(usage)
-    usage['cost_str'] = "N/A" if usage.get('cost') is None else f"${usage['cost']:.4f}"
+    # An unpriced entry (unknown model) contributes nothing, so mark the total as a floor
+    unpriced = usage.get('cost_unpriced', 0)
+    usage['cost_str'] = (
+        "N/A" if usage.get('cost') is None
+        else f"${usage['cost']:.4f}" + (f" (+{unpriced} unpriced)" if unpriced else "")
+    )
     return usage
 
 def build_usage_summary(run_data, selected_sub_id, selected_agent, subq=''):
@@ -347,6 +364,7 @@ def build_usage_summary(run_data, selected_sub_id, selected_agent, subq=''):
         }
     overall = {field: sum(g['total'][field] for g in groups.values()) for field in _USAGE_FIELDS}
     overall['cost'] = _sum_costs(g['total']['cost'] for g in groups.values())
+    overall['cost_unpriced'] = sum(g['total']['cost_unpriced'] for g in groups.values())
     return groups, _with_hit_rate(overall)
 
 

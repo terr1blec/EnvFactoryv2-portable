@@ -1,0 +1,1818 @@
+{
+  "name": "InlandScreening",
+  "description": "InlandScreening is the screening-operations console for a consumer-reporting agency serving Juniper Works LLC (JW-0142) in Walla Walla, Washington. The specialist receives versioned screening orders, verifies authorization, records package checks and findings, issues CLEAR/CONSIDER/INCOMPLETE/WITHDRAWN report versions, and handles corrections, withdrawals and suppression evidence.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ReceivedScreeningOrderRevision",
+      "role": "Immutable verbatim copy of one Juniper Works screening-order wire; establishes the order state and current version that all local checks and reports refer to.",
+      "visibility": "direct",
+      "lifecycle": "import_screening_order creates one row per screening_order_id/version and never edits it; list_screening_orders and get_order_workbench read it. Currentness is the highest version received. A CANCELLED version permanently closes the order ID to new evidence and first-issue/correction exports.",
+      "fields": [
+        {
+          "name": "screening_order_id",
+          "type": "string",
+          "description": "Business ID from the wire, exact and case-sensitive."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive wire version number."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise the immediately prior version of the same screening_order_id."
+        },
+        {
+          "name": "employer_id",
+          "type": "string",
+          "description": "Employer identifier; this console accepts JW-0142."
+        },
+        {
+          "name": "candidate_id",
+          "type": "string",
+          "description": "Candidate case ID from the wire; not a reference row."
+        },
+        {
+          "name": "requisition_id",
+          "type": "string",
+          "description": "Juniper Works requisition ID from the wire."
+        },
+        {
+          "name": "position_code",
+          "type": "string",
+          "description": "Shared position code: MAINT-TECH-2, PROD-ASSOC-1, CDL-DRIVER-1 or OFFICE-ADMIN-2."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Shared site code: PLNT-01, WHSE-02 or OFC-03."
+        },
+        {
+          "name": "screening_package",
+          "type": "string",
+          "description": "STANDARD, SAFETY_SENSITIVE, DRIVING or STANDARD_PLUS_DRIVING."
+        },
+        {
+          "name": "candidate_legal_name",
+          "type": "string",
+          "description": "Candidate legal name from the wire; used for exact-name identity matching."
+        },
+        {
+          "name": "candidate_email",
+          "type": "string",
+          "description": "Candidate email from the wire; used to validate consumer-notice recipient."
+        },
+        {
+          "name": "disclosure_authorized",
+          "type": "boolean",
+          "description": "True when the order carries the candidate disclosure authorization."
+        },
+        {
+          "name": "offer_accepted_on",
+          "type": "string",
+          "description": "Local calendar date YYYY-MM-DD on which the contingent offer was accepted."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when Juniper Works requested the screening."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or CANCELLED."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local receipt instant outside the wire; set to current_time by import_screening_order."
+        }
+      ]
+    },
+    {
+      "name": "ComponentCheck",
+      "role": "Local evidence that one ordered screening component was searched against a named source; only this record can establish that a package component ran.",
+      "visibility": "direct",
+      "lifecycle": "record_component_check creates it for a current open order version; void_component_check retires it. get_order_workbench reads it. Report drafts and exports consume only non-voided checks for the current order version.",
+      "fields": [
+        {
+          "name": "component_check_id",
+          "type": "string",
+          "description": "Local check identifier."
+        },
+        {
+          "name": "screening_order_id",
+          "type": "string",
+          "description": "Order business ID this check supports."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Received order version this check was performed for."
+        },
+        {
+          "name": "component_code",
+          "type": "string",
+          "description": "SSN_TRACE, COUNTY_CRIMINAL_7YR, STATEWIDE_CRIMINAL_7YR, SEX_OFFENDER_REGISTRY, MVR_WA, EMPLOYMENT_VERIFICATION or EDUCATION_VERIFICATION."
+        },
+        {
+          "name": "source_type",
+          "type": "string",
+          "description": "Derived from the component catalog: IDENTITY_DATABASE, PUBLIC_RECORD, PUBLIC_REGISTRY, DMV, EMPLOYER_CONTACT or REGISTRAR_CONTACT."
+        },
+        {
+          "name": "jurisdiction",
+          "type": "string",
+          "description": "Jurisdiction or source scope searched, such as WA-WALLA WALLA, WA-STATEWIDE or WA-DOL."
+        },
+        {
+          "name": "searched_at",
+          "type": "string",
+          "description": "Timezone-aware instant the search began."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Timezone-aware instant the search completed or was determined unavailable."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "COMPLETED, UNAVAILABLE, NO_RESPONSE or VOIDED."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "Source receipt, index or contact reference."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Null unless void_component_check retired the check; then the void instant."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Null unless voided; the operator's retained reason."
+        }
+      ]
+    },
+    {
+      "name": "RecordFinding",
+      "role": "One source hit or verification discrepancy attached to a completed component check, carrying derived identity and reportability decisions.",
+      "visibility": "direct",
+      "lifecycle": "record_record_finding creates it under a completed check; void_record_finding voids it and may create a SuppressedFinding. get_order_workbench reads it. Drafts and exports use only ACTIVE REPORT findings on non-voided completed checks.",
+      "fields": [
+        {
+          "name": "finding_id",
+          "type": "string",
+          "description": "Local finding identifier."
+        },
+        {
+          "name": "component_check_id",
+          "type": "string",
+          "description": "Completed component check that produced this finding."
+        },
+        {
+          "name": "screening_order_id",
+          "type": "string",
+          "description": "Order business ID this finding supports."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Order version this finding was recorded against."
+        },
+        {
+          "name": "record_type",
+          "type": "string",
+          "description": "ARREST, INDICTMENT, CONVICTION, CIVIL_SUIT, CIVIL_JUDGMENT, TAX_LIEN, JUVENILE_RECORD, SEX_OFFENDER_REGISTRATION, MOTOR_VEHICLE_VIOLATION or EMPLOYMENT_VERIFICATION_DISCREPANCY."
+        },
+        {
+          "name": "source_identifier",
+          "type": "string",
+          "description": "Court, agency or source record identifier."
+        },
+        {
+          "name": "court_or_agency",
+          "type": "string",
+          "description": "Court, agency, registry or contact that supplied the record."
+        },
+        {
+          "name": "filing_or_violation_date",
+          "type": "string",
+          "description": "Local calendar date YYYY-MM-DD of filing, entry or violation."
+        },
+        {
+          "name": "disposition",
+          "type": "string",
+          "description": "Nullable source disposition or status text."
+        },
+        {
+          "name": "disposition_date",
+          "type": "string",
+          "description": "Nullable local calendar date of disposition."
+        },
+        {
+          "name": "release_or_parole_date",
+          "type": "string",
+          "description": "Nullable local calendar date of release or parole."
+        },
+        {
+          "name": "subject_name_on_record",
+          "type": "string",
+          "description": "Name shown on the source record."
+        },
+        {
+          "name": "subject_dob_on_record",
+          "type": "string",
+          "description": "Nullable local calendar date of birth shown on the source record."
+        },
+        {
+          "name": "identity_match",
+          "type": "string",
+          "description": "Derived MATCH, MISMATCH or INSUFFICIENT."
+        },
+        {
+          "name": "reportability",
+          "type": "string",
+          "description": "Derived at entry: REPORT or EXCLUDE."
+        },
+        {
+          "name": "exclusion_reason",
+          "type": "string",
+          "description": "Null when reportable; otherwise the derived exclusion reason."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or VOIDED."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Null unless void_record_finding retired the finding; then the void instant."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Null unless voided; the retained void reason."
+        }
+      ]
+    },
+    {
+      "name": "SuppressedFinding",
+      "role": "Local suppression register that prevents a voided misattributed, sealed, obsolete or unverifiable item from silently reappearing in a later report.",
+      "visibility": "direct",
+      "lifecycle": "void_record_finding creates it for suppression reasons; recertify_suppressed_finding clears it only after a later completed source check; get_order_workbench reads it. While SUPPRESSED it blocks a new finding with the same order, record type and source identifier.",
+      "fields": [
+        {
+          "name": "suppression_id",
+          "type": "string",
+          "description": "Local suppression identifier."
+        },
+        {
+          "name": "finding_id",
+          "type": "string",
+          "description": "Voided finding that created the suppression."
+        },
+        {
+          "name": "screening_order_id",
+          "type": "string",
+          "description": "Order business ID the suppressed item belongs to."
+        },
+        {
+          "name": "record_type",
+          "type": "string",
+          "description": "Record type copied from the voided finding."
+        },
+        {
+          "name": "source_identifier",
+          "type": "string",
+          "description": "Source identifier copied from the voided finding."
+        },
+        {
+          "name": "subject_name_on_record",
+          "type": "string",
+          "description": "Name copied from the voided finding."
+        },
+        {
+          "name": "subject_dob_on_record",
+          "type": "string",
+          "description": "Nullable date of birth copied from the voided finding."
+        },
+        {
+          "name": "component_code",
+          "type": "string",
+          "description": "Component code that produced the voided finding."
+        },
+        {
+          "name": "suppression_reason",
+          "type": "string",
+          "description": "MISATTRIBUTED, EXPUNGED_OR_SEALED, OBSOLETE or UNVERIFIABLE."
+        },
+        {
+          "name": "suppressed_at",
+          "type": "string",
+          "description": "Timezone-aware instant suppression was recorded."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUPPRESSED or CLEARED."
+        },
+        {
+          "name": "recertified_at",
+          "type": "string",
+          "description": "Null unless cleared; then the recertification instant."
+        },
+        {
+          "name": "recertification_component_check_id",
+          "type": "string",
+          "description": "Null unless cleared; the fresh completed check relied on."
+        },
+        {
+          "name": "recertification_note",
+          "type": "string",
+          "description": "Null unless cleared; the operator's certification note."
+        }
+      ]
+    },
+    {
+      "name": "ConsumerNotice",
+      "role": "Local §1681k evidence showing consumer notice delivery or a strict-procedures basis for public-record findings included in a report.",
+      "visibility": "direct",
+      "lifecycle": "record_consumer_notice creates it; void_consumer_notice voids it; get_order_workbench reads it. Export counts only ACTIVE notices that cover every reportable public-record finding.",
+      "fields": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Local notice identifier."
+        },
+        {
+          "name": "screening_order_id",
+          "type": "string",
+          "description": "Order business ID the notice supports."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Order version the notice was recorded against."
+        },
+        {
+          "name": "notice_basis",
+          "type": "string",
+          "description": "CONSUMER_NOTICE or STRICT_PROCEDURES."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "Null for STRICT_PROCEDURES; otherwise the timezone-aware consumer-notice delivery instant."
+        },
+        {
+          "name": "delivery_method",
+          "type": "string",
+          "description": "Null for STRICT_PROCEDURES; otherwise the delivery method."
+        },
+        {
+          "name": "recipient_email",
+          "type": "string",
+          "description": "Null for STRICT_PROCEDURES; otherwise the order candidate_email."
+        },
+        {
+          "name": "disclosed_user_name_address",
+          "type": "string",
+          "description": "Null for STRICT_PROCEDURES; otherwise the person-to-whom-reported name and address."
+        },
+        {
+          "name": "items_covered",
+          "type": "array",
+          "description": "Finding IDs covered by this notice or strict-procedures basis."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timezone-aware instant the local notice evidence was recorded."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or VOIDED."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Null unless void_consumer_notice retired it."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Null unless voided; the retained reason."
+        }
+      ]
+    },
+    {
+      "name": "ScreeningReportDraft",
+      "role": "Unsent preview of a prospective report version and its current export blockers; it is never a wire record.",
+      "visibility": "direct",
+      "lifecycle": "prepare_report_draft creates or refreshes it; discard_report_draft deletes it; export_screening_report consumes it. get_order_workbench reads it. Evidence changes make it stale until refreshed.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier."
+        },
+        {
+          "name": "screening_order_id",
+          "type": "string",
+          "description": "Order business ID the draft would report on."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Current order version used to derive the draft."
+        },
+        {
+          "name": "base_report_id",
+          "type": "string",
+          "description": "Null for a first issue; otherwise the report ID being corrected or withdrawn."
+        },
+        {
+          "name": "base_version",
+          "type": "integer",
+          "description": "Null for a first issue; otherwise the current report version being replaced."
+        },
+        {
+          "name": "intended_status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "Derived CLEAR, CONSIDER, INCOMPLETE or WITHDRAWN."
+        },
+        {
+          "name": "adjudication_flags",
+          "type": "array",
+          "description": "Derived flags from current evidence and identity discrepancies."
+        },
+        {
+          "name": "summary_note",
+          "type": "string",
+          "description": "Nullable report summary; required and non-empty for WITHDRAWN."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timezone-aware instant the draft was created."
+        },
+        {
+          "name": "refreshed_at",
+          "type": "string",
+          "description": "Timezone-aware instant the draft was last prepared or refreshed."
+        },
+        {
+          "name": "export_blockers",
+          "type": "array",
+          "description": "Human-readable blockers that prevent export until corrected."
+        }
+      ]
+    },
+    {
+      "name": "ScreeningReportVersion",
+      "role": "Immutable exported screening-report wire version; the public report history and current report state for Juniper Works.",
+      "visibility": "direct",
+      "lifecycle": "export_screening_report creates it; list_screening_reports and get_order_workbench read every version. A correction or withdrawal is a new version of the same screening_report_id naming its predecessor; WITHDRAWN is terminal.",
+      "fields": [
+        {
+          "name": "screening_report_id",
+          "type": "string",
+          "description": "Business ID of the report; fixed across its versions."
+        },
+        {
+          "name": "screening_order_id",
+          "type": "string",
+          "description": "Order business ID reported on; fixed for this report ID."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive report version number."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null only at version 1; otherwise the immediately prior report version."
+        },
+        {
+          "name": "employer_id",
+          "type": "string",
+          "description": "Employer identifier; fixed for this report ID."
+        },
+        {
+          "name": "candidate_id",
+          "type": "string",
+          "description": "Candidate case ID; fixed for this report ID."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "Timezone-aware instant the report analysis completed."
+        },
+        {
+          "name": "report_date",
+          "type": "string",
+          "description": "America/Los_Angeles calendar date of completed_at, YYYY-MM-DD."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "CLEAR, CONSIDER, INCOMPLETE or WITHDRAWN."
+        },
+        {
+          "name": "adjudication_flags",
+          "type": "array",
+          "description": "Zero or more of IDENTITY_MISMATCH, CRIMINAL_RECORD, MOTOR_VEHICLE_RECORD, SEX_OFFENDER_REGISTRY or OTHER."
+        },
+        {
+          "name": "summary_note",
+          "type": "string",
+          "description": "Nullable report note; non-null for WITHDRAWN."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Timezone-aware instant the wire version was stored locally."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceCatalog",
+      "role": "Read-only reference rows for package composition, component metadata, record-type lookback policy, employer certification, sites, positions and CFPB model notices.",
+      "visibility": "direct",
+      "lifecycle": "read_reference_data returns the catalog; no tool writes it.",
+      "fields": [
+        {
+          "name": "employer",
+          "type": "object",
+          "description": "Employer certification row with employer_id, legal_name, location, permissible_purpose, user_certification_on_file and user_notice_delivered_at."
+        },
+        {
+          "name": "sites",
+          "type": "array",
+          "description": "Shared site rows with site_code, name, city and state."
+        },
+        {
+          "name": "positions",
+          "type": "array",
+          "description": "Shared position rows with position_code and title."
+        },
+        {
+          "name": "packages",
+          "type": "array",
+          "description": "Package rows with screening_package, description and component_codes."
+        },
+        {
+          "name": "components",
+          "type": "array",
+          "description": "Component rows with component_code, label, source_type, adjudication_flag and is_public_record."
+        },
+        {
+          "name": "record_type_policies",
+          "type": "array",
+          "description": "Record-type policy rows with record_type and policy text."
+        },
+        {
+          "name": "model_notices",
+          "type": "array",
+          "description": "Model notice rows with notice_key, title and cfr_citation."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discard_report_draft",
+      "goal": "Discard an unsent report draft without creating or altering a report wire version.",
+      "behavior": "Preconditions: draft exists. Deletes the draft. Returns draft_id and discarded=true. Refuses unknown draft IDs.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft ID from prepare_report_draft or get_order_workbench.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "discarded": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "The request was refused and no write occurred.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_screening_report",
+      "goal": "Emit the current draft as the versioned screening-report wire for Juniper Works, including first issues, corrections and withdrawals.",
+      "behavior": "Preconditions: draft exists and export blockers are empty. Export re-evaluates current evidence and the current order; if the derived result, flags or blockers differ from the draft, it refuses STALE_DRAFT and requires prepare_report_draft again. FINAL creates a new screening_report_id with version 1 and supersedes_version null, status FINAL; it requires a current open authorized order and no current non-withdrawn report for that order. CORRECTED keeps the same screening_report_id, uses version=current+1 and supersedes_version=current, status CORRECTED; base must still be current and not WITHDRAWN, and the order must be current open authorized. WITHDRAWN keeps the same screening_report_id, uses version=current+1 and supersedes_version=current, status WITHDRAWN, result WITHDRAWN, empty flags and a non-null summary_note; it is allowed even when the order is closed, cancelled or unauthorized. For FINAL and CORRECTED, every package component must have a non-voided check; any UNAVAILABLE or NO_RESPONSE yields result INCOMPLETE, otherwise flags come from ACTIVE REPORT findings on non-voided COMPLETED checks plus IDENTITY_MISMATCH for any ACTIVE finding with identity_match MISMATCH or INSUFFICIENT, and CLEAR requires empty flags while CONSIDER requires non-empty flags. Reportable public-record findings require active ConsumerNotice coverage or a STRICT_PROCEDURES basis. completed_at=current_time; report_date is its America/Los_Angeles calendar date. Stores an immutable version and updates currentness. Returns the exact report wire object with no extra keys. Refuses missing components, missing §1681k coverage, unauthorized or closed orders for FINAL/CORRECTED, version conflicts, a WITHDRAWN report ID reused, and a new version after WITHDRAWN.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft ID from prepare_report_draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "screening_report_id": "SRP-2026-0142",
+            "screening_order_id": "SCR-2026-0142",
+            "version": 1,
+            "supersedes_version": null,
+            "employer_id": "JW-0142",
+            "candidate_id": "CAND-2026-0142",
+            "completed_at": "2026-08-07T22:15:00Z",
+            "report_date": "2026-08-07",
+            "result": "CLEAR",
+            "adjudication_flags": [],
+            "summary_note": null,
+            "status": "FINAL"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "The request was refused and no write occurred.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_order_workbench",
+      "goal": "Read one order version together with its component checks, findings, suppression register, consumer notices, drafts and report history for audit and export preparation.",
+      "behavior": "Read-only. If order_version is omitted, uses the highest received version for the order. Returns the selected order item with all fifteen wire keys, received_at, is_current and order-wide work_state. Returns arrays for that order version: component_checks, record_findings and consumer_notices; plus order-wide report_drafts, suppressed_findings and all report_versions for the order. Voided checks, findings and notices remain readable. Unknown order or version is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact order business ID to read.",
+          "name": "screening_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Received order version to read; omit for the highest received version.",
+          "nullable": true,
+          "name": "order_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order": {
+              "screening_order_id": "SCR-2026-0142",
+              "version": 1,
+              "supersedes_version": null,
+              "employer_id": "JW-0142",
+              "candidate_id": "CAND-2026-0142",
+              "requisition_id": "REQ-2026-0031",
+              "position_code": "MAINT-TECH-2",
+              "site_code": "PLNT-01",
+              "screening_package": "SAFETY_SENSITIVE",
+              "candidate_legal_name": "Jordan Ellis",
+              "candidate_email": "jordan.ellis@example.com",
+              "disclosure_authorized": true,
+              "offer_accepted_on": "2026-07-28",
+              "requested_at": "2026-07-31T17:25:00Z",
+              "status": "SUBMITTED",
+              "received_at": "2026-07-31T17:30:00Z",
+              "is_current": true,
+              "work_state": "OPEN"
+            },
+            "component_checks": [],
+            "record_findings": [],
+            "suppressed_findings": [],
+            "consumer_notices": [],
+            "report_drafts": [],
+            "report_versions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "The request was refused and no write occurred.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_screening_order",
+      "goal": "Receive one version of a Juniper Works screening-order wire and store it verbatim; the order becomes the basis for all checks, drafts and reports for that business ID.",
+      "behavior": "The fifteen wire keys are top-level parameters; there is no payload object and no extra field. Validates employer_id=JW-0142, site_code and position_code against the reference catalog, screening_package and status enums, positive version, supersedes_version null only for v1 and otherwise equal to version-1 with that predecessor already received, CANCELLED only for version>1, requested_at not after current_time, and offer_accepted_on not after requested_at's local date. An exact duplicate or any same screening_order_id/version with different values is refused without a write. Stores received_at=current_time. Currentness is the highest version received. work_state is OPEN when the current version is SUBMITTED, disclosure_authorized=true and no CANCELLED version exists; UNAUTHORIZED when the current version is SUBMITTED, disclosure_authorized=false and no CANCELLED version exists; CANCELLED when any CANCELLED version exists. A later SUBMITTED version after CANCELLED is stored but does not reopen the order. Component checks are version-scoped and are not inherited by a new order version. Returns the stored order with is_current and work_state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact order business ID from the wire.",
+          "name": "screening_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version number; the first version is 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1; otherwise the immediately prior version of the same order.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Employer identifier; this console accepts JW-0142.",
+          "name": "employer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Candidate case ID from the wire.",
+          "name": "candidate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Juniper Works requisition ID from the wire.",
+          "name": "requisition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MAINT-TECH-2, PROD-ASSOC-1, CDL-DRIVER-1 or OFFICE-ADMIN-2.",
+          "enum": [
+            "MAINT-TECH-2",
+            "PROD-ASSOC-1",
+            "CDL-DRIVER-1",
+            "OFFICE-ADMIN-2"
+          ],
+          "name": "position_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PLNT-01, WHSE-02 or OFC-03.",
+          "enum": [
+            "PLNT-01",
+            "WHSE-02",
+            "OFC-03"
+          ],
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "STANDARD, SAFETY_SENSITIVE, DRIVING or STANDARD_PLUS_DRIVING.",
+          "enum": [
+            "STANDARD",
+            "SAFETY_SENSITIVE",
+            "DRIVING",
+            "STANDARD_PLUS_DRIVING"
+          ],
+          "name": "screening_package",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Candidate legal name used for exact-name identity matching.",
+          "name": "candidate_legal_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Candidate email used to validate consumer-notice recipients.",
+          "name": "candidate_email",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when the candidate disclosure authorization is present.",
+          "name": "disclosure_authorized",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD the contingent offer was accepted.",
+          "format": "date",
+          "name": "offer_accepted_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the screening was requested.",
+          "format": "date-time",
+          "name": "requested_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or CANCELLED.",
+          "enum": [
+            "SUBMITTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order": {
+              "screening_order_id": "SCR-2026-0151",
+              "version": 1,
+              "supersedes_version": null,
+              "employer_id": "JW-0142",
+              "candidate_id": "CAND-2026-0151",
+              "requisition_id": "REQ-2026-0034",
+              "position_code": "PROD-ASSOC-1",
+              "site_code": "PLNT-01",
+              "screening_package": "STANDARD",
+              "candidate_legal_name": "Maya Chen",
+              "candidate_email": "maya.chen@example.com",
+              "disclosure_authorized": true,
+              "offer_accepted_on": "2026-08-04",
+              "requested_at": "2026-08-05T16:10:00Z",
+              "status": "SUBMITTED"
+            },
+            "received_at": "2026-08-05T16:12:00Z",
+            "is_current": true,
+            "work_state": "OPEN"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "The request was refused and no write occurred.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_screening_orders",
+      "goal": "Find and read received screening-order versions by business ID, candidate, status or receipt window, returning every wire field plus currentness and work state.",
+      "behavior": "Read-only. Returns items sorted by received_at descending, then screening_order_id and version. Each item contains all fifteen wire keys, received_at, is_current and work_state. current_only true keeps only the highest version per screening_order_id. status filters the wire status. limit is 1-200 with default 50; offset is zero-based with default 0. Invalid pagination or an inverted received window is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact order business ID to filter.",
+          "nullable": true,
+          "name": "screening_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Candidate case ID to filter.",
+          "nullable": true,
+          "name": "candidate_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Employer ID to filter; normally JW-0142.",
+          "nullable": true,
+          "name": "employer_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or CANCELLED wire status to filter.",
+          "enum": [
+            "SUBMITTED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, keep only the highest received version per screening_order_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive lower bound on local received_at (ISO 8601 instant).",
+          "nullable": true,
+          "format": "date-time",
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive upper bound on local received_at (ISO 8601 instant).",
+          "nullable": true,
+          "format": "date-time",
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "screening_order_id": "SCR-2026-0142",
+                "version": 1,
+                "supersedes_version": null,
+                "employer_id": "JW-0142",
+                "candidate_id": "CAND-2026-0142",
+                "requisition_id": "REQ-2026-0031",
+                "position_code": "MAINT-TECH-2",
+                "site_code": "PLNT-01",
+                "screening_package": "SAFETY_SENSITIVE",
+                "candidate_legal_name": "Jordan Ellis",
+                "candidate_email": "jordan.ellis@example.com",
+                "disclosure_authorized": true,
+                "offer_accepted_on": "2026-07-28",
+                "requested_at": "2026-07-31T17:25:00Z",
+                "status": "SUBMITTED",
+                "received_at": "2026-07-31T17:30:00Z",
+                "is_current": true,
+                "work_state": "OPEN"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "The request was refused and no write occurred.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_screening_reports",
+      "goal": "Discover and read exported screening-report versions, including superseded and withdrawn history, by report ID, order, candidate, result or status.",
+      "behavior": "Read-only. Returns items sorted by exported_at descending, then screening_report_id and version. Each item has all twelve wire keys plus exported_at and is_current. current_only true keeps only the highest version per screening_report_id. Filters apply to stored values. limit is 1-200 with default 50; offset is zero-based with default 0. Invalid pagination or an inverted export window is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact report business ID to filter.",
+          "nullable": true,
+          "name": "screening_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Order business ID to filter.",
+          "nullable": true,
+          "name": "screening_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Candidate case ID to filter.",
+          "nullable": true,
+          "name": "candidate_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Employer ID to filter; normally JW-0142.",
+          "nullable": true,
+          "name": "employer_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "CLEAR, CONSIDER, INCOMPLETE or WITHDRAWN to filter.",
+          "enum": [
+            "CLEAR",
+            "CONSIDER",
+            "INCOMPLETE",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "result",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN to filter.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, keep only the highest version per screening_report_id.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive lower bound on local exported_at (ISO 8601 instant).",
+          "nullable": true,
+          "format": "date-time",
+          "name": "exported_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Inclusive upper bound on local exported_at (ISO 8601 instant).",
+          "nullable": true,
+          "format": "date-time",
+          "name": "exported_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based result offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [],
+            "total": 0,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "The request was refused and no write occurred.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "prepare_report_draft",
+      "goal": "Build or refresh an unsent report draft that previews the derived result, flags and export blockers for a first issue, correction or withdrawal.",
+      "behavior": "FINAL requires a current open authorized order and no current non-withdrawn report for that screening_order_id; base fields must be omitted. CORRECTED requires base_report_id and base_version naming the current version of that report ID, status not WITHDRAWN, and a current open authorized order. WITHDRAWN requires base_report_id and base_version naming the current version of that report ID, status not WITHDRAWN, and a non-empty summary_note; the order may be closed or unauthorized. For FINAL and CORRECTED, the current order version's package components are checked: a missing non-voided check yields result INCOMPLETE and an export blocker; any UNAVAILABLE or NO_RESPONSE check yields INCOMPLETE; otherwise flags are derived from ACTIVE REPORT findings on non-voided COMPLETED checks plus IDENTITY_MISMATCH for any ACTIVE finding with identity_match MISMATCH or INSUFFICIENT, using the same date rules at current_time, with CLEAR for empty flags and CONSIDER for non-empty. Reportable findings from public-record components require an ACTIVE ConsumerNotice covering each or a blocker is added. WITHDRAWN drafts set result WITHDRAWN and flags empty. An existing draft with the same order/base/intended_status is refreshed; otherwise a new draft is created. Returns the draft. Refuses invalid base targets and missing required withdrawal note.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact order business ID the draft will report on.",
+          "name": "screening_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "intended_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Report ID being corrected or withdrawn; omit or null for FINAL.",
+          "nullable": true,
+          "name": "base_report_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Current report version being replaced; omit or null for FINAL.",
+          "nullable": true,
+          "name": "base_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Nullable report summary; required and non-empty for WITHDRAWN.",
+          "nullable": true,
+          "name": "summary_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "screening_order_id": "SCR-2026-0142",
+            "order_version": 1,
+            "base_report_id": null,
+            "base_version": null,
+            "intended_status": "FINAL",
+            "result": "CLEAR",
+            "adjudication_flags": [],
+            "summary_note": null,
+            "created_at": "2026-08-07T21:30:00Z",
+            "refreshed_at": "2026-08-07T21:30:00Z",
+            "export_blockers": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "The request was refused and no write occurred.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_reference_data",
+      "goal": "Read the closed reference rows needed to choose package, component and record-type values and to check employer certification and model notices.",
+      "behavior": "Read-only singleton catalog. Returns the employer certification row, shared site and position rows, package-to-component mappings, component metadata including public-record status and owning adjudication flag, record-type lookback policies, and the two CFPB model notice references. No candidate, finding or case fixtures are returned.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "employer": {
+              "employer_id": "JW-0142",
+              "legal_name": "Juniper Works LLC",
+              "location": "Walla Walla, Washington, United States",
+              "permissible_purpose": "EMPLOYMENT",
+              "user_certification_on_file": true,
+              "user_notice_delivered_at": "2026-07-15T17:00:00Z"
+            },
+            "sites": [
+              {
+                "site_code": "PLNT-01",
+                "name": "Walla Walla Plant",
+                "city": "Walla Walla",
+                "state": "WA"
+              }
+            ],
+            "positions": [
+              {
+                "position_code": "MAINT-TECH-2",
+                "title": "Maintenance Technician II"
+              }
+            ],
+            "packages": [
+              {
+                "screening_package": "SAFETY_SENSITIVE",
+                "description": "STANDARD plus sex-offender registry and employment verification",
+                "component_codes": [
+                  "SSN_TRACE",
+                  "COUNTY_CRIMINAL_7YR",
+                  "STATEWIDE_CRIMINAL_7YR",
+                  "SEX_OFFENDER_REGISTRY",
+                  "EMPLOYMENT_VERIFICATION"
+                ]
+              }
+            ],
+            "components": [
+              {
+                "component_code": "COUNTY_CRIMINAL_7YR",
+                "label": "7-year county criminal search",
+                "source_type": "PUBLIC_RECORD",
+                "adjudication_flag": "CRIMINAL_RECORD",
+                "is_public_record": true
+              }
+            ],
+            "record_type_policies": [
+              {
+                "record_type": "CONVICTION",
+                "policy": "Reportable unless more than 7 calendar years from disposition, release or parole; salary exemptions are not determinable from the wire."
+              }
+            ],
+            "model_notices": [
+              {
+                "notice_key": "SUMMARY_OF_CONSUMER_RIGHTS",
+                "title": "Summary of Consumer Rights",
+                "cfr_citation": "12 C.F.R. §1022 App. K"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "recertify_suppressed_finding",
+      "goal": "Clear a suppression only after a fresh completed source check, allowing a corrected finding for the same source to be recorded again.",
+      "behavior": "Preconditions: suppression exists with status SUPPRESSED; the order is current and work_state OPEN; component_check_id names a COMPLETED, non-voided check for the same screening_order_id, current order version and component_code whose completed_at is after suppressed_at; certification_note is required. Sets status CLEARED, recertified_at=current_time, recertification_component_check_id and recertification_note. Does not create a finding; record_record_finding must then be called. Refuses unknown or cleared suppressions, checks from another order/component/version, voided checks and checks not completed after suppression.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Suppression ID from void_record_finding or get_order_workbench.",
+          "name": "suppression_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fresh completed check ID for the same order, current version and component.",
+          "name": "component_check_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator certification that the fresh source check supports re-reporting.",
+          "name": "certification_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "suppression_id": "SUP-2026-0001",
+            "finding_id": "FND-2026-0001",
+            "screening_order_id": "SCR-2026-0142",
+            "record_type": "CONVICTION",
+            "source_identifier": "WA-WW-2024-00417",
+            "subject_name_on_record": "Jordan Ellis",
+            "subject_dob_on_record": "1990-04-02",
+            "component_code": "COUNTY_CRIMINAL_7YR",
+            "suppression_reason": "MISATTRIBUTED",
+            "suppressed_at": "2026-08-05T18:00:00Z",
+            "status": "CLEARED",
+            "recertified_at": "2026-08-06T17:00:00Z",
+            "recertification_component_check_id": "CHK-2026-0002",
+            "recertification_note": "Rechecked county index with corrected identifiers."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "The request was refused and no write occurred.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_component_check",
+      "goal": "Record that one ordered component was searched for a current order version, creating the evidence that the package component ran.",
+      "behavior": "Preconditions: order_version is the current version; work_state is OPEN; component_code belongs to the order package; no non-voided check exists for the same order/version/component. searched_at must be at or after order.requested_at, completed_at at or after searched_at and not after current_time. source_type is derived from the reference catalog. status COMPLETED, UNAVAILABLE or NO_RESPONSE is stored; only COMPLETED checks can receive findings. Returns the check. Refuses closed or unauthorized orders, wrong component, duplicate active check and invalid times.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact order business ID.",
+          "name": "screening_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current order version being worked.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SSN_TRACE, COUNTY_CRIMINAL_7YR, STATEWIDE_CRIMINAL_7YR, SEX_OFFENDER_REGISTRY, MVR_WA, EMPLOYMENT_VERIFICATION or EDUCATION_VERIFICATION; must be in the order package.",
+          "enum": [
+            "SSN_TRACE",
+            "COUNTY_CRIMINAL_7YR",
+            "STATEWIDE_CRIMINAL_7YR",
+            "SEX_OFFENDER_REGISTRY",
+            "MVR_WA",
+            "EMPLOYMENT_VERIFICATION",
+            "EDUCATION_VERIFICATION"
+          ],
+          "name": "component_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Jurisdiction or source scope searched, such as WA-WALLA WALLA, WA-STATEWIDE or WA-DOL.",
+          "name": "jurisdiction",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the search began.",
+          "format": "date-time",
+          "name": "searched_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the search completed or was determined unavailable.",
+          "format": "date-time",
+          "name": "completed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "COMPLETED, UNAVAILABLE or NO_RESPONSE.",
+          "enum": [
+            "COMPLETED",
+            "UNAVAILABLE",
+            "NO_RESPONSE"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source receipt, index or contact reference.",
+          "name": "source_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "component_check_id": "CHK-2026-0001",
+            "screening_order_id": "SCR-2026-0142",
+            "order_version": 1,
+            "component_code": "COUNTY_CRIMINAL_7YR",
+            "source_type": "PUBLIC_RECORD",
+            "jurisdiction": "WA-WALLA WALLA",
+            "searched_at": "2026-08-04T16:30:00Z",
+            "completed_at": "2026-08-04T17:05:00Z",
+            "status": "COMPLETED",
+            "source_reference": "WWCC-CR-2026-0817",
+            "voided_at": null,
+            "void_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "The request was refused and no write occurred.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_consumer_notice",
+      "goal": "Record §1681k consumer-notice delivery or a strict-procedures basis covering public-record findings before they are furnished.",
+      "behavior": "Preconditions: order_version is current and work_state OPEN. notice_basis CONSUMER_NOTICE requires non-null delivered_at, delivery_method, recipient_email and disclosed_user_name_address; delivered_at must not be after current_time; recipient_email must equal the order candidate_email; items_covered must be non-empty and name ACTIVE REPORT findings on non-voided COMPLETED public-record components for that order/version. notice_basis STRICT_PROCEDURES requires the four delivery fields to be null and each covered public-record finding to have a non-null disposition and a non-voided COMPLETED check. Stores an ACTIVE notice with created_at=current_time. Returns the notice. Refuses unknown or non-public findings, wrong email and invalid field combinations.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact order business ID.",
+          "name": "screening_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current order version being worked.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONSUMER_NOTICE or STRICT_PROCEDURES.",
+          "enum": [
+            "CONSUMER_NOTICE",
+            "STRICT_PROCEDURES"
+          ],
+          "name": "notice_basis",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for STRICT_PROCEDURES; otherwise the consumer-notice delivery instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for STRICT_PROCEDURES; otherwise the delivery method, e.g. EMAIL.",
+          "nullable": true,
+          "name": "delivery_method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for STRICT_PROCEDURES; otherwise must equal the order candidate_email.",
+          "nullable": true,
+          "name": "recipient_email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for STRICT_PROCEDURES; otherwise the person-to-whom-reported name and address.",
+          "nullable": true,
+          "name": "disclosed_user_name_address",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Finding IDs covered; at least one, each a public-record reportable finding.",
+          "items": {
+            "type": "string"
+          },
+          "name": "items_covered",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "NOT-2026-0001",
+            "screening_order_id": "SCR-2026-0142",
+            "order_version": 1,
+            "notice_basis": "CONSUMER_NOTICE",
+            "delivered_at": "2026-08-06T15:00:00Z",
+            "delivery_method": "EMAIL",
+            "recipient_email": "jordan.ellis@example.com",
+            "disclosed_user_name_address": "Juniper Works LLC, PLNT-01, Walla Walla, WA",
+            "items_covered": [
+              "FND-2026-0001"
+            ],
+            "created_at": "2026-08-06T15:01:00Z",
+            "status": "ACTIVE",
+            "voided_at": null,
+            "void_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "The request was refused and no write occurred.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_record_finding",
+      "goal": "Record one source hit or verification discrepancy under a completed component check with derived identity and reportability decisions.",
+      "behavior": "Preconditions: check exists, status COMPLETED, its order version is current and work_state is OPEN. A SUPPRESSED register entry for the same order, record_type and source_identifier blocks recording until recertified. An identical ACTIVE finding on a non-voided check for the same order/version/record_type/source_identifier is refused as a duplicate. Local policy: identity_match is MISMATCH when subject_name_on_record is not exactly equal to the order candidate_legal_name; for EMPLOYMENT_VERIFICATION_DISCREPANCY an exact name is MATCH; otherwise INSUFFICIENT when subject_dob_on_record is null and MATCH when names match and a record DOB is present. The order wire carries no candidate DOB, so the DOB value is retained as evidence but only its presence is used. Reportability is computed at entry using the local date of current_time and conservative policy: non-MATCH excludes with identity reason; ARREST and INDICTMENT exclude when the filing date or the disposition/release/parole anchor is more than 7 calendar years before the evaluation date; CONVICTION excludes on the same 7-year Washington anchor and is excluded as unverifiable when neither disposition_date nor release_or_parole_date exists; CIVIL_SUIT and CIVIL_JUDGMENT use filing date; TAX_LIEN excludes when disposition is PAID and disposition_date is more than 7 years before; JUVENILE_RECORD excludes when the subject is 21 or older on the evaluation date; MOTOR_VEHICLE_VIOLATION uses a 3-year lookback; SEX_OFFENDER_REGISTRATION and EMPLOYMENT_VERIFICATION_DISCREPANCY have no time bar. Because the order carries no salary, salary exemptions are treated as not determinable and the 7-year cap is applied. A date is more than N years old only when it is earlier than the evaluation date minus N calendar years. Return the finding with identity_match, reportability and exclusion_reason.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Completed component check ID from record_component_check.",
+          "name": "component_check_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ARREST, INDICTMENT, CONVICTION, CIVIL_SUIT, CIVIL_JUDGMENT, TAX_LIEN, JUVENILE_RECORD, SEX_OFFENDER_REGISTRATION, MOTOR_VEHICLE_VIOLATION or EMPLOYMENT_VERIFICATION_DISCREPANCY.",
+          "enum": [
+            "ARREST",
+            "INDICTMENT",
+            "CONVICTION",
+            "CIVIL_SUIT",
+            "CIVIL_JUDGMENT",
+            "TAX_LIEN",
+            "JUVENILE_RECORD",
+            "SEX_OFFENDER_REGISTRATION",
+            "MOTOR_VEHICLE_VIOLATION",
+            "EMPLOYMENT_VERIFICATION_DISCREPANCY"
+          ],
+          "name": "record_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Court, agency or source record identifier.",
+          "name": "source_identifier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Court, agency, registry or contact that supplied the record.",
+          "name": "court_or_agency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD of filing, entry or violation.",
+          "format": "date",
+          "name": "filing_or_violation_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source disposition or status text, or null.",
+          "nullable": true,
+          "name": "disposition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD of disposition, or null.",
+          "nullable": true,
+          "format": "date",
+          "name": "disposition_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD of release or parole, or null.",
+          "nullable": true,
+          "format": "date",
+          "name": "release_or_parole_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name shown on the source record.",
+          "name": "subject_name_on_record",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD of birth shown on the source record, or null.",
+          "nullable": true,
+          "format": "date",
+          "name": "subject_dob_on_record",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "finding_id": "FND-2026-0001",
+            "component_check_id": "CHK-2026-0001",
+            "screening_order_id": "SCR-2026-0142",
+            "order_version": 1,
+            "record_type": "CONVICTION",
+            "source_identifier": "WA-WW-2024-00417",
+            "court_or_agency": "Walla Walla County Superior Court",
+            "filing_or_violation_date": "2024-03-12",
+            "disposition": "CONVICTED",
+            "disposition_date": "2024-06-14",
+            "release_or_parole_date": null,
+            "subject_name_on_record": "Jordan Ellis",
+            "subject_dob_on_record": "1990-04-02",
+            "identity_match": "MATCH",
+            "reportability": "REPORT",
+            "exclusion_reason": null,
+            "status": "ACTIVE",
+            "voided_at": null,
+            "void_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "The request was refused and no write occurred.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_component_check",
+      "goal": "Retire a mistaken or superseded component check while preserving it for audit, so a corrected check can be recorded.",
+      "behavior": "Preconditions: check exists and is not already VOIDED. Sets status VOIDED, voided_at=current_time and void_reason=reason. Findings attached to the voided check remain readable but no longer contribute to drafts or exports. A new check for the same order/version/component may then be recorded. Returns the voided check. Refuses unknown or already voided checks.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local check ID from record_component_check or get_order_workbench.",
+          "name": "component_check_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Retained reason for retiring the check.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "component_check_id": "CHK-2026-0001",
+            "screening_order_id": "SCR-2026-0142",
+            "order_version": 1,
+            "component_code": "COUNTY_CRIMINAL_7YR",
+            "source_type": "PUBLIC_RECORD",
+            "jurisdiction": "WA-WALLA WALLA",
+            "searched_at": "2026-08-04T16:30:00Z",
+            "completed_at": "2026-08-04T17:05:00Z",
+            "status": "VOIDED",
+            "source_reference": "WWCC-CR-2026-0817",
+            "voided_at": "2026-08-05T16:00:00Z",
+            "void_reason": "Wrong county index used; reran with corrected identifiers."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "The request was refused and no write occurred.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_consumer_notice",
+      "goal": "Retire a mistaken consumer-notice record while preserving it for audit.",
+      "behavior": "Preconditions: notice exists and is ACTIVE. Sets status VOIDED, voided_at=current_time and void_reason=reason. Export no longer counts it. Returns the notice. Refuses unknown or already voided notices.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local notice ID from record_consumer_notice or get_order_workbench.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Retained reason for voiding the notice evidence.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "NOT-2026-0001",
+            "screening_order_id": "SCR-2026-0142",
+            "order_version": 1,
+            "notice_basis": "CONSUMER_NOTICE",
+            "delivered_at": "2026-08-06T15:00:00Z",
+            "delivery_method": "EMAIL",
+            "recipient_email": "jordan.ellis@example.com",
+            "disclosed_user_name_address": "Juniper Works LLC, PLNT-01, Walla Walla, WA",
+            "items_covered": [
+              "FND-2026-0001"
+            ],
+            "created_at": "2026-08-06T15:01:00Z",
+            "status": "VOIDED",
+            "voided_at": "2026-08-06T16:00:00Z",
+            "void_reason": "Notice sent to the wrong recipient address."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "The request was refused and no write occurred.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_record_finding",
+      "goal": "Void a finding and, for misattribution, expunction/sealing, obsolescence or unverifiable evidence, add it to the suppression register.",
+      "behavior": "Preconditions: finding exists and is ACTIVE. Sets status VOIDED, voided_at=current_time and void_reason=reason_note. reason_code DATA_ENTRY_ERROR creates no suppression. reason_code MISATTRIBUTED, EXPUNGED_OR_SEALED, OBSOLETE or UNVERIFIABLE creates a SUPPRESSED SuppressedFinding copying order, record type, source identifier, subject name/DOB and component_code. Voiding is allowed even if the order is closed, because correction must remain possible; the old finding stays readable. Returns the voided finding and nullable suppression_id. Refuses unknown or already voided findings.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local finding ID from record_record_finding or get_order_workbench.",
+          "name": "finding_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DATA_ENTRY_ERROR, MISATTRIBUTED, EXPUNGED_OR_SEALED, OBSOLETE or UNVERIFIABLE.",
+          "enum": [
+            "DATA_ENTRY_ERROR",
+            "MISATTRIBUTED",
+            "EXPUNGED_OR_SEALED",
+            "OBSOLETE",
+            "UNVERIFIABLE"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Retained explanation for the void.",
+          "name": "reason_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "finding_id": "FND-2026-0001",
+            "status": "VOIDED",
+            "voided_at": "2026-08-05T18:00:00Z",
+            "void_reason": "Hit belongs to a different person with the same surname.",
+            "suppression_id": "SUP-2026-0001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "The request was refused and no write occurred.",
+              "field": null
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

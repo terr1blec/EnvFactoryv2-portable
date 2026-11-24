@@ -1,0 +1,1403 @@
+{
+  "name": "PayeeBook",
+  "description": "The household treasurer's payee directory for Maplewood, Minnesota: adds and maintains billers with biller account numbers, default funding accounts and dated autopay permissions, issues the stable payee reference that bills and recurring instructions cite, and keeps every correction, archive and revocation readable.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Payee",
+      "role": "The biller the household pays, addressed to one biller account; its payee_reference is the stable identity BillDesk cites for bills and PayQueue cites for recurring instructions.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_payee (allocates payee_reference and revision 1, status ACTIVE). Read by get_payee, list_payees, check_payee_reference. Current values changed only by update_payee_details, update_biller_account_number, change_default_funding_account, each appending a PayeeRevision and incrementing revision. archive_payee sets ARCHIVED (refused while an ENROLLED AutopayPermission exists); restore_payee returns it to ACTIVE. Never hard-deleted and never re-referenced.",
+      "fields": [
+        {
+          "name": "payee_reference",
+          "type": "string",
+          "description": "Stable, unique, immutable identifier allocated once at creation (format PY-XXXXXXXX); never reissued, so bills and instructions citing it never orphan."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Biller name, required and non-blank; unique on normalized form (trimmed, whitespace-collapsed, case-insensitive) across all payees including ARCHIVED ones."
+        },
+        {
+          "name": "payee_type",
+          "type": "string",
+          "description": "Closed catalog: UTILITY, MUNICIPAL, INSURANCE, LOAN, OTHER. Defaults to OTHER when omitted at creation; changeable via update_payee_details."
+        },
+        {
+          "name": "biller_account_number",
+          "type": "string",
+          "description": "The merchant/utility account number the biller uses to identify the household; printed exactly as stored. Changed only by update_biller_account_number; prior value retained in the revision trail."
+        },
+        {
+          "name": "biller_account_status",
+          "type": "string",
+          "description": "ACTIVE or RETIRED. RETIRED marks a closed or transferred utility account without deleting the payee; a RETIRED payee is not usable_for_new_bills."
+        },
+        {
+          "name": "default_funding_account_reference",
+          "type": "string",
+          "description": "Reference into the seeded FundingAccount catalog; must name an ACTIVE account at creation and on change. Changed only by change_default_funding_account and applies to future payments only."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Biller email address, nullable. Required non-empty before an AutopayPermission can be granted."
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Biller phone number, nullable free-form."
+        },
+        {
+          "name": "mailing_address",
+          "type": "object",
+          "description": "Nullable structured address with line1, line2, city, region, postal_code; replaced whole by update_payee_details."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or ARCHIVED. ARCHIVED payees remain readable by reference and listable; set only by archive_payee, cleared only by restore_payee."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Optimistic-concurrency token starting at 1 and incremented by every successful mutation; mutating calls must echo the revision last read or are refused as stale."
+        },
+        {
+          "name": "current_autopay_permission",
+          "type": "object",
+          "description": "Derived summary of the current ENROLLED AutopayPermission (permission_reference, max_amount, effective_from) or null when none is enrolled; never written directly."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant stored in UTC and rendered America/Chicago in responses."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the last successful mutation, stored in UTC and rendered America/Chicago."
+        },
+        {
+          "name": "archived_at",
+          "type": "string",
+          "description": "Nullable instant of the most recent archive; retained through restore and re-archive so archive events stay readable."
+        },
+        {
+          "name": "archive_reason_code",
+          "type": "string",
+          "description": "Nullable closed-catalog reason for the current archive: PAYEE_NO_LONGER_USED, BILLER_CLOSED_ACCOUNT, DUPLICATE_PAYEE."
+        },
+        {
+          "name": "archive_note",
+          "type": "string",
+          "description": "Nullable free-text detail recorded with the archive."
+        }
+      ]
+    },
+    {
+      "name": "AutopayPermission",
+      "role": "A dated, revocable authorization for this biller to be paid automatically from the payee's default funding account, optionally capped per payment; the record the household can revoke without unwinding an already-released payment.",
+      "visibility": "direct",
+      "lifecycle": "Created by grant_autopay_permission with status ENROLLED (one ENROLLED permission per payee). Set to REVOKED by revoke_autopay_permission, which stamps revoked_at and a reason; a revoked permission is never re-dated or re-enabled. Read through the current_autopay_permission summary on get_payee and through list_autopay_permissions. Re-granting after revocation creates a new permission_reference while the old one stays readable.",
+      "fields": [
+        {
+          "name": "permission_reference",
+          "type": "string",
+          "description": "Stable unique identifier allocated at grant (format AP-XXXXXXXX); differs for every grant, including re-grants after revocation."
+        },
+        {
+          "name": "payee_reference",
+          "type": "string",
+          "description": "The Payee this authorization is bound to; the permission follows the payee, not the funding account."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ENROLLED or REVOKED."
+        },
+        {
+          "name": "max_amount",
+          "type": "number",
+          "description": "Nullable USD ceiling on a single payment (not a monthly total), greater than zero when set; null means no cap. Stored with 2-decimal precision."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Calendar date (YYYY-MM-DD, America/Chicago) from which the authorization applies; today or later, never earlier than the current local date at grant."
+        },
+        {
+          "name": "authorization_reference",
+          "type": "string",
+          "description": "Evidence of the household's authorization, e.g. the biller's autopay confirmation number; required at grant and retained after revocation."
+        },
+        {
+          "name": "enrolled_at",
+          "type": "string",
+          "description": "Instant the permission was granted, stored in UTC and rendered America/Chicago."
+        },
+        {
+          "name": "revoked_at",
+          "type": "string",
+          "description": "Nullable instant of revocation; null while ENROLLED and never cleared once set."
+        },
+        {
+          "name": "revoke_reason_code",
+          "type": "string",
+          "description": "Nullable closed-catalog revocation reason: AUTOPAY_HOUSEHOLD_REQUEST, PAYEE_NO_LONGER_USED, BILLER_CLOSED_ACCOUNT."
+        },
+        {
+          "name": "revoke_note",
+          "type": "string",
+          "description": "Nullable free-text detail recorded at revocation."
+        }
+      ]
+    },
+    {
+      "name": "PayeeRevision",
+      "role": "Append-only record of each correction to a payee so prior values stay explainable after the payee record shows only current values.",
+      "visibility": "direct",
+      "lifecycle": "Created by every successful call to update_payee_details, update_biller_account_number, change_default_funding_account, archive_payee, restore_payee and by grant/revoke of autopay (permission events are also listed through list_autopay_permissions). Read only by list_payee_revisions, oldest-first. Never updated or deleted.",
+      "fields": [
+        {
+          "name": "revision_reference",
+          "type": "string",
+          "description": "Unique identifier of this trail entry (format RV-XXXXXXXX); assigned in increasing creation order."
+        },
+        {
+          "name": "payee_reference",
+          "type": "string",
+          "description": "The payee whose values changed."
+        },
+        {
+          "name": "payee_revision",
+          "type": "integer",
+          "description": "The payee revision number this entry produced, so trail entries map onto concurrency tokens."
+        },
+        {
+          "name": "change_type",
+          "type": "string",
+          "description": "Which correction produced the entry: DETAILS_UPDATED, BILLER_ACCOUNT_UPDATED, FUNDING_ACCOUNT_CHANGED, ARCHIVED, RESTORED, AUTOPAY_GRANTED, AUTOPAY_REVOKED."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "List of field names this entry changed."
+        },
+        {
+          "name": "prior_values",
+          "type": "object",
+          "description": "Object of the same field names holding the values before the change."
+        },
+        {
+          "name": "new_values",
+          "type": "object",
+          "description": "Object of the same field names holding the values after the change."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Closed-catalog reason supplied by the caller for this change."
+        },
+        {
+          "name": "reason_note",
+          "type": "string",
+          "description": "Caller-supplied free-text explanation, required for corrections."
+        },
+        {
+          "name": "changed_at",
+          "type": "string",
+          "description": "Instant of the change, stored in UTC and rendered America/Chicago."
+        }
+      ]
+    },
+    {
+      "name": "FundingAccount",
+      "role": "Seeded read-only catalog of accounts the household may pay from; every payee must name one ACTIVE entry.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded reference data, never created, changed or closed through tools. Read via list_funding_accounts and validated by create_payee and change_default_funding_account.",
+      "fields": [
+        {
+          "name": "funding_account_reference",
+          "type": "string",
+          "description": "Catalog identifier, FA-CHK-2210."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Display label, 'Household checking ...2210'."
+        },
+        {
+          "name": "account_type",
+          "type": "string",
+          "description": "CHECKING."
+        },
+        {
+          "name": "last4",
+          "type": "string",
+          "description": "Last four digits, 2210."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE; only ACTIVE accounts can be named as a default funding account."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "archive_payee",
+      "goal": "Retires a biller the household no longer pays without deleting it, so the payee_reference cited by BillDesk bills and PayQueue instructions keeps resolving while new bills are blocked.",
+      "behavior": "Requires payee_reference, revision, an archive_reason_code and an archive_note. Refuses an already ARCHIVED payee, a stale revision, and a payee holding an ENROLLED autopay permission (the refusal names the permission_reference and requires revoking first, so the record never shows autopay on with an archived payee). On success sets status ARCHIVED with archived_at at the current instant and the reason, increments revision, stamps updated_at, and appends an ARCHIVED PayeeRevision. The payee stays readable through get_payee, remains listable with status ARCHIVED, and check_payee_reference reports usable_for_new_bills false. PayeeBook never hard-deletes a cited payee.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The payee to archive, e.g. 'PY-00000001'.",
+          "name": "payee_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The revision last read from get_payee.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PAYEE_NO_LONGER_USED, BILLER_CLOSED_ACCOUNT or DUPLICATE_PAYEE.",
+          "enum": [
+            "PAYEE_NO_LONGER_USED",
+            "BILLER_CLOSED_ACCOUNT",
+            "DUPLICATE_PAYEE"
+          ],
+          "name": "archive_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank detail retained with the archive event.",
+          "name": "archive_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payee": {
+              "payee_reference": "PY-3F7A2C91",
+              "display_name": "Northline Electric",
+              "payee_type": "UTILITY",
+              "biller_account_number": "NL-8842190",
+              "biller_account_status": "ACTIVE",
+              "default_funding_account_reference": "FA-CHK-2210",
+              "contact_email": "billing@northline.example",
+              "contact_phone": "651-555-0148",
+              "mailing_address": null,
+              "status": "ARCHIVED",
+              "revision": 7,
+              "current_autopay_permission": null,
+              "created_at": "2026-07-20T09:00:00-05:00",
+              "updated_at": "2026-07-20T10:05:00-05:00",
+              "archived_at": "2026-07-20T10:05:00-05:00",
+              "archive_reason_code": "PAYEE_NO_LONGER_USED",
+              "archive_note": "Moved out of the service area; final bill paid."
+            },
+            "revision_reference": "RV-A6B5F2C7"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "AUTOPAY_ENROLLED",
+              "message": "Payee PY-3F7A2C91 has enrolled autopay permission AP-9C21B4E0; revoke it before archiving.",
+              "field": "payee_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "change_default_funding_account",
+      "goal": "Switches which ACTIVE catalog account future payments for this biller draw from, without touching the payee_reference, the autopay permission or any payment already released downstream.",
+      "behavior": "Requires payee_reference, revision, an existing ACTIVE funding_account_reference, reason_code FUNDING_ACCOUNT_CHANGE and a reason_note. Refuses a stale revision, an unknown or inactive funding account, and a reference equal to the current default. On success sets the default funding account, increments revision, stamps updated_at and appends a FUNDING_ACCOUNT_CHANGED PayeeRevision with prior and new references. An ENROLLED autopay permission stays ENROLLED because the permission is bound to the payee, not to the account; the change remains attributable through the trail.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The payee whose default funding account changes, e.g. 'PY-00000001'.",
+          "name": "payee_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The revision last read from get_payee.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference of an ACTIVE account from get_reference_data, e.g. 'FA-CHK-2210'.",
+          "name": "funding_account_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be FUNDING_ACCOUNT_CHANGE.",
+          "enum": [
+            "FUNDING_ACCOUNT_CHANGE"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank explanation retained in the revision trail.",
+          "name": "reason_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payee": {
+              "payee_reference": "PY-3F7A2C91",
+              "display_name": "Northline Electric",
+              "payee_type": "UTILITY",
+              "biller_account_number": "NL-8842190",
+              "biller_account_status": "ACTIVE",
+              "default_funding_account_reference": "FA-CHK-2210",
+              "contact_email": "billing@northline.example",
+              "contact_phone": "651-555-0148",
+              "mailing_address": null,
+              "status": "ACTIVE",
+              "revision": 4,
+              "current_autopay_permission": {
+                "permission_reference": "AP-9C21B4E0",
+                "status": "ENROLLED",
+                "max_amount": 150.0,
+                "effective_from": "2026-07-20"
+              },
+              "created_at": "2026-07-20T09:00:00-05:00",
+              "updated_at": "2026-07-20T09:30:00-05:00",
+              "archived_at": null,
+              "archive_reason_code": null,
+              "archive_note": null
+            },
+            "prior_default_funding_account_reference": "FA-CHK-2210",
+            "revision_reference": "RV-73E2C9F4"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "FUNDING_ACCOUNT_NOT_ACTIVE",
+              "message": "Funding account FA-CHK-9999 is not an active funding source.",
+              "field": "funding_account_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_payee_reference",
+      "goal": "Cheap validity read for a downstream member: confirms that a cited payee_reference resolves and tells BillDesk or PayQueue whether it may be used for a new bill or instruction, without exposing the whole record.",
+      "behavior": "Pure read by payee_reference. Returns found, status, biller_account_status, the current biller_account_number and default_funding_account_reference, plus usable_for_new_bills, which is true only when status is ACTIVE and biller_account_status is ACTIVE. An unknown reference returns found false with null status fields and usable_for_new_bills false rather than refusing, so a peer can probe safely.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The payee reference to validate, e.g. 'PY-00000001'.",
+          "name": "payee_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "found": true,
+            "payee_reference": "PY-3F7A2C91",
+            "status": "ACTIVE",
+            "biller_account_status": "ACTIVE",
+            "biller_account_number": "NL-8842190",
+            "default_funding_account_reference": "FA-CHK-2210",
+            "usable_for_new_bills": true
+          }
+        },
+        {
+          "label": "not_found",
+          "return": {
+            "found": false,
+            "payee_reference": "PY-00000000",
+            "status": null,
+            "biller_account_status": null,
+            "biller_account_number": null,
+            "default_funding_account_reference": null,
+            "usable_for_new_bills": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_payee",
+      "goal": "Adds a biller to the household payee directory and issues the stable payee_reference that BillDesk attaches bills to and PayQueue ties instructions to; the first act of the workflow for a new biller such as Northline Electric.",
+      "behavior": "Requires non-blank display_name, biller_account_number and an existing ACTIVE funding_account_reference; payee_type defaults to OTHER; contact and mailing fields optional. Refuses a display_name that duplicates an existing payee on normalized form (trimmed, whitespace-collapsed, case-insensitive, including ARCHIVED payees), naming the existing payee_reference in the message. Refuses an unknown or inactive funding account. On success allocates a new immutable payee_reference and revision 1, status ACTIVE, biller_account_status ACTIVE, current_autopay_permission null, created_at and updated_at set to the current instant. Autopay is never set here.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Biller name; required and unique ignoring case and spacing.",
+          "name": "display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The biller's account number for the household, stored exactly as supplied.",
+          "name": "biller_account_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "An ACTIVE funding account reference from get_reference_data, e.g. 'FA-CHK-2210'.",
+          "name": "default_funding_account_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTILITY, MUNICIPAL, INSURANCE, LOAN or OTHER; defaults to OTHER when omitted.",
+          "enum": [
+            "UTILITY",
+            "MUNICIPAL",
+            "INSURANCE",
+            "LOAN",
+            "OTHER",
+            null
+          ],
+          "nullable": true,
+          "name": "payee_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Biller email; optional, null when unknown.",
+          "nullable": true,
+          "name": "contact_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Biller phone; optional, null when unknown.",
+          "nullable": true,
+          "name": "contact_phone",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional object with line1, line2 (nullable), city, region and postal_code.",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "mailing_address",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payee": {
+              "payee_reference": "PY-3F7A2C91",
+              "display_name": "Northline Electric",
+              "payee_type": "UTILITY",
+              "biller_account_number": "NL-8842190",
+              "biller_account_status": "ACTIVE",
+              "default_funding_account_reference": "FA-CHK-2210",
+              "contact_email": "billing@northline.example",
+              "contact_phone": "651-555-0148",
+              "mailing_address": {
+                "line1": "1200 Century Ave N",
+                "line2": null,
+                "city": "Maplewood",
+                "region": "MN",
+                "postal_code": "55109"
+              },
+              "status": "ACTIVE",
+              "revision": 1,
+              "current_autopay_permission": null,
+              "created_at": "2026-07-20T09:00:00-05:00",
+              "updated_at": "2026-07-20T09:00:00-05:00",
+              "archived_at": null,
+              "archive_reason_code": null,
+              "archive_note": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_DISPLAY_NAME",
+              "message": "A payee named 'Northline Electric' already exists with payee_reference PY-3F7A2C91.",
+              "field": "display_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_payee",
+      "goal": "Full readback of a payee by its payee_reference, used by the treasurer and by peers confirming that a cited reference resolves to the expected biller account and default funding account.",
+      "behavior": "Pure read by payee_reference. Returns the complete current payee record including current values, status and archive facts, revision, derived current_autopay_permission summary, and timestamps. ARCHIVED payees resolve normally. Unknown reference is refused with PAYEE_NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The stable reference issued by create_payee, e.g. 'PY-00000001'; ARCHIVED payees resolve normally.",
+          "name": "payee_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payee": {
+              "payee_reference": "PY-3F7A2C91",
+              "display_name": "Northline Electric",
+              "payee_type": "UTILITY",
+              "biller_account_number": "NL-8842190",
+              "biller_account_status": "ACTIVE",
+              "default_funding_account_reference": "FA-CHK-2210",
+              "contact_email": "billing@northline.example",
+              "contact_phone": "651-555-0148",
+              "mailing_address": null,
+              "status": "ACTIVE",
+              "revision": 3,
+              "current_autopay_permission": {
+                "permission_reference": "AP-9C21B4E0",
+                "status": "ENROLLED",
+                "max_amount": 150.0,
+                "effective_from": "2026-07-20"
+              },
+              "created_at": "2026-07-20T09:00:00-05:00",
+              "updated_at": "2026-07-20T09:12:00-05:00",
+              "archived_at": null,
+              "archive_reason_code": null,
+              "archive_note": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PAYEE_NOT_FOUND",
+              "message": "No payee exists with reference PY-00000000.",
+              "field": "payee_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Discovery entry point: gives the treasurer every closed catalog and the seeded funding-account catalog needed to form valid inputs for create_payee, change_default_funding_account, grant_autopay_permission and the reason codes required by every mutation.",
+      "behavior": "Pure read, no parameters. Returns payee_types, biller_account_statuses, payee_statuses, permission_statuses, the seeded funding_accounts catalog, reason_codes annotated with the operations that accept each code, the household currency (USD), the timezone (America/Chicago) and current_time rendered in that zone. Never creates or changes state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_time": "2026-07-20T09:00:00-05:00",
+            "timezone": "America/Chicago",
+            "currency": "USD",
+            "payee_types": [
+              "UTILITY",
+              "MUNICIPAL",
+              "INSURANCE",
+              "LOAN",
+              "OTHER"
+            ],
+            "payee_statuses": [
+              "ACTIVE",
+              "ARCHIVED"
+            ],
+            "biller_account_statuses": [
+              "ACTIVE",
+              "RETIRED"
+            ],
+            "permission_statuses": [
+              "ENROLLED",
+              "REVOKED"
+            ],
+            "funding_accounts": [
+              {
+                "funding_account_reference": "FA-CHK-2210",
+                "label": "Household checking ...2210",
+                "account_type": "CHECKING",
+                "last4": "2210",
+                "currency": "USD",
+                "status": "ACTIVE"
+              }
+            ],
+            "reason_codes": [
+              {
+                "code": "ACCOUNT_NUMBER_CORRECTION",
+                "description": "Biller account number was mis-keyed or changed by the biller",
+                "applicable_operations": [
+                  "update_biller_account_number"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "grant_autopay_permission",
+      "goal": "Records the household's dated authorization for a biller to be paid automatically from the payee's default funding account, optionally capped per payment, and returns the permission_reference the treasurer keeps for later revocation and audit.",
+      "behavior": "Requires payee_reference, revision, authorization_reference, effective_from and a reason_code; max_amount optional. Refuses when the payee is not ACTIVE, when the payee's contact_email is empty (a biller-side autopay confirmation needs a delivery address), when the payee already has an ENROLLED permission (revoke it first; the refusal names the enrolled permission_reference), when effective_from is earlier than the current America/Chicago date, and when max_amount is not greater than zero. On success allocates a new immutable permission_reference with status ENROLLED, enrolled_at now, revoked_at null, increments the payee revision, stamps updated_at, sets the payee's derived current_autopay_permission, and appends an AUTOPAY_GRANTED PayeeRevision. max_amount is a per-payment ceiling in USD, not a monthly total.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The payee being enrolled, e.g. 'PY-00000001'; must be ACTIVE with a contact_email.",
+          "name": "payee_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The payee revision last read from get_payee.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank evidence of the household's authorization, e.g. the biller's confirmation number.",
+          "name": "authorization_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Chicago, today or later.",
+          "format": "date",
+          "name": "effective_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AUTOPAY_ENROLLED or AUTOPAY_HOUSEHOLD_REQUEST.",
+          "enum": [
+            "AUTOPAY_ENROLLED",
+            "AUTOPAY_HOUSEHOLD_REQUEST"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank explanation retained in the revision trail.",
+          "name": "reason_note",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Optional USD ceiling on a single automatic payment, greater than zero with at most 2 decimals; omit or null for no cap.",
+          "nullable": true,
+          "name": "max_amount",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permission": {
+              "permission_reference": "AP-9C21B4E0",
+              "payee_reference": "PY-3F7A2C91",
+              "status": "ENROLLED",
+              "max_amount": 150.0,
+              "effective_from": "2026-07-20",
+              "authorization_reference": "NL-AUTOPAY-778812",
+              "enrolled_at": "2026-07-20T09:36:00-05:00",
+              "revoked_at": null,
+              "revoke_reason_code": null,
+              "revoke_note": null
+            },
+            "payee_revision": 5,
+            "revision_reference": "RV-84F3D0A5"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "AUTOPAY_ALREADY_ENROLLED",
+              "message": "Payee PY-3F7A2C91 already has an enrolled autopay permission AP-9C21B4E0; revoke it before granting another.",
+              "field": "payee_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_autopay_permissions",
+      "goal": "Reads the autopay authorization history for one payee so a revocation and a later re-grant are distinguishable and the treasurer can find the reference of a currently enrolled permission.",
+      "behavior": "Pure read by payee_reference, ordered oldest-first by enrolled_at then permission_reference. Returns every permission version with status, cap, effective date, authorization evidence and revocation facts, plus the count of ENROLLED permissions (0 or 1). Unknown payee is refused with PAYEE_NOT_FOUND; a payee with no permissions returns an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The payee whose permission history is read, e.g. 'PY-00000001'.",
+          "name": "payee_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payee_reference": "PY-3F7A2C91",
+            "enrolled_count": 1,
+            "permissions": [
+              {
+                "permission_reference": "AP-9C21B4E0",
+                "status": "ENROLLED",
+                "max_amount": 150.0,
+                "effective_from": "2026-07-20",
+                "authorization_reference": "NL-AUTOPAY-778812",
+                "enrolled_at": "2026-07-20T09:36:00-05:00",
+                "revoked_at": null,
+                "revoke_reason_code": null,
+                "revoke_note": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PAYEE_NOT_FOUND",
+              "message": "No payee exists with reference PY-00000000.",
+              "field": "payee_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payee_revisions",
+      "goal": "Reads the append-only correction trail for one payee, so the treasurer can see the prior biller account number, prior funding account, prior name and archive/restore events after the payee record shows only current values.",
+      "behavior": "Pure read by payee_reference, ordered oldest-first by revision_reference creation order, paginated by 1-based page with per_page default 25 and maximum 100. Returns each entry's change_type, changed_fields, prior_values, new_values, reason and timestamp, plus total. Unknown payee is refused with PAYEE_NOT_FOUND; a payee never corrected returns an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The payee whose trail is read, e.g. 'PY-00000001'.",
+          "name": "payee_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional 1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional page size, default 25, maximum 100.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payee_reference": "PY-3F7A2C91",
+            "revisions": [
+              {
+                "revision_reference": "RV-62D1B8E3",
+                "payee_revision": 3,
+                "change_type": "BILLER_ACCOUNT_UPDATED",
+                "changed_fields": [
+                  "biller_account_number"
+                ],
+                "prior_values": {
+                  "biller_account_number": "NL-8842190"
+                },
+                "new_values": {
+                  "biller_account_number": "NL-8842191"
+                },
+                "reason_code": "ACCOUNT_NUMBER_CORRECTION",
+                "reason_note": "Mis-keyed final digit on the paper bill.",
+                "changed_at": "2026-07-20T09:24:00-05:00"
+              }
+            ],
+            "page": 1,
+            "per_page": 25,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PAYEE_NOT_FOUND",
+              "message": "No payee exists with reference PY-00000000.",
+              "field": "payee_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payees",
+      "goal": "Discovery over the payee directory: answers whether a biller already exists before adding it, and finds the payee_reference for an existing biller by name, biller account number, type, status or funding account.",
+      "behavior": "Pure read. All filters are optional and combine with AND; name_fragment matches case-insensitively on a substring of display_name. Returns an empty list (total 0) when nothing matches, which is the expected opening answer for Northline Electric. Results are ordered by created_at ascending then payee_reference. Paginated by 1-based page with per_page default 25 and maximum 100.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case-insensitive substring of display_name.",
+          "nullable": true,
+          "name": "name_fragment",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact biller account number to match.",
+          "nullable": true,
+          "name": "biller_account_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ACTIVE or ARCHIVED; omit to include both.",
+          "enum": [
+            "ACTIVE",
+            "ARCHIVED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional UTILITY, MUNICIPAL, INSURANCE, LOAN or OTHER.",
+          "enum": [
+            "UTILITY",
+            "MUNICIPAL",
+            "INSURANCE",
+            "LOAN",
+            "OTHER",
+            null
+          ],
+          "nullable": true,
+          "name": "payee_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional default funding account reference to match.",
+          "nullable": true,
+          "name": "funding_account_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional 1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional page size, default 25, maximum 100.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payees": [
+              {
+                "payee_reference": "PY-3F7A2C91",
+                "display_name": "Northline Electric",
+                "payee_type": "UTILITY",
+                "biller_account_number": "NL-8842190",
+                "biller_account_status": "ACTIVE",
+                "default_funding_account_reference": "FA-CHK-2210",
+                "status": "ACTIVE",
+                "revision": 1,
+                "current_autopay_permission": null,
+                "created_at": "2026-07-20T09:00:00-05:00",
+                "updated_at": "2026-07-20T09:00:00-05:00"
+              }
+            ],
+            "page": 1,
+            "per_page": 25,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "restore_payee",
+      "goal": "Reverses a mistaken archive, returning the same payee_reference to ACTIVE so the treasurer can keep using it for new bills without creating a duplicate biller.",
+      "behavior": "Requires payee_reference, revision, reason_code ARCHIVED_IN_ERROR and a reason_note. Refuses a payee that is not ARCHIVED and a stale revision. On success sets status ACTIVE, increments revision, stamps updated_at, and appends a RESTORED PayeeRevision; the earlier archived_at and archive_reason_code remain readable in that trail entry so both events survive. The payee_reference is unchanged and check_payee_reference reports usable_for_new_bills true again once biller_account_status is ACTIVE.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The archived payee to restore, e.g. 'PY-00000001'.",
+          "name": "payee_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The revision last read from get_payee.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be ARCHIVED_IN_ERROR.",
+          "enum": [
+            "ARCHIVED_IN_ERROR"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank explanation retained in the revision trail.",
+          "name": "reason_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payee": {
+              "payee_reference": "PY-3F7A2C91",
+              "display_name": "Northline Electric",
+              "payee_type": "UTILITY",
+              "biller_account_number": "NL-8842190",
+              "biller_account_status": "ACTIVE",
+              "default_funding_account_reference": "FA-CHK-2210",
+              "contact_email": "billing@northline.example",
+              "contact_phone": "651-555-0148",
+              "mailing_address": null,
+              "status": "ACTIVE",
+              "revision": 8,
+              "current_autopay_permission": null,
+              "created_at": "2026-07-20T09:00:00-05:00",
+              "updated_at": "2026-07-20T10:15:00-05:00",
+              "archived_at": "2026-07-20T10:05:00-05:00",
+              "archive_reason_code": "PAYEE_NO_LONGER_USED",
+              "archive_note": "Moved out of the service area; final bill paid."
+            },
+            "revision_reference": "RV-B7C6A3D8"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PAYEE_NOT_ARCHIVED",
+              "message": "Payee PY-3F7A2C91 is ACTIVE and cannot be restored.",
+              "field": "payee_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoke_autopay_permission",
+      "goal": "Ends an autopay authorization so no future automatic payment is made under it, while the permission record and its authorization evidence stay readable; the only correct fix for an authorization granted by mistake.",
+      "behavior": "Requires permission_reference, revision and a revoke_reason_code; revoke_note optional. Refuses an already REVOKED permission as ALREADY_REVOKED rather than silently re-dating it, and refuses a stale payee revision. On success sets status REVOKED with revoked_at at the current instant, records the reason and note, increments the payee revision, stamps updated_at, clears the payee's derived current_autopay_permission to null, and appends an AUTOPAY_REVOKED PayeeRevision. Revocation binds future automatic payments only; it cannot recall a payment already released by PayQueue and PayeeBook makes no recall claim.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The ENROLLED permission to revoke, e.g. 'AP-00000001'.",
+          "name": "permission_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The payee revision last read from get_payee.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AUTOPAY_HOUSEHOLD_REQUEST, PAYEE_NO_LONGER_USED or BILLER_CLOSED_ACCOUNT.",
+          "enum": [
+            "AUTOPAY_HOUSEHOLD_REQUEST",
+            "PAYEE_NO_LONGER_USED",
+            "BILLER_CLOSED_ACCOUNT"
+          ],
+          "name": "revoke_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text detail recorded with the revocation.",
+          "nullable": true,
+          "name": "revoke_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permission": {
+              "permission_reference": "AP-9C21B4E0",
+              "payee_reference": "PY-3F7A2C91",
+              "status": "REVOKED",
+              "max_amount": 150.0,
+              "effective_from": "2026-07-20",
+              "authorization_reference": "NL-AUTOPAY-778812",
+              "enrolled_at": "2026-07-20T09:36:00-05:00",
+              "revoked_at": "2026-07-20T09:48:00-05:00",
+              "revoke_reason_code": "AUTOPAY_HOUSEHOLD_REQUEST",
+              "revoke_note": "Switching to manual review of each bill."
+            },
+            "payee_revision": 6,
+            "revision_reference": "RV-95A4E1B6"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ALREADY_REVOKED",
+              "message": "Permission AP-9C21B4E0 was already revoked on 2026-07-20T09:48:00-05:00.",
+              "field": "permission_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_biller_account_number",
+      "goal": "Corrects a mis-keyed or biller-changed account number on an existing payee while the payee_reference stays fixed, so bills and instructions already citing the payee still resolve; the prior number stays readable in the revision trail.",
+      "behavior": "Requires payee_reference, revision, a non-blank new biller_account_number, reason_code ACCOUNT_NUMBER_CORRECTION or BILLER_CLOSED_ACCOUNT, and a reason_note. Refuses a stale revision and a blank or unchanged number. On success replaces biller_account_number, increments revision, stamps updated_at and appends a BILLER_ACCOUNT_UPDATED PayeeRevision carrying the prior and new numbers. The change is a future fact only: PayeeBook states that records already captured downstream keep the number they recorded, and it never rewrites peer data.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The payee whose biller account number changes, e.g. 'PY-00000001'.",
+          "name": "payee_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The revision last read from get_payee.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The corrected account number, stored exactly as supplied.",
+          "name": "biller_account_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCOUNT_NUMBER_CORRECTION or BILLER_CLOSED_ACCOUNT.",
+          "enum": [
+            "ACCOUNT_NUMBER_CORRECTION",
+            "BILLER_CLOSED_ACCOUNT"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank explanation retained in the revision trail.",
+          "name": "reason_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payee": {
+              "payee_reference": "PY-3F7A2C91",
+              "display_name": "Northline Electric",
+              "payee_type": "UTILITY",
+              "biller_account_number": "NL-8842191",
+              "biller_account_status": "ACTIVE",
+              "default_funding_account_reference": "FA-CHK-2210",
+              "contact_email": "billing@northline.example",
+              "contact_phone": "651-555-0148",
+              "mailing_address": null,
+              "status": "ACTIVE",
+              "revision": 3,
+              "current_autopay_permission": null,
+              "created_at": "2026-07-20T09:00:00-05:00",
+              "updated_at": "2026-07-20T09:24:00-05:00",
+              "archived_at": null,
+              "archive_reason_code": null,
+              "archive_note": null
+            },
+            "prior_biller_account_number": "NL-8842190",
+            "revision_reference": "RV-62D1B8E3"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_REASON_CODE",
+              "message": "reason_code 'NAME_CORRECTION' is not accepted by update_biller_account_number.",
+              "field": "reason_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_payee_details",
+      "goal": "Corrects a payee's descriptive facts (display name, type, contact fields, mailing address, biller account status) after the reference is already cited, keeping the payee_reference unchanged and recording the prior values in the revision trail.",
+      "behavior": "Requires payee_reference, the caller's revision, a reason_code from the update_payee_details set and a non-blank reason_note; at least one field to change must be supplied. Only supplied fields change; omitted fields keep their current values. Refuses a stale revision (STALE_REVISION, returning the current revision and current values) and a display_name colliding with another payee on normalized form. Setting biller_account_status to RETIRED makes check_payee_reference report usable_for_new_bills false. Increments revision, stamps updated_at, and appends a DETAILS_UPDATED PayeeRevision with prior_values and new_values. Never changes payee_reference, biller_account_number, the default funding account, status or autopay.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The payee to correct, e.g. 'PY-00000001'.",
+          "name": "payee_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The revision last read from get_payee; a stale value is refused.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NAME_CORRECTION, BILLER_CLOSED_ACCOUNT, PAYEE_NO_LONGER_USED or DUPLICATE_PAYEE.",
+          "enum": [
+            "NAME_CORRECTION",
+            "BILLER_CLOSED_ACCOUNT",
+            "PAYEE_NO_LONGER_USED",
+            "DUPLICATE_PAYEE"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank explanation retained in the revision trail.",
+          "name": "reason_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional new biller name, unique ignoring case and spacing.",
+          "nullable": true,
+          "name": "display_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional UTILITY, MUNICIPAL, INSURANCE, LOAN or OTHER.",
+          "enum": [
+            "UTILITY",
+            "MUNICIPAL",
+            "INSURANCE",
+            "LOAN",
+            "OTHER",
+            null
+          ],
+          "nullable": true,
+          "name": "payee_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ACTIVE or RETIRED; RETIRED blocks new bills.",
+          "enum": [
+            "ACTIVE",
+            "RETIRED",
+            null
+          ],
+          "nullable": true,
+          "name": "biller_account_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional new email; omit to keep it, or pass an empty string to clear it.",
+          "nullable": true,
+          "name": "contact_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional new phone; omit to keep it, or pass an empty string to clear it.",
+          "nullable": true,
+          "name": "contact_phone",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional replacement address with line1, line2 (nullable), city, region and postal_code; omit to keep it, or pass an empty object to clear it.",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "mailing_address",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payee": {
+              "payee_reference": "PY-3F7A2C91",
+              "display_name": "Northline Electric Co",
+              "payee_type": "UTILITY",
+              "biller_account_number": "NL-8842190",
+              "biller_account_status": "ACTIVE",
+              "default_funding_account_reference": "FA-CHK-2210",
+              "contact_email": "billing@northline.example",
+              "contact_phone": "651-555-0148",
+              "mailing_address": null,
+              "status": "ACTIVE",
+              "revision": 2,
+              "current_autopay_permission": null,
+              "created_at": "2026-07-20T09:00:00-05:00",
+              "updated_at": "2026-07-20T09:20:00-05:00",
+              "archived_at": null,
+              "archive_reason_code": null,
+              "archive_note": null
+            },
+            "revision_reference": "RV-51C0A7D2"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "STALE_REVISION",
+              "message": "Revision 1 is stale; the payee is now at revision 2.",
+              "field": "revision"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

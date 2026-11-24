@@ -1,0 +1,1819 @@
+{
+  "name": "HollisFarm",
+  "description": "HollisFarm is the grower-side grain-marketing desk for the 2026 corn harvest near Argenta, Illinois. The operator versions delivery appointments to Argenta Elevator, imports scale tickets and settlement statements, assigns loads to fields, and records and voids payments.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "DeliveryAppointment",
+      "role": "HollisFarm-owned versioned intent to deliver a truckload of shelled yellow corn to Argenta Elevator; source of the delivery_appointment export and referenced by received scale tickets.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_delivery_appointment from an active AppointmentDraft; read by list_appointments and get_appointment. Exported versions are immutable, current means the highest appointment_version, and a WITHDRAWN current version is terminal. At opening APT-2026-0087 version 1 exists as SCHEDULED with estimated_bushels 980.0 for 2026-10-06, window AM, truck TRK-HF-04.",
+      "fields": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "HollisFarm-minted APT-2026-#### identifier; immutable across versions and non-reusable for a different delivery after withdrawal."
+        },
+        {
+          "name": "appointment_version",
+          "type": "integer",
+          "description": "Version number at least 1; highest exported version for the appointment_id is current."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Fixed GRW-0142 for Hollis Farm."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Fixed YELLOW_CORN."
+        },
+        {
+          "name": "estimated_bushels",
+          "type": "number",
+          "description": "Estimated US bushels greater than zero; intent only and not a cap on actual scale-ticket bushels."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Literal bu."
+        },
+        {
+          "name": "delivery_date",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD interpreted in America/Chicago; intent only."
+        },
+        {
+          "name": "window",
+          "type": "string",
+          "description": "Closed enum AM or PM; intent only, with no specified clock boundary."
+        },
+        {
+          "name": "truck_id",
+          "type": "string",
+          "description": "Local Truck identifier; the truck must be active when a draft is created, updated and exported."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed enum SCHEDULED or WITHDRAWN; WITHDRAWN is terminal and no later version may use the same appointment_id."
+        },
+        {
+          "name": "predecessor_appointment_version",
+          "type": "integer",
+          "description": "Null only on version 1; later versions name the immediately prior appointment_version."
+        }
+      ]
+    },
+    {
+      "name": "AppointmentDraft",
+      "role": "Editable unsent staging for a new appointment, a correction, or a withdrawal; produces no wire version until export_delivery_appointment.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_appointment_draft, changed by update_appointment_draft, deleted by discard_appointment_draft, and converted by export_delivery_appointment. Exported drafts are retained as EXPORTED and included in get_appointment; discarded drafts are removed.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier minted by create_appointment_draft."
+        },
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Null for a NEW draft until export mints APT-2026-####; existing appointment_id for CORRECTION or WITHDRAWAL."
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "Closed enum NEW, CORRECTION or WITHDRAWAL."
+        },
+        {
+          "name": "base_version",
+          "type": "integer",
+          "description": "Null for NEW; for CORRECTION or WITHDRAWAL the current exported appointment_version being amended or withdrawn."
+        },
+        {
+          "name": "delivery_date",
+          "type": "string",
+          "description": "Proposed America/Chicago calendar date; null on WITHDRAWAL drafts, which copy the base value at export."
+        },
+        {
+          "name": "window",
+          "type": "string",
+          "description": "Proposed AM or PM window; null on WITHDRAWAL drafts, which copy the base value at export."
+        },
+        {
+          "name": "truck_id",
+          "type": "string",
+          "description": "Proposed local truck identifier; null on WITHDRAWAL drafts, which copy the base value at export."
+        },
+        {
+          "name": "estimated_bushels",
+          "type": "number",
+          "description": "Proposed positive US bushels estimate; null on WITHDRAWAL drafts, which copy the base value at export."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed enum ACTIVE or EXPORTED."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when the draft was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Local timezone-aware instant of the latest draft update."
+        }
+      ]
+    },
+    {
+      "name": "ScaleTicket",
+      "role": "Received, append-only Argenta Elevator record of authoritative settlement weight and moisture; custody passes to the elevator at weighed_at.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_scale_ticket; read by list_scale_tickets and get_scale_ticket. Highest ticket_version per ticket_id is current; lower versions are history. No ticket exists at opening. Imported versions are never edited, and a VOID current version is terminal.",
+      "fields": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Elevator-minted ticket identifier echoed verbatim; immutable across versions."
+        },
+        {
+          "name": "ticket_version",
+          "type": "integer",
+          "description": "Version number at least 1; highest received version is current."
+        },
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Appointment identifier cited by the ticket; immutable and no appointment version is inferred."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Must be GRW-0142."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Opaque elevator-minted lot identifier echoed verbatim; immutable."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Fixed YELLOW_CORN."
+        },
+        {
+          "name": "gross_weight_lb",
+          "type": "integer",
+          "description": "Integer pounds on the scale."
+        },
+        {
+          "name": "tare_weight_lb",
+          "type": "integer",
+          "description": "Integer pounds of the empty truck."
+        },
+        {
+          "name": "net_weight_lb",
+          "type": "integer",
+          "description": "Integer pounds of grain; expected to equal gross_weight_lb minus tare_weight_lb."
+        },
+        {
+          "name": "net_bushels",
+          "type": "number",
+          "description": "US bushels of 56 lb shelled corn, two decimals; expected to equal net_weight_lb divided by 56 rounded half-up to two decimals."
+        },
+        {
+          "name": "moisture_percent",
+          "type": "number",
+          "description": "Moisture percent 0-100 with one decimal."
+        },
+        {
+          "name": "test_weight_lb_bu",
+          "type": "number",
+          "description": "Test weight in lb/bu with one decimal."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed enum FINAL, CORRECTED or VOID; version 1 is FINAL, later versions are CORRECTED or VOID, and VOID is terminal."
+        },
+        {
+          "name": "predecessor_ticket_version",
+          "type": "integer",
+          "description": "Null only on version 1; later versions must name ticket_version minus 1."
+        },
+        {
+          "name": "weighed_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of custody transfer; immutable across corrected versions."
+        },
+        {
+          "name": "validation_state",
+          "type": "string",
+          "description": "Local VALID or EXCEPTION; EXCEPTION when exception_flags is non-empty."
+        },
+        {
+          "name": "exception_flags",
+          "type": "array",
+          "description": "Local closed set of stored defects: WEIGHT_ARITHMETIC_MISMATCH, BUSHEL_MISMATCH, APPOINTMENT_UNKNOWN, WEIGHED_AFTER_WITHDRAWAL, PREDECESSOR_MISSING, IDENTITY_MISMATCH."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when HollisFarm stored this version."
+        }
+      ]
+    },
+    {
+      "name": "SettlementStatement",
+      "role": "Received, append-only Argenta Elevator payment statement naming the exact scale-ticket version it pays and the drying charge and amounts HollisFarm reconciles.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_settlement_statement; read by list_settlement_statements and get_settlement_statement. Highest settlement_version per settlement_id is current; lower versions are history. No settlement exists at opening. A VOID current version is terminal, and a ticket correction degrades settlements citing the old ticket version to EXCEPTION.",
+      "fields": [
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "Elevator-minted settlement identifier echoed verbatim; immutable across versions."
+        },
+        {
+          "name": "settlement_version",
+          "type": "integer",
+          "description": "Version number at least 1; highest received version is current."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Must be GRW-0142 and immutable."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Scale ticket identifier; immutable across settlement versions."
+        },
+        {
+          "name": "ticket_version",
+          "type": "integer",
+          "description": "Exact scale-ticket version relied on; may change only through a later settlement version."
+        },
+        {
+          "name": "net_bushels",
+          "type": "number",
+          "description": "US bushels of 56 lb shelled corn, two decimals; expected to equal the cited ticket version's net_bushels."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Literal bu."
+        },
+        {
+          "name": "price_per_bushel",
+          "type": "number",
+          "description": "USD per bushel with two decimals."
+        },
+        {
+          "name": "gross_amount",
+          "type": "number",
+          "description": "USD with two decimals; expected to equal the cited ticket net_bushels times price_per_bushel rounded half-up to cents."
+        },
+        {
+          "name": "drying_charge",
+          "type": "number",
+          "description": "USD drying charge with two decimals copied from the elevator statement; HollisFarm does not recompute it."
+        },
+        {
+          "name": "net_amount",
+          "type": "number",
+          "description": "USD with two decimals; expected to equal gross_amount minus drying_charge."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Literal USD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed enum FINAL, CORRECTED or VOID; version 1 is FINAL, later versions are CORRECTED or VOID, and VOID is terminal."
+        },
+        {
+          "name": "predecessor_settlement_version",
+          "type": "integer",
+          "description": "Null only on version 1; later versions must name settlement_version minus 1."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant that version was issued; a corrected settlement must carry a later instant than its predecessor."
+        },
+        {
+          "name": "validation_state",
+          "type": "string",
+          "description": "Local VALID or EXCEPTION; EXCEPTION when exception_flags is non-empty."
+        },
+        {
+          "name": "exception_flags",
+          "type": "array",
+          "description": "Local closed set of stored defects: TICKET_VERSION_UNKNOWN, TICKET_VOID, TICKET_SUPERSEDED, TICKET_EXCEPTION, NET_BUSHELS_MISMATCH, GROSS_AMOUNT_MISMATCH, NET_AMOUNT_MISMATCH, PREDECESSOR_MISSING, IDENTITY_MISMATCH, NON_INCREASING_ISSUED_AT."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when HollisFarm stored this version."
+        }
+      ]
+    },
+    {
+      "name": "Truck",
+      "role": "HollisFarm's local truck roster; only truck_id crosses the appointment wire, and active status gates new appointment drafts and exports.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with active TRK-HF-04, TRK-HF-02 and TRK-HF-07 plus inactive TRK-HF-01. Created or updated by save_truck; listed by list_trucks; deactivated rather than deleted. Historical appointments citing an inactive truck remain readable.",
+      "fields": [
+        {
+          "name": "truck_id",
+          "type": "string",
+          "description": "Local truck identifier such as TRK-HF-04."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable truck description, for example Peterbilt 389 / Wilson hopper."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the truck may be used by a new or corrected appointment export."
+        }
+      ]
+    },
+    {
+      "name": "Field",
+      "role": "HollisFarm's local field/production reference for assigning delivered loads to land; field_id never crosses a wire.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with FIELD-NORTH-80, FIELD-RIVER-40, FIELD-HOME-22 and FIELD-EAST-15 for crop_year 2026. Created or updated by save_field; listed by list_fields; deactivated rather than deleted. Existing LoadOrigin links remain readable.",
+      "fields": [
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Local field identifier such as FIELD-NORTH-80."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable field name such as North 80."
+        },
+        {
+          "name": "crop_year",
+          "type": "integer",
+          "description": "Production year, 2026 for the opening rows."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the field may receive a new or replacement LoadOrigin assignment."
+        }
+      ]
+    },
+    {
+      "name": "LoadOrigin",
+      "role": "Local link assigning a delivered load, keyed by ticket_id, to the Hollis Farm field that produced the corn.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced by assign_load_field; read through get_scale_ticket. Exactly one current origin exists per ticket_id, and ticket version corrections do not change it because the link is keyed by ticket_id, not ticket_version.",
+      "fields": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Received scale-ticket identifier; the stable key for the physical load."
+        },
+        {
+          "name": "field_id",
+          "type": "string",
+          "description": "Local Field identifier that produced the load."
+        },
+        {
+          "name": "assigned_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when this origin was assigned or replaced."
+        }
+      ]
+    },
+    {
+      "name": "SettlementPayment",
+      "role": "Local evidence of money received for a settlement; aggregates by settlement_id so a corrected settlement version does not erase prior payments.",
+      "visibility": "direct",
+      "lifecycle": "Created POSTED by record_settlement_payment, voided without deletion by void_settlement_payment, and read by list_settlement_payments and get_settlement_statement. No payment exists at opening. A mistaken payment is voided and re-recorded.",
+      "fields": [
+        {
+          "name": "payment_id",
+          "type": "string",
+          "description": "Local PAY-2026-#### identifier minted on posting."
+        },
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "Settlement identifier paid; payments aggregate by this value, not by settlement_version."
+        },
+        {
+          "name": "settlement_version_at_payment",
+          "type": "integer",
+          "description": "The settlement_version that was current when the payment was posted."
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "description": "USD amount greater than zero with two decimals."
+        },
+        {
+          "name": "received_on",
+          "type": "string",
+          "description": "America/Chicago calendar date the money was received."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "Closed enum CHECK, ACH or WIRE."
+        },
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "Check number, ACH trace or wire reference supplied by the operator."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed enum POSTED or VOIDED; VOIDED payments remain readable."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Null while POSTED; timezone-aware instant of voiding otherwise."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Null while POSTED; required reason retained after voiding."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "assign_load_field",
+      "goal": "Assign or correct the Hollis Farm field that produced the corn in a received load without changing any elevator wire record.",
+      "behavior": "Requires a held ticket_id and an existing active field_id from list_fields. Creates or replaces the single LoadOrigin for ticket_id, sets assigned_at to current_time, and returns the new origin plus previous_field_id or null. The link is keyed by ticket_id so later ticket version corrections do not change physical origin. Refuses unknown ticket or field and inactive field; it never edits ticket wire data.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received scale-ticket identifier whose physical origin is being assigned.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active local field identifier that produced the load.",
+          "name": "field_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket_id": "TKT-2026-0412",
+            "field_id": "FIELD-NORTH-80",
+            "assigned_at": "2026-10-06T18:00:00Z",
+            "previous_field_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "inactive_field",
+              "message": "Field FIELD-NORTH-80 is inactive.",
+              "field": "field_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_appointment_draft",
+      "goal": "Start an editable local appointment draft before any wire version exists, either for a new appointment, a correction of the current version, or a withdrawal of the current version.",
+      "behavior": "Creates an ACTIVE local draft only. NEW requires delivery_date, window, truck_id and estimated_bushels and leaves appointment_id null until export. CORRECTION or WITHDRAWAL requires an existing appointment_id and its current base_version; CORRECTION may override the four wire fields and copies omitted fields from the base, while WITHDRAWAL copies all fields and refuses supplied overrides. Refuses an unknown or inactive truck, non-positive estimate, delivery_date before today in America/Chicago for NEW or CORRECTION, non-current base, terminal WITHDRAWN current appointment, any ticket citing the appointment, or a second active draft for the same appointment. Returns the draft object with created_at and updated_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "NEW for a fresh appointment, CORRECTION of a sent version, or WITHDRAWAL of a sent version. A withdrawal is terminal intent and copies the base fields unchanged.",
+          "enum": [
+            "NEW",
+            "CORRECTION",
+            "WITHDRAWAL"
+          ],
+          "name": "mode",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing APT-2026-#### for CORRECTION or WITHDRAWAL; omit or null for NEW.",
+          "nullable": true,
+          "name": "appointment_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Current exported appointment_version for CORRECTION or WITHDRAWAL; omit or null for NEW.",
+          "nullable": true,
+          "name": "base_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago date YYYY-MM-DD on or after today; required for NEW, optional for CORRECTION (omitted fields copy the base version), omitted for WITHDRAWAL.",
+          "nullable": true,
+          "name": "delivery_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "AM or PM; required for NEW, optional for CORRECTION, omitted for WITHDRAWAL.",
+          "enum": [
+            "AM",
+            "PM"
+          ],
+          "nullable": true,
+          "name": "window",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Active local truck identifier; required for NEW, optional for CORRECTION, omitted for WITHDRAWAL.",
+          "nullable": true,
+          "name": "truck_id",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Positive US bushel estimate; required for NEW, optional for CORRECTION, omitted for WITHDRAWAL.",
+          "nullable": true,
+          "name": "estimated_bushels",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-2026-0001",
+            "appointment_id": null,
+            "mode": "NEW",
+            "base_version": null,
+            "delivery_date": "2026-10-07",
+            "window": "AM",
+            "truck_id": "TRK-HF-04",
+            "estimated_bushels": 950.0,
+            "status": "ACTIVE",
+            "created_at": "2026-10-05T13:05:00Z",
+            "updated_at": "2026-10-05T13:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "inactive_truck",
+              "message": "Truck TRK-HF-01 is inactive.",
+              "field": "truck_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_appointment_draft",
+      "goal": "Delete an unsent active draft so it cannot be exported and so a NEW draft consumes no appointment identifier.",
+      "behavior": "Deletes an ACTIVE draft from local storage and returns the removed draft object. Refuses unknown drafts and EXPORTED drafts. A discarded draft has no further readback because it is no longer retained.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active draft identifier to remove.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-2026-0001",
+            "appointment_id": null,
+            "mode": "NEW",
+            "base_version": null,
+            "delivery_date": "2026-10-07",
+            "window": "AM",
+            "truck_id": "TRK-HF-04",
+            "estimated_bushels": 950.0,
+            "status": "ACTIVE",
+            "created_at": "2026-10-05T13:05:00Z",
+            "updated_at": "2026-10-05T13:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string or null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_delivery_appointment",
+      "goal": "Turn one active draft into the next immutable delivery_appointment wire version for Argenta Elevator, including scheduled corrections and terminal withdrawals.",
+      "behavior": "Converts one ACTIVE draft into the next DeliveryAppointment version and marks the draft EXPORTED. NEW mints appointment_id APT-2026-####, version 1, SCHEDULED and predecessor null. CORRECTION appends current_version plus 1 with status SCHEDULED and predecessor current, using draft values. WITHDRAWAL appends current_version plus 1 with status WITHDRAWN and predecessor current, copying all other wire fields from the current version and skipping the future-date check. Revalidates active truck, positive estimate, and for NEW or CORRECTION a delivery_date not before today in America/Chicago. Refuses no active draft, non-current base_version, terminal WITHDRAWN current appointment, any ticket citing the appointment, invalid or stale draft fields, or a second active draft existing for the appointment. Returns exactly the declared delivery_appointment wire object at payload_path [] with the eleven wire keys and no local fields; it does not contact ArgentaElevator.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active draft identifier to convert into the next wire version.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_id": "APT-2026-0087",
+            "appointment_version": 2,
+            "grower_id": "GRW-0142",
+            "commodity": "YELLOW_CORN",
+            "estimated_bushels": 1000.0,
+            "unit": "bu",
+            "delivery_date": "2026-10-06",
+            "window": "AM",
+            "truck_id": "TRK-HF-04",
+            "status": "SCHEDULED",
+            "predecessor_appointment_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string or null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_appointment",
+      "goal": "Read one appointment with every exported version, its current marker, retained exported drafts and the ticket identifiers citing it.",
+      "behavior": "Reads one appointment_id with every exported version, current_version, withdrawn marker, active_draft or null, retained exported drafts, and ticket_ids citing the appointment. Every version retains all wire fields. Terminal withdrawn appointments and superseded versions remain readable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Appointment identifier such as APT-2026-0087.",
+          "name": "appointment_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_id": "APT-2026-0087",
+            "current_version": 1,
+            "withdrawn": false,
+            "active_draft": null,
+            "drafts": [],
+            "ticket_ids": [],
+            "versions": [
+              {
+                "appointment_id": "APT-2026-0087",
+                "appointment_version": 1,
+                "grower_id": "GRW-0142",
+                "commodity": "YELLOW_CORN",
+                "estimated_bushels": 980.0,
+                "unit": "bu",
+                "delivery_date": "2026-10-06",
+                "window": "AM",
+                "truck_id": "TRK-HF-04",
+                "status": "SCHEDULED",
+                "predecessor_appointment_version": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string or null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_scale_ticket",
+      "goal": "Read one scale ticket with every held version, current marker, local validation evidence, assigned field and settlements citing it.",
+      "behavior": "Reads one ticket_id with every held version, current_version, all wire fields, local validation_state, exception_flags and received_at per version, assigned field_id or null, and settlement_ids citing the ticket. Superseded and VOID versions remain readable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Elevator-minted ticket identifier such as TKT-2026-0412.",
+          "name": "ticket_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket_id": "TKT-2026-0412",
+            "current_version": 1,
+            "field_id": null,
+            "settlement_ids": [],
+            "versions": [
+              {
+                "ticket_id": "TKT-2026-0412",
+                "ticket_version": 1,
+                "appointment_id": "APT-2026-0087",
+                "grower_id": "GRW-0142",
+                "lot_id": "LOT-2026-0451",
+                "commodity": "YELLOW_CORN",
+                "gross_weight_lb": 112840,
+                "tare_weight_lb": 32140,
+                "net_weight_lb": 80700,
+                "net_bushels": 1441.07,
+                "moisture_percent": 15.8,
+                "test_weight_lb_bu": 56.4,
+                "status": "FINAL",
+                "predecessor_ticket_version": null,
+                "weighed_at": "2026-10-06T14:22:00Z",
+                "validation_state": "VALID",
+                "exception_flags": [],
+                "received_at": "2026-10-06T14:25:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string or null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_settlement_statement",
+      "goal": "Read one settlement with every version, local validation, ticket currentness, payment totals and payment identifiers.",
+      "behavior": "Reads one settlement_id with every held version, current_version, all wire fields, local validation_state, exception_flags and received_at per version, ticket_current_version, ticket_status, payment_ids, paid_to_date, balance_due and refund_due. paid_to_date sums POSTED payments for settlement_id; for a non-VOID current settlement balance_due is net_amount minus paid_to_date and refund_due is 0.00; for a VOID current settlement balance_due is 0.00 and refund_due is paid_to_date. Superseded and VOID versions remain readable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Elevator-minted settlement identifier such as SET-2026-0311.",
+          "name": "settlement_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_id": "SET-2026-0311",
+            "current_version": 1,
+            "ticket_current_version": 1,
+            "ticket_status": "FINAL",
+            "payment_ids": [],
+            "paid_to_date": 0.0,
+            "balance_due": 5850.75,
+            "refund_due": 0.0,
+            "versions": [
+              {
+                "settlement_id": "SET-2026-0311",
+                "settlement_version": 1,
+                "grower_id": "GRW-0142",
+                "ticket_id": "TKT-2026-0412",
+                "ticket_version": 1,
+                "net_bushels": 1441.07,
+                "unit": "bu",
+                "price_per_bushel": 4.12,
+                "gross_amount": 5937.21,
+                "drying_charge": 86.46,
+                "net_amount": 5850.75,
+                "currency": "USD",
+                "status": "FINAL",
+                "predecessor_settlement_version": null,
+                "issued_at": "2026-10-12T14:00:00Z",
+                "validation_state": "VALID",
+                "exception_flags": [],
+                "received_at": "2026-10-12T14:05:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string or null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_scale_ticket",
+      "goal": "Receive an Argenta Elevator scale_ticket payload as the authoritative settlement weight and moisture evidence for one load.",
+      "behavior": "Accepts the exact flat scale_ticket wire as top-level arguments and appends one immutable version; the highest received ticket_version for ticket_id is current and a lower new version is stored as history. Refuses malformed, out-of-range or wrong-precision values, wrong grower, future weighed_at, exact duplicates, same-version collisions, version 1 not FINAL or with non-null predecessor, later versions whose predecessor is not ticket_version minus 1, later status not CORRECTED or VOID, a correction changing ticket_id, appointment_id, lot_id, commodity or weighed_at when the predecessor is held, or any version higher than a current VOID. Stores well-formed arithmetic, appointment, predecessor and identity defects verbatim as validation_state EXCEPTION with flags. A new current version re-evaluates and degrades every settlement version citing that ticket_id. Returns the stored version with all wire fields plus validation_state, exception_flags, received_at and current_version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Elevator-minted ticket identifier, echoed verbatim and immutable.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number at least 1; the highest received version becomes current.",
+          "name": "ticket_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Appointment identifier the ticket cites; no appointment version is inferred.",
+          "name": "appointment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be GRW-0142.",
+          "name": "grower_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque elevator-minted lot identifier, echoed verbatim.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be YELLOW_CORN.",
+          "name": "commodity",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer pounds on the scale.",
+          "name": "gross_weight_lb",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer pounds of the empty truck.",
+          "name": "tare_weight_lb",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer pounds of grain; checked against gross minus tare.",
+          "name": "net_weight_lb",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "US bushels of 56 lb shelled corn, two decimals; checked against weight/56.",
+          "name": "net_bushels",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Moisture percent 0-100 with one decimal.",
+          "name": "moisture_percent",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Test weight lb/bu with one decimal.",
+          "name": "test_weight_lb_bu",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL on version 1; CORRECTED or VOID on later versions.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null only on version 1; later versions must name ticket_version minus 1.",
+          "nullable": true,
+          "name": "predecessor_ticket_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 custody instant, not later than the current time.",
+          "format": "date-time",
+          "name": "weighed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket_id": "TKT-2026-0412",
+            "ticket_version": 1,
+            "appointment_id": "APT-2026-0087",
+            "grower_id": "GRW-0142",
+            "lot_id": "LOT-2026-0451",
+            "commodity": "YELLOW_CORN",
+            "gross_weight_lb": 112840,
+            "tare_weight_lb": 32140,
+            "net_weight_lb": 80700,
+            "net_bushels": 1441.07,
+            "moisture_percent": 15.8,
+            "test_weight_lb_bu": 56.4,
+            "status": "FINAL",
+            "predecessor_ticket_version": null,
+            "weighed_at": "2026-10-06T14:22:00Z",
+            "validation_state": "VALID",
+            "exception_flags": [],
+            "received_at": "2026-10-06T14:25:00Z",
+            "current_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "duplicate_ticket_version",
+              "message": "Ticket TKT-2026-0412 version 1 is already held with identical content.",
+              "field": "ticket_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_settlement_statement",
+      "goal": "Receive an Argenta Elevator settlement_statement payload so HollisFarm can reconcile the exact scale-ticket version, drying charge and payment amount.",
+      "behavior": "Accepts the exact flat settlement_statement wire as top-level arguments and appends one immutable version; the highest settlement_version is current. Refuses malformed, out-of-range or wrong-precision values, wrong grower, future issued_at, exact duplicates, same-version collisions, version 1 not FINAL or with non-null predecessor, later versions whose predecessor is not settlement_version minus 1, later status not CORRECTED or VOID, a correction changing settlement_id, grower_id or ticket_id when the predecessor is held, or any version higher than a current VOID. Validates the cited ticket version exists and is current, non-VOID and VALID; net_bushels equals that ticket version's net_bushels; gross_amount equals the cited ticket net_bushels times price_per_bushel rounded half-up to cents; net_amount equals gross_amount minus drying_charge. Stores well-formed arithmetic, ticket-link, predecessor or non-increasing issued_at defects verbatim as validation_state EXCEPTION with flags; a corrected settlement may name a different ticket_version. Returns the stored version with all wire fields plus validation_state, exception_flags, received_at and current_version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Elevator-minted settlement identifier, echoed verbatim and immutable.",
+          "name": "settlement_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number at least 1; the highest received version is current.",
+          "name": "settlement_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be GRW-0142.",
+          "name": "grower_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Scale ticket identifier paid; immutable across versions.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact scale-ticket version this statement relies on.",
+          "name": "ticket_version",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "US bushels with two decimals; checked against the cited ticket version.",
+          "name": "net_bushels",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Literal bu.",
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD per bushel with two decimals.",
+          "name": "price_per_bushel",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD with two decimals; checked against bushels times price.",
+          "name": "gross_amount",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD with two decimals copied from the elevator statement, never recomputed here.",
+          "name": "drying_charge",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD with two decimals; checked against gross amount minus drying charge.",
+          "name": "net_amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Literal USD.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL on version 1; CORRECTED or VOID on later versions.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null only on version 1; later versions must name settlement_version minus 1.",
+          "nullable": true,
+          "name": "predecessor_settlement_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 issuance instant, not later than the current time and not earlier than weighed_at of the exact ticket version cited.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_id": "SET-2026-0311",
+            "settlement_version": 1,
+            "grower_id": "GRW-0142",
+            "ticket_id": "TKT-2026-0412",
+            "ticket_version": 1,
+            "net_bushels": 1441.07,
+            "unit": "bu",
+            "price_per_bushel": 4.12,
+            "gross_amount": 5937.21,
+            "drying_charge": 86.46,
+            "net_amount": 5850.75,
+            "currency": "USD",
+            "status": "FINAL",
+            "predecessor_settlement_version": null,
+            "issued_at": "2026-10-12T14:00:00Z",
+            "validation_state": "VALID",
+            "exception_flags": [],
+            "received_at": "2026-10-12T14:05:00Z",
+            "current_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "duplicate_settlement_version",
+              "message": "Settlement SET-2026-0311 version 1 is already held with identical content.",
+              "field": "settlement_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_appointments",
+      "goal": "Find current appointment versions by delivery date, status or truck so the operator can plan corrections and withdrawals.",
+      "behavior": "Lists the current highest exported version of every held appointment, optionally filtered by exact delivery_date, status or truck_id. Returns items; each item is the current wire object plus ticket_ids citing the appointment. Withdrawn current appointments remain readable. No pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional America/Chicago date filter YYYY-MM-DD on the current version.",
+          "nullable": true,
+          "name": "delivery_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter SCHEDULED or WITHDRAWN.",
+          "enum": [
+            "SCHEDULED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional local truck identifier filter on the current version.",
+          "nullable": true,
+          "name": "truck_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "appointment_id": "APT-2026-0087",
+                "appointment_version": 1,
+                "grower_id": "GRW-0142",
+                "commodity": "YELLOW_CORN",
+                "estimated_bushels": 980.0,
+                "unit": "bu",
+                "delivery_date": "2026-10-06",
+                "window": "AM",
+                "truck_id": "TRK-HF-04",
+                "status": "SCHEDULED",
+                "predecessor_appointment_version": null,
+                "ticket_ids": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string or null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_fields",
+      "goal": "Discover local field identifiers and active status before assigning a delivered load to a field.",
+      "behavior": "Lists all local fields with field_id, name, crop_year and active status. No filters or pagination.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "field_id": "FIELD-NORTH-80",
+                "name": "North 80",
+                "crop_year": 2026,
+                "active": true
+              },
+              {
+                "field_id": "FIELD-RIVER-40",
+                "name": "River Bottom 40",
+                "crop_year": 2026,
+                "active": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string or null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_scale_tickets",
+      "goal": "Find received scale tickets by appointment, lot, status or weighing date for reconciliation and load-origin assignment.",
+      "behavior": "Lists the current version of each held scale ticket, optionally filtered by appointment_id, lot_id, status or weighed_on, where weighed_on is the America/Chicago calendar date of weighed_at. Each item retains every wire field plus validation_state, exception_flags, received_at and assigned field_id or null. Voided current tickets remain readable. No pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional appointment identifier filter.",
+          "nullable": true,
+          "name": "appointment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional elevator lot identifier filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional current-version filter FINAL, CORRECTED or VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional America/Chicago date filter YYYY-MM-DD on weighed_at.",
+          "nullable": true,
+          "name": "weighed_on",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "ticket_id": "TKT-2026-0412",
+                "ticket_version": 1,
+                "appointment_id": "APT-2026-0087",
+                "grower_id": "GRW-0142",
+                "lot_id": "LOT-2026-0451",
+                "commodity": "YELLOW_CORN",
+                "gross_weight_lb": 112840,
+                "tare_weight_lb": 32140,
+                "net_weight_lb": 80700,
+                "net_bushels": 1441.07,
+                "moisture_percent": 15.8,
+                "test_weight_lb_bu": 56.4,
+                "status": "FINAL",
+                "predecessor_ticket_version": null,
+                "weighed_at": "2026-10-06T14:22:00Z",
+                "validation_state": "VALID",
+                "exception_flags": [],
+                "received_at": "2026-10-06T14:25:00Z",
+                "field_id": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string or null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_settlement_payments",
+      "goal": "Find local settlement payments by settlement, status or received-date range for reconciliation and audit.",
+      "behavior": "Lists payment records optionally filtered by settlement_id, status, received_from and received_to, where the date filters are inclusive America/Chicago dates on received_on. Returns items with every payment field; VOIDED payments remain readable. No pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional settlement identifier filter.",
+          "nullable": true,
+          "name": "settlement_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter POSTED or VOIDED.",
+          "enum": [
+            "POSTED",
+            "VOIDED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional inclusive America/Chicago start date YYYY-MM-DD on received_on.",
+          "nullable": true,
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional inclusive America/Chicago end date YYYY-MM-DD on received_on.",
+          "nullable": true,
+          "name": "received_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "payment_id": "PAY-2026-0001",
+                "settlement_id": "SET-2026-0311",
+                "settlement_version_at_payment": 1,
+                "amount": 1000.0,
+                "received_on": "2026-10-13",
+                "method": "ACH",
+                "reference": "ACH-884120",
+                "status": "POSTED",
+                "voided_at": null,
+                "void_reason": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string or null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_settlement_statements",
+      "goal": "Find received settlement statements by ticket, status or issuance date for payment reconciliation.",
+      "behavior": "Lists current settlement versions, optionally filtered by ticket_id, status or issued_on, where issued_on is the America/Chicago date of issued_at. Each item retains every wire field plus validation_state, exception_flags, received_at, ticket_current_version, ticket_status, paid_to_date, balance_due and refund_due. paid_to_date sums POSTED payments for settlement_id; for a non-VOID current settlement balance_due is net_amount minus paid_to_date, with a negative value meaning overpayment, and refund_due is 0.00; for a VOID current settlement balance_due is 0.00 and refund_due is paid_to_date. Voided settlements remain readable. No pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional scale-ticket identifier filter.",
+          "nullable": true,
+          "name": "ticket_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional current-version filter FINAL, CORRECTED or VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional America/Chicago date filter YYYY-MM-DD on issued_at.",
+          "nullable": true,
+          "name": "issued_on",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "settlement_id": "SET-2026-0311",
+                "settlement_version": 1,
+                "grower_id": "GRW-0142",
+                "ticket_id": "TKT-2026-0412",
+                "ticket_version": 1,
+                "net_bushels": 1441.07,
+                "unit": "bu",
+                "price_per_bushel": 4.12,
+                "gross_amount": 5937.21,
+                "drying_charge": 86.46,
+                "net_amount": 5850.75,
+                "currency": "USD",
+                "status": "FINAL",
+                "predecessor_settlement_version": null,
+                "issued_at": "2026-10-12T14:00:00Z",
+                "validation_state": "VALID",
+                "exception_flags": [],
+                "received_at": "2026-10-12T14:05:00Z",
+                "ticket_current_version": 1,
+                "ticket_status": "FINAL",
+                "paid_to_date": 0.0,
+                "balance_due": 5850.75,
+                "refund_due": 0.0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string or null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_trucks",
+      "goal": "Discover local truck identifiers and active status before creating or correcting a delivery appointment.",
+      "behavior": "Lists all local trucks with truck_id, description and active status. No filters or pagination.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "truck_id": "TRK-HF-04",
+                "description": "Peterbilt 389 / Wilson hopper",
+                "active": true
+              },
+              {
+                "truck_id": "TRK-HF-01",
+                "description": "Inactive spare",
+                "active": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string or null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_settlement_payment",
+      "goal": "Record money actually received against the current settlement version, checking currentness, validation and remaining balance.",
+      "behavior": "Requires settlement_id and settlement_version equal to the current version; current settlement status not VOID; current settlement validation_state VALID; and the cited ticket version current, non-VOID and VALID. received_on is an America/Chicago date not before the settlement issued_at date and not after current_time's Chicago date. amount must be greater than zero with two decimals, and total POSTED payments for the settlement_id plus amount may not exceed the current net_amount. Mints payment_id PAY-2026-#### and stores a POSTED payment. Refusal leaves all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Settlement identifier being paid.",
+          "name": "settlement_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Must equal the current settlement_version at call time.",
+          "name": "settlement_version",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD amount greater than zero with two decimals.",
+          "name": "amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago date YYYY-MM-DD the money was received; not before the settlement issue date and not after today.",
+          "name": "received_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CHECK, ACH or WIRE.",
+          "enum": [
+            "CHECK",
+            "ACH",
+            "WIRE"
+          ],
+          "name": "method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Check number, ACH trace or wire reference.",
+          "name": "reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_id": "PAY-2026-0001",
+            "settlement_id": "SET-2026-0311",
+            "settlement_version_at_payment": 1,
+            "amount": 1000.0,
+            "received_on": "2026-10-13",
+            "method": "ACH",
+            "reference": "ACH-884120",
+            "status": "POSTED",
+            "voided_at": null,
+            "void_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "overpayment",
+              "message": "Payment exceeds the current settlement balance.",
+              "field": "amount"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_field",
+      "goal": "Create or update a local field record used when assigning delivered loads to Hollis Farm land.",
+      "behavior": "Creates or updates the field identified by field_id. active false deactivates the field rather than deleting it; existing LoadOrigin links remain readable, but inactive fields cannot receive new or replacement assignments until reactivated. Returns the stored field.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local field identifier such as FIELD-NORTH-80.",
+          "name": "field_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human-readable field name such as North 80.",
+          "name": "name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Production year, 2026 for the opening rows.",
+          "name": "crop_year",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the field may receive a new or replacement load origin; false deactivates the field without deleting it.",
+          "name": "active",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "field_id": "FIELD-NORTH-80",
+            "name": "North 80",
+            "crop_year": 2026,
+            "active": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string or null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_truck",
+      "goal": "Create or update a local truck record used when drafting and exporting delivery appointments.",
+      "behavior": "Creates or updates the truck identified by truck_id. active false deactivates the truck rather than deleting it; an inactive truck cannot be used by a new or corrected appointment export, while historical appointments and tickets remain readable. Returns the stored truck.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local truck identifier such as TRK-HF-04.",
+          "name": "truck_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human-readable truck description.",
+          "name": "description",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the truck may be used by a new or corrected appointment; false deactivates the truck without deleting it.",
+          "name": "active",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "truck_id": "TRK-HF-04",
+            "description": "Peterbilt 389 / Wilson hopper",
+            "active": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string or null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_appointment_draft",
+      "goal": "Change the proposed wire fields of an active NEW or CORRECTION draft before export.",
+      "behavior": "Updates an ACTIVE NEW or CORRECTION draft. Omitted fields remain unchanged; supplied delivery_date, window, truck_id and estimated_bushels are validated as in create_appointment_draft. WITHDRAWAL drafts, EXPORTED drafts, unknown drafts and deleted drafts cannot be updated. Returns the updated draft with a new updated_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier returned by create_appointment_draft.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New America/Chicago date YYYY-MM-DD on or after today; omit to keep the current draft value.",
+          "nullable": true,
+          "name": "delivery_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "New AM or PM window; omit to keep the current draft value.",
+          "enum": [
+            "AM",
+            "PM"
+          ],
+          "nullable": true,
+          "name": "window",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "New active local truck identifier; omit to keep the current draft value.",
+          "nullable": true,
+          "name": "truck_id",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "New positive US bushel estimate; omit to keep the current draft value.",
+          "nullable": true,
+          "name": "estimated_bushels",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DFT-2026-0001",
+            "appointment_id": null,
+            "mode": "NEW",
+            "base_version": null,
+            "delivery_date": "2026-10-08",
+            "window": "PM",
+            "truck_id": "TRK-HF-02",
+            "estimated_bushels": 1000.0,
+            "status": "ACTIVE",
+            "created_at": "2026-10-05T13:05:00Z",
+            "updated_at": "2026-10-05T13:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string or null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_settlement_payment",
+      "goal": "Correct a posted payment by voiding it without deleting the original evidence so a replacement payment can be recorded.",
+      "behavior": "Voids one POSTED payment by setting status VOIDED, voided_at to current_time and the supplied void_reason. Refuses unknown or already VOIDED payments. Returns the updated payment; the payment remains readable through list_settlement_payments and get_settlement_statement.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local PAY-2026-#### identifier to void.",
+          "name": "payment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-empty reason retained on the voided payment.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_id": "PAY-2026-0001",
+            "settlement_id": "SET-2026-0311",
+            "settlement_version_at_payment": 1,
+            "amount": 1000.0,
+            "received_on": "2026-10-13",
+            "method": "ACH",
+            "reference": "ACH-884120",
+            "status": "VOIDED",
+            "voided_at": "2026-10-14T15:00:00Z",
+            "void_reason": "Incorrect ACH trace"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "string",
+              "message": "string",
+              "field": "string or null"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

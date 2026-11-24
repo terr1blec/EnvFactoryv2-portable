@@ -84,21 +84,6 @@ def multi_turn_checker(
     return {"valid": True}
 
 
-def multi_turn_irrelevance_checker(
-    multi_turn_model_result_list_decoded: list[list[list[str]]],
-    multi_turn_ground_truth_list: list[list[str]],
-) -> dict:
-    for turn_index, single_turn_ground_truth_list in enumerate(multi_turn_ground_truth_list):
-        if not single_turn_ground_truth_list and not is_empty_execute_response(multi_turn_model_result_list_decoded[turn_index]):
-            return {
-                "valid": False,
-                "error_message": f"Model outputs valid function calls when it should not for turn {turn_index}.",
-                "error_type": "multi_turn:irrelevance_error:decoder_success",
-                "details": {"model response decoded": multi_turn_model_result_list_decoded[turn_index]},
-            }
-    return {"valid": True}
-
-
 def state_checker(model_instances: dict, ground_truth_instances: dict):
     for class_name, ground_truth_instance in ground_truth_instances.items():
         valid, differences = _compare_instances(model_instances[class_name], ground_truth_instance)

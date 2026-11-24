@@ -1,0 +1,1770 @@
+{
+  "name": "SnakeRiverSecureLogistics",
+  "description": "Sealed-custody transport console for a Boise secure logistics dispatch supervisor: imports Treasure Valley Health pickup requests, plans vehicle/driver/seal dispatch, records dock pickup and delivery custody evidence, and exports versioned pickup receipts to the hospital and delivery confirmations to the ITAD facility.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PickupRequestVersion",
+      "role": "Verbatim preserved versions of Treasure Valley Health's pickup_request wire; the sole authority for the pickup obligation, the authorized site SITE-TVH-01, the authorized asset classes, the data classification and the special handling.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_pickup_request, one row per business ID plus version; the highest version is current and older or superseded versions stay readable. Read by list_pickup_requests and get_transport_status; consumed by schedule_pickup, update_pickup_schedule, record_pickup_custody and export_pickup_receipt.",
+      "fields": [
+        {
+          "name": "pickup_request_id",
+          "type": "string",
+          "description": "Wire business ID fixed for the pickup request, e.g. PU-2026-0412; preserved verbatim."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Wire version starting at 1; the highest version for the business ID is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null for version 1, otherwise the immediately previous version of the same business ID."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the hospital submitted the request; floor for pickup times and service dates."
+        },
+        {
+          "name": "requested_pickup_date",
+          "type": "string",
+          "description": "Calendar date in America/Boise the hospital asked for; compared against the scheduled service_date."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Authorized pickup site; must be a known site reference row (SITE-TVH-01 in this cycle)."
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "Display name that must equal the referenced site's display name."
+        },
+        {
+          "name": "contact_name",
+          "type": "string",
+          "description": "Hospital release contact for the pickup, the person accountable for the media movement."
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Hospital release contact phone as received."
+        },
+        {
+          "name": "asset_count",
+          "type": "integer",
+          "description": "Requested asset quantity; informational only, never used as the physical counted quantity."
+        },
+        {
+          "name": "asset_classes",
+          "type": "array",
+          "description": "Non-empty subset of LAPTOP, DESKTOP, SERVER, NETWORK; any other value refuses the import."
+        },
+        {
+          "name": "data_classification",
+          "type": "string",
+          "description": "PHI, PII or PUBLIC; PHI requires a driver with secure-transport clearance valid on the service date."
+        },
+        {
+          "name": "special_handling",
+          "type": "string",
+          "description": "SEALED_CONTAINER or STANDARD; SEALED_CONTAINER requires a sealed-cargo vehicle and at least one issued seal."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REQUESTED or CANCELLED; a current CANCELLED version blocks new scheduling."
+        }
+      ]
+    },
+    {
+      "name": "PickupSchedule",
+      "role": "Local dispatch decision for one received request version: reserves the sealed-cargo vehicle, a cleared driver, the local service window, the container count and the pre-numbered seals.",
+      "visibility": "direct",
+      "lifecycle": "Created by schedule_pickup (status PLANNED), amended by update_pickup_schedule, released by cancel_pickup_schedule (PLANNED to CANCELLED, seals freed) and closed by record_pickup_custody (PLANNED to EXECUTED). Read back only through get_transport_status.",
+      "fields": [
+        {
+          "name": "schedule_id",
+          "type": "string",
+          "description": "Local dispatch ID, e.g. SCH-2026-0412-01; next schedule for the same request increments the suffix."
+        },
+        {
+          "name": "pickup_request_id",
+          "type": "string",
+          "description": "Wire business ID of the request being serviced."
+        },
+        {
+          "name": "pickup_request_version",
+          "type": "integer",
+          "description": "Request version the plan was built against; must still be the request's current version when custody is recorded."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "America/Boise calendar date of the planned pickup; the recorded pickup must fall on this local date."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "Local 24-hour HH:MM start of the pickup window in America/Boise."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "Local 24-hour HH:MM end of the pickup window; must be later than window_start."
+        },
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "description": "Assigned vehicle reference ID; must be sealed-cargo capable for SEALED_CONTAINER requests."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Assigned driver reference ID; PHI requests need clearance_expires_at on or after service_date."
+        },
+        {
+          "name": "crew_names",
+          "type": "array",
+          "description": "Additional crew member names on the run; may be empty."
+        },
+        {
+          "name": "container_count",
+          "type": "integer",
+          "description": "Number of containers planned for the load, at least 1."
+        },
+        {
+          "name": "seal_ids",
+          "type": "array",
+          "description": "Pre-numbered seals issued to this schedule; non-empty when special_handling is SEALED_CONTAINER."
+        },
+        {
+          "name": "window_exception",
+          "type": "boolean",
+          "description": "Derived at create and re-plan: true when service_date differs from the cited request version's requested_pickup_date, so out-of-window service is recorded rather than silent."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PLANNED, CANCELLED or EXECUTED."
+        }
+      ]
+    },
+    {
+      "name": "PickupCustody",
+      "role": "Append-only dock evidence taken at SITE-TVH-01: what quantity was counted, under which seal, with which hospital releaser, at what UTC instant.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 created by record_pickup_custody; further versions appended by correct_pickup_custody (state RECORDED); export_pickup_receipt marks the current version EXPORTED and builds the pickup receipt from it. Read through get_transport_status.",
+      "fields": [
+        {
+          "name": "custody_id",
+          "type": "string",
+          "description": "Local custody ID, e.g. PC-2026-0412-01; versions of one custody share the ID."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Local append-only version starting at 1; highest version is current evidence."
+        },
+        {
+          "name": "schedule_id",
+          "type": "string",
+          "description": "Schedule whose execution produced this evidence."
+        },
+        {
+          "name": "pickup_request_id",
+          "type": "string",
+          "description": "Request business ID the custody belongs to."
+        },
+        {
+          "name": "pickup_request_version",
+          "type": "integer",
+          "description": "Request version in force when custody was recorded."
+        },
+        {
+          "name": "picked_up_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant of physical pickup; local date must equal the schedule service_date and it cannot be after current_time."
+        },
+        {
+          "name": "asset_count",
+          "type": "integer",
+          "description": "Quantity actually counted at the dock, not the request header count."
+        },
+        {
+          "name": "container_count",
+          "type": "integer",
+          "description": "Containers actually handed over, at least 1."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "The sealing seal number recorded at application; must be a seal issued to this schedule or an available stock seal taken for the correction."
+        },
+        {
+          "name": "seal_intact",
+          "type": "boolean",
+          "description": "Whether the applied or found seal was undamaged; false means the seal is retired and a delivery exception note becomes mandatory."
+        },
+        {
+          "name": "released_by_name",
+          "type": "string",
+          "description": "Name of the hospital person who released the assets."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "RECORDED or EXPORTED; EXPORTED means the current version is already reflected in a current pickup receipt version."
+        }
+      ]
+    },
+    {
+      "name": "PickupReceipt",
+      "role": "Outbound versioned pickup_receipt wire exported to Treasure Valley Health; evidences physical custody only and never sanitization, destruction or payment.",
+      "visibility": "direct",
+      "lifecycle": "Created and versioned by export_pickup_receipt (first version PICKED_UP, next same-ID version for seal or time-of-day corrections, VOID plus a new business ID for a subject change) and terminated by void_pickup_receipt; every version is read by list_pickup_receipts and get_transport_status.",
+      "fields": [
+        {
+          "name": "pickup_receipt_id",
+          "type": "string",
+          "description": "Wire business ID, e.g. PR-2026-0412; a corrected subject gets a new ID with an -R suffix."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Wire version starting at 1; highest version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null for version 1, otherwise the immediately previous version of the same ID."
+        },
+        {
+          "name": "pickup_request_id",
+          "type": "string",
+          "description": "Request business ID this receipt answers."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Pickup site; always SITE-TVH-01 for a valid receipt."
+        },
+        {
+          "name": "picked_up_at",
+          "type": "string",
+          "description": "ISO 8601 UTC pickup instant copied from the custody version."
+        },
+        {
+          "name": "asset_count",
+          "type": "integer",
+          "description": "Counted quantity copied from the custody version."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Seal applied at pickup, copied from the custody version."
+        },
+        {
+          "name": "seal_intact",
+          "type": "boolean",
+          "description": "Seal intactness at pickup, copied from the custody version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PICKED_UP or VOID; a VOID version carries the same values as the version it withdraws."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryCustody",
+      "role": "Append-only dock evidence taken at SITE-BAR-02: observed seal and intactness, handed-over count, condition, exception note and receiving party.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 created by record_delivery_custody; further versions appended by correct_delivery_custody (state RECORDED); export_delivery_confirmation marks the current version EXPORTED. Read through get_transport_status.",
+      "fields": [
+        {
+          "name": "delivery_custody_id",
+          "type": "string",
+          "description": "Local custody ID, e.g. DC-2026-0412-01; versions share the ID."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Local append-only version starting at 1."
+        },
+        {
+          "name": "pickup_request_id",
+          "type": "string",
+          "description": "Request business ID whose pickup this delivery follows."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant of receipt at SITE-BAR-02; not before the pickup instant or after current_time."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Seal number observed at destination before opening."
+        },
+        {
+          "name": "seal_intact",
+          "type": "boolean",
+          "description": "Whether the observed seal was undamaged."
+        },
+        {
+          "name": "asset_count",
+          "type": "integer",
+          "description": "Quantity actually handed over at the ITAD dock."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "INTACT, DAMAGED or MISSING."
+        },
+        {
+          "name": "exception_note",
+          "type": "string",
+          "description": "Null means no delivery exception; required non-empty when the seal is not intact, condition is not INTACT, or the observed seal differs from the applied seal."
+        },
+        {
+          "name": "received_by_name",
+          "type": "string",
+          "description": "Name of the ITAD person who signed for the load."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "RECORDED or EXPORTED."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryConfirmation",
+      "role": "Outbound versioned delivery_confirmation wire exported to Boise Asset Recovery; evidences receipt at SITE-BAR-02 only and never sanitization, destruction or payment.",
+      "visibility": "direct",
+      "lifecycle": "Created and versioned by export_delivery_confirmation and terminated by void_delivery_confirmation; it always cites the current PICKED_UP pickup receipt and must be voided before that receipt can be voided or replaced. Every version is read by list_delivery_confirmations and get_transport_status.",
+      "fields": [
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Wire business ID, e.g. DEL-2026-0412; a corrected subject gets a new ID with an -R suffix."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Wire version starting at 1; highest version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null for version 1, otherwise the immediately previous version of the same ID."
+        },
+        {
+          "name": "pickup_request_id",
+          "type": "string",
+          "description": "Request business ID the delivery belongs to."
+        },
+        {
+          "name": "pickup_receipt_id",
+          "type": "string",
+          "description": "Business ID of the current PICKED_UP pickup receipt; the wire carries no receipt version, currentness is the highest version of that ID."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO 8601 UTC receipt instant copied from the delivery custody version."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Delivery site; always SITE-BAR-02."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Seal number observed at destination."
+        },
+        {
+          "name": "seal_intact",
+          "type": "boolean",
+          "description": "Seal intactness at destination."
+        },
+        {
+          "name": "asset_count",
+          "type": "integer",
+          "description": "Handed-over quantity; may not exceed the receipted count."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "INTACT, DAMAGED or MISSING."
+        },
+        {
+          "name": "exception_note",
+          "type": "string",
+          "description": "Null means no delivery exception."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED or VOID."
+        }
+      ]
+    },
+    {
+      "name": "Seal",
+      "role": "Pre-numbered single-use tamper-evident seal stock reconciled across issue, application and retirement.",
+      "visibility": "direct",
+      "lifecycle": "Stock rows ship AVAILABLE; schedule_pickup and update_pickup_schedule issue them (ISSUED) and release removed or cancelled ones (AVAILABLE); record_pickup_custody applies the sealing seal (APPLIED, or RETIRED when recorded not intact); correct_pickup_custody frees an intact mistaken seal back to AVAILABLE and never revives a RETIRED one. Listed by list_reference_data.",
+      "fields": [
+        {
+          "name": "seal_id",
+          "type": "string",
+          "description": "Pre-numbered seal identifier, e.g. SEAL-88421."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "AVAILABLE, ISSUED, APPLIED or RETIRED; only AVAILABLE seals may be newly issued."
+        },
+        {
+          "name": "assigned_schedule_id",
+          "type": "string",
+          "description": "Schedule the seal is issued or applied to, null when AVAILABLE or RETIRED."
+        }
+      ]
+    },
+    {
+      "name": "TransportResource",
+      "role": "Local reference rows for the two worked sites, the sealed-cargo vehicles and the cleared drivers that scheduling must validate against.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data, read by list_reference_data and consumed by schedule_pickup, update_pickup_schedule and the delivery/export checks; never created or edited by any tool.",
+      "fields": [
+        {
+          "name": "resource_id",
+          "type": "string",
+          "description": "SITE-TVH-01, SITE-BAR-02, VEH-SR-0x or DRV-0x."
+        },
+        {
+          "name": "resource_type",
+          "type": "string",
+          "description": "SITE, VEHICLE or DRIVER; selects which of the following fields are populated."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Legal or operational name; for sites it must match the wire site_name."
+        },
+        {
+          "name": "site_role",
+          "type": "string",
+          "description": "HOSPITAL_LOADING for SITE-TVH-01, ITAD_FACILITY for SITE-BAR-02; null for vehicles and drivers."
+        },
+        {
+          "name": "sealed_cargo",
+          "type": "boolean",
+          "description": "Vehicle capability; true when the unit has a lockable sealed cargo bay. Null for sites and drivers."
+        },
+        {
+          "name": "clearance_expires_at",
+          "type": "string",
+          "description": "Driver secure-transport clearance expiry date in America/Boise; null for sites and vehicles. A date before the service_date disqualifies the driver for PHI loads."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_pickup_schedule",
+      "goal": "Release a planned run and its reserved seals before pickup when the hospital cancels or the dispatch cannot be executed.",
+      "behavior": "Requires a PLANNED schedule; refuses schedule_executed once custody exists and schedule_cancelled when already cancelled. Sets status CANCELLED, returns every seal it holds to AVAILABLE with assigned_schedule_id null, frees the vehicle and driver for that service date, and returns the cancelled schedule. Custody and wire records are untouched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "PLANNED schedule to release, from get_transport_status.",
+          "name": "schedule_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schedule_id": "SCH-2026-0412-01",
+            "pickup_request_id": "PU-2026-0412",
+            "pickup_request_version": 1,
+            "service_date": "2026-05-04",
+            "window_start": "08:00",
+            "window_end": "11:00",
+            "vehicle_id": "VEH-SR-01",
+            "driver_id": "DRV-01",
+            "crew_names": [
+              "Marcus Webb"
+            ],
+            "container_count": 1,
+            "seal_ids": [],
+            "window_exception": false,
+            "status": "CANCELLED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "schedule_executed",
+              "message": "schedule SCH-2026-0412-01 already has pickup custody recorded",
+              "field": "schedule_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_delivery_custody",
+      "goal": "Replace wrong delivery dock evidence with a new custody version so a corrected delivery confirmation can be exported.",
+      "behavior": "Requires an existing delivery custody record and re-runs the record_delivery_custody checks (received_at not before the pickup instant, not after current_time, exception_note required for a broken or mismatched seal or a non-INTACT condition). Appends the next custody version with the supplied full value set, state RECORDED, keeping earlier versions; allowed after an earlier version was exported, in which case the current delivery confirmation stays current until export_delivery_confirmation runs again. Returns the new custody version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery custody record to correct, from get_transport_status.",
+          "name": "delivery_custody_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected ISO 8601 UTC receipt instant.",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected observed seal number.",
+          "name": "seal_number",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Corrected seal intactness.",
+          "name": "seal_intact",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected handed-over quantity.",
+          "name": "asset_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INTACT, DAMAGED or MISSING.",
+          "enum": [
+            "INTACT",
+            "DAMAGED",
+            "MISSING"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected exception note, or null when there is no exception.",
+          "nullable": true,
+          "name": "exception_note",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected receiving party name.",
+          "name": "received_by_name",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_custody_id": "DC-2026-0412-01",
+            "version": 2,
+            "pickup_request_id": "PU-2026-0412",
+            "received_at": "2026-05-04T18:42:00Z",
+            "seal_number": "SEAL-88421",
+            "seal_intact": true,
+            "asset_count": 2,
+            "condition": "MISSING",
+            "exception_note": "One laptop not in the container at opening; carrier and ITAD reconciled against manifest",
+            "received_by_name": "Dana Whitlock",
+            "state": "RECORDED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "received_before_pickup",
+              "message": "received_at 2026-05-04T14:00:00Z precedes pickup at 2026-05-04T15:10:00Z",
+              "field": "received_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_pickup_custody",
+      "goal": "Replace wrong dock evidence (mistyped seal, wrong releaser, wrong counted quantity or instant) with a new custody version so known-wrong values are never exported.",
+      "behavior": "Requires an existing custody record and re-runs the record_pickup_custody validations against the schedule (local date equals service_date, picked_up_at not after current_time and not before the request submission). Appends the next custody version with the supplied full value set, state RECORDED; all earlier versions stay stored. Seal effects: a previously recorded seal that was intact and is replaced returns to AVAILABLE; one recorded not intact stays RETIRED; the new seal_number must be a seal issued to this schedule or an AVAILABLE stock seal, which is then issued and applied (RETIRED when the new seal_intact is false). Applies even after an earlier version was exported: the current pickup receipt stays current until export_pickup_receipt runs again. Returns the new custody version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Custody record to correct, from get_transport_status.",
+          "name": "custody_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected ISO 8601 UTC pickup instant.",
+          "name": "picked_up_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected counted quantity.",
+          "name": "asset_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected container count, at least 1.",
+          "name": "container_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected sealing seal number.",
+          "name": "seal_number",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Corrected seal intactness.",
+          "name": "seal_intact",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected hospital releaser name.",
+          "name": "released_by_name",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "custody_id": "PC-2026-0412-01",
+            "version": 2,
+            "schedule_id": "SCH-2026-0412-01",
+            "pickup_request_id": "PU-2026-0412",
+            "pickup_request_version": 1,
+            "picked_up_at": "2026-05-04T15:10:00Z",
+            "asset_count": 3,
+            "container_count": 1,
+            "seal_number": "SEAL-88420",
+            "seal_intact": true,
+            "released_by_name": "Riley Chen",
+            "state": "RECORDED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "outside_service_date",
+              "message": "picked_up_at local date 2026-05-05 does not match schedule service_date 2026-05-04",
+              "field": "picked_up_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_delivery_confirmation",
+      "goal": "Produce the delivery_confirmation wire for Boise Asset Recovery from the current delivery custody, citing the current pickup receipt, including same-ID corrections and void-and-reissue.",
+      "behavior": "Requires the current delivery custody version and a current PICKED_UP pickup receipt for the same pickup_request_id (receipt_required when none, receipt_void when the current receipt version is VOID). Refuses received_before_receipt when received_at precedes that receipt's picked_up_at, count_exceeds_receipt when the handed-over count exceeds the receipted count, seal_mismatch when the observed seal differs from the receipted seal without seal_intact false and a non-null exception_note, and exception_note_required for a broken seal or non-INTACT condition without a note. Builds site_id SITE-BAR-02 and pickup_receipt_id from the receipt. With no corrects_delivery_id it refuses confirmation_exists if a current DELIVERED confirmation already exists for the request and otherwise creates a new delivery_id at version 1 DELIVERED. With corrects_delivery_id it requires the current DELIVERED version of the same request (confirmation_void, subject_mismatch) and equal values are refused as no_change; a change of received_at America/Boise local date or of asset_count voids the old business ID and issues a new -R business ID, while seal number, intactness, condition or time-of-day corrections keep the business ID at version+1 with supersedes_version = previous. Marks the custody version EXPORTED and returns the new wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery custody record whose current version is the evidence.",
+          "name": "delivery_custody_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current DELIVERED confirmation business ID being corrected or replaced; omit to issue a confirmation when none is current.",
+          "nullable": true,
+          "name": "corrects_delivery_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DEL-2026-0412",
+            "version": 1,
+            "supersedes_version": null,
+            "pickup_request_id": "PU-2026-0412",
+            "pickup_receipt_id": "PR-2026-0412",
+            "received_at": "2026-05-04T18:42:00Z",
+            "site_id": "SITE-BAR-02",
+            "seal_number": "SEAL-88421",
+            "seal_intact": true,
+            "asset_count": 3,
+            "condition": "INTACT",
+            "exception_note": null,
+            "status": "DELIVERED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "receipt_required",
+              "message": "no current PICKED_UP pickup receipt exists for PU-2026-0412; export the pickup receipt first",
+              "field": "delivery_custody_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_pickup_receipt",
+      "goal": "Produce the pickup_receipt wire for Treasure Valley Health from the current pickup custody, including later same-ID corrections and void-and-reissue when the subject changes.",
+      "behavior": "Builds the wire verbatim from the current custody version: site_id is always SITE-TVH-01, and picked_up_at, asset_count, seal_number and seal_intact come from custody. Refuses unknown_custody, seal_not_issued when the recorded seal is not held by the schedule, receipt_exists when a current PICKED_UP receipt already exists for the request and corrects_receipt_id was omitted, receipt_void or subject_mismatch when corrects_receipt_id is not the current PICKED_UP version of that request, and no_change when the projected wire equals the current version. With corrects_receipt_id supplied: if the projected picked_up_at America/Boise local date, asset_count and site_id all match the current version, the same business ID gets version+1 with supersedes_version = previous and status PICKED_UP; if any of them differs (subject change), the previous business ID first gets a VOID version carrying its prior values unchanged, a current DELIVERED delivery confirmation citing it blocks this with confirmation_cites_receipt, and a new business ID with an -R suffix is issued at version 1 PICKED_UP. With no current PICKED_UP receipt (first issue or reissue after a void), a new business ID at version 1 PICKED_UP is created. Marks the custody version EXPORTED and returns the new wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Custody record whose current version is the evidence, from get_transport_status.",
+          "name": "custody_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current PICKED_UP receipt business ID being corrected or replaced; omit to issue a receipt when none is current.",
+          "nullable": true,
+          "name": "corrects_receipt_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_receipt_id": "PR-2026-0412",
+            "version": 1,
+            "supersedes_version": null,
+            "pickup_request_id": "PU-2026-0412",
+            "site_id": "SITE-TVH-01",
+            "picked_up_at": "2026-05-04T15:10:00Z",
+            "asset_count": 3,
+            "seal_number": "SEAL-88421",
+            "seal_intact": true,
+            "status": "PICKED_UP"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "receipt_exists",
+              "message": "pickup request PU-2026-0412 already has current receipt PR-2026-0412; supply corrects_receipt_id to correct or replace it",
+              "field": "corrects_receipt_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_transport_status",
+      "goal": "Give one pickup request's whole custody picture in a single read so the operator can find schedule, custody and wire identifiers and confirm what is still current before acting.",
+      "behavior": "Read-only. For the given pickup_request_id returns the current request wire (or null when unknown) plus every schedule, pickup custody version, pickup receipt version, delivery custody version and delivery confirmation version related to that request, each with its stored fields and, for wire records, is_current. Arrays are ordered by creation; unrelated requests are never included.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request business ID from list_pickup_requests.",
+          "name": "pickup_request_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_request": {
+              "pickup_request_id": "PU-2026-0412",
+              "version": 1,
+              "supersedes_version": null,
+              "submitted_at": "2026-05-01T15:45:00Z",
+              "requested_pickup_date": "2026-05-04",
+              "site_id": "SITE-TVH-01",
+              "site_name": "Treasure Valley Health - Boise Campus",
+              "contact_name": "Riley Chen",
+              "contact_phone": "208-555-0142",
+              "asset_count": 3,
+              "asset_classes": [
+                "LAPTOP",
+                "DESKTOP",
+                "SERVER"
+              ],
+              "data_classification": "PHI",
+              "special_handling": "SEALED_CONTAINER",
+              "status": "REQUESTED",
+              "is_current": true
+            },
+            "schedules": [
+              {
+                "schedule_id": "SCH-2026-0412-01",
+                "pickup_request_id": "PU-2026-0412",
+                "pickup_request_version": 1,
+                "service_date": "2026-05-04",
+                "window_start": "08:00",
+                "window_end": "11:00",
+                "vehicle_id": "VEH-SR-01",
+                "driver_id": "DRV-01",
+                "crew_names": [
+                  "Marcus Webb"
+                ],
+                "container_count": 1,
+                "seal_ids": [
+                  "SEAL-88421"
+                ],
+                "window_exception": false,
+                "status": "PLANNED"
+              }
+            ],
+            "pickup_custody": [],
+            "pickup_receipts": [],
+            "delivery_custody": [],
+            "delivery_confirmations": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_request",
+              "message": "no pickup request PU-2026-9999 is stored",
+              "field": "pickup_request_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_pickup_request",
+      "goal": "Receive one version of Treasure Valley Health's pickup_request wire verbatim so it can be scheduled; the flat wire keys are the parameters and the stored record is read back by list_pickup_requests.",
+      "behavior": "Validates and stores one wire version. Refuses with no write when the same pickup_request_id and version already exist with identical values (duplicate_import) or with different values (version_conflict). Refuses when version is below 1; when version 1 has a non-null supersedes_version; when version above 1 has a supersedes_version other than version-1 or that predecessor is not stored (missing_predecessor); when site_id is not a known site or site_name differs from that site's display name; when any asset_classes value is outside LAPTOP, DESKTOP, SERVER, NETWORK or the array is empty; when data_classification is outside PHI, PII, PUBLIC; when special_handling is outside SEALED_CONTAINER, STANDARD; when status is outside REQUESTED, CANCELLED; or when submitted_at is later than current_time. A late older version is accepted and stored but is never current. Returns the stored wire record exactly as received.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Wire business ID, e.g. PU-2026-0412.",
+          "name": "pickup_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Wire version, integer starting at 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1, otherwise version - 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC submission instant, not after current_time.",
+          "name": "submitted_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requested America/Boise pickup date (YYYY-MM-DD).",
+          "name": "requested_pickup_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Authorized pickup site reference ID.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site display name that must equal the reference row name.",
+          "name": "site_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hospital release contact name.",
+          "name": "contact_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hospital release contact phone.",
+          "name": "contact_phone",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Requested quantity (informational, not the counted quantity).",
+          "name": "asset_count",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of LAPTOP, DESKTOP, SERVER, NETWORK.",
+          "items": {
+            "type": "string"
+          },
+          "name": "asset_classes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PHI, PII or PUBLIC.",
+          "enum": [
+            "PHI",
+            "PII",
+            "PUBLIC"
+          ],
+          "name": "data_classification",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SEALED_CONTAINER or STANDARD.",
+          "enum": [
+            "SEALED_CONTAINER",
+            "STANDARD"
+          ],
+          "name": "special_handling",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUESTED or CANCELLED.",
+          "enum": [
+            "REQUESTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_request_id": "PU-2026-0412",
+            "version": 1,
+            "supersedes_version": null,
+            "submitted_at": "2026-05-01T15:45:00Z",
+            "requested_pickup_date": "2026-05-04",
+            "site_id": "SITE-TVH-01",
+            "site_name": "Treasure Valley Health - Boise Campus",
+            "contact_name": "Riley Chen",
+            "contact_phone": "208-555-0142",
+            "asset_count": 3,
+            "asset_classes": [
+              "LAPTOP",
+              "DESKTOP",
+              "SERVER"
+            ],
+            "data_classification": "PHI",
+            "special_handling": "SEALED_CONTAINER",
+            "status": "REQUESTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "pickup_request PU-2026-0412 version 1 is already stored with identical values",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_confirmations",
+      "goal": "Read back every exported delivery confirmation version, which one is current, and the exact wire values preserved for the ITAD facility.",
+      "behavior": "Read-only. Returns confirmation versions ordered by delivery_id then version ascending, each with all wire fields plus is_current (true only for the highest version of that business ID). Filters: delivery_id, pickup_request_id, pickup_receipt_id, status (DELIVERED or VOID). Empty array when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to one confirmation business ID and all of its versions.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to confirmations for one pickup request.",
+          "nullable": true,
+          "name": "pickup_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to confirmations citing one pickup receipt.",
+          "nullable": true,
+          "name": "pickup_receipt_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to DELIVERED or VOID versions.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_confirmations": [
+              {
+                "delivery_id": "DEL-2026-0412",
+                "version": 1,
+                "supersedes_version": null,
+                "pickup_request_id": "PU-2026-0412",
+                "pickup_receipt_id": "PR-2026-0412",
+                "received_at": "2026-05-04T18:42:00Z",
+                "site_id": "SITE-BAR-02",
+                "seal_number": "SEAL-88421",
+                "seal_intact": true,
+                "asset_count": 3,
+                "condition": "INTACT",
+                "exception_note": null,
+                "status": "DELIVERED",
+                "is_current": true
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_status",
+              "message": "status must be DELIVERED or VOID",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pickup_receipts",
+      "goal": "Read back every exported pickup receipt version, which one is current, and the exact wire values preserved for the hospital.",
+      "behavior": "Read-only. Returns receipt versions ordered by pickup_receipt_id then version ascending, each with all wire fields plus is_current (true only for the highest version of that business ID, including a VOID current version). Filters: pickup_receipt_id, pickup_request_id, status (PICKED_UP or VOID). Empty array when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to one receipt business ID and all of its versions.",
+          "nullable": true,
+          "name": "pickup_receipt_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to receipts issued for one pickup request.",
+          "nullable": true,
+          "name": "pickup_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to PICKED_UP or VOID versions.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_receipts": [
+              {
+                "pickup_receipt_id": "PR-2026-0412",
+                "version": 1,
+                "supersedes_version": null,
+                "pickup_request_id": "PU-2026-0412",
+                "site_id": "SITE-TVH-01",
+                "picked_up_at": "2026-05-04T15:10:00Z",
+                "asset_count": 3,
+                "seal_number": "SEAL-88421",
+                "seal_intact": true,
+                "status": "PICKED_UP",
+                "is_current": true
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_status",
+              "message": "status must be PICKED_UP or VOID",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pickup_requests",
+      "goal": "Discover received pickup requests and read back every stored wire value and which version is current before scheduling.",
+      "behavior": "Read-only. Returns all stored request versions ordered by pickup_request_id then version ascending, each with its full wire fields plus is_current (true only for the highest version of that business ID). Filters: pickup_request_id, status, and current_only (default false). Returns an empty array when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Restrict to one business ID and all of its versions.",
+          "nullable": true,
+          "name": "pickup_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Restrict to REQUESTED or CANCELLED versions.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the current version of each business ID; defaults to false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_requests": [
+              {
+                "pickup_request_id": "PU-2026-0412",
+                "version": 1,
+                "supersedes_version": null,
+                "submitted_at": "2026-05-01T15:45:00Z",
+                "requested_pickup_date": "2026-05-04",
+                "site_id": "SITE-TVH-01",
+                "site_name": "Treasure Valley Health - Boise Campus",
+                "contact_name": "Riley Chen",
+                "contact_phone": "208-555-0142",
+                "asset_count": 3,
+                "asset_classes": [
+                  "LAPTOP",
+                  "DESKTOP",
+                  "SERVER"
+                ],
+                "data_classification": "PHI",
+                "special_handling": "SEALED_CONTAINER",
+                "status": "REQUESTED",
+                "is_current": true
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "status must be REQUESTED or CANCELLED",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Make the valid site, vehicle, driver and seal identifiers discoverable so scheduling and custody recording use real reference rows.",
+      "behavior": "Read-only. Returns the reference tables, filtered to one type when resource_type is given. Sites carry site_role; vehicles carry sealed_cargo; drivers carry clearance_expires_at (America/Boise date); seals carry status and assigned_schedule_id. Vehicles already assigned to a PLANNED schedule on a given service_date and seals that are not AVAILABLE are still listed with their current status so the operator can pick another.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SITE, VEHICLE, DRIVER or SEAL; omit to return all four tables.",
+          "nullable": true,
+          "name": "resource_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sites": [
+              {
+                "resource_id": "SITE-TVH-01",
+                "display_name": "Treasure Valley Health - Boise Campus",
+                "site_role": "HOSPITAL_LOADING"
+              },
+              {
+                "resource_id": "SITE-BAR-02",
+                "display_name": "Boise Asset Recovery - Facility 2",
+                "site_role": "ITAD_FACILITY"
+              }
+            ],
+            "vehicles": [
+              {
+                "resource_id": "VEH-SR-01",
+                "display_name": "Box truck - lockable sealed cargo bay",
+                "sealed_cargo": true
+              }
+            ],
+            "drivers": [
+              {
+                "resource_id": "DRV-01",
+                "display_name": "Alicia Moreno",
+                "clearance_expires_at": "2026-12-31"
+              }
+            ],
+            "seals": [
+              {
+                "seal_id": "SEAL-88421",
+                "status": "ISSUED",
+                "assigned_schedule_id": "SCH-2026-0412-01"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_resource_type",
+              "message": "resource_type must be SITE, VEHICLE, DRIVER or SEAL",
+              "field": "resource_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "receive_seal_stock",
+      "goal": "Receive pre-numbered tamper-evident seals into AVAILABLE seal stock.",
+      "parameters": [
+        {
+          "type": "array",
+          "description": "Pre-numbered seal identifiers received, e.g. [\"SEAL-88425\", \"SEAL-88426\"].",
+          "items": {
+            "type": "string"
+          },
+          "name": "seal_ids",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_custody",
+      "goal": "Record what actually arrived at SITE-BAR-02 (observed seal, intactness, handed-over count, condition, receiving party) so a delivery confirmation can be exported from real evidence.",
+      "behavior": "Requires a current pickup custody for the pickup_request_id; refuses pickup_required and delivery_exists when a delivery custody already exists for that request (correct it instead). Refuses received_before_pickup when received_at precedes the pickup instant and received_at later than current_time. Requires a non-empty exception_note when seal_intact is false, condition is DAMAGED or MISSING, or the observed seal_number differs from the applied seal on the pickup custody (exception_note_required); exception_note null means no delivery exception. Creates delivery custody version 1 state RECORDED and returns the record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request business ID whose pickup this delivery follows.",
+          "name": "pickup_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC instant the load was received at SITE-BAR-02.",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Seal number observed on the container at destination.",
+          "name": "seal_number",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the observed seal was undamaged.",
+          "name": "seal_intact",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Quantity actually handed over at the ITAD dock.",
+          "name": "asset_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INTACT, DAMAGED or MISSING.",
+          "enum": [
+            "INTACT",
+            "DAMAGED",
+            "MISSING"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery exception description, or null when there is none.",
+          "nullable": true,
+          "name": "exception_note",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name of the ITAD person signing for the load.",
+          "name": "received_by_name",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_custody_id": "DC-2026-0412-01",
+            "version": 1,
+            "pickup_request_id": "PU-2026-0412",
+            "received_at": "2026-05-04T18:42:00Z",
+            "seal_number": "SEAL-88421",
+            "seal_intact": true,
+            "asset_count": 3,
+            "condition": "INTACT",
+            "exception_note": null,
+            "received_by_name": "Dana Whitlock",
+            "state": "RECORDED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "exception_note_required",
+              "message": "condition MISSING requires a non-null exception_note",
+              "field": "exception_note"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_pickup_custody",
+      "goal": "Record the sealed custody actually taken at SITE-TVH-01 so a pickup receipt can be exported from real dock evidence.",
+      "behavior": "Requires a PLANNED schedule; refuses schedule_cancelled, schedule_executed, request_cancelled and request_superseded when the request's current version is no longer the scheduled version or is cancelled. Refuses an unknown or not issued seal_number for this schedule (seal_not_issued), picked_up_at later than current_time, picked_up_at whose America/Boise local date is not the schedule service_date (outside_service_date), picked_up_at earlier than the cited request version's submitted_at (pickup_before_request), and asset_count or container_count below 0 or 1 respectively. Creates custody version 1 state RECORDED, sets the schedule to EXECUTED, and applies the sealing seal: APPLIED when seal_intact is true, RETIRED when false. Returns the custody record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "PLANNED schedule being executed, from get_transport_status.",
+          "name": "schedule_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC instant custody changed hands.",
+          "name": "picked_up_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Quantity actually counted at the dock.",
+          "name": "asset_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Containers actually handed over, at least 1.",
+          "name": "container_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The sealing seal applied, from the seals issued to this schedule or an AVAILABLE stock seal.",
+          "name": "seal_number",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the applied seal was undamaged; false retires the seal.",
+          "name": "seal_intact",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name of the hospital person who released the assets.",
+          "name": "released_by_name",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "custody_id": "PC-2026-0412-01",
+            "version": 1,
+            "schedule_id": "SCH-2026-0412-01",
+            "pickup_request_id": "PU-2026-0412",
+            "pickup_request_version": 1,
+            "picked_up_at": "2026-05-04T15:10:00Z",
+            "asset_count": 3,
+            "container_count": 1,
+            "seal_number": "SEAL-88421",
+            "seal_intact": true,
+            "released_by_name": "Riley Chen",
+            "state": "RECORDED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "seal_not_issued",
+              "message": "seal SEAL-88420 is not issued to schedule SCH-2026-0412-01",
+              "field": "seal_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_pickup",
+      "goal": "Create the dispatch plan for the current REQUESTED pickup request version, reserving a sealed-cargo vehicle, a cleared driver, the local service window, containers and pre-numbered seals.",
+      "behavior": "Requires a stored request whose current version has status REQUESTED; refuses with request_cancelled when the current version is CANCELLED, request_missing when the business ID is unknown, and schedule_exists when a PLANNED or EXECUTED schedule already exists for that pickup_request_id. Refuses service_date earlier than the current request version's submitted_at date in America/Boise (service_date_before_request), window_end not later than window_start, unknown vehicle_id or driver_id, a non sealed-cargo vehicle for SEALED_CONTAINER (vehicle_not_sealed), a driver whose clearance_expires_at precedes service_date for a PHI request (driver_not_cleared), a vehicle or driver already assigned to another PLANNED schedule on the same service_date (resource_unavailable), a seal that is not AVAILABLE (seal_unavailable), and a SEALED_CONTAINER request with no seal_ids. Creates the schedule with status PLANNED and derived window_exception = service_date differs from the cited version's requested_pickup_date, issues each seal to it (ISSUED), and returns the schedule record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID from list_pickup_requests; its current version must be REQUESTED.",
+          "name": "pickup_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Boise calendar date of the planned pickup (YYYY-MM-DD).",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local 24-hour HH:MM window start.",
+          "name": "window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local 24-hour HH:MM window end, later than window_start.",
+          "name": "window_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vehicle reference ID from list_reference_data.",
+          "name": "vehicle_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Driver reference ID from list_reference_data.",
+          "name": "driver_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of containers planned, at least 1.",
+          "name": "container_count",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Additional crew member names; omit or pass an empty array for a solo run.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "crew_names",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Seal identifiers to issue; at least one is required for every run.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "seal_ids",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schedule_id": "SCH-2026-0412-02",
+            "pickup_request_id": "PU-2026-0412",
+            "pickup_request_version": 1,
+            "service_date": "2026-05-04",
+            "window_start": "08:00",
+            "window_end": "11:00",
+            "vehicle_id": "VEH-SR-01",
+            "driver_id": "DRV-01",
+            "crew_names": [
+              "Marcus Webb"
+            ],
+            "container_count": 1,
+            "seal_ids": [
+              "SEAL-88421"
+            ],
+            "window_exception": false,
+            "status": "PLANNED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "resource_unavailable",
+              "message": "vehicle VEH-SR-01 is already assigned to a planned schedule on 2026-05-04",
+              "field": "vehicle_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_pickup_schedule",
+      "goal": "Re-plan an existing PLANNED schedule (window, vehicle, driver, crew, containers or seals) before the pickup without cancelling the run.",
+      "behavior": "Requires a PLANNED schedule whose cited request version is still the request's current REQUESTED version; refuses schedule_executed, schedule_cancelled, request_cancelled and request_superseded. Applies only the supplied fields, re-runs every scheduling validation (window order, sealed-cargo vehicle for SEALED_CONTAINER, driver clearance for PHI, vehicle and driver not double-booked on that service_date, seals AVAILABLE), releases seals dropped from seal_ids back to AVAILABLE and issues newly added ones, recomputes window_exception, and returns the updated schedule.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "PLANNED schedule to re-plan, from get_transport_status.",
+          "name": "schedule_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement America/Boise service date.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement local HH:MM window start.",
+          "nullable": true,
+          "name": "window_start",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement local HH:MM window end.",
+          "nullable": true,
+          "name": "window_end",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement vehicle reference ID.",
+          "nullable": true,
+          "name": "vehicle_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement driver reference ID.",
+          "nullable": true,
+          "name": "driver_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Replacement container count, at least 1.",
+          "nullable": true,
+          "name": "container_count",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Replacement full crew list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "crew_names",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Replacement full seal list, at least one entry; removed seals return to AVAILABLE.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "seal_ids",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schedule_id": "SCH-2026-0412-01",
+            "pickup_request_id": "PU-2026-0412",
+            "pickup_request_version": 1,
+            "service_date": "2026-05-04",
+            "window_start": "09:00",
+            "window_end": "12:00",
+            "vehicle_id": "VEH-SR-01",
+            "driver_id": "DRV-03",
+            "crew_names": [
+              "Marcus Webb"
+            ],
+            "container_count": 1,
+            "seal_ids": [
+              "SEAL-88421"
+            ],
+            "window_exception": false,
+            "status": "PLANNED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "request_superseded",
+              "message": "pickup request PU-2026-0412 current version 2 supersedes the scheduled version 1; re-plan against the current version",
+              "field": "schedule_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_delivery_confirmation",
+      "goal": "Withdraw a current delivery confirmation so the pickup receipt it cites can be corrected or voided and the delivery re-evidenced under a new delivery ID.",
+      "behavior": "Requires a confirmation whose current version is DELIVERED; refuses already_void otherwise. Appends version+1 with supersedes_version = previous, the same wire values and status VOID, keeps earlier versions readable, and returns the void wire. A later export_delivery_confirmation for the same request then creates a new delivery_id at version 1 citing whatever pickup receipt is current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current confirmation business ID from list_delivery_confirmations.",
+          "name": "delivery_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DEL-2026-0412",
+            "version": 2,
+            "supersedes_version": 1,
+            "pickup_request_id": "PU-2026-0412",
+            "pickup_receipt_id": "PR-2026-0412",
+            "received_at": "2026-05-04T18:42:00Z",
+            "site_id": "SITE-BAR-02",
+            "seal_number": "SEAL-88421",
+            "seal_intact": true,
+            "asset_count": 3,
+            "condition": "INTACT",
+            "exception_note": null,
+            "status": "VOID"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already_void",
+              "message": "delivery confirmation DEL-2026-0412 current version is already VOID",
+              "field": "delivery_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_pickup_receipt",
+      "goal": "Withdraw a current pickup receipt that must not stand, without issuing a replacement yet, so the hospital can be told the custody evidence was retracted.",
+      "behavior": "Requires a receipt whose current version is PICKED_UP; refuses already_void otherwise and confirmation_cites_receipt when a current DELIVERED delivery confirmation cites this receipt (void that confirmation first). Appends version+1 with supersedes_version = previous, the same wire values and status VOID, keeps every earlier version readable, and returns the void wire. A later export_pickup_receipt for the same request then creates a new business ID at version 1.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current receipt business ID from list_pickup_receipts.",
+          "name": "pickup_receipt_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_receipt_id": "PR-2026-0412",
+            "version": 2,
+            "supersedes_version": 1,
+            "pickup_request_id": "PU-2026-0412",
+            "site_id": "SITE-TVH-01",
+            "picked_up_at": "2026-05-04T15:10:00Z",
+            "asset_count": 3,
+            "seal_number": "SEAL-88421",
+            "seal_intact": true,
+            "status": "VOID"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "confirmation_cites_receipt",
+              "message": "delivery confirmation DEL-2026-0412 still cites receipt PR-2026-0412; void it first",
+              "field": "pickup_receipt_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

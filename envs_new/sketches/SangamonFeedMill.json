@@ -1,0 +1,981 @@
+{
+  "name": "SangamonFeedMill",
+  "description": "Sangamon Feed Mill's receiving desk at MILL-SAN-03 in Piatt County, Illinois, during the 2026 corn harvest. The supervisor imports versioned elevator lot releases, records mill custody and measured bushels against the cited certificate and aflatoxin evidence, and exports versioned ACCEPTED, DOWNGRADED or REJECTED receipt acceptances.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "MillSite",
+      "role": "Identifies the operator's buyer site and supplies the America/Chicago time zone used for receiving windows and calendar-date interpretation.",
+      "visibility": "direct",
+      "lifecycle": "Static reference row present at opening; read by get_receiving_reference and used in every receipt context; no mutation tool.",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Buyer site identifier, fixed as MILL-SAN-03."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Buyer site name, fixed as Sangamon Feed Mill."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA time zone for receiving-window and ship-date interpretation, fixed as America/Chicago."
+        }
+      ]
+    },
+    {
+      "name": "MillCornSpec",
+      "role": "The mill's local corn purchase and receiving spec used to display advisory quality and quantity flags for operator disposition; it is never an automatic acceptance gate.",
+      "visibility": "direct",
+      "lifecycle": "Static reference row present at opening; read by get_receiving_reference and used to compute advisory checks in receipt and release readbacks; no mutation tool.",
+      "fields": [
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Commodity covered by the spec, fixed as YELLOW_CORN for shelled yellow corn."
+        },
+        {
+          "name": "basis_grade",
+          "type": "string",
+          "description": "Reference grade context, fixed as U.S. NO. 2 YELLOW CORN."
+        },
+        {
+          "name": "aflatoxin_max_ppb",
+          "type": "number",
+          "description": "Advisory maximum aflatoxin level of 20 ppb, inclusive; a deviation does not force a decision."
+        },
+        {
+          "name": "moisture_max_percent",
+          "type": "number",
+          "description": "Advisory maximum moisture of 15.0 percent, inclusive; a deviation does not force a decision."
+        },
+        {
+          "name": "weight_short_tolerance_percent",
+          "type": "number",
+          "description": "Simulator-local advisory tolerance of 0.5 percent; weight-short threshold is released bushels times 0.995 using unrounded values."
+        }
+      ]
+    },
+    {
+      "name": "ReceivingWindow",
+      "role": "Local staffing and dump-pit hours used to flag early or late arrivals; out-of-window grain is still recorded and may still be accepted.",
+      "visibility": "direct",
+      "lifecycle": "Two representative harvest-season rows exist at opening, Mon-Fri 07:00-16:00 and Sat 07:00-12:00 America/Chicago; read by get_receiving_reference and used to compute arrival_window_status in receipt reads; no mutation tool.",
+      "fields": [
+        {
+          "name": "window_id",
+          "type": "string",
+          "description": "Local receiving-window identifier such as RW-MON-FRI or RW-SAT."
+        },
+        {
+          "name": "days_of_week",
+          "type": "array",
+          "description": "Array of day abbreviations (MON, TUE, WED, THU, FRI, SAT, SUN) covered by the row."
+        },
+        {
+          "name": "open_time",
+          "type": "string",
+          "description": "Local opening time in HH:MM within America/Chicago."
+        },
+        {
+          "name": "close_time",
+          "type": "string",
+          "description": "Local closing time in HH:MM within America/Chicago."
+        },
+        {
+          "name": "active_from",
+          "type": "string",
+          "description": "First calendar date on which the window is active, YYYY-MM-DD."
+        },
+        {
+          "name": "active_to",
+          "type": "string",
+          "description": "Last calendar date on which the window is active, YYYY-MM-DD."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA time zone for the window, fixed as America/Chicago."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedLotRelease",
+      "role": "Verbatim mill copy of each elevator lot_release version; the highest received version per release_id is the only authorization the mill can use for a new receipt or acceptance.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_lot_release; versions are immutable and currentness is by highest received release_version. Prior versions remain readable through list_received_lot_releases. A current WITHDRAWN version blocks new receipts and new acceptances until a later replacement version is imported. The store is empty at 2026-10-05T13:00:00Z; example release IDs are not seeded.",
+      "fields": [
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Elevator-minted release identifier, echoed verbatim."
+        },
+        {
+          "name": "release_version",
+          "type": "integer",
+          "description": "Version number at least 1; highest received version for the release_id is current."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Elevator-minted lot identifier, echoed verbatim."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Commodity shorthand, fixed as YELLOW_CORN."
+        },
+        {
+          "name": "bushels",
+          "type": "number",
+          "description": "Released quantity in decimal US bushels of 56 lb shelled corn."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Unit literal for bushels, fixed as bu."
+        },
+        {
+          "name": "moisture_percent",
+          "type": "number",
+          "description": "Released moisture percentage from 0 to 100, carried with one decimal."
+        },
+        {
+          "name": "official_certificate_id",
+          "type": "string",
+          "description": "Official certificate identifier cited by the elevator on this release version."
+        },
+        {
+          "name": "official_certificate_version",
+          "type": "integer",
+          "description": "Exact cited certificate version, at least 1."
+        },
+        {
+          "name": "aflatoxin_result_id",
+          "type": "string",
+          "description": "Laboratory aflatoxin result identifier cited by the elevator on this release version."
+        },
+        {
+          "name": "aflatoxin_ppb",
+          "type": "number",
+          "description": "Aflatoxin value in ppb carried from the cited evidence; no separate unit key exists on this wire."
+        },
+        {
+          "name": "ship_date",
+          "type": "string",
+          "description": "Calendar ship date YYYY-MM-DD in America/Chicago."
+        },
+        {
+          "name": "transport_mode",
+          "type": "string",
+          "description": "One of ELEVATOR_TRUCK, GROWER_TRUCK, COMMON_CARRIER."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of ISSUED, CORRECTED, WITHDRAWN; WITHDRAWN retires the version from new receipts and acceptances."
+        },
+        {
+          "name": "predecessor_release_version",
+          "type": "integer",
+          "description": "Version superseded by this one; null only on version 1 and otherwise the prior current version."
+        },
+        {
+          "name": "received_by_mill_at",
+          "type": "string",
+          "description": "Local import instant, not on the wire; used to prevent a physical receipt from predating the release's arrival at the mill."
+        }
+      ]
+    },
+    {
+      "name": "InboundReceipt",
+      "role": "Mill-owned physical custody record for grain received against a release; copies the release's cited certificate and aflatoxin evidence and supplies the measured bushels and receipt instant for the first acceptance.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_inbound_receipt and amendable by amend_inbound_receipt only while acceptance_state is AWAITING_DECISION. Once any acceptance version exists the receipt is DECIDED and later mill-side weight or time corrections are made by a new acceptance version. It remains readable after acceptance or release withdrawal. Gross/tare weights and lanes are deliberately out of scope; the stored intake evidence is received_bushels and received_at.",
+      "fields": [
+        {
+          "name": "receipt_id",
+          "type": "string",
+          "description": "Mill-minted local receipt identifier in the form RCP-2026-####."
+        },
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Release identifier this receipt was recorded against."
+        },
+        {
+          "name": "release_version",
+          "type": "integer",
+          "description": "Exact release version originally received; may be amended only before an acceptance exists."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot identifier copied from the received release version."
+        },
+        {
+          "name": "official_certificate_id",
+          "type": "string",
+          "description": "Certificate identifier copied from the received release version at receipt time."
+        },
+        {
+          "name": "official_certificate_version",
+          "type": "integer",
+          "description": "Certificate version copied from the received release version at receipt time."
+        },
+        {
+          "name": "aflatoxin_result_id",
+          "type": "string",
+          "description": "Aflatoxin result identifier copied from the received release version at receipt time."
+        },
+        {
+          "name": "aflatoxin_ppb",
+          "type": "number",
+          "description": "Aflatoxin ppb value copied from the received release version at receipt time."
+        },
+        {
+          "name": "received_bushels",
+          "type": "number",
+          "description": "Measured inbound quantity in decimal US bushels; may exceed the release quantity and is never rounded by the tool."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Unit literal for received_bushels, fixed as bu."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Timezone-aware instant at which grain entered mill custody; UTC Z is written on readback."
+        },
+        {
+          "name": "acceptance_state",
+          "type": "string",
+          "description": "AWAITING_DECISION until any acceptance version exists for the release_id, then DECIDED; gates amend_inbound_receipt."
+        }
+      ]
+    },
+    {
+      "name": "ReceiptAcceptance",
+      "role": "Mill-owned outbound terminal disposition naming exactly one release version; versions form one supersession chain per release_id and are the only records exported to the elevator.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_receipt_acceptance; each version is immutable. First version has predecessor null; later versions reuse the acceptance_id and set predecessor to the prior version. Highest version is current, all versions remain readable, and the handoff has no VOID status. A corrected or withdrawn release leaves an existing acceptance readable but flagged not current against the release. No separate acceptance draft is exposed; export validates and writes atomically.",
+      "fields": [
+        {
+          "name": "acceptance_id",
+          "type": "string",
+          "description": "Mill-minted acceptance identifier in the form ACC-2026-####; reused across versions."
+        },
+        {
+          "name": "acceptance_version",
+          "type": "integer",
+          "description": "Version number starting at 1 and increasing by one for each later acceptance on the same release_id."
+        },
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Release identifier whose current version this disposition names."
+        },
+        {
+          "name": "release_version",
+          "type": "integer",
+          "description": "Exact release version authorized by this acceptance version."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot identifier copied from the named current release version."
+        },
+        {
+          "name": "received_bushels",
+          "type": "number",
+          "description": "Mill received quantity in decimal US bushels; first version matches the receipt and later versions may carry an explicit correction."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Unit literal, fixed as bu."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "One of ACCEPTED, DOWNGRADED, REJECTED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Null exactly when decision is ACCEPTED; otherwise one of MOISTURE, AFLATOXIN, DAMAGE, WEIGHT_SHORT."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Timezone-aware physical receipt instant; first version matches the receipt and later versions preserve it unless the mill is explicitly correcting its own recorded receipt time."
+        },
+        {
+          "name": "predecessor_acceptance_version",
+          "type": "integer",
+          "description": "Prior acceptance version superseded by this one; null only on version 1."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_inbound_receipt",
+      "goal": "Correct the mill's inbound receipt before any acceptance is exported, allowing a mistaken release binding, measured bushels or receipt instant to be fixed in place.",
+      "behavior": "Preconditions: receipt_id exists and its acceptance_state is AWAITING_DECISION, meaning no acceptance version exists for its release_id. At least one change must be supplied. release_id and release_version must be supplied together when changing the binding; the new binding must name the current version of that release_id with status ISSUED or CORRECTED, not WITHDRAWN, and no other receipt may already exist for that release_id. On a binding change the receipt copies the new release's lot and certificate/aflatoxin evidence. A changed received_at must be no earlier than the target release's received_by_mill_at and no later than current_time; received_bushels must remain greater than zero. Updates only supplied fields and returns the updated receipt with arrival_window_status. Once DECIDED the tool refuses and directs the operator to export_receipt_acceptance for a new acceptance version; no acceptance or wire record is ever edited. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt identifier to amend; discover through list_inbound_receipts.",
+          "name": "receipt_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement release identifier; supply with release_version.",
+          "nullable": true,
+          "name": "release_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional replacement release version; supply with release_id.",
+          "nullable": true,
+          "name": "release_version",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Optional corrected measured quantity in decimal US bushels, greater than zero.",
+          "nullable": true,
+          "name": "received_bushels",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected timezone-aware receipt instant.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "string",
+            "release_id": "string",
+            "release_version": "integer",
+            "lot_id": "string",
+            "official_certificate_id": "string",
+            "official_certificate_version": "integer",
+            "aflatoxin_result_id": "string",
+            "aflatoxin_ppb": "number",
+            "received_bushels": "number",
+            "unit": "bu",
+            "received_at": "date-time",
+            "acceptance_state": "AWAITING_DECISION",
+            "arrival_window_status": "WITHIN_WINDOW|OUTSIDE_WINDOW|OUTSIDE_SEASON"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_receipt_acceptance",
+      "goal": "Produce the mill's versioned receipt_acceptance handoff, naming the exact release version and the ACCEPTED, DOWNGRADED or REJECTED disposition.",
+      "behavior": "Producing edge for handoff 8 with payload_path []; returns exactly the 11 wire keys at top level and no others. Preconditions: release_id and release_version exist and name the current version for that release_id; its status is ISSUED or CORRECTED, because a current WITHDRAWN version blocks any new acceptance; an inbound receipt exists for release_id. For the first acceptance of that release_id, the receipt must be bound to the same release_version and the supplied received_bushels and received_at must exactly match the receipt; the tool mints acceptance_id ACC-2026-####, version 1 and predecessor null. For a later acceptance it reuses the existing acceptance_id, increments acceptance_version, sets predecessor to the prior version, requires the named release version to be current, and accepts corrected received_bushels or received_at as an explicit mill-side correction while prior versions and the original receipt stay unchanged. decision must be ACCEPTED, DOWNGRADED or REJECTED; reason_code must be null exactly when decision is ACCEPTED and otherwise one of MOISTURE, AFLATOXIN, DAMAGE, WEIGHT_SHORT. received_bushels must exceed zero and received_at must be no earlier than the receipt's bound release import instant and no later than current_time. The mill corn spec is advisory and does not force or forbid any decision. On refusal no acceptance version is written.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Release identifier whose current version is being decided; discover through list_received_lot_releases.",
+          "name": "release_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current release version named by this acceptance.",
+          "name": "release_version",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Mill received quantity in decimal US bushels, greater than zero.",
+          "name": "received_bushels",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of ACCEPTED, DOWNGRADED, REJECTED.",
+          "enum": [
+            "ACCEPTED",
+            "DOWNGRADED",
+            "REJECTED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null when ACCEPTED; otherwise one of MOISTURE, AFLATOXIN, DAMAGE, WEIGHT_SHORT.",
+          "enum": [
+            "MOISTURE",
+            "AFLATOXIN",
+            "DAMAGE",
+            "WEIGHT_SHORT"
+          ],
+          "nullable": true,
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware physical receipt instant in UTC; write it as 2026-10-09T18:40:00Z.",
+          "name": "received_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance_id": "ACC-2026-0001",
+            "acceptance_version": 1,
+            "release_id": "REL-2026-0078",
+            "release_version": 1,
+            "lot_id": "LOT-2026-0451",
+            "received_bushels": 1200.0,
+            "unit": "bu",
+            "decision": "ACCEPTED",
+            "reason_code": null,
+            "received_at": "2026-10-09T18:40:00Z",
+            "predecessor_acceptance_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_receiving_reference",
+      "goal": "Read the mill's site, corn spec, receiving windows and closed disposition vocabularies that the receiving supervisor uses to evaluate an inbound load.",
+      "behavior": "Pure read with no parameters. Returns site, corn_spec, receiving_windows, reason_codes, decisions and transport_modes. The two window rows and the 0.5 percent weight-short tolerance are labeled simulator-local reference choices; aflatoxin at or below 20 ppb and moisture at or below 15.0 percent are the mill's supplied local corn spec. Moisture comparison uses the supplied one-decimal value and aflatoxin comparison uses the supplied ppb number, with both endpoints inclusive. Weight-short advisory threshold is release bushels times 0.995 using unrounded values, flagged when received_bushels is strictly below it; excess is max of zero and received_bushels minus released bushels, using unrounded values. These values inform but never gate an acceptance decision.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site": {
+              "site_id": "MILL-SAN-03",
+              "name": "Sangamon Feed Mill",
+              "time_zone": "America/Chicago"
+            },
+            "corn_spec": {
+              "commodity": "YELLOW_CORN",
+              "basis_grade": "U.S. NO. 2 YELLOW CORN",
+              "aflatoxin_max_ppb": 20,
+              "moisture_max_percent": 15.0,
+              "weight_short_tolerance_percent": 0.5
+            },
+            "receiving_windows": [
+              {
+                "window_id": "RW-MON-FRI",
+                "days_of_week": [
+                  "MON",
+                  "TUE",
+                  "WED",
+                  "THU",
+                  "FRI"
+                ],
+                "open_time": "07:00",
+                "close_time": "16:00",
+                "active_from": "2026-09-01",
+                "active_to": "2026-11-30",
+                "time_zone": "America/Chicago"
+              },
+              {
+                "window_id": "RW-SAT",
+                "days_of_week": [
+                  "SAT"
+                ],
+                "open_time": "07:00",
+                "close_time": "12:00",
+                "active_from": "2026-09-01",
+                "active_to": "2026-11-30",
+                "time_zone": "America/Chicago"
+              }
+            ],
+            "reason_codes": [
+              "MOISTURE",
+              "AFLATOXIN",
+              "DAMAGE",
+              "WEIGHT_SHORT"
+            ],
+            "decisions": [
+              "ACCEPTED",
+              "DOWNGRADED",
+              "REJECTED"
+            ],
+            "transport_modes": [
+              "ELEVATOR_TRUCK",
+              "GROWER_TRUCK",
+              "COMMON_CARRIER"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_lot_release",
+      "goal": "Receive the elevator's versioned lot_release handoff into the mill's local release ledger so the current release can be reviewed, received and cited by an acceptance.",
+      "behavior": "Receiving edge for handoff 7 with payload_path []. The 15 wire keys are flat top-level parameters and no extra keys are accepted. A new release_id requires release_version 1 and predecessor_release_version null; an existing release_id requires release_version equal to current highest plus 1 and predecessor_release_version equal to the current highest. Rejects an exact duplicate or any conflicting same-version import, a version gap or cycle, a bad unit, commodity, status, transport mode, date, timestamp or numeric range, and a mismatched predecessor with the shared error and no write. Stores the payload verbatim, sets received_by_mill_at to current_time, makes the highest received version current, and returns the stored release plus currentness. A later WITHDRAWN version is accepted and retires that version for new receipts and acceptances. A refused import leaves all release versions unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Elevator-minted release identifier; a new release id starts at version 1.",
+          "name": "release_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number at least 1; for a known release_id must be current highest plus 1.",
+          "name": "release_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Elevator-minted lot identifier, stored verbatim.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be YELLOW_CORN.",
+          "enum": [
+            "YELLOW_CORN"
+          ],
+          "name": "commodity",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Released quantity in decimal US bushels, greater than zero.",
+          "name": "bushels",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be the literal bu.",
+          "enum": [
+            "bu"
+          ],
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Released moisture percent from 0 to 100.",
+          "name": "moisture_percent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Official certificate identifier cited by the elevator, stored verbatim.",
+          "name": "official_certificate_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited certificate version, at least 1.",
+          "name": "official_certificate_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Aflatoxin result identifier cited by the elevator, stored verbatim.",
+          "name": "aflatoxin_result_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Cited aflatoxin value in ppb, zero or greater.",
+          "name": "aflatoxin_ppb",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar ship date YYYY-MM-DD in America/Chicago.",
+          "name": "ship_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of ELEVATOR_TRUCK, GROWER_TRUCK, COMMON_CARRIER.",
+          "enum": [
+            "ELEVATOR_TRUCK",
+            "GROWER_TRUCK",
+            "COMMON_CARRIER"
+          ],
+          "name": "transport_mode",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of ISSUED, CORRECTED, WITHDRAWN.",
+          "enum": [
+            "ISSUED",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version superseded by this one; null only on version 1.",
+          "nullable": true,
+          "name": "predecessor_release_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release": {
+              "release_id": "REL-2026-0078",
+              "release_version": 1,
+              "lot_id": "LOT-2026-0451",
+              "commodity": "YELLOW_CORN",
+              "bushels": 1200.0,
+              "unit": "bu",
+              "moisture_percent": 15.6,
+              "official_certificate_id": "OGC-2026-0219",
+              "official_certificate_version": 1,
+              "aflatoxin_result_id": "LAB-2026-0588",
+              "aflatoxin_ppb": 3.2,
+              "ship_date": "2026-10-09",
+              "transport_mode": "ELEVATOR_TRUCK",
+              "status": "ISSUED",
+              "predecessor_release_version": null
+            },
+            "is_current": true,
+            "received_by_mill_at": "2026-10-09T18:35:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_release_version",
+              "message": "Release REL-2026-0078 version 1 is already stored.",
+              "field": "release_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inbound_receipts",
+      "goal": "Read the mill's physical custody records with the certificate and aflatoxin evidence copied from the release, so the operator can verify what was received before deciding.",
+      "behavior": "Pure read. Filters by receipt_id, release_id, lot_id and acceptance_state. Pagination uses limit and offset; limit defaults to 50 and may not exceed 200. Each row retains receipt_id, release_id, release_version, lot_id, official_certificate_id, official_certificate_version, aflatoxin_result_id, aflatoxin_ppb, received_bushels, unit, received_at and acceptance_state. It adds arrival_window_status computed against ReceivingWindow in America/Chicago and a review object using MillCornSpec and the bound release version: release_bushels, moisture_percent, moisture_max_percent, aflatoxin_max_ppb, weight_short_tolerance_percent, weight_short_threshold_bu equal to release_bushels times 0.995 using unrounded values, weight_short_flagged when received_bushels is strictly below the unrounded threshold, and excess_bushels equal to max of zero and received_bushels minus release_bushels. Threshold and excess are displayed to two decimals, but comparisons use unrounded values. The review is advisory and never gates export. Invalid filters use the shared error envelope and no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional local receipt identifier filter.",
+          "nullable": true,
+          "name": "receipt_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional release identifier filter.",
+          "nullable": true,
+          "name": "release_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional lot identifier filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter, one of AWAITING_DECISION, DECIDED.",
+          "enum": [
+            "AWAITING_DECISION",
+            "DECIDED"
+          ],
+          "nullable": true,
+          "name": "acceptance_state",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, default 50 and never more than 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip before returning results, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipts": [
+              {
+                "receipt_id": "string",
+                "release_id": "string",
+                "release_version": "integer",
+                "lot_id": "string",
+                "official_certificate_id": "string",
+                "official_certificate_version": "integer",
+                "aflatoxin_result_id": "string",
+                "aflatoxin_ppb": "number",
+                "received_bushels": "number",
+                "unit": "bu",
+                "received_at": "date-time",
+                "acceptance_state": "AWAITING_DECISION|DECIDED",
+                "arrival_window_status": "WITHIN_WINDOW|OUTSIDE_WINDOW|OUTSIDE_SEASON",
+                "review": {
+                  "release_bushels": "number",
+                  "moisture_percent": "number",
+                  "moisture_max_percent": "number",
+                  "aflatoxin_max_ppb": "number",
+                  "weight_short_tolerance_percent": "number",
+                  "weight_short_threshold_bu": "number",
+                  "weight_short_flagged": "boolean",
+                  "excess_bushels": "number"
+                }
+              }
+            ],
+            "total": "integer"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_receipt_acceptances",
+      "goal": "Read every exported acceptance version, including every wire value, currentness and whether its named release version is still current, so the operator can audit the exact disposition last sent.",
+      "behavior": "Pure read. Filters by release_id, lot_id and decision. current_only true, the default, returns the highest acceptance_version per acceptance_id; false returns every version. Results are ordered by acceptance_id and then acceptance_version ascending. Pagination uses limit and offset; limit defaults to 50 and may not exceed 200. Each row preserves all 11 wire keys at top level and adds is_current, meaning highest acceptance version for its acceptance_id, and release_is_current, meaning the named release_version still equals the current version for its release_id. A false release_is_current marks a historical or stale acceptance that requires a new acceptance version against the current non-withdrawn release. Timestamps are returned as UTC Z. Invalid filters use the shared error envelope and no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional release identifier filter.",
+          "nullable": true,
+          "name": "release_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional lot identifier filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter, one of ACCEPTED, DOWNGRADED, REJECTED.",
+          "enum": [
+            "ACCEPTED",
+            "DOWNGRADED",
+            "REJECTED"
+          ],
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "If true, return only the highest acceptance_version per acceptance_id; default true.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, default 50 and never more than 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip before returning results, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptances": [
+              {
+                "acceptance_id": "string",
+                "acceptance_version": "integer",
+                "release_id": "string",
+                "release_version": "integer",
+                "lot_id": "string",
+                "received_bushels": "number",
+                "unit": "bu",
+                "decision": "ACCEPTED|DOWNGRADED|REJECTED",
+                "reason_code": "MOISTURE|AFLATOXIN|DAMAGE|WEIGHT_SHORT|null",
+                "received_at": "date-time",
+                "predecessor_acceptance_version": "integer|null",
+                "is_current": "boolean",
+                "release_is_current": "boolean"
+              }
+            ],
+            "total": "integer"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_lot_releases",
+      "goal": "Read the mill's stored release versions, including every wire value and currentness, so the operator can choose the authorization basis for a receipt or acceptance.",
+      "behavior": "Pure read. Filters by release_id, lot_id, status and current_only. current_only true, the default, returns only the highest received version per release_id; false returns every stored version. Results are ordered by release_id and then release_version ascending. Pagination uses limit and offset; limit defaults to 50 and may not exceed 200. Each row preserves all 15 wire keys at top level and adds is_current and received_by_mill_at; timestamps are returned as UTC Z. Invalid filters use the shared error envelope and no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional release identifier filter.",
+          "nullable": true,
+          "name": "release_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional lot identifier filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, one of ISSUED, CORRECTED, WITHDRAWN.",
+          "enum": [
+            "ISSUED",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "If true, return only the highest received version per release_id; default true.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, default 50 and never more than 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip before returning results, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "releases": [
+              {
+                "release_id": "string",
+                "release_version": "integer",
+                "lot_id": "string",
+                "commodity": "YELLOW_CORN",
+                "bushels": "number",
+                "unit": "bu",
+                "moisture_percent": "number",
+                "official_certificate_id": "string",
+                "official_certificate_version": "integer",
+                "aflatoxin_result_id": "string",
+                "aflatoxin_ppb": "number",
+                "ship_date": "YYYY-MM-DD",
+                "transport_mode": "ELEVATOR_TRUCK|GROWER_TRUCK|COMMON_CARRIER",
+                "status": "ISSUED|CORRECTED|WITHDRAWN",
+                "predecessor_release_version": "integer|null",
+                "is_current": "boolean",
+                "received_by_mill_at": "date-time"
+              }
+            ],
+            "total": "integer"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_inbound_receipt",
+      "goal": "Create the mill's physical custody record for a released lot, binding it to the exact current release version and to the certificate and aflatoxin evidence that version cites.",
+      "behavior": "Preconditions: release_id and release_version name the current version of that release; its status is ISSUED or CORRECTED, not WITHDRAWN; no receipt already exists for the release_id; received_bushels is greater than zero; and received_at is a timezone-aware instant no earlier than that release version's received_by_mill_at and no later than current_time. Creates receipt_id RCP-2026-####, copies lot_id, official_certificate_id, official_certificate_version, aflatoxin_result_id and aflatoxin_ppb from the named release, stores unit bu and acceptance_state AWAITING_DECISION, and returns the receipt plus arrival_window_status computed from ReceivingWindow in America/Chicago. Simulator choices: received_bushels may exceed the release bushels and all received grain is recorded with excess shown only in readback; an out-of-window arrival is recorded and flagged, not refused. Refusals use the shared error envelope and write nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Release identifier to receive; discover through list_received_lot_releases.",
+          "name": "release_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current release version to bind; discover through list_received_lot_releases.",
+          "name": "release_version",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Measured inbound quantity in decimal US bushels, greater than zero.",
+          "name": "received_bushels",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant at which grain entered mill custody.",
+          "name": "received_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "RCP-2026-0001",
+            "release_id": "REL-2026-0078",
+            "release_version": 1,
+            "lot_id": "LOT-2026-0451",
+            "official_certificate_id": "OGC-2026-0219",
+            "official_certificate_version": 1,
+            "aflatoxin_result_id": "LAB-2026-0588",
+            "aflatoxin_ppb": 3.2,
+            "received_bushels": 1200.0,
+            "unit": "bu",
+            "received_at": "2026-10-09T18:40:00Z",
+            "acceptance_state": "AWAITING_DECISION",
+            "arrival_window_status": "WITHIN_WINDOW"
+          }
+        }
+      ]
+    }
+  ]
+}

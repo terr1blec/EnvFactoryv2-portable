@@ -1,0 +1,1881 @@
+{
+  "name": "MillbrookElectionOffice",
+  "description": "Millbrook County Clerk/Registrar of Voters desk for the 2026 Millbrook Municipal General Election: keeps voter registration and ballot-style assignment, issues versioned ballot production orders and voter-envelope rosters, refers provisional ballots to the canvass board, and receives mailing manifests and canvass certifications.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ElectionCalendar",
+      "role": "Reference row for ELE-2026-11 that fixes every calendar date the desk validates against and exposes the county election timeline to the operator.",
+      "visibility": "direct",
+      "lifecycle": "Ships with the environment as reference data; observed by get_election_reference; election_day bounds record_provisional_ballot, production_due_date/mail window describe the order timeline. Never created or edited by any tool.",
+      "fields": [
+        {
+          "name": "election_id",
+          "type": "string",
+          "description": "Election business key, always ELE-2026-11."
+        },
+        {
+          "name": "jurisdiction_id",
+          "type": "string",
+          "description": "Owning jurisdiction, always JUR-MC-01; copied onto every exported production order."
+        },
+        {
+          "name": "election_name",
+          "type": "string",
+          "description": "2026 Millbrook Municipal General Election."
+        },
+        {
+          "name": "election_day",
+          "type": "string",
+          "description": "America/Los_Angeles election date 2026-11-03; no provisional ballot may carry a voted_at whose Los Angeles date is later."
+        },
+        {
+          "name": "registration_cutoff",
+          "type": "string",
+          "description": "America/Los_Angeles date 2026-10-13 (21st day before election day): the registration snapshot the roster scope is described against."
+        },
+        {
+          "name": "production_due_date",
+          "type": "string",
+          "description": "America/Los_Angeles date 2026-09-25, the press production deadline carried on every order."
+        },
+        {
+          "name": "mail_window_start",
+          "type": "string",
+          "description": "America/Los_Angeles date 2026-10-05, first day of the county mail window carried on every order."
+        },
+        {
+          "name": "mail_window_end",
+          "type": "string",
+          "description": "America/Los_Angeles date 2026-10-09, last day of the county mail window carried on every order."
+        },
+        {
+          "name": "cure_deadline",
+          "type": "string",
+          "description": "America/Los_Angeles date 2026-11-10, calendar reference only; this desk never computes or enforces cure timing."
+        },
+        {
+          "name": "certification_target",
+          "type": "string",
+          "description": "America/Los_Angeles date 2026-11-24, the target date for receiving the canvass certification."
+        }
+      ]
+    },
+    {
+      "name": "BallotStyleReference",
+      "role": "Closed reference set of the three ballot styles, their precincts, active elector counts and the envelope serial block each style may draw from.",
+      "visibility": "direct",
+      "lifecycle": "Ships as reference data; observed by get_election_reference; precinct_codes drive style derivation in register_voter and update_voter_registration; serial_range_start/end bound serial allocation in export_voter_envelope_roster; style_code validates orders, rosters and provisional records.",
+      "fields": [
+        {
+          "name": "style_code",
+          "type": "string",
+          "description": "BS-NORTH, BS-SOUTH or BS-AT-LARGE."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "North District, South District, At-Large."
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "district for BS-NORTH and BS-SOUTH, county for BS-AT-LARGE."
+        },
+        {
+          "name": "precinct_codes",
+          "type": "array",
+          "description": "Precincts mapped to this style: NOR-01..NOR-03, SOU-01..SOU-03, ATL-01..ATL-02."
+        },
+        {
+          "name": "active_elector_count",
+          "type": "integer",
+          "description": "Active electors on the registration cutoff snapshot: 4120, 3220, 1000; sums to 8340, the opening order total."
+        },
+        {
+          "name": "serial_range_start",
+          "type": "string",
+          "description": "First envelope serial of the style block: MC-0000001, MC-0004121, MC-0007341."
+        },
+        {
+          "name": "serial_range_end",
+          "type": "string",
+          "description": "Last envelope serial of the style block: MC-0004120, MC-0007340, MC-0008340."
+        }
+      ]
+    },
+    {
+      "name": "VoterRegistration",
+      "role": "The county voter file: source of ballot-style assignment, roster eligibility and the opaque signature hash released on the roster wire.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_voter (status ACTIVE, style derived from precinct); corrected by update_voter_registration; read by list_voter_registrations; consumed by export_voter_envelope_roster, which only rosters ACTIVE electors of the requested style. Registration edits never alter an already exported roster version.",
+      "fields": [
+        {
+          "name": "voter_id",
+          "type": "string",
+          "description": "County voter key, e.g. V-MC-0001842; unique and immutable once created."
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Elector name, local field, never wired."
+        },
+        {
+          "name": "residence_address",
+          "type": "string",
+          "description": "Elector residence address, local field, correctable, never wired."
+        },
+        {
+          "name": "precinct_id",
+          "type": "string",
+          "description": "Precinct of registration (NOR-01..NOR-03, SOU-01..SOU-03, ATL-01..ATL-02); changing it re-derives style_code."
+        },
+        {
+          "name": "style_code",
+          "type": "string",
+          "description": "Ballot style derived from precinct_id at write time; never caller-supplied."
+        },
+        {
+          "name": "registration_status",
+          "type": "string",
+          "description": "ACTIVE or INACTIVE; only ACTIVE electors can be placed on a roster."
+        },
+        {
+          "name": "signature_reference",
+          "type": "string",
+          "description": "Opaque signature hash, e.g. SIG-HASH-7f3a9c; the only signature artefact that leaves the office and the value copied onto roster entries."
+        }
+      ]
+    },
+    {
+      "name": "EnvelopeSerialLedger",
+      "role": "Internal record of every return-envelope serial the office has assigned, guaranteeing one live serial per elector per election and no serial reuse.",
+      "visibility": "internal",
+      "lifecycle": "Rows are created only by export_voter_envelope_roster; a serial whose elector later changes style is marked superseded_by the newly allocated serial at the next roster export. Consumed by roster allocation to keep serials unique per election and per style block.",
+      "fields": [
+        {
+          "name": "envelope_id",
+          "type": "string",
+          "description": "Serial in MC- plus seven digits, drawn from the style block; never reused within the election."
+        },
+        {
+          "name": "election_id",
+          "type": "string",
+          "description": "Election the serial belongs to, ELE-2026-11."
+        },
+        {
+          "name": "voter_id",
+          "type": "string",
+          "description": "Elector the serial was assigned to."
+        },
+        {
+          "name": "style_code",
+          "type": "string",
+          "description": "Style block the serial came from."
+        },
+        {
+          "name": "roster_id",
+          "type": "string",
+          "description": "Roster that first carried the serial."
+        },
+        {
+          "name": "roster_version",
+          "type": "integer",
+          "description": "Roster version that first carried the serial."
+        },
+        {
+          "name": "assigned_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp of allocation, taken from the environment clock."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "envelope_id of the replacement serial when the elector's style changed; absent while the serial is the elector's current one."
+        }
+      ]
+    },
+    {
+      "name": "BallotProductionOrder",
+      "role": "The versioned ballot order the office exports to Cascade Ballot Press; owns per-style quantities, the mail window, the production deadline and the order lifecycle.",
+      "visibility": "direct",
+      "lifecycle": "create_ballot_production_order makes a DRAFT; update_ballot_production_order_draft amends an unsent DRAFT; discard_ballot_production_order_draft cancels it; export_ballot_production_order issues it (DRAFT to ISSUED) or re-issues it at the next version (ISSUED to SUPERSEDED plus a new ISSUED) while no MAILED manifest cites the version; a MAILED manifest sets mailed=true and locks the version, so later changes need a new order_id. Read by list_ballot_production_orders.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order identity, e.g. BPO-2026-0001; a replacement after mailing uses a new order_id."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Integer from 1; the highest version is the one the press must use and lower versions become SUPERSEDED."
+        },
+        {
+          "name": "election_id",
+          "type": "string",
+          "description": "ELE-2026-11, derived from the calendar."
+        },
+        {
+          "name": "jurisdiction_id",
+          "type": "string",
+          "description": "JUR-MC-01, derived from the calendar."
+        },
+        {
+          "name": "ballot_styles",
+          "type": "array",
+          "description": "Per-style quantities as objects {style_code, quantity}; style_code from the three reference codes, quantity a positive integer, no duplicates."
+        },
+        {
+          "name": "total_ballots",
+          "type": "integer",
+          "description": "Derived as the sum of ballot_styles[].quantity; never caller-supplied; opening order carries 8340."
+        },
+        {
+          "name": "mail_window_start",
+          "type": "string",
+          "description": "YYYY-MM-DD mail window start; must not be after mail_window_end."
+        },
+        {
+          "name": "mail_window_end",
+          "type": "string",
+          "description": "YYYY-MM-DD mail window end."
+        },
+        {
+          "name": "production_due_date",
+          "type": "string",
+          "description": "YYYY-MM-DD press deadline; must not be after mail_window_start."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT, ISSUED, SUPERSEDED or CANCELED."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC timestamp set when the version is exported; absent on a DRAFT; rosters may not be issued earlier than the order version they depend on."
+        },
+        {
+          "name": "mailed",
+          "type": "boolean",
+          "description": "Local flag set to true when a MAILED mailing manifest citing this order_id and order_version is imported; a mailed version can no longer be re-versioned."
+        }
+      ]
+    },
+    {
+      "name": "VoterEnvelopeRoster",
+      "role": "The versioned elector-to-envelope roster exported to Riverton Ballot Processing, carrying the elector, serial, style and opaque signature hash for each elector issued a ballot.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_voter_envelope_roster; a new version of the same roster_id supersedes the lower version; entries are never edited after export. Read by list_voter_envelope_rosters.",
+      "fields": [
+        {
+          "name": "roster_id",
+          "type": "string",
+          "description": "Roster identity, e.g. VER-2026-0001; one roster_id per style is expected."
+        },
+        {
+          "name": "roster_version",
+          "type": "integer",
+          "description": "Integer from 1; the processing centre uses the highest received version."
+        },
+        {
+          "name": "election_id",
+          "type": "string",
+          "description": "ELE-2026-11."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 UTC issuance timestamp supplied by the clerk; not later than the environment clock and not earlier than the dependency order version's issued_at."
+        },
+        {
+          "name": "entries",
+          "type": "array",
+          "description": "Objects {voter_id, envelope_id, style_code, signature_reference}; all entries share the requested style_code and every envelope_id is unique in the election."
+        },
+        {
+          "name": "entry_count",
+          "type": "integer",
+          "description": "Derived as the number of entries; never caller-supplied."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED on export, SUPERSEDED once a higher version of the same roster_id is exported."
+        }
+      ]
+    },
+    {
+      "name": "ProvisionalBallot",
+      "role": "Local record of an in-person provisional ballot cast by an elector whose registration or ballot style could not be established, and the subject of a canvass referral.",
+      "visibility": "direct",
+      "lifecycle": "Created OPEN by record_provisional_ballot; voided by void_provisional_ballot (status VOID, which withdraws open referrals and requires a fresh ballot record); closed when an imported certification decides a referral citing it. Read by list_provisional_ballots.",
+      "fields": [
+        {
+          "name": "provisional_ballot_id",
+          "type": "string",
+          "description": "Business key, e.g. PB-2026-0002; unique and never reissued."
+        },
+        {
+          "name": "election_id",
+          "type": "string",
+          "description": "ELE-2026-11."
+        },
+        {
+          "name": "voter_id",
+          "type": "string",
+          "description": "Claimed voter key; it need not match any registration record because a missing registration is exactly what a provisional ballot records."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "ADDRESS_CONFIRMATION, ELIGIBILITY_CHALLENGE, MISSING_ID or WRONG_PRECINCT."
+        },
+        {
+          "name": "style_code",
+          "type": "string",
+          "description": "Ballot style the provisional ballot was issued in: BS-NORTH, BS-SOUTH or BS-AT-LARGE."
+        },
+        {
+          "name": "voted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC voting timestamp; not later than the environment clock and not later than election day's Los Angeles date."
+        },
+        {
+          "name": "voted_location",
+          "type": "string",
+          "description": "Free-text voting location within Millbrook County."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN, VOID or CLOSED (CLOSED only through an imported certification decision)."
+        }
+      ]
+    },
+    {
+      "name": "ProvisionalBallotReferral",
+      "role": "The versioned referral exported to the Hollis Canvass Board that carries one provisional ballot for an eligibility decision and receives the decision back only inside a certification.",
+      "visibility": "direct",
+      "lifecycle": "Created OPEN by export_provisional_ballot_referral (new referral_id, version 1); a correction re-exports the same referral_id at the next version and supersedes the lower one while it is still OPEN; voiding the provisional ballot sets WITHDRAWN; an imported certification naming the referral_id sets CLOSED with the decision. Read by list_provisional_ballot_referrals.",
+      "fields": [
+        {
+          "name": "referral_id",
+          "type": "string",
+          "description": "Business key, e.g. PBR-2026-0002."
+        },
+        {
+          "name": "referral_version",
+          "type": "integer",
+          "description": "Integer from 1; the board uses the highest version and lower versions become SUPERSEDED."
+        },
+        {
+          "name": "election_id",
+          "type": "string",
+          "description": "ELE-2026-11."
+        },
+        {
+          "name": "provisional_ballot_id",
+          "type": "string",
+          "description": "The provisional ballot referred; copied from that record."
+        },
+        {
+          "name": "voter_id",
+          "type": "string",
+          "description": "Claimed voter key, copied from the provisional ballot record."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Copied from the provisional ballot record: ADDRESS_CONFIRMATION, ELIGIBILITY_CHALLENGE, MISSING_ID or WRONG_PRECINCT."
+        },
+        {
+          "name": "voted_at",
+          "type": "string",
+          "description": "Copied from the provisional ballot record; ISO 8601 UTC."
+        },
+        {
+          "name": "referral_date",
+          "type": "string",
+          "description": "America/Los_Angeles referral date YYYY-MM-DD; not earlier than the Los Angeles date of voted_at and not later than the current Los Angeles date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN, SUPERSEDED, WITHDRAWN or CLOSED."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "COUNTED or REJECTED; absent until an imported certification names this referral_id, set from the certification's provisional_decisions entry."
+        }
+      ]
+    },
+    {
+      "name": "MailingManifest",
+      "role": "Verbatim inbound record of the press mailing manifest that proves which order version was mailed and under which envelope serial range.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by import_mailing_manifest, which also sets mailed=true on the cited order version; versions are held unchanged; the highest manifest_version per manifest_id is current. Read by list_mailing_manifests.",
+      "fields": [
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Press manifest identity, e.g. MM-2026-0001; held verbatim."
+        },
+        {
+          "name": "manifest_version",
+          "type": "integer",
+          "description": "Integer from 1; a correction increments it and supersedes the lower version."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order the manifest mails; must be an order held by this office."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Order version mailed; must be the current highest, ISSUED version of that order."
+        },
+        {
+          "name": "job_id",
+          "type": "string",
+          "description": "Press job identifier, held verbatim."
+        },
+        {
+          "name": "mailed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC mail timestamp from the press; not later than the environment clock."
+        },
+        {
+          "name": "envelope_serial_start",
+          "type": "string",
+          "description": "First serial in the mailed range, held verbatim."
+        },
+        {
+          "name": "envelope_serial_end",
+          "type": "string",
+          "description": "Last serial in the mailed range, held verbatim."
+        },
+        {
+          "name": "ballots_mailed",
+          "type": "integer",
+          "description": "Integer ballots mailed by the press; held verbatim, never reconciled against the office quantities."
+        },
+        {
+          "name": "spoiled_ballots",
+          "type": "integer",
+          "description": "Integer spoiled ballots reported by the press; press-owned, never treated as an office quantity."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "MAILED; the only accepted value."
+        }
+      ]
+    },
+    {
+      "name": "CanvassCertification",
+      "role": "Verbatim inbound record of the canvass board's terminal certification, carrying accepted batch ids the office does not hold and the provisional decisions bound to referral id and version.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by import_canvass_certification, which closes the referrals it names; a later certification_version is current and prior versions stay readable. Read by list_canvass_certifications.",
+      "fields": [
+        {
+          "name": "certification_id",
+          "type": "string",
+          "description": "Certification identity, e.g. CERT-2026-11; held verbatim."
+        },
+        {
+          "name": "certification_version",
+          "type": "integer",
+          "description": "Integer from 1; a recount or correction increments it and the office treats the highest version as current."
+        },
+        {
+          "name": "election_id",
+          "type": "string",
+          "description": "Must be ELE-2026-11; any other election is refused."
+        },
+        {
+          "name": "certified_at",
+          "type": "string",
+          "description": "ISO 8601 UTC certification timestamp; not later than the environment clock."
+        },
+        {
+          "name": "accepted_ballot_batches",
+          "type": "array",
+          "description": "Batch id strings from Riverton; stored verbatim and never validated against local records."
+        },
+        {
+          "name": "provisional_decisions",
+          "type": "array",
+          "description": "Objects {referral_id, referral_version, decision}, decision COUNTED or REJECTED; each referral_id and referral_version must match a referral version held by this office."
+        },
+        {
+          "name": "total_ballots_counted",
+          "type": "integer",
+          "description": "Board-owned total; stored verbatim, never recomputed locally."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CERTIFIED; the only accepted value."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_ballot_production_order",
+      "goal": "Start a new versioned ballot production order as an unsent DRAFT, including a replacement order under a new order_id after the press has mailed an earlier order.",
+      "behavior": "Creates a DRAFT at order_version 1 (or at the highest existing version plus one when the order_id is reused after every held version was CANCELED); election_id and jurisdiction_id are taken from the calendar, never from the caller. ballot_styles must be non-empty with no duplicate style_code, each style_code one of BS-NORTH, BS-SOUTH, BS-AT-LARGE and each quantity a positive integer; mail_window_start must not be after mail_window_end and production_due_date must not be after mail_window_start, all as YYYY-MM-DD America/Los_Angeles dates. total_ballots is derived from the quantities. Refuses an order_id whose held versions are not all CANCELED with DUPLICATE_RECORD, and invalid quantities, duplicate/unknown styles or inverted dates with VALIDATION_ERROR. Returns the stored DRAFT.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New order identity, e.g. BPO-2026-0002; must not be in active use (only a fully cancelled order_id may be reused).",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of objects with style_code (BS-NORTH, BS-SOUTH or BS-AT-LARGE) and quantity (integer, at least 1); no duplicate style_code.",
+          "items": {
+            "type": "object"
+          },
+          "name": "ballot_styles",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mail window start date, YYYY-MM-DD, America/Los_Angeles.",
+          "name": "mail_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mail window end date, YYYY-MM-DD; not before mail_window_start.",
+          "name": "mail_window_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Press production deadline, YYYY-MM-DD; not after mail_window_start.",
+          "name": "production_due_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "BPO-2026-0002",
+            "order_version": 1,
+            "election_id": "ELE-2026-11",
+            "jurisdiction_id": "JUR-MC-01",
+            "ballot_styles": [
+              {
+                "style_code": "BS-NORTH",
+                "quantity": 4120
+              },
+              {
+                "style_code": "BS-SOUTH",
+                "quantity": 3220
+              },
+              {
+                "style_code": "BS-AT-LARGE",
+                "quantity": 1000
+              }
+            ],
+            "total_ballots": 8340,
+            "mail_window_start": "2026-10-05",
+            "mail_window_end": "2026-10-09",
+            "production_due_date": "2026-09-25",
+            "status": "DRAFT",
+            "mailed": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "quantity must be a positive integer",
+              "field": "ballot_styles[0].quantity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_ballot_production_order_draft",
+      "goal": "Cancel an unsent production order draft that should never reach the press, while keeping the cancelled record readable and leaving the order_id reusable.",
+      "behavior": "Sets the highest version of order_id, which must be DRAFT, to status CANCELED; the record stays readable through list_ballot_production_orders. A CANCELED version can never be exported; a later create_ballot_production_order for the same order_id starts at the next version. Refuses an unknown order_id with NOT_FOUND and a non-DRAFT current version with STATE_CONFLICT. Returns the CANCELED record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order whose current highest version is the DRAFT to cancel.",
+          "name": "order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "BPO-2026-0001",
+            "order_version": 1,
+            "election_id": "ELE-2026-11",
+            "jurisdiction_id": "JUR-MC-01",
+            "ballot_styles": [
+              {
+                "style_code": "BS-NORTH",
+                "quantity": 4120
+              },
+              {
+                "style_code": "BS-SOUTH",
+                "quantity": 3220
+              },
+              {
+                "style_code": "BS-AT-LARGE",
+                "quantity": 1000
+              }
+            ],
+            "total_ballots": 8340,
+            "mail_window_start": "2026-10-05",
+            "mail_window_end": "2026-10-09",
+            "production_due_date": "2026-09-25",
+            "status": "CANCELED",
+            "mailed": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STATE_CONFLICT",
+              "message": "only a DRAFT version can be cancelled",
+              "field": "order_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_ballot_production_order",
+      "goal": "Issue a production order to Cascade Ballot Press and re-issue it at the next version when a pre-mailing correction is needed, which is the only path that emits the production-order wire.",
+      "behavior": "Emits the fixed wire keys and nothing else. If the highest version of order_id is DRAFT, it is issued as recorded at that order_version with status ISSUED and issued_at set from the environment clock; supplying any revision field in that case is refused with VALIDATION_ERROR because an unsent draft is fixed with update_ballot_production_order_draft. If the highest version is ISSUED with mailed=false, at least one revision field (ballot_styles, mail_window_start, mail_window_end, production_due_date) must be supplied; the call creates order_version+1 with the supplied values applied over the retained ones, status ISSUED, marks the lower version SUPERSEDED in the same call, and re-computes total_ballots. If the version has mailed=true, or the current version is CANCELED or SUPERSEDED, the call is refused with STATE_CONFLICT and a new order_id must be created instead. Unknown order_id is NOT_FOUND; invalid quantities, duplicate/unknown styles or inverted dates are VALIDATION_ERROR. Emitted records reach the press only through this tool.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order to issue or correct; must be held by this office.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Optional revised array of objects with style_code and quantity (integer, at least 1); only valid when correcting an already ISSUED, unmailed version.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "ballot_styles",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional revised mail window start, YYYY-MM-DD, for a correction.",
+          "nullable": true,
+          "name": "mail_window_start",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional revised mail window end, YYYY-MM-DD, for a correction.",
+          "nullable": true,
+          "name": "mail_window_end",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional revised production deadline, YYYY-MM-DD, for a correction.",
+          "nullable": true,
+          "name": "production_due_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "BPO-2026-0001",
+            "order_version": 2,
+            "election_id": "ELE-2026-11",
+            "jurisdiction_id": "JUR-MC-01",
+            "ballot_styles": [
+              {
+                "style_code": "BS-NORTH",
+                "quantity": 4120
+              },
+              {
+                "style_code": "BS-SOUTH",
+                "quantity": 3220
+              },
+              {
+                "style_code": "BS-AT-LARGE",
+                "quantity": 1000
+              }
+            ],
+            "total_ballots": 8340,
+            "mail_window_start": "2026-10-05",
+            "mail_window_end": "2026-10-09",
+            "production_due_date": "2026-09-25",
+            "status": "ISSUED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STATE_CONFLICT",
+              "message": "order version was mailed; create a new order_id for replacement ballots",
+              "field": "order_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_provisional_ballot_referral",
+      "goal": "Issue or re-issue a provisional ballot referral to the Hollis Canvass Board, which is the only path that emits the referral wire and the only way the board learns about the provisional ballot.",
+      "behavior": "Emits the fixed wire keys and nothing else. voter_id, reason_code and voted_at are copied from the cited provisional ballot record and are never caller-supplied. The ballot must exist and be OPEN; a VOID or CLOSED ballot is refused with STATE_CONFLICT and an unknown one with NOT_FOUND. A new referral_id is created at referral_version 1 with status OPEN; an existing referral_id is re-exported at version+1 with the lower version marked SUPERSEDED, refused with STATE_CONFLICT if its current version is CLOSED (decided) or WITHDRAWN. referral_date is a YYYY-MM-DD America/Los_Angeles date that must not be earlier than the Los Angeles date of voted_at nor later than the current Los Angeles date, otherwise VALIDATION_ERROR. Referrals citing a ballot that already received a certification decision are refused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Referral identity, e.g. PBR-2026-0002; reuse only to supersede a still-open referral for the same provisional ballot.",
+          "name": "referral_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OPEN provisional ballot being referred.",
+          "name": "provisional_ballot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Referral date, YYYY-MM-DD in America/Los_Angeles; not before the Los Angeles date of voted_at and not after today's Los Angeles date.",
+          "name": "referral_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referral_id": "PBR-2026-0002",
+            "referral_version": 1,
+            "election_id": "ELE-2026-11",
+            "provisional_ballot_id": "PB-2026-0002",
+            "voter_id": "V-MC-0009911",
+            "reason_code": "ADDRESS_CONFIRMATION",
+            "voted_at": "2026-11-03T19:22:00Z",
+            "referral_date": "2026-11-04",
+            "status": "OPEN"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STATE_CONFLICT",
+              "message": "provisional ballot is VOID; record a new ballot and referral",
+              "field": "provisional_ballot_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_voter_envelope_roster",
+      "goal": "Issue or re-issue the voter-envelope roster to Riverton Ballot Processing, assigning each ACTIVE elector of a style their unique return-envelope serial and releasing only the opaque signature hash.",
+      "behavior": "Emits the fixed wire keys and nothing else. Preconditions: style_code must appear in the current effective production order, defined as the most recently issued version among held orders with status ISSUED and not SUPERSEDED (otherwise the call is refused with STATE_CONFLICT until export_ballot_production_order has issued that style); issued_at is an ISO 8601 UTC timestamp that must not be later than the environment clock nor earlier than that order version's issued_at. When voter_ids is supplied every listed elector must exist, be ACTIVE and be assigned the requested style, otherwise the whole call is refused (NOT_FOUND or VALIDATION_ERROR); when omitted, every ACTIVE elector of that style is included. An empty candidate set is refused with VALIDATION_ERROR. Each elector keeps a live serial already held for the same style; an elector whose live serial came from another style block gets a new serial from the requested style's serial_range and the old ledger row is marked superseded_by; an elector without a serial gets an unused envelope_id from that style's block. Running out of serials is VALIDATION_ERROR. entry_count is derived as the number of entries and entries are ordered by voter_id. A new roster_id starts at roster_version 1; re-exporting an existing roster_id creates version+1, sets the lower version to SUPERSEDED and carries one style only, so a different style needs a different roster_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster identity, e.g. VER-2026-0001; reuse the same id only to supersede an earlier version, one id per style.",
+          "name": "roster_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Style being rostered (BS-NORTH, BS-SOUTH or BS-AT-LARGE); must appear in the most recently issued production order version.",
+          "enum": [
+            "BS-NORTH",
+            "BS-SOUTH",
+            "BS-AT-LARGE"
+          ],
+          "name": "style_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Issuance timestamp, ISO 8601 UTC; not later than the environment clock and not earlier than that order version's issuance.",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Optional list of voter_id strings to roster; omitted means every ACTIVE elector of the style. Listed electors must exist, be ACTIVE and carry the requested style.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "voter_ids",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_id": "VER-2026-0001",
+            "roster_version": 1,
+            "election_id": "ELE-2026-11",
+            "issued_at": "2026-10-05T18:30:00Z",
+            "entries": [
+              {
+                "voter_id": "V-MC-0001842",
+                "envelope_id": "MC-0001842",
+                "style_code": "BS-NORTH",
+                "signature_reference": "SIG-HASH-7f3a9c"
+              }
+            ],
+            "entry_count": 1,
+            "status": "ISSUED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "voter is INACTIVE and cannot be rostered",
+              "field": "voter_ids"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_election_reference",
+      "goal": "Read the election calendar and ballot-style reference data (precincts, active elector counts, envelope serial blocks) that every order, roster and provisional record is validated against.",
+      "behavior": "Prefers nothing beyond election_id; returns the ElectionCalendar row and all three BallotStyleReference rows, including precinct_codes, active_elector_count and the serial block bounds. An election_id other than ELE-2026-11 is refused with NOT_FOUND and no write. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Election to read; the only reference election is ELE-2026-11.",
+          "name": "election_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "election": {
+              "election_id": "ELE-2026-11",
+              "jurisdiction_id": "JUR-MC-01",
+              "election_name": "2026 Millbrook Municipal General Election",
+              "election_day": "2026-11-03",
+              "registration_cutoff": "2026-10-13",
+              "production_due_date": "2026-09-25",
+              "mail_window_start": "2026-10-05",
+              "mail_window_end": "2026-10-09",
+              "cure_deadline": "2026-11-10",
+              "certification_target": "2026-11-24"
+            },
+            "ballot_styles": [
+              {
+                "style_code": "BS-NORTH",
+                "display_name": "North District",
+                "scope": "district",
+                "precinct_codes": [
+                  "NOR-01",
+                  "NOR-02",
+                  "NOR-03"
+                ],
+                "active_elector_count": 4120,
+                "serial_range_start": "MC-0000001",
+                "serial_range_end": "MC-0004120"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "election not found",
+              "field": "election_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_canvass_certification",
+      "goal": "Receive the Hollis Canvass Board's terminal certification verbatim and apply its provisional decisions to the referrals this office issued.",
+      "behavior": "Flat wire parameters, no payload object, no extra fields; stores the certification exactly as received. election_id must be ELE-2026-11 and status must be CERTIFIED (otherwise VALIDATION_ERROR); certified_at must be ISO 8601 UTC not later than the environment clock. Every provisional_decisions entry must cite a referral_id held by this office and a referral_version held for that referral, otherwise the whole import is refused with VALIDATION_ERROR and nothing is written. An exact duplicate (certification_id and certification_version already held) is refused with DUPLICATE_RECORD and writes nothing; a lower certification_version delivered after a higher one is stored without becoming current; the office treats the highest certification_version as current and keeps prior versions readable. accepted_ballot_batches are stored verbatim and never validated. Side effect: each cited referral becomes CLOSED with its decision stored on the referral, and each linked provisional ballot becomes CLOSED. Returns the stored record with every wire key.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Certification identity, e.g. CERT-2026-11.",
+          "name": "certification_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Certification version, integer from 1; a recount or correction increments it.",
+          "name": "certification_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be ELE-2026-11.",
+          "name": "election_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Certification timestamp, ISO 8601 UTC, not later than the environment clock.",
+          "name": "certified_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of Riverton batch id strings; stored verbatim and not validated locally.",
+          "items": {
+            "type": "string"
+          },
+          "name": "accepted_ballot_batches",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of objects with referral_id (string), referral_version (integer) and decision (COUNTED or REJECTED); each must match a referral version held here.",
+          "items": {
+            "type": "object"
+          },
+          "name": "provisional_decisions",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Board-owned counted total; stored verbatim and never recomputed.",
+          "name": "total_ballots_counted",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CERTIFIED; the only accepted value.",
+          "enum": [
+            "CERTIFIED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certification_id": "CERT-2026-11",
+            "certification_version": 1,
+            "election_id": "ELE-2026-11",
+            "certified_at": "2026-11-24T20:00:00Z",
+            "accepted_ballot_batches": [
+              "ABB-2026-0001",
+              "ABB-2026-0002",
+              "ABB-2026-0003"
+            ],
+            "provisional_decisions": [
+              {
+                "referral_id": "PBR-2026-0002",
+                "referral_version": 1,
+                "decision": "COUNTED"
+              }
+            ],
+            "total_ballots_counted": 8341,
+            "status": "CERTIFIED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_RECORD",
+              "message": "certification version already received",
+              "field": "certification_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_mailing_manifest",
+      "goal": "Receive Cascade Ballot Press's mailing manifest verbatim, proving which order version was actually mailed and locking that version against further revision.",
+      "behavior": "Flat wire parameters, no payload object, no extra fields; stores the manifest exactly as received. order_id must be held and order_version must be the current highest version of that order with status ISSUED: a SUPERSEDED, DRAFT or CANCELED version or an unknown order is refused with STATE_CONFLICT or NOT_FOUND because the press must use the highest issued version. status must be MAILED; mailed_at must be ISO 8601 UTC not later than the environment clock. An exact duplicate (manifest_id and manifest_version already held) is refused with DUPLICATE_RECORD and writes nothing; a lower manifest_version delivered after a higher one is stored without becoming current. Side effect: the cited order version is marked mailed=true. Returns the stored record with every wire key.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Press manifest identity, e.g. MM-2026-0001.",
+          "name": "manifest_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Manifest version, integer from 1; a correction increments it.",
+          "name": "manifest_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Order the manifest mails; must be held by this office.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Order version mailed; must be the current highest ISSUED version.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Press job identifier, held verbatim.",
+          "name": "job_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mail timestamp, ISO 8601 UTC, not later than the environment clock.",
+          "name": "mailed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First serial of the mailed range, e.g. MC-0000001.",
+          "name": "envelope_serial_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last serial of the mailed range, e.g. MC-0008340.",
+          "name": "envelope_serial_end",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer ballots mailed by the press; never reconciled against the order.",
+          "name": "ballots_mailed",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer spoiled ballots reported by the press.",
+          "name": "spoiled_ballots",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MAILED; the only accepted value.",
+          "enum": [
+            "MAILED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "manifest_id": "MM-2026-0001",
+            "manifest_version": 1,
+            "order_id": "BPO-2026-0001",
+            "order_version": 2,
+            "job_id": "JOB-MC-2026-09",
+            "mailed_at": "2026-10-05T18:30:00Z",
+            "envelope_serial_start": "MC-0000001",
+            "envelope_serial_end": "MC-0008340",
+            "ballots_mailed": 8340,
+            "spoiled_ballots": 42,
+            "status": "MAILED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_RECORD",
+              "message": "manifest version already received",
+              "field": "manifest_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_ballot_production_orders",
+      "goal": "Read production orders with their full version history so the clerk can see which version is current, superseded, cancelled or mailed.",
+      "behavior": "Returns every held order version ordered by order_id and order_version ascending, each with order_id, order_version, election_id, jurisdiction_id, ballot_styles, total_ballots, mail_window_start, mail_window_end, production_due_date, status, issued_at (absent on a DRAFT) and mailed. An order_id filter restricts the result; an unknown order_id returns an empty list. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional order filter; omitted returns every held order, an unknown id returns an empty list.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "orders": [
+              {
+                "order_id": "BPO-2026-0001",
+                "order_version": 1,
+                "election_id": "ELE-2026-11",
+                "jurisdiction_id": "JUR-MC-01",
+                "ballot_styles": [
+                  {
+                    "style_code": "BS-NORTH",
+                    "quantity": 4120
+                  },
+                  {
+                    "style_code": "BS-SOUTH",
+                    "quantity": 3220
+                  },
+                  {
+                    "style_code": "BS-AT-LARGE",
+                    "quantity": 1000
+                  }
+                ],
+                "total_ballots": 8340,
+                "mail_window_start": "2026-10-05",
+                "mail_window_end": "2026-10-09",
+                "production_due_date": "2026-09-25",
+                "status": "DRAFT",
+                "mailed": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "order_id must be a string",
+              "field": "order_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_canvass_certifications",
+      "goal": "Read received certifications so the clerk can see the current terminal version for the election, every accepted batch id and every referral decision.",
+      "behavior": "Returns held certification versions ordered by certification_id and certification_version ascending with every wire key (certification_id, certification_version, election_id, certified_at, accepted_ballot_batches, provisional_decisions, total_ballots_counted, status); optional exact filters on certification_id and election_id. Pure read; the highest certification_version per election is current.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact certification id filter.",
+          "nullable": true,
+          "name": "certification_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional election filter; ELE-2026-11 is the only election held here.",
+          "nullable": true,
+          "name": "election_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certifications": [
+              {
+                "certification_id": "CERT-2026-11",
+                "certification_version": 1,
+                "election_id": "ELE-2026-11",
+                "certified_at": "2026-11-24T20:00:00Z",
+                "accepted_ballot_batches": [
+                  "ABB-2026-0001",
+                  "ABB-2026-0002",
+                  "ABB-2026-0003"
+                ],
+                "provisional_decisions": [
+                  {
+                    "referral_id": "PBR-2026-0002",
+                    "referral_version": 1,
+                    "decision": "COUNTED"
+                  }
+                ],
+                "total_ballots_counted": 8341,
+                "status": "CERTIFIED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "election_id must be ELE-2026-11",
+              "field": "election_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_mailing_manifests",
+      "goal": "Read received mailing manifests so the clerk can see which order version the press actually mailed and keep every received value.",
+      "behavior": "Returns held manifest versions ordered by manifest_id and manifest_version ascending with every wire key (manifest_id, manifest_version, order_id, order_version, job_id, mailed_at, envelope_serial_start, envelope_serial_end, ballots_mailed, spoiled_ballots, status); optional exact filters on manifest_id and order_id. Pure read; the highest manifest_version per manifest_id is the current one.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact manifest id filter.",
+          "nullable": true,
+          "name": "manifest_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact order id filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "manifests": [
+              {
+                "manifest_id": "MM-2026-0001",
+                "manifest_version": 1,
+                "order_id": "BPO-2026-0001",
+                "order_version": 2,
+                "job_id": "JOB-MC-2026-09",
+                "mailed_at": "2026-10-05T18:30:00Z",
+                "envelope_serial_start": "MC-0000001",
+                "envelope_serial_end": "MC-0008340",
+                "ballots_mailed": 8340,
+                "spoiled_ballots": 42,
+                "status": "MAILED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "manifest_id must be a string",
+              "field": "manifest_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_provisional_ballot_referrals",
+      "goal": "Read referral versions with their status and any received decision so the clerk can prove which referral version was sent and how it was decided.",
+      "behavior": "Returns referral versions ordered by referral_id and referral_version ascending, each with referral_id, referral_version, election_id, provisional_ballot_id, voter_id, reason_code, voted_at, referral_date, status (OPEN, SUPERSEDED, WITHDRAWN, CLOSED) and decision (absent until a certification names the referral, then COUNTED or REJECTED); optional exact filters on referral_id, provisional_ballot_id and status. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact referral id filter.",
+          "nullable": true,
+          "name": "referral_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact provisional ballot filter.",
+          "nullable": true,
+          "name": "provisional_ballot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: OPEN, SUPERSEDED, WITHDRAWN or CLOSED.",
+          "enum": [
+            "OPEN",
+            "SUPERSEDED",
+            "WITHDRAWN",
+            "CLOSED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referrals": [
+              {
+                "referral_id": "PBR-2026-0002",
+                "referral_version": 1,
+                "election_id": "ELE-2026-11",
+                "provisional_ballot_id": "PB-2026-0002",
+                "voter_id": "V-MC-0009911",
+                "reason_code": "ADDRESS_CONFIRMATION",
+                "voted_at": "2026-11-03T19:22:00Z",
+                "referral_date": "2026-11-04",
+                "status": "CLOSED",
+                "decision": "COUNTED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "status must be OPEN, SUPERSEDED, WITHDRAWN or CLOSED",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_provisional_ballots",
+      "goal": "Read provisional ballot records so the clerk can see which are still open, which were voided and which the canvass board has closed.",
+      "behavior": "Returns provisional ballot records ordered by provisional_ballot_id, each with provisional_ballot_id, election_id, voter_id, reason_code, style_code, voted_at, voted_location and status; optional exact filters on provisional_ballot_id and status (OPEN, VOID, CLOSED). Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact id filter.",
+          "nullable": true,
+          "name": "provisional_ballot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: OPEN, VOID or CLOSED.",
+          "enum": [
+            "OPEN",
+            "VOID",
+            "CLOSED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "provisional_ballots": [
+              {
+                "provisional_ballot_id": "PB-2026-0002",
+                "election_id": "ELE-2026-11",
+                "voter_id": "V-MC-0009911",
+                "reason_code": "ADDRESS_CONFIRMATION",
+                "style_code": "BS-AT-LARGE",
+                "voted_at": "2026-11-03T19:22:00Z",
+                "voted_location": "Millbrook County Elections Office, 1200 Court St",
+                "status": "OPEN"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "status must be OPEN, VOID or CLOSED",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_voter_envelope_rosters",
+      "goal": "Read issued rosters with their entries and version state so the clerk can confirm exactly which serial, style and signature hash went to the processing centre.",
+      "behavior": "Returns every roster version ordered by roster_id and roster_version ascending, each with roster_id, roster_version, election_id, issued_at, entries (voter_id, envelope_id, style_code, signature_reference), entry_count and status. An optional roster_id filter restricts the result; an unknown id returns an empty list. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional roster filter; omitted returns every held roster version, an unknown id returns an empty list.",
+          "nullable": true,
+          "name": "roster_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rosters": [
+              {
+                "roster_id": "VER-2026-0001",
+                "roster_version": 1,
+                "election_id": "ELE-2026-11",
+                "issued_at": "2026-10-05T18:30:00Z",
+                "entries": [
+                  {
+                    "voter_id": "V-MC-0001842",
+                    "envelope_id": "MC-0001842",
+                    "style_code": "BS-NORTH",
+                    "signature_reference": "SIG-HASH-7f3a9c"
+                  }
+                ],
+                "entry_count": 1,
+                "status": "ISSUED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "roster_id must be a string",
+              "field": "roster_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_voter_registrations",
+      "goal": "Let the clerk see who is in scope before issuing a roster: which electors are ACTIVE, which style they are assigned and which are INACTIVE and therefore not rosterable.",
+      "behavior": "Returns every VoterRegistration ordered by voter_id, optionally filtered by exact style_code and/or registration_status. Unknown filter values are refused with VALIDATION_ERROR. Pure read; no serial is allocated and nothing is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact style filter (BS-NORTH, BS-SOUTH or BS-AT-LARGE); omitted means all styles.",
+          "enum": [
+            "BS-NORTH",
+            "BS-SOUTH",
+            "BS-AT-LARGE"
+          ],
+          "nullable": true,
+          "name": "style_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact status filter (ACTIVE or INACTIVE); omitted means both.",
+          "enum": [
+            "ACTIVE",
+            "INACTIVE"
+          ],
+          "nullable": true,
+          "name": "registration_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "voter_registrations": [
+              {
+                "voter_id": "V-MC-0001842",
+                "full_name": "Dana Whitfield",
+                "residence_address": "1420 Alder St, Millbrook, OR",
+                "precinct_id": "NOR-01",
+                "style_code": "BS-NORTH",
+                "registration_status": "ACTIVE",
+                "signature_reference": "SIG-HASH-7f3a9c"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "registration_status must be ACTIVE or INACTIVE",
+              "field": "registration_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_provisional_ballot",
+      "goal": "Record an in-person provisional ballot locally so it can be referred to the canvass board; the office records it and takes no eligibility decision.",
+      "behavior": "Creates the record with status OPEN and election_id ELE-2026-11. reason_code must be one of ADDRESS_CONFIRMATION, ELIGIBILITY_CHALLENGE, MISSING_ID, WRONG_PRECINCT; style_code one of BS-NORTH, BS-SOUTH, BS-AT-LARGE; voted_at must be ISO 8601 UTC not later than the environment clock and its America/Los_Angeles date must not be later than election_day 2026-11-03; voter_id is the claimed key and need not match any registration. A provisional_ballot_id already held is refused with DUPLICATE_RECORD and bad values with VALIDATION_ERROR. Returns the stored record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New provisional ballot key, e.g. PB-2026-0002; never reissued.",
+          "name": "provisional_ballot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Claimed voter key, e.g. V-MC-0009911; may be unknown to registration.",
+          "name": "voter_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ADDRESS_CONFIRMATION, ELIGIBILITY_CHALLENGE, MISSING_ID or WRONG_PRECINCT.",
+          "enum": [
+            "ADDRESS_CONFIRMATION",
+            "ELIGIBILITY_CHALLENGE",
+            "MISSING_ID",
+            "WRONG_PRECINCT"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Style the provisional ballot was issued in (BS-NORTH, BS-SOUTH or BS-AT-LARGE).",
+          "enum": [
+            "BS-NORTH",
+            "BS-SOUTH",
+            "BS-AT-LARGE"
+          ],
+          "name": "style_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Voting timestamp, ISO 8601 UTC, not later than the environment clock and not after election day in America/Los_Angeles.",
+          "name": "voted_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Voting location within Millbrook County.",
+          "name": "voted_location",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "provisional_ballot_id": "PB-2026-0002",
+            "election_id": "ELE-2026-11",
+            "voter_id": "V-MC-0009911",
+            "reason_code": "ADDRESS_CONFIRMATION",
+            "style_code": "BS-AT-LARGE",
+            "voted_at": "2026-11-03T19:22:00Z",
+            "voted_location": "Millbrook County Elections Office, 1200 Court St",
+            "status": "OPEN"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "voted_at is later than election day",
+              "field": "voted_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_voter",
+      "goal": "Create a county voter registration record so the elector can be assigned a ballot style and later placed on a voter-envelope roster.",
+      "behavior": "Creates the record with status ACTIVE and derives style_code from precinct_id using the style reference precinct map (NOR-01..NOR-03 to BS-NORTH, SOU-01..SOU-03 to BS-SOUTH, ATL-01..ATL-02 to BS-AT-LARGE); the caller never supplies style_code. Refuses a voter_id already held with DUPLICATE_RECORD and an unknown precinct_id with VALIDATION_ERROR. No envelope serial is assigned here; that happens at roster export. Returns the stored registration.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New county voter key, e.g. V-MC-0001842; must not already exist.",
+          "name": "voter_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Elector name as registered.",
+          "name": "full_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Elector residence address in Millbrook County.",
+          "name": "residence_address",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of NOR-01, NOR-02, NOR-03, SOU-01, SOU-02, SOU-03, ATL-01, ATL-02; determines the ballot style.",
+          "name": "precinct_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque signature hash on file, e.g. SIG-HASH-7f3a9c; not a signature image.",
+          "name": "signature_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "voter_id": "V-MC-0009911",
+            "full_name": "Owen Marchetti",
+            "residence_address": "88 Third Ave, Millbrook, OR",
+            "precinct_id": "ATL-01",
+            "style_code": "BS-AT-LARGE",
+            "registration_status": "ACTIVE",
+            "signature_reference": "SIG-HASH-2b81de"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_RECORD",
+              "message": "voter_id already registered",
+              "field": "voter_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_ballot_production_order_draft",
+      "goal": "Fix an unsent production order draft (wrong quantities, wrong dates) without consuming a version or sending known-wrong values first.",
+      "behavior": "Operates on the highest version of order_id, which must still be DRAFT; applies only the supplied fields, retains the rest and re-runs every create-time validation including the derived total_ballots. Refuses a non-DRAFT current version with STATE_CONFLICT, an unknown order_id with NOT_FOUND, and no supplied field or invalid combined values with VALIDATION_ERROR. Returns the amended DRAFT.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order whose current highest version is still a DRAFT.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Optional replacement array of objects with style_code and quantity (integer, at least 1); no duplicate style_code.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "ballot_styles",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement mail window start, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "mail_window_start",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement mail window end, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "mail_window_end",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement production deadline, YYYY-MM-DD; not after mail_window_start.",
+          "nullable": true,
+          "name": "production_due_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "BPO-2026-0001",
+            "order_version": 1,
+            "election_id": "ELE-2026-11",
+            "jurisdiction_id": "JUR-MC-01",
+            "ballot_styles": [
+              {
+                "style_code": "BS-NORTH",
+                "quantity": 4120
+              },
+              {
+                "style_code": "BS-SOUTH",
+                "quantity": 3250
+              },
+              {
+                "style_code": "BS-AT-LARGE",
+                "quantity": 1000
+              }
+            ],
+            "total_ballots": 8370,
+            "mail_window_start": "2026-10-05",
+            "mail_window_end": "2026-10-09",
+            "production_due_date": "2026-09-25",
+            "status": "DRAFT",
+            "mailed": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STATE_CONFLICT",
+              "message": "order version is ISSUED; re-issue it through export_ballot_production_order",
+              "field": "order_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_voter_registration",
+      "goal": "Correct a caller-created registration fact (address, precinct and therefore ballot style, status or signature hash) so later roster versions reflect the true record.",
+      "behavior": "Applies only the supplied fields and retains the rest; at least one optional field must be supplied or the call is refused with VALIDATION_ERROR. A precinct_id change re-derives style_code from the reference precinct map; unknown precinct values and unknown voter_id are refused (VALIDATION_ERROR, NOT_FOUND). The change never edits an already exported roster version; if the new style differs from the elector's live envelope serial's style, the next export_voter_envelope_roster allocates a new serial from the new style block and records the old one as superseded_by. Returns the updated registration.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Registration to change; must already exist.",
+          "name": "voter_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected residence address.",
+          "nullable": true,
+          "name": "residence_address",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected precinct (NOR-01..NOR-03, SOU-01..SOU-03, ATL-01..ATL-02); re-derives style_code.",
+          "nullable": true,
+          "name": "precinct_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional new status, ACTIVE or INACTIVE.",
+          "enum": [
+            "ACTIVE",
+            "INACTIVE"
+          ],
+          "nullable": true,
+          "name": "registration_status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected opaque signature hash.",
+          "nullable": true,
+          "name": "signature_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "voter_id": "V-MC-0001842",
+            "full_name": "Dana Whitfield",
+            "residence_address": "77 Cedar Ln, Millbrook, OR",
+            "precinct_id": "NOR-02",
+            "style_code": "BS-NORTH",
+            "registration_status": "ACTIVE",
+            "signature_reference": "SIG-HASH-7f3a9c"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "supply at least one field to change",
+              "field": "registration_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_provisional_ballot",
+      "goal": "Retire a provisional ballot recorded against the wrong voter, reason or time so a fresh ballot record and a fresh referral_id can be created.",
+      "behavior": "Sets an OPEN provisional ballot to VOID and sets every referral version of that ballot still OPEN to WITHDRAWN; the prior records stay readable. Refuses an unknown id with NOT_FOUND, an already VOID ballot and a ballot CLOSED by an imported certification with STATE_CONFLICT (a decided ballot cannot be voided or re-referred). Returns the VOID record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Provisional ballot to retire; must be currently OPEN.",
+          "name": "provisional_ballot_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "provisional_ballot_id": "PB-2026-0002",
+            "election_id": "ELE-2026-11",
+            "voter_id": "V-MC-0009911",
+            "reason_code": "ADDRESS_CONFIRMATION",
+            "style_code": "BS-AT-LARGE",
+            "voted_at": "2026-11-03T19:22:00Z",
+            "voted_location": "Millbrook County Elections Office, 1200 Court St",
+            "status": "VOID"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STATE_CONFLICT",
+              "message": "provisional ballot already decided by a certification",
+              "field": "provisional_ballot_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

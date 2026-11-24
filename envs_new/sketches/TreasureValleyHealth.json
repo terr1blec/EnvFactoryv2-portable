@@ -1,0 +1,1918 @@
+{
+  "name": "TreasureValleyHealth",
+  "description": "Hospital-side IT asset manager desk for Treasure Valley Health's 2026 Boise campus decommissioning cycle. The operator registers and releases retired assets, drafts and exports versioned pickup requests and asset manifests, and imports and reviews custody receipts, destruction certificates and credit settlements from the logistics and ITAD partners.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "DecommissionedAsset",
+      "role": "Hospital unit-level inventory of retired equipment; each row is the authoritative source for a manifest assets row and for the hospital's release gate.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_decommissioned_asset; mutable before custody through update_decommissioned_asset; release state comes from the current AssetReleaseDecision recorded by record_asset_release; selected into PickupRequest draft and AssetManifest draft; disposition_status is derived from the current release decision, current FINAL manifest, current PICKED_UP receipt and current accepted CertificateReview. Opening AST-0001, AST-0002 and AST-0003 are stored with the manifest's exact wire values, decommissioned_at 2026-04-28T17:00:00Z, and a current RELEASED decision.",
+      "fields": [
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Business asset identifier such as AST-0001, unique in the hospital inventory; manifest asset_id."
+        },
+        {
+          "name": "asset_class",
+          "type": "string",
+          "description": "One of LAPTOP, DESKTOP, SERVER, NETWORK."
+        },
+        {
+          "name": "manufacturer",
+          "type": "string",
+          "description": "Equipment manufacturer copied into manifest rows."
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "description": "Equipment model copied into manifest rows."
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "Serialized asset identifier copied into manifest rows."
+        },
+        {
+          "name": "data_classification",
+          "type": "string",
+          "description": "One of PHI, PII, PUBLIC."
+        },
+        {
+          "name": "sanitization_required",
+          "type": "string",
+          "description": "One of PURGE, DESTROY."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Always SITE-TVH-01 for this operator."
+        },
+        {
+          "name": "decommissioned_at",
+          "type": "string",
+          "description": "ISO 8601 UTC event time, not after current_time."
+        },
+        {
+          "name": "disposition_status",
+          "type": "string",
+          "description": "Derived public status: IN_INVENTORY, RELEASED, ON_MANIFEST, IN_CUSTODY, SANITIZED or EXCEPTION."
+        }
+      ]
+    },
+    {
+      "name": "AssetReleaseDecision",
+      "role": "Hospital authorization that one asset may leave campus; prerequisite for pickup request and manifest inclusion.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_asset_release; a later decision for the same asset supersedes the prior current decision; REVOKED is allowed only while the asset is not on a current FINAL manifest and not in custody. Read through list_decommissioned_assets.",
+      "fields": [
+        {
+          "name": "release_decision_id",
+          "type": "string",
+          "description": "Local identifier generated on creation."
+        },
+        {
+          "name": "asset_id",
+          "type": "string",
+          "description": "Asset being released or revoked."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "One of RELEASED, REVOKED."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp set to current_time."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Operator note retained with the decision."
+        },
+        {
+          "name": "supersedes_release_decision_id",
+          "type": "string",
+          "description": "Previous decision identifier for the same asset, or null."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the highest decision for the asset; derived."
+        }
+      ]
+    },
+    {
+      "name": "PickupRequest",
+      "role": "Hospital-owned versioned pickup-request wire family to Snake River, plus its unsent local draft.",
+      "visibility": "direct",
+      "lifecycle": "Draft created or replaced by save_pickup_request_draft and discarded by discard_pickup_request_draft. Export or cancellation through export_pickup_request creates immutable wire versions with version and supersedes_version; status is REQUESTED or CANCELLED; current is the highest version. Opening PU-2026-0412 v1 is stored exactly as the shared payload with selected_asset_ids AST-0001, AST-0002 and AST-0003 and status REQUESTED; it has already been sent to Snake River and processed. A subject-asset or requested_pickup_date change requires cancelling the current ID and issuing a new pickup_request_id.",
+      "fields": [
+        {
+          "name": "pickup_request_id",
+          "type": "string",
+          "description": "Fixed wire business identifier such as PU-2026-0412."
+        },
+        {
+          "name": "draft",
+          "type": "object",
+          "description": "Unsent local draft with requested_pickup_date, contact_name, contact_phone, asset_ids, asset_count, asset_classes, data_classification and special_handling; null when absent."
+        },
+        {
+          "name": "versions",
+          "type": "array",
+          "description": "Immutable wire versions, each with pickup_request_id, version, supersedes_version, submitted_at, requested_pickup_date, site_id, site_name, contact_name, contact_phone, asset_count, asset_classes, data_classification, special_handling, status, plus local selected_asset_ids and is_current."
+        }
+      ]
+    },
+    {
+      "name": "AssetManifest",
+      "role": "Hospital-owned versioned asset-manifest wire family to Boise Asset Recovery, plus its unsent local draft; itemizes exactly which serialized assets are authorized for sanitization.",
+      "visibility": "direct",
+      "lifecycle": "Draft created or replaced by save_asset_manifest_draft and discarded by discard_asset_manifest_draft. Export or void through export_asset_manifest creates immutable wire versions; status is FINAL or VOID; current is the highest version. Opening MAN-2026-0412 v1 is stored exactly as the shared payload with status FINAL; it has been sent to Boise Asset Recovery and is unprocessed there. Corrections are allowed only while no current PICKED_UP receipt exists for the cited pickup request; a subject-asset or pickup_request_id change requires voiding the current ID and issuing a new manifest_id.",
+      "fields": [
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Fixed wire business identifier such as MAN-2026-0412."
+        },
+        {
+          "name": "draft",
+          "type": "object",
+          "description": "Unsent local draft with pickup_request_id and asset_ids; null when absent."
+        },
+        {
+          "name": "versions",
+          "type": "array",
+          "description": "Immutable wire versions, each with manifest_id, version, supersedes_version, pickup_request_id, generated_at, asset_count, assets array, status, plus local is_current."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedPickupReceipt",
+      "role": "Peer-owned pickup receipt stored verbatim; proves physical custody only, never sanitization.",
+      "visibility": "indirect",
+      "lifecycle": "Imported by import_pickup_receipt; versions are immutable; current is the highest version; a current VOID retracts custody and staleness-marks dependent local acceptances. No opening record exists. Read by list_received_evidence and get_case_file.",
+      "fields": [
+        {
+          "name": "pickup_receipt_id",
+          "type": "string",
+          "description": "Fixed wire business identifier such as PR-2026-0412."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Wire version starting at 1."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately previous version, or null for the first version."
+        },
+        {
+          "name": "pickup_request_id",
+          "type": "string",
+          "description": "Pickup request cited by the receipt."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Pickup site; must be SITE-TVH-01 for this hospital."
+        },
+        {
+          "name": "picked_up_at",
+          "type": "string",
+          "description": "ISO 8601 UTC pickup event time."
+        },
+        {
+          "name": "asset_count",
+          "type": "integer",
+          "description": "Integer count of assets physically picked up."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Carrier seal identifier."
+        },
+        {
+          "name": "seal_intact",
+          "type": "boolean",
+          "description": "Whether the carrier reports the seal intact."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PICKED_UP or VOID."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the highest version; derived."
+        }
+      ]
+    },
+    {
+      "name": "CustodyAcceptance",
+      "role": "Local hospital review of a pickup receipt version; confirms or disputes custody and checks the receipt against the current manifest, but does not mark assets sanitized.",
+      "visibility": "direct",
+      "lifecycle": "Created by review_pickup_receipt for the current receipt version; a later review for the same pickup_request_id supersedes the prior current acceptance; becomes stale if the receipt version is superseded or VOIDed. No opening record exists. Read through get_case_file and list_received_evidence.",
+      "fields": [
+        {
+          "name": "acceptance_id",
+          "type": "string",
+          "description": "Local review identifier."
+        },
+        {
+          "name": "pickup_receipt_id",
+          "type": "string",
+          "description": "Receipt reviewed."
+        },
+        {
+          "name": "pickup_receipt_version",
+          "type": "integer",
+          "description": "Receipt version reviewed."
+        },
+        {
+          "name": "pickup_request_id",
+          "type": "string",
+          "description": "Pickup request associated with the receipt."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "ACCEPTED, ACCEPTED_WITH_DISCREPANCY or REJECTED."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Discrepancy or rejection note, or null."
+        },
+        {
+          "name": "reviewed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp set to current_time."
+        },
+        {
+          "name": "supersedes_acceptance_id",
+          "type": "string",
+          "description": "Previous current acceptance for the same pickup_request_id, or null."
+        },
+        {
+          "name": "is_stale",
+          "type": "boolean",
+          "description": "True when the reviewed receipt version is no longer current or has been VOIDed."
+        },
+        {
+          "name": "manifest_asset_count",
+          "type": "integer",
+          "description": "Asset count on the current FINAL manifest, or null if none."
+        },
+        {
+          "name": "count_matches",
+          "type": "boolean",
+          "description": "Whether receipt asset_count equals the current manifest asset_count."
+        },
+        {
+          "name": "timing_anomaly",
+          "type": "string",
+          "description": "Surfaced anomaly such as PICKED_UP_BEFORE_REQUESTED_DATE, or null."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedDestructionCertificate",
+      "role": "Peer-owned destruction certificate stored verbatim; the only evidence that may advance hospital assets to sanitized, and only for the exact cited manifest version and asset set.",
+      "visibility": "indirect",
+      "lifecycle": "Imported by import_destruction_certificate; versions are immutable; current is the highest version; a current VOID or a superseding version staleness-marks CertificateReview and SettlementAcceptance records. No opening record exists. Read by list_received_evidence and get_case_file.",
+      "fields": [
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Fixed wire business identifier such as CERT-2026-0412-01."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Wire version starting at 1."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately previous version, or null for the first version."
+        },
+        {
+          "name": "pickup_request_id",
+          "type": "string",
+          "description": "Pickup request cited by the certificate."
+        },
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Manifest business identifier cited by the certificate."
+        },
+        {
+          "name": "manifest_version",
+          "type": "integer",
+          "description": "Manifest version cited by the certificate."
+        },
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Peer delivery identifier; stored verbatim but not locally verifiable by TVH."
+        },
+        {
+          "name": "asset_count",
+          "type": "integer",
+          "description": "Integer count of assets covered."
+        },
+        {
+          "name": "sanitization_method",
+          "type": "string",
+          "description": "NIST_800_88_PURGE, NIST_800_88_DESTROY, PHYSICAL_SHRED or MIXED."
+        },
+        {
+          "name": "sanitization_standard",
+          "type": "string",
+          "description": "NIST_SP_800_88."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC sanitization completion time."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "DESTROYED, PARTIAL or VOID."
+        },
+        {
+          "name": "exceptions",
+          "type": "array",
+          "description": "Array of objects with asset_id, reason and action; empty array means no certificate exceptions."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL or VOID."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the highest version; derived."
+        }
+      ]
+    },
+    {
+      "name": "CertificateReview",
+      "role": "Local hospital acceptance decision for a destruction certificate version; the terminal record authorizing only the cited asset IDs and manifest version as sanitized.",
+      "visibility": "direct",
+      "lifecycle": "Created by review_destruction_certificate for the current certificate version; validated against the current FINAL manifest, current PICKED_UP receipt, per-asset accounting and NIST-based destroy-required check; a later review for the same certificate_id supersedes the prior review; becomes stale when the certificate is superseded or VOIDed, the manifest version changes or custody is voided. No opening record exists. Read through get_case_file and list_received_evidence.",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Local review identifier."
+        },
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Certificate reviewed."
+        },
+        {
+          "name": "certificate_version",
+          "type": "integer",
+          "description": "Certificate version reviewed."
+        },
+        {
+          "name": "pickup_request_id",
+          "type": "string",
+          "description": "Pickup request associated with the certificate."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "ACCEPTED, ACCEPTED_WITH_EXCEPTIONS or REJECTED."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Rejection or exception note, or null."
+        },
+        {
+          "name": "reviewed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp set to current_time."
+        },
+        {
+          "name": "supersedes_review_id",
+          "type": "string",
+          "description": "Previous current review for the same certificate_id, or null."
+        },
+        {
+          "name": "is_stale",
+          "type": "boolean",
+          "description": "True when the certificate version or its supporting evidence is no longer current."
+        },
+        {
+          "name": "delivery_verification",
+          "type": "string",
+          "description": "Always NOT_HELD_LOCALLY; the delivery_id is stored but cannot be verified by TVH."
+        },
+        {
+          "name": "asset_determinations",
+          "type": "array",
+          "description": "Per manifest asset objects with asset_id, determination SANITIZED or EXCEPTION, and exception_action when present."
+        },
+        {
+          "name": "unverified_citation_flags",
+          "type": "array",
+          "description": "Flags such as MANIFEST_VERSION_NOT_CURRENT, PICKUP_RECEIPT_MISSING or DELIVERY_ID_NOT_HELD_LOCALLY."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedSettlement",
+      "role": "Peer-owned credit-memo wire stored verbatim; not payment. Records reuse and recycle counts and credit amount against a certificate.",
+      "visibility": "indirect",
+      "lifecycle": "Imported by import_settlement; versions are immutable; current is the highest version; a current VOID or superseding version staleness-marks SettlementAcceptance records. No opening record exists. Read by list_received_evidence and get_case_file.",
+      "fields": [
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "Fixed wire business identifier such as SET-2026-0412."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Wire version starting at 1."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately previous version, or null for the first version."
+        },
+        {
+          "name": "pickup_request_id",
+          "type": "string",
+          "description": "Pickup request cited by the settlement."
+        },
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Destruction certificate cited by the settlement."
+        },
+        {
+          "name": "asset_count",
+          "type": "integer",
+          "description": "Integer asset count."
+        },
+        {
+          "name": "reuse_count",
+          "type": "integer",
+          "description": "Integer reuse count."
+        },
+        {
+          "name": "recycle_count",
+          "type": "integer",
+          "description": "Integer recycle count."
+        },
+        {
+          "name": "credit_amount",
+          "type": "number",
+          "description": "Decimal USD credit amount; no timestamp field exists on this wire."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL or VOID."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the highest version; derived."
+        }
+      ]
+    },
+    {
+      "name": "SettlementAcceptance",
+      "role": "Local hospital booking decision for a settlement version against a current accepted certificate; records whether the credit memo is accepted but is not payment.",
+      "visibility": "direct",
+      "lifecycle": "Created by review_settlement for the current settlement version; becomes stale when the settlement is superseded or VOIDed, or when its cited certificate review becomes stale or is replaced. No opening record exists. Read through get_case_file and list_received_evidence.",
+      "fields": [
+        {
+          "name": "acceptance_id",
+          "type": "string",
+          "description": "Local review identifier."
+        },
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "Settlement reviewed."
+        },
+        {
+          "name": "settlement_version",
+          "type": "integer",
+          "description": "Settlement version reviewed."
+        },
+        {
+          "name": "pickup_request_id",
+          "type": "string",
+          "description": "Pickup request associated with the settlement."
+        },
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Certificate cited by the settlement."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "ACCEPTED or REJECTED."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Rejection note, or null."
+        },
+        {
+          "name": "reviewed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp set to current_time."
+        },
+        {
+          "name": "supersedes_acceptance_id",
+          "type": "string",
+          "description": "Previous current acceptance for the same settlement_id, or null."
+        },
+        {
+          "name": "is_stale",
+          "type": "boolean",
+          "description": "True when the settlement or its cited certificate review is no longer current."
+        },
+        {
+          "name": "count_consistency",
+          "type": "string",
+          "description": "MATCH or MISMATCH for reuse_count + recycle_count versus asset_count; advisory only."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discard_asset_manifest_draft",
+      "goal": "Discard an unsent manifest draft so known-wrong data is never exported and an unexported identifier can be reused.",
+      "behavior": "Removes the unsent draft for manifest_id. If the manifest_id has no exported versions, the whole local manifest group is removed and the identifier is free for reuse. If it has exported versions, only the draft is removed and all immutable versions remain. Refuses when no draft exists.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Manifest whose unsent draft is discarded.",
+          "name": "manifest_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "discarded": true,
+            "manifest_id": "MAN-2026-0510",
+            "exported_versions": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_pickup_request_draft",
+      "goal": "Discard an unsent pickup-request draft so known-wrong data is never exported and an unexported identifier can be reused.",
+      "behavior": "Removes the unsent draft for pickup_request_id. If the pickup_request_id has no exported versions, the whole local pickup-request group is removed and the identifier is free for reuse. If it has exported versions, only the draft is removed and all immutable versions remain. Refuses when no draft exists.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pickup request whose unsent draft is discarded.",
+          "name": "pickup_request_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "discarded": true,
+            "pickup_request_id": "PU-2026-0510",
+            "exported_versions": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_asset_manifest",
+      "goal": "Emit the next asset-manifest wire version to Boise Asset Recovery, or void the current manifest through the same declared handoff.",
+      "behavior": "Handoff payload_path is empty, so a success return is exactly the wire object with no local keys. With void false, requires an unsent draft and validates that the cited pickup request is the current REQUESTED version and not CANCELLED; every asset is at SITE-TVH-01, released and not on another current FINAL manifest; asset_count equals the pickup request asset_count; the selected class set equals the pickup request asset_classes set. Creates version 1 with supersedes_version null or the next version with supersedes_version equal to the current maximum; generated_at is current_time in ISO 8601 UTC and must be at or after the pickup request submitted_at; status is FINAL; assets rows copy the current inventory wire fields. Refuses post-custody correction, version gaps, subject-asset or pickup_request_id changes, double allocation and pickup-request mismatches. With void true, creates the next version with status VOID using the current version's business fields, clears any draft, and refuses if already VOID, if no current version exists, or if a current PICKED_UP receipt exists. An exported VOID or FINAL manifest_id remains in audit history and is not reused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Manifest to export or void.",
+          "name": "manifest_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When true emit a VOID version instead of exporting the draft.",
+          "name": "void",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "manifest_id": "MAN-2026-0412",
+            "version": 1,
+            "supersedes_version": null,
+            "pickup_request_id": "PU-2026-0412",
+            "generated_at": "2026-05-01T16:00:00Z",
+            "asset_count": 3,
+            "assets": [
+              {
+                "asset_id": "AST-0001",
+                "asset_class": "LAPTOP",
+                "manufacturer": "Dell",
+                "model": "Latitude 5420",
+                "serial_number": "SN-8842101",
+                "data_classification": "PHI",
+                "sanitization_required": "PURGE"
+              },
+              {
+                "asset_id": "AST-0002",
+                "asset_class": "DESKTOP",
+                "manufacturer": "HP",
+                "model": "EliteDesk 800",
+                "serial_number": "SN-8842102",
+                "data_classification": "PHI",
+                "sanitization_required": "PURGE"
+              },
+              {
+                "asset_id": "AST-0003",
+                "asset_class": "SERVER",
+                "manufacturer": "Dell",
+                "model": "PowerEdge R740",
+                "serial_number": "SN-8842103",
+                "data_classification": "PHI",
+                "sanitization_required": "DESTROY"
+              }
+            ],
+            "status": "FINAL"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_pickup_request",
+      "goal": "Emit the next pickup-request wire version to Snake River, or cancel the current request through the same declared handoff.",
+      "behavior": "Handoff payload_path is empty, so a success return is exactly the wire object with no local keys. With cancel false, requires an unsent draft; creates version 1 with supersedes_version null, or the next version with supersedes_version equal to the current maximum. submitted_at is current_time in ISO 8601 UTC; site_id is SITE-TVH-01 and site_name is Treasure Valley Health - Boise Campus; status is REQUESTED; asset_count, asset_classes and data_classification are taken from the draft. Refuses no draft, existing CANCELLED status, a current PICKED_UP receipt, a requested_pickup_date change, a subject-asset change, or a version sequence gap. With cancel true, creates the next version with status CANCELLED using the current version's business fields, clears any draft, and refuses if already CANCELLED, if no current version exists, or if a current PICKED_UP receipt exists. An exported CANCELLED or REQUESTED pickup_request_id remains in audit history and is not reused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pickup request to export or cancel.",
+          "name": "pickup_request_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "When true emit a CANCELLED version instead of exporting the draft.",
+          "name": "cancel",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_request_id": "PU-2026-0412",
+            "version": 1,
+            "supersedes_version": null,
+            "submitted_at": "2026-05-01T15:45:00Z",
+            "requested_pickup_date": "2026-05-04",
+            "site_id": "SITE-TVH-01",
+            "site_name": "Treasure Valley Health - Boise Campus",
+            "contact_name": "Riley Chen",
+            "contact_phone": "208-555-0142",
+            "asset_count": 3,
+            "asset_classes": [
+              "LAPTOP",
+              "DESKTOP",
+              "SERVER"
+            ],
+            "data_classification": "PHI",
+            "special_handling": "SEALED_CONTAINER",
+            "status": "REQUESTED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case_file",
+      "goal": "Public per-batch view of the custody, sanitization and settlement chain, including stale and unverified citations.",
+      "behavior": "Returns the complete chain for one pickup_request_id: all pickup request versions, all manifest versions, all pickup receipt versions, the current custody acceptance, all destruction certificate versions, the current certificate review, all settlement versions, the current settlement acceptance, derived asset disposition and flags. Missing links are null or empty arrays. Delivery citations are always flagged NOT_HELD_LOCALLY. Stale reviews remain readable and are flagged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pickup request whose chain is read.",
+          "name": "pickup_request_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_request_id": "PU-2026-0412",
+            "pickup_request_versions": [
+              {
+                "pickup_request_id": "PU-2026-0412",
+                "version": 1,
+                "status": "REQUESTED",
+                "is_current": true
+              }
+            ],
+            "manifest_versions": [
+              {
+                "manifest_id": "MAN-2026-0412",
+                "version": 1,
+                "status": "FINAL",
+                "is_current": true
+              }
+            ],
+            "pickup_receipt_versions": [
+              {
+                "pickup_receipt_id": "PR-2026-0412",
+                "version": 1,
+                "status": "PICKED_UP",
+                "is_current": true
+              }
+            ],
+            "custody_acceptance": {
+              "acceptance_id": "CUST-000001",
+              "decision": "ACCEPTED",
+              "is_stale": false
+            },
+            "destruction_certificate_versions": [
+              {
+                "certificate_id": "CERT-2026-0412-01",
+                "version": 1,
+                "status": "FINAL",
+                "is_current": true
+              }
+            ],
+            "certificate_review": {
+              "review_id": "CERTREV-000001",
+              "decision": "ACCEPTED_WITH_EXCEPTIONS",
+              "is_stale": false,
+              "delivery_verification": "NOT_HELD_LOCALLY"
+            },
+            "settlement_versions": [
+              {
+                "settlement_id": "SET-2026-0412",
+                "version": 1,
+                "status": "FINAL",
+                "is_current": true
+              }
+            ],
+            "settlement_acceptance": {
+              "acceptance_id": "SETACC-000001",
+              "decision": "ACCEPTED",
+              "is_stale": false,
+              "count_consistency": "MATCH"
+            },
+            "asset_disposition": [
+              {
+                "asset_id": "AST-0001",
+                "disposition_status": "SANITIZED"
+              },
+              {
+                "asset_id": "AST-0002",
+                "disposition_status": "SANITIZED"
+              },
+              {
+                "asset_id": "AST-0003",
+                "disposition_status": "EXCEPTION"
+              }
+            ],
+            "flags": [
+              "DELIVERY_ID_NOT_HELD_LOCALLY"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_destruction_certificate",
+      "goal": "Store a Boise Asset Recovery destruction certificate wire verbatim so the hospital can review sanitization evidence for exactly the cited manifest version.",
+      "behavior": "All parameters are top-level wire keys from the shared handoff; no payload wrapper or extra field is accepted. Refuses an exact duplicate certificate_id and version with no write. Enforces increasing versions with the same version and supersedes_version rules. Refuses invalid status, result, sanitization_method, sanitization_standard other than NIST_SP_800_88, asset_count below 1, or completed_at after current_time. Stores exceptions exactly as supplied; an empty array means no certificate exceptions. The delivery_id is stored but not verified. A new current version or a current VOID marks prior CertificateReview records for the certificate_id and prior SettlementAcceptance records citing the certificate_id stale. Returns the stored key and currentness.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Wire destruction certificate identifier.",
+          "name": "certificate_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Wire version starting at 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately previous version, or null for the first version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pickup request cited by the certificate.",
+          "name": "pickup_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Manifest business identifier cited.",
+          "name": "manifest_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Manifest version cited.",
+          "name": "manifest_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer delivery identifier; stored verbatim, not verifiable here.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer covered asset count, at least 1.",
+          "name": "asset_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NIST_800_88_PURGE, NIST_800_88_DESTROY, PHYSICAL_SHRED or MIXED.",
+          "enum": [
+            "NIST_800_88_PURGE",
+            "NIST_800_88_DESTROY",
+            "PHYSICAL_SHRED",
+            "MIXED"
+          ],
+          "name": "sanitization_method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be NIST_SP_800_88.",
+          "enum": [
+            "NIST_SP_800_88"
+          ],
+          "name": "sanitization_standard",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC completion time, not after the environment clock.",
+          "name": "completed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DESTROYED, PARTIAL or VOID.",
+          "enum": [
+            "DESTROYED",
+            "PARTIAL",
+            "VOID"
+          ],
+          "name": "result",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects with asset_id, reason and action strings; may be empty.",
+          "items": {
+            "type": "object"
+          },
+          "name": "exceptions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL or VOID.",
+          "enum": [
+            "FINAL",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificate_id": "CERT-2026-0412-01",
+            "version": 1,
+            "status": "FINAL",
+            "is_current": true,
+            "stored": true,
+            "review_required": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_pickup_receipt",
+      "goal": "Store a Snake River pickup receipt wire verbatim so the hospital can review custody; the receipt proves physical custody only.",
+      "behavior": "All parameters are top-level wire keys from the shared handoff; no payload wrapper or extra field is accepted. Refuses an exact duplicate pickup_receipt_id and version with no write. Enforces increasing versions: version 1 has supersedes_version null; later versions must be current maximum plus one with supersedes_version equal to the current maximum. Refuses unknown pickup_request_id, site_id other than SITE-TVH-01, invalid status, asset_count below 1, or picked_up_at after current_time. Stores the record without changing the producer or any pickup request or manifest values. A new current version or a current VOID retracts prior custody and marks prior CustodyAcceptance, CertificateReview and SettlementAcceptance records for the same pickup_request_id stale. Returns the stored key and currentness.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Wire pickup receipt identifier.",
+          "name": "pickup_receipt_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Wire version starting at 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately previous version, or null for the first version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pickup request cited by the receipt.",
+          "name": "pickup_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pickup site; must be SITE-TVH-01.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC pickup time, not after the environment clock.",
+          "name": "picked_up_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer count of assets physically picked up, at least 1.",
+          "name": "asset_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Carrier seal identifier.",
+          "name": "seal_number",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the carrier reports the seal intact.",
+          "name": "seal_intact",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PICKED_UP or VOID.",
+          "enum": [
+            "PICKED_UP",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_receipt_id": "PR-2026-0412",
+            "version": 1,
+            "status": "PICKED_UP",
+            "is_current": true,
+            "stored": true,
+            "review_required": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_settlement",
+      "goal": "Store a Boise Asset Recovery credit-memo settlement wire verbatim; the settlement is a credit memo, not payment, and carries no timestamp.",
+      "behavior": "All parameters are top-level wire keys from the shared handoff; no payload wrapper or extra field is accepted. Refuses an exact duplicate settlement_id and version with no write. Enforces increasing versions with the same version and supersedes_version rules. Refuses invalid status, currency other than USD, non-integer asset_count, reuse_count or recycle_count, negative counts, or negative credit_amount. Stores the record exactly as supplied and does not invent a timestamp. A new current version or a current VOID marks prior SettlementAcceptance records for the settlement_id stale. Returns the stored key and currentness.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Wire settlement identifier.",
+          "name": "settlement_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Wire version starting at 1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately previous version, or null for the first version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pickup request cited by the settlement.",
+          "name": "pickup_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destruction certificate cited by the settlement.",
+          "name": "certificate_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer asset count.",
+          "name": "asset_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer reuse count.",
+          "name": "reuse_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer recycle count.",
+          "name": "recycle_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal USD credit amount, not negative.",
+          "name": "credit_amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be USD.",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL or VOID.",
+          "enum": [
+            "FINAL",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_id": "SET-2026-0412",
+            "version": 1,
+            "status": "FINAL",
+            "is_current": true,
+            "stored": true,
+            "review_required": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_asset_manifests",
+      "goal": "Public read of asset manifest drafts and all immutable wire versions with currentness.",
+      "behavior": "Returns all manifest groups or the single group matching manifest_id. Each group includes manifest_id, draft or null, current_version and versions. Every version includes all wire keys plus is_current. Drafts are unsent local data and never appear in an exported wire.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact manifest identifier filter.",
+          "nullable": true,
+          "name": "manifest_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "manifests": [
+              {
+                "manifest_id": "MAN-2026-0412",
+                "draft": null,
+                "current_version": 1,
+                "versions": [
+                  {
+                    "manifest_id": "MAN-2026-0412",
+                    "version": 1,
+                    "supersedes_version": null,
+                    "pickup_request_id": "PU-2026-0412",
+                    "generated_at": "2026-05-01T16:00:00Z",
+                    "asset_count": 3,
+                    "assets": [
+                      {
+                        "asset_id": "AST-0001",
+                        "asset_class": "LAPTOP",
+                        "manufacturer": "Dell",
+                        "model": "Latitude 5420",
+                        "serial_number": "SN-8842101",
+                        "data_classification": "PHI",
+                        "sanitization_required": "PURGE"
+                      },
+                      {
+                        "asset_id": "AST-0002",
+                        "asset_class": "DESKTOP",
+                        "manufacturer": "HP",
+                        "model": "EliteDesk 800",
+                        "serial_number": "SN-8842102",
+                        "data_classification": "PHI",
+                        "sanitization_required": "PURGE"
+                      },
+                      {
+                        "asset_id": "AST-0003",
+                        "asset_class": "SERVER",
+                        "manufacturer": "Dell",
+                        "model": "PowerEdge R740",
+                        "serial_number": "SN-8842103",
+                        "data_classification": "PHI",
+                        "sanitization_required": "DESTROY"
+                      }
+                    ],
+                    "status": "FINAL",
+                    "is_current": true
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_decommissioned_assets",
+      "goal": "Public read of hospital inventory, current release state and derived disposition status for discovery and audit.",
+      "behavior": "Returns all assets or the single asset matching asset_id, optionally filtered by disposition_status. Each row includes every asset field, current_release as the current AssetReleaseDecision or null, current_pickup_request_id when the asset is on a current REQUESTED pickup request, current_manifest_id when the asset is on a current FINAL manifest, and derived disposition_status. disposition_status is IN_INVENTORY without a current RELEASED decision, RELEASED when released but not on a current FINAL manifest, ON_MANIFEST when on a current FINAL manifest without a current PICKED_UP receipt, IN_CUSTODY when a current PICKED_UP receipt exists, SANITIZED when the current accepted certificate accounts for the asset without an exception, and EXCEPTION when the current accepted certificate lists it in exceptions.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact asset identifier filter.",
+          "nullable": true,
+          "name": "asset_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional filter: IN_INVENTORY, RELEASED, ON_MANIFEST, IN_CUSTODY, SANITIZED or EXCEPTION.",
+          "enum": [
+            "IN_INVENTORY",
+            "RELEASED",
+            "ON_MANIFEST",
+            "IN_CUSTODY",
+            "SANITIZED",
+            "EXCEPTION"
+          ],
+          "nullable": true,
+          "name": "disposition_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assets": [
+              {
+                "asset_id": "AST-0001",
+                "asset_class": "LAPTOP",
+                "manufacturer": "Dell",
+                "model": "Latitude 5420",
+                "serial_number": "SN-8842101",
+                "data_classification": "PHI",
+                "sanitization_required": "PURGE",
+                "site_id": "SITE-TVH-01",
+                "decommissioned_at": "2026-04-28T17:00:00Z",
+                "disposition_status": "ON_MANIFEST",
+                "current_release": {
+                  "release_decision_id": "REL-000001",
+                  "decision": "RELEASED",
+                  "decided_at": "2026-04-29T15:00:00Z",
+                  "note": "Approved for decommissioning pickup.",
+                  "supersedes_release_decision_id": null
+                },
+                "current_pickup_request_id": "PU-2026-0412",
+                "current_manifest_id": "MAN-2026-0412"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pickup_requests",
+      "goal": "Public read of pickup request drafts and all immutable wire versions with currentness.",
+      "behavior": "Returns all pickup request groups or the single group matching pickup_request_id. Each group includes pickup_request_id, draft or null, current_version and versions. Every version includes all wire keys plus local selected_asset_ids and is_current. Drafts are unsent local data and never appear in an exported wire.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact pickup request identifier filter.",
+          "nullable": true,
+          "name": "pickup_request_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_requests": [
+              {
+                "pickup_request_id": "PU-2026-0412",
+                "draft": null,
+                "current_version": 1,
+                "versions": [
+                  {
+                    "pickup_request_id": "PU-2026-0412",
+                    "version": 1,
+                    "supersedes_version": null,
+                    "submitted_at": "2026-05-01T15:45:00Z",
+                    "requested_pickup_date": "2026-05-04",
+                    "site_id": "SITE-TVH-01",
+                    "site_name": "Treasure Valley Health - Boise Campus",
+                    "contact_name": "Riley Chen",
+                    "contact_phone": "208-555-0142",
+                    "asset_count": 3,
+                    "asset_classes": [
+                      "LAPTOP",
+                      "DESKTOP",
+                      "SERVER"
+                    ],
+                    "data_classification": "PHI",
+                    "special_handling": "SEALED_CONTAINER",
+                    "status": "REQUESTED",
+                    "selected_asset_ids": [
+                      "AST-0001",
+                      "AST-0002",
+                      "AST-0003"
+                    ],
+                    "is_current": true
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_evidence",
+      "goal": "Public search and readback of imported pickup receipts, destruction certificates and settlements with every wire field and local review status.",
+      "behavior": "Returns groups for the requested evidence type, optionally narrowed to one business_id. Each group includes type, business_id, current_version, versions with every stored wire field plus is_current, and current_review for the matching local review summary or null. Pickup receipts use pickup_receipt_id; destruction certificates use certificate_id; settlements use settlement_id. All versions, including VOID versions, remain readable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "PICKUP_RECEIPT, DESTRUCTION_CERTIFICATE or SETTLEMENT.",
+          "enum": [
+            "PICKUP_RECEIPT",
+            "DESTRUCTION_CERTIFICATE",
+            "SETTLEMENT"
+          ],
+          "name": "type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional exact pickup_receipt_id, certificate_id or settlement_id.",
+          "nullable": true,
+          "name": "business_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "type": "PICKUP_RECEIPT",
+            "business_id": "PR-2026-0412",
+            "current_version": 1,
+            "versions": [
+              {
+                "pickup_receipt_id": "PR-2026-0412",
+                "version": 1,
+                "supersedes_version": null,
+                "pickup_request_id": "PU-2026-0412",
+                "site_id": "SITE-TVH-01",
+                "picked_up_at": "2026-05-04T15:10:00Z",
+                "asset_count": 3,
+                "seal_number": "SEAL-88421",
+                "seal_intact": true,
+                "status": "PICKED_UP",
+                "is_current": true
+              }
+            ],
+            "current_review": {
+              "acceptance_id": "CUST-000001",
+              "decision": "ACCEPTED",
+              "note": null,
+              "reviewed_at": "2026-05-04T16:00:00Z",
+              "is_stale": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_asset_release",
+      "goal": "Record the hospital's authorization for an asset to leave campus; this is the release gate for pickup request and manifest inclusion.",
+      "behavior": "Creates a new AssetReleaseDecision for the asset with decided_at set to current_time and supersedes_release_decision_id set to the prior current decision or null. decision RELEASED permits selection; REVOKED removes permission. Refuses unknown asset_id, invalid decision, or REVOKED when the asset is on a current FINAL manifest or has a current PICKED_UP receipt. Returns the new decision with is_current true and marks the prior decision not current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Asset being released or revoked.",
+          "name": "asset_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RELEASED or REVOKED.",
+          "enum": [
+            "RELEASED",
+            "REVOKED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator note retained with the decision.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release_decision_id": "REL-000004",
+            "asset_id": "AST-0004",
+            "decision": "RELEASED",
+            "decided_at": "2026-05-01T16:30:00Z",
+            "note": "Approved for May pickup.",
+            "supersedes_release_decision_id": null,
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_decommissioned_asset",
+      "goal": "Add a retired hospital asset to the inventory so it can be released and included in a pickup request and manifest.",
+      "behavior": "Creates a DecommissionedAsset with the supplied wire fields and derived disposition_status IN_INVENTORY. site_id must be SITE-TVH-01; decommissioned_at must be ISO 8601 UTC and not after current_time; asset_id must be unique. Refuses duplicate asset_id, unknown asset_class, data_classification or sanitization_required values, a site other than SITE-TVH-01, or a future decommissioned_at. No release decision is created.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Unique asset business identifier such as AST-0004.",
+          "name": "asset_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LAPTOP, DESKTOP, SERVER or NETWORK.",
+          "enum": [
+            "LAPTOP",
+            "DESKTOP",
+            "SERVER",
+            "NETWORK"
+          ],
+          "name": "asset_class",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Equipment manufacturer, copied into manifest rows.",
+          "name": "manufacturer",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Equipment model, copied into manifest rows.",
+          "name": "model",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Serialized asset identifier, copied into manifest rows.",
+          "name": "serial_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PHI, PII or PUBLIC.",
+          "enum": [
+            "PHI",
+            "PII",
+            "PUBLIC"
+          ],
+          "name": "data_classification",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PURGE or DESTROY.",
+          "enum": [
+            "PURGE",
+            "DESTROY"
+          ],
+          "name": "sanitization_required",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Origin site; must be SITE-TVH-01.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC event time, not after the environment clock.",
+          "name": "decommissioned_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "asset_id": "AST-0004",
+            "asset_class": "NETWORK",
+            "manufacturer": "Cisco",
+            "model": "Catalyst 9200",
+            "serial_number": "SN-8842104",
+            "data_classification": "PII",
+            "sanitization_required": "PURGE",
+            "site_id": "SITE-TVH-01",
+            "decommissioned_at": "2026-04-30T17:00:00Z",
+            "disposition_status": "IN_INVENTORY",
+            "current_release": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": "duplicate_asset_id",
+            "message": "Asset AST-0004 already exists.",
+            "field": "asset_id"
+          }
+        }
+      ]
+    },
+    {
+      "name": "review_destruction_certificate",
+      "goal": "Record the hospital's acceptance, exception acceptance or rejection of a current destruction certificate against the current manifest and custody evidence.",
+      "behavior": "Requires the certificate version to be current. Acceptance is allowed only when the cited manifest_id and manifest_version are the current FINAL manifest version, the certificate pickup_request_id matches that manifest, a current PICKED_UP pickup receipt exists for the same pickup_request_id, certificate asset_count equals the manifest asset_count, every exception asset_id is in the cited manifest and appears at most once, and every manifest asset is accounted for by absence from exceptions or by an exception. DESTROY-required assets are accepted only when the aggregate method is NIST_800_88_DESTROY or PHYSICAL_SHRED, or when the asset appears in exceptions with action PHYSICAL_SHRED, the only evidenced destruction action. result DESTROYED with no exceptions permits ACCEPTED; exceptions permit only ACCEPTED_WITH_EXCEPTIONS; result PARTIAL requires exceptions and permits only ACCEPTED_WITH_EXCEPTIONS; result VOID or status VOID permits only REJECTED. The delivery_id is never verified locally and is recorded as NOT_HELD_LOCALLY; this does not block acceptance. REJECTED is a successful stored outcome; an ACCEPTED or ACCEPTED_WITH_EXCEPTIONS decision that contradicts the checks is a refusal with no write. Creates a CertificateReview with reviewed_at current_time, asset_determinations derived from the cited manifest, supersedes_review_id equal to the prior current review for the certificate_id, and staleness marks prior CertificateReview and SettlementAcceptance records.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Certificate being reviewed.",
+          "name": "certificate_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current certificate version being reviewed.",
+          "name": "certificate_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, ACCEPTED_WITH_EXCEPTIONS or REJECTED.",
+          "enum": [
+            "ACCEPTED",
+            "ACCEPTED_WITH_EXCEPTIONS",
+            "REJECTED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for REJECTED; optional otherwise.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "CERTREV-000001",
+            "certificate_id": "CERT-2026-0412-01",
+            "certificate_version": 1,
+            "pickup_request_id": "PU-2026-0412",
+            "decision": "ACCEPTED_WITH_EXCEPTIONS",
+            "note": null,
+            "reviewed_at": "2026-05-06T16:00:00Z",
+            "supersedes_review_id": null,
+            "is_stale": false,
+            "delivery_verification": "NOT_HELD_LOCALLY",
+            "asset_determinations": [
+              {
+                "asset_id": "AST-0001",
+                "determination": "SANITIZED"
+              },
+              {
+                "asset_id": "AST-0002",
+                "determination": "SANITIZED"
+              },
+              {
+                "asset_id": "AST-0003",
+                "determination": "EXCEPTION",
+                "exception_action": "PHYSICAL_SHRED"
+              }
+            ],
+            "unverified_citation_flags": [
+              "DELIVERY_ID_NOT_HELD_LOCALLY"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "review_pickup_receipt",
+      "goal": "Record the hospital's custody acceptance or rejection for a current pickup receipt version, checking it against the current manifest.",
+      "behavior": "Requires the receipt version to be the current highest version. If the current receipt status is VOID, only decision REJECTED is allowed. Compares receipt asset_count with the current FINAL manifest asset_count for the same pickup_request_id; if they differ, ACCEPTED is refused and the operator must use ACCEPTED_WITH_DISCREPANCY with a note or REJECTED. If seal_intact is false, ACCEPTED is refused and a note is required. Surfaces a timing_anomaly such as PICKED_UP_BEFORE_REQUESTED_DATE without refusing solely for that anomaly. REJECTED and ACCEPTED_WITH_DISCREPANCY are successful review outcomes that store the review; an acceptance that contradicts the stored checks is a refusal with no write. Creates a CustodyAcceptance with reviewed_at current_time and supersedes_acceptance_id equal to the prior current acceptance for the pickup_request_id; marks the prior acceptance stale.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt being reviewed.",
+          "name": "pickup_receipt_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current receipt version being reviewed.",
+          "name": "pickup_receipt_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, ACCEPTED_WITH_DISCREPANCY or REJECTED.",
+          "enum": [
+            "ACCEPTED",
+            "ACCEPTED_WITH_DISCREPANCY",
+            "REJECTED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for ACCEPTED_WITH_DISCREPANCY and REJECTED; optional otherwise.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance_id": "CUST-000001",
+            "pickup_receipt_id": "PR-2026-0412",
+            "pickup_receipt_version": 1,
+            "pickup_request_id": "PU-2026-0412",
+            "decision": "ACCEPTED",
+            "note": null,
+            "reviewed_at": "2026-05-04T16:00:00Z",
+            "supersedes_acceptance_id": null,
+            "is_stale": false,
+            "manifest_asset_count": 3,
+            "count_matches": true,
+            "timing_anomaly": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "review_settlement",
+      "goal": "Record the hospital's booking acceptance or rejection of a current settlement against a current accepted certificate; this is not payment.",
+      "behavior": "Requires the settlement version to be current. ACCEPTED is allowed only when the settlement status is FINAL, the settlement pickup_request_id matches the cited certificate's pickup_request_id, and a current non-stale CertificateReview exists for the current certificate version with decision ACCEPTED or ACCEPTED_WITH_EXCEPTIONS. If status is VOID or the certificate review is missing, stale or rejected, only REJECTED is allowed. The credit_amount is preserved as supplied decimal USD with no rounding; counts are integers. reuse_count plus recycle_count versus asset_count is recorded as MATCH or MISMATCH and is advisory only, never a refusal. REJECTED is a successful stored outcome; an ACCEPTED decision that contradicts the checks is a refusal with no write. Creates a SettlementAcceptance with reviewed_at current_time and supersedes_acceptance_id equal to the prior current acceptance for the settlement_id; marks the prior acceptance stale.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Settlement being reviewed.",
+          "name": "settlement_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current settlement version being reviewed.",
+          "name": "settlement_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED or REJECTED.",
+          "enum": [
+            "ACCEPTED",
+            "REJECTED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for REJECTED; optional for ACCEPTED.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance_id": "SETACC-000001",
+            "settlement_id": "SET-2026-0412",
+            "settlement_version": 1,
+            "pickup_request_id": "PU-2026-0412",
+            "certificate_id": "CERT-2026-0412-01",
+            "decision": "ACCEPTED",
+            "note": null,
+            "reviewed_at": "2026-05-08T18:00:00Z",
+            "supersedes_acceptance_id": null,
+            "is_stale": false,
+            "count_consistency": "MATCH"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_asset_manifest_draft",
+      "goal": "Create or replace an unsent manifest draft that itemizes the serialized assets for a pickup request.",
+      "behavior": "Stores an unsent local draft with manifest_id, pickup_request_id and asset_ids. The cited pickup request must have a current REQUESTED version and must not be CANCELLED. Each asset must exist, be at SITE-TVH-01, have a current RELEASED decision, and not be on another current FINAL manifest. For an existing manifest_id with versions, the current status must be FINAL, no current PICKED_UP receipt may exist for the cited pickup request, the pickup_request_id must equal the current version's pickup_request_id, and the asset_ids set must equal the current version's asset_ids set; a subject-asset or pickup_request_id change is refused and must use void plus a new manifest_id. Refuses unknown assets, unreleased assets, double allocation, VOID manifests, and post-custody corrections.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Manifest identifier to draft or correct.",
+          "name": "manifest_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pickup request cited by the manifest.",
+          "name": "pickup_request_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Serialized assets to itemize; at least one, no duplicates.",
+          "items": {
+            "type": "string"
+          },
+          "name": "asset_ids",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "manifest_id": "MAN-2026-0510",
+            "draft": {
+              "pickup_request_id": "PU-2026-0510",
+              "asset_ids": [
+                "AST-0004"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_pickup_request_draft",
+      "goal": "Create or replace an unsent pickup-request draft, deriving batch count, classes and classification from selected released assets.",
+      "behavior": "Stores an unsent local draft for pickup_request_id. asset_ids must contain at least one asset that exists, is at SITE-TVH-01, has a current RELEASED decision, and is not on another current REQUESTED pickup request or another current FINAL manifest. Derives asset_count as the integer count, asset_classes as the distinct classes in first-selected order, and data_classification as the strongest value PHI over PII over PUBLIC. requested_pickup_date is an America/Boise calendar date and must not be before the current Boise date. For an existing pickup_request_id with versions, the current status must be REQUESTED, no current PICKED_UP receipt may exist, and the draft must keep the same selected_asset_ids set and the same requested_pickup_date as the current version; a subject-asset or event-date change is refused and must use cancellation plus a new pickup_request_id. Refuses invalid dates, invalid special_handling, unreleased or double-allocated assets, and CANCELLED pickup requests.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pickup request identifier to draft or correct.",
+          "name": "pickup_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Boise calendar date such as 2026-05-05, not before the current Boise date.",
+          "name": "requested_pickup_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hospital pickup contact name.",
+          "name": "contact_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hospital pickup contact phone.",
+          "name": "contact_phone",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Selected released asset identifiers; at least one, no duplicates.",
+          "items": {
+            "type": "string"
+          },
+          "name": "asset_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SEALED_CONTAINER or STANDARD.",
+          "enum": [
+            "SEALED_CONTAINER",
+            "STANDARD"
+          ],
+          "name": "special_handling",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pickup_request_id": "PU-2026-0510",
+            "draft": {
+              "requested_pickup_date": "2026-05-05",
+              "contact_name": "Riley Chen",
+              "contact_phone": "208-555-0142",
+              "asset_ids": [
+                "AST-0004"
+              ],
+              "asset_count": 1,
+              "asset_classes": [
+                "NETWORK"
+              ],
+              "data_classification": "PII",
+              "special_handling": "STANDARD"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_decommissioned_asset",
+      "goal": "Correct hospital inventory facts before custody and keep the authoritative source for future manifest versions accurate.",
+      "behavior": "Updates only the supplied mutable fields on an existing asset. At least one mutable field must be supplied. Refuses unknown asset_id, no supplied fields, invalid enum values, a future decommissioned_at, or an asset that already has a current PICKED_UP receipt or accepted certificate. The update does not alter already exported manifest versions; a pre-custody manifest correction uses a new manifest version with the same manifest_id and the same asset_ids set. Returns the updated asset with current_release and derived disposition_status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Asset to update.",
+          "name": "asset_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LAPTOP, DESKTOP, SERVER or NETWORK.",
+          "enum": [
+            "LAPTOP",
+            "DESKTOP",
+            "SERVER",
+            "NETWORK"
+          ],
+          "nullable": true,
+          "name": "asset_class",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected manufacturer.",
+          "nullable": true,
+          "name": "manufacturer",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected model.",
+          "nullable": true,
+          "name": "model",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected serial number.",
+          "nullable": true,
+          "name": "serial_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "PHI, PII or PUBLIC.",
+          "enum": [
+            "PHI",
+            "PII",
+            "PUBLIC"
+          ],
+          "nullable": true,
+          "name": "data_classification",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "PURGE or DESTROY.",
+          "enum": [
+            "PURGE",
+            "DESTROY"
+          ],
+          "nullable": true,
+          "name": "sanitization_required",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Corrected ISO 8601 UTC event time, not after the clock.",
+          "nullable": true,
+          "name": "decommissioned_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "asset_id": "AST-0004",
+            "asset_class": "NETWORK",
+            "manufacturer": "Cisco",
+            "model": "Catalyst 9200",
+            "serial_number": "SN-8842104-CORRECTED",
+            "data_classification": "PII",
+            "sanitization_required": "PURGE",
+            "site_id": "SITE-TVH-01",
+            "decommissioned_at": "2026-04-30T17:00:00Z",
+            "disposition_status": "IN_INVENTORY",
+            "current_release": null
+          }
+        }
+      ]
+    }
+  ]
+}

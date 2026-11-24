@@ -1,0 +1,1603 @@
+{
+  "name": "GreenMountainCrematory",
+  "description": "Crematory operator console for Green Mountain Crematory (FAC-CRM-02) in Winooski Valley. It imports Cedar Brook Funeral Home's versioned cremation authorizations, admits remains against the paper permit and identity tag, gates and records retort runs, and exports versioned completions and cremation-record filings.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ReceivedCremationAuthorization",
+      "role": "Authoritative imported funeral-home authorization that scopes each cremation to a permit id, permit version, permit number and validity window.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_cremation_authorization. Every wire version is stored immutably; for one authorization_id the highest authorization_version is current. A current WITHDRAW blocks new admissions and new completion ids but never rewrites an exported completion or filing. Read by get_cremation_authorization and list_cremation_authorizations; consumed by record_remains_admission and export_cremation_completion.",
+      "fields": [
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "Cedar Brook business id, e.g. CA-2026-0074; preserved verbatim."
+        },
+        {
+          "name": "authorization_version",
+          "type": "integer",
+          "description": "Integer >= 1; highest version for the id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Version replaced by this version; null only on version 1."
+        },
+        {
+          "name": "record_action",
+          "type": "string",
+          "description": "SUBMIT, CORRECT or WITHDRAW."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "DEC-YYYY-NNNN; preserved verbatim and used only as a case reference."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Registrar permit id cited by the authorization."
+        },
+        {
+          "name": "permit_version",
+          "type": "integer",
+          "description": "Integer >= 1; version of the cited permit."
+        },
+        {
+          "name": "permit_number",
+          "type": "string",
+          "description": "Paper permit number that must match the physical permit; e.g. CR-2026-0451."
+        },
+        {
+          "name": "valid_through",
+          "type": "string",
+          "description": "America/New_York calendar date (YYYY-MM-DD); a run starting after this local date is outside authority."
+        },
+        {
+          "name": "decedent_name",
+          "type": "string",
+          "description": "Decedent name as received."
+        },
+        {
+          "name": "decedent_date_of_birth",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD."
+        },
+        {
+          "name": "implant_flag",
+          "type": "string",
+          "description": "NONE, PACEMAKER or OTHER_IMPLANT."
+        },
+        {
+          "name": "container_type",
+          "type": "string",
+          "description": "COMBUSTIBLE_CONTAINER or ALTERNATE_CONTAINER."
+        },
+        {
+          "name": "authorizing_agent_ref",
+          "type": "string",
+          "description": "Funeral-home local authorizing-agent reference, e.g. NOK-2026-0146."
+        },
+        {
+          "name": "authorizing_agent_relationship",
+          "type": "string",
+          "description": "SPOUSE, CHILD, PARENT, SIBLING or OTHER."
+        },
+        {
+          "name": "requested_cremation_date",
+          "type": "string",
+          "description": "America/New_York calendar date; stored and read but not a blocking schedule because the contract states no binding rule."
+        },
+        {
+          "name": "authorized_by_staff_id",
+          "type": "string",
+          "description": "Cedar Brook staff id."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending Z."
+        }
+      ]
+    },
+    {
+      "name": "RemainsAdmission",
+      "role": "Local custody and admission record for one delivered decedent; links the received authorization, paper permit observation, container check and implant clearance.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_remains_admission; identity/clearance tools update related evidence; voided by void_remains_admission before any completion; status becomes COMPLETED when a non-retired completion exists. Read by get_remains_admission and list_remains_admissions; consumed by preview_cremation_gate and export_cremation_completion.",
+      "fields": [
+        {
+          "name": "admission_id",
+          "type": "string",
+          "description": "Local id ADM-YYYY-NNNN."
+        },
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "Received authorization relied on."
+        },
+        {
+          "name": "authorization_version",
+          "type": "integer",
+          "description": "Authorization version relied on at receipt; must equal current authorization version for a new completion."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Copied from the authorization."
+        },
+        {
+          "name": "decedent_name",
+          "type": "string",
+          "description": "Copied from the authorization."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending Z; when the crematory took custody."
+        },
+        {
+          "name": "delivered_by_name",
+          "type": "string",
+          "description": "Name and organization of the person delivering the remains."
+        },
+        {
+          "name": "received_by_staff_id",
+          "type": "string",
+          "description": "Crematory staff id that received the remains."
+        },
+        {
+          "name": "paper_permit_number",
+          "type": "string",
+          "description": "Number observed on the physical paper permit that arrived with the remains."
+        },
+        {
+          "name": "permit_match_verified_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending Z; set to received_at when paper permit matching is recorded."
+        },
+        {
+          "name": "permit_match_verified_by_staff_id",
+          "type": "string",
+          "description": "Crematory staff id that verified the paper permit number."
+        },
+        {
+          "name": "observed_container_type",
+          "type": "string",
+          "description": "COMBUSTIBLE_CONTAINER or ALTERNATE_CONTAINER; must equal the authorization container_type."
+        },
+        {
+          "name": "container_label_text",
+          "type": "string",
+          "description": "Exterior identification label text observed on the cremation container."
+        },
+        {
+          "name": "death_date_on_permit",
+          "type": "string",
+          "description": "America/New_York calendar date observed on the paper permit; used only for the labeled 24-hour simulator floor."
+        },
+        {
+          "name": "holding_location",
+          "type": "string",
+          "description": "Local refrigeration/holding location label."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN, COMPLETED or VOIDED. VOIDED ends local crematory custody before any completion; COMPLETED means at least one completion has been exported."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp or null; non-null only when status VOIDED."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Free-text reason; non-null only when status VOIDED."
+        },
+        {
+          "name": "implant_cleared_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp or null; required before a run when the authorization implant_flag is not NONE."
+        },
+        {
+          "name": "implant_cleared_by_staff_id",
+          "type": "string",
+          "description": "Crematory staff id or null."
+        },
+        {
+          "name": "implant_clearance_note",
+          "type": "string",
+          "description": "Removal/clearance note or null."
+        }
+      ]
+    },
+    {
+      "name": "IdentityVerification",
+      "role": "Versioned local evidence of the metal-tag identity check used on the completion wire.",
+      "visibility": "direct",
+      "lifecycle": "Created and superseded by record_identity_verification; marked VOIDED when its admission is voided. The current ACTIVE version supplies id_verification_method and metal_tag_number to export_cremation_completion. Read through get_remains_admission.",
+      "fields": [
+        {
+          "name": "verification_id",
+          "type": "string",
+          "description": "Local id IDV-YYYY-NNNN."
+        },
+        {
+          "name": "admission_id",
+          "type": "string",
+          "description": "RemainsAdmission this verification belongs to."
+        },
+        {
+          "name": "verification_version",
+          "type": "integer",
+          "description": "Integer >= 1; highest version is current for the admission."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Previous verification version or null on version 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, SUPERSEDED or VOIDED."
+        },
+        {
+          "name": "id_verification_method",
+          "type": "string",
+          "description": "TWO_PERSON_ID_CHECK or WITNESSED_METAL_TAG."
+        },
+        {
+          "name": "primary_verifier_staff_id",
+          "type": "string",
+          "description": "First crematory staff verifier."
+        },
+        {
+          "name": "second_verifier_staff_id",
+          "type": "string",
+          "description": "Second verifier or witness; must differ from the primary."
+        },
+        {
+          "name": "metal_tag_number",
+          "type": "string",
+          "description": "Unique metal tag number; globally unique across stored verifications."
+        },
+        {
+          "name": "verified_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending Z."
+        }
+      ]
+    },
+    {
+      "name": "CremationCompletion",
+      "role": "Versioned exported evidence of a retort run and sealed cremains container; the crematory's authoritative cremation record to Cedar Brook.",
+      "visibility": "direct",
+      "lifecycle": "Created, corrected and retired only by export_cremation_completion. Every version is immutable; highest version is current. A current non-retired completion reserves its retort interval and may be cited by a filing. A current retired completion remains readable but cannot establish a cremation or be cited by a new filing. Read by get_cremation_completion and list_cremation_completions.",
+      "fields": [
+        {
+          "name": "cremation_id",
+          "type": "string",
+          "description": "Crematory business id CRM-YYYY-NNNN; generated on first export."
+        },
+        {
+          "name": "cremation_version",
+          "type": "integer",
+          "description": "Integer >= 1; highest version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Previous cremation_version or null on version 1."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp or null; non-null only on a retirement version."
+        },
+        {
+          "name": "retirement_reason",
+          "type": "string",
+          "description": "Non-empty reason or null; non-null only with retired_at."
+        },
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "Received authorization id cited by the run."
+        },
+        {
+          "name": "authorization_version",
+          "type": "integer",
+          "description": "Authorization version cited by the run."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case reference copied from the admission/authorization."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Permit id copied from the authorization."
+        },
+        {
+          "name": "permit_version",
+          "type": "integer",
+          "description": "Permit version copied from the authorization."
+        },
+        {
+          "name": "retort_id",
+          "type": "string",
+          "description": "CR-01 or CR-02."
+        },
+        {
+          "name": "id_verification_method",
+          "type": "string",
+          "description": "TWO_PERSON_ID_CHECK or WITNESSED_METAL_TAG from the active verification."
+        },
+        {
+          "name": "metal_tag_number",
+          "type": "string",
+          "description": "Metal tag from the active verification."
+        },
+        {
+          "name": "started_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending Z; run start."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending Z; run completion."
+        },
+        {
+          "name": "cremains_weight_grams",
+          "type": "integer",
+          "description": "Integer grams, greater than zero."
+        },
+        {
+          "name": "cremains_container_id",
+          "type": "string",
+          "description": "Cremains container identifier."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Seal number applied to the container."
+        },
+        {
+          "name": "cremains_disposition",
+          "type": "string",
+          "description": "RELEASED_TO_FUNERAL_HOME or HELD_AT_CREMETORY."
+        },
+        {
+          "name": "crematory_operator_id",
+          "type": "string",
+          "description": "Crematory staff id that operated the retort."
+        },
+        {
+          "name": "admission_id",
+          "type": "string",
+          "description": "Local link to RemainsAdmission; not emitted on the completion wire."
+        }
+      ]
+    },
+    {
+      "name": "CremationRecordFiling",
+      "role": "Versioned exported filing to the county registrar that books the terminal disposition against the cited permit and completion.",
+      "visibility": "direct",
+      "lifecycle": "Created and revised only by export_cremation_record. Highest filing_version is current. A revision may re-cite a corrected or reissued active cremation_id/version. Reads compute staleness when the cited completion is no longer the current non-retired version. Read by get_cremation_record and list_cremation_records.",
+      "fields": [
+        {
+          "name": "filing_id",
+          "type": "string",
+          "description": "Crematory business id CF-YYYY-NNNN; generated on first export."
+        },
+        {
+          "name": "filing_version",
+          "type": "integer",
+          "description": "Integer >= 1; highest version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Previous filing_version or null on version 1."
+        },
+        {
+          "name": "cremation_id",
+          "type": "string",
+          "description": "Cited completion id."
+        },
+        {
+          "name": "cremation_version",
+          "type": "integer",
+          "description": "Cited completion version."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Permit id copied from the cited completion."
+        },
+        {
+          "name": "permit_version",
+          "type": "integer",
+          "description": "Permit version copied from the cited completion."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case reference copied from the cited completion; unchanged across revisions of one filing_id."
+        },
+        {
+          "name": "cremated_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending Z; equals cited completion completed_at."
+        },
+        {
+          "name": "retort_id",
+          "type": "string",
+          "description": "CR-01 or CR-02; from cited completion."
+        },
+        {
+          "name": "cremains_weight_grams",
+          "type": "integer",
+          "description": "Integer grams; from cited completion."
+        },
+        {
+          "name": "filed_by_staff_id",
+          "type": "string",
+          "description": "Crematory staff id that filed the record."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending Z; filing time."
+        }
+      ]
+    },
+    {
+      "name": "Retort",
+      "role": "Read-only local reference for the two available cremation retorts.",
+      "visibility": "direct",
+      "lifecycle": "Listed by list_reference_data; validated and consumed by preview_cremation_gate and export_cremation_completion.",
+      "fields": [
+        {
+          "name": "retort_id",
+          "type": "string",
+          "description": "CR-01 or CR-02."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Human-readable retort label."
+        }
+      ]
+    },
+    {
+      "name": "CrematoryStaff",
+      "role": "Read-only local reference for crematory staff who receive, verify, clear, operate and file.",
+      "visibility": "direct",
+      "lifecycle": "Listed by list_reference_data; every staff id parameter is validated against this table.",
+      "fields": [
+        {
+          "name": "staff_id",
+          "type": "string",
+          "description": "Staff id such as CRM-OP-04."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Human-readable name."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "True when the staff id may be used in new records."
+        }
+      ]
+    },
+    {
+      "name": "FacilityReference",
+      "role": "Read-only shared facility reference for this crematory and its funeral-home counterparty.",
+      "visibility": "direct",
+      "lifecycle": "Listed by list_reference_data.",
+      "fields": [
+        {
+          "name": "facility_id",
+          "type": "string",
+          "description": "FAC-CRM-02 or FAC-FH-014."
+        },
+        {
+          "name": "facility_name",
+          "type": "string",
+          "description": "Green Mountain Crematory or Cedar Brook Funeral Home."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_cremation_completion",
+      "goal": "Emit a normal completion, a correction version, or a retirement version to Cedar Brook through the declared completion wire.",
+      "behavior": "When retirement_reason is supplied, require cremation_id and no run fields; load the current version, require it belongs to admission_id and is not retired, then create version+1 with supersedes_version=current, retired_at=current_time, retirement_reason, and all other wire fields copied. Corrections and retirements do not require the current authorization to remain usable because they preserve the original cited authorization. When cremation_id is supplied without retirement_reason, require all run fields; load the current version, require it belongs to admission_id and is not retired, require retort_id, started_at and completed_at equal the current version, allow changes only to weight, container, seal, disposition and operator, require at least one change, then create version+1 with retired_at and retirement_reason null. When cremation_id is omitted, create a new CRM-YYYY-NNNN from admission_id: require admission not VOIDED and no non-retired completion for that admission; require the admission authorization_version equals the current authorization version and current action is SUBMIT or CORRECT; re-check paper permit and container match, current ACTIVE identity verification, implant clearance when the flag is PACEMAKER or OTHER_IMPLANT, started_at no earlier than admission received_at, completed_at after started_at and no later than current_time, positive integer weight, non-empty container and seal, started_at America/New_York local date on or before valid_through, started_at at or after 00:00 America/New_York on the calendar day after death_date_on_permit (labeled simulator approximation because death is date-only), and no overlapping non-retired completion on the same retort using half-open [started_at, completed_at) intervals. Derive authorization, permit, case_ref, verification method and metal tag internally; never accept caller overrides for them. Return exactly the completion wire object. Refuse with no write on any gate failure. A current WITHDRAW blocks a new cremation_id but not correction or retirement of an existing completion.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local admission from record_remains_admission.",
+          "name": "admission_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Omit to create a new id; supply to correct or retire that id.",
+          "nullable": true,
+          "name": "cremation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason; when supplied the call writes a retirement version.",
+          "nullable": true,
+          "name": "retirement_reason",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "CR-01 or CR-02; required for a new run and for a correction.",
+          "enum": [
+            "CR-01",
+            "CR-02"
+          ],
+          "nullable": true,
+          "name": "retort_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC run start ending in Z; required for a new run and a correction.",
+          "nullable": true,
+          "name": "started_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC run completion ending in Z; required for a new run and a correction.",
+          "nullable": true,
+          "name": "completed_at",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Integer grams greater than zero; required for a new run and a correction.",
+          "nullable": true,
+          "name": "cremains_weight_grams",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Cremains container identifier; required for a new run and a correction.",
+          "nullable": true,
+          "name": "cremains_container_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Container seal number; required for a new run and a correction.",
+          "nullable": true,
+          "name": "seal_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "RELEASED_TO_FUNERAL_HOME or HELD_AT_CREMETORY (required likewise).",
+          "enum": [
+            "RELEASED_TO_FUNERAL_HOME",
+            "HELD_AT_CREMETORY"
+          ],
+          "nullable": true,
+          "name": "cremains_disposition",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Active crematory staff id that operated the retort (required likewise).",
+          "nullable": true,
+          "name": "crematory_operator_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cremation_id": "CRM-2026-0061",
+            "cremation_version": 1,
+            "supersedes_version": null,
+            "retired_at": null,
+            "retirement_reason": null,
+            "authorization_id": "CA-2026-0074",
+            "authorization_version": 1,
+            "case_ref": "DEC-2026-0146",
+            "permit_id": "PMT-2026-0451",
+            "permit_version": 1,
+            "retort_id": "CR-02",
+            "id_verification_method": "TWO_PERSON_ID_CHECK",
+            "metal_tag_number": "TAG-2026-0061",
+            "started_at": "2026-03-12T13:00:00Z",
+            "completed_at": "2026-03-12T16:20:00Z",
+            "cremains_weight_grams": 2380,
+            "cremains_container_id": "URN-2026-0061",
+            "seal_number": "SEAL-88412",
+            "cremains_disposition": "RELEASED_TO_FUNERAL_HOME",
+            "crematory_operator_id": "CRM-OP-04"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_cremation_record",
+      "goal": "Emit a new cremation-record filing or a new filing version to Winooski County Vital Records through the declared filing wire.",
+      "behavior": "Load the current non-retired completion for cremation_id. When filing_id is omitted, generate CF-YYYY-NNNN and create filing_version 1. When filing_id is supplied, load its current version, require the cited completion case_ref is unchanged, and create filing_version+1 superseding it; the revision may re-cite a corrected or reissued active cremation_id. Derive permit_id, permit_version, case_ref, cremated_at from the cited completion completed_at, retort_id and cremains_weight_grams from the cited completion; require a non-retired current completion. Set filed_at=current_time and require it no earlier than completed_at; validate filed_by_staff_id as active. Refuse if the cited completion is retired or if a filing revision would make no change. Return exactly the filing wire object. No write on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current active completion id to cite, e.g. CRM-2026-0061.",
+          "name": "cremation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active crematory staff id filing the record.",
+          "name": "filed_by_staff_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Omit to create a new filing id; supply to write the next filing_version of that filing, which may re-cite a corrected or reissued active completion.",
+          "nullable": true,
+          "name": "filing_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filing_id": "CF-2026-0033",
+            "filing_version": 1,
+            "supersedes_version": null,
+            "cremation_id": "CRM-2026-0061",
+            "cremation_version": 1,
+            "permit_id": "PMT-2026-0451",
+            "permit_version": 1,
+            "case_ref": "DEC-2026-0146",
+            "cremated_at": "2026-03-12T16:20:00Z",
+            "retort_id": "CR-02",
+            "cremains_weight_grams": 2380,
+            "filed_by_staff_id": "CRM-OP-04",
+            "filed_at": "2026-03-13T14:15:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_cremation_authorization",
+      "goal": "Read one authorization and all stored versions so the operator can verify currentness and preserve every received wire value.",
+      "behavior": "Lookup by authorization_id; return current_version and a versions array containing every stored version with all 18 wire keys. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cedar Brook authorization id to read, e.g. CA-2026-0074.",
+          "name": "authorization_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "authorization_id": "CA-2026-0074",
+            "current_version": 1,
+            "versions": [
+              {
+                "authorization_id": "CA-2026-0074",
+                "authorization_version": 1,
+                "supersedes_version": null,
+                "record_action": "SUBMIT",
+                "case_ref": "DEC-2026-0146",
+                "permit_id": "PMT-2026-0451",
+                "permit_version": 1,
+                "permit_number": "CR-2026-0451",
+                "valid_through": "2026-06-30",
+                "decedent_name": "Margaret A. Doyle",
+                "decedent_date_of_birth": "1941-07-02",
+                "implant_flag": "NONE",
+                "container_type": "COMBUSTIBLE_CONTAINER",
+                "authorizing_agent_ref": "NOK-2026-0146",
+                "authorizing_agent_relationship": "CHILD",
+                "requested_cremation_date": "2026-03-12",
+                "authorized_by_staff_id": "FH-ARR-07",
+                "submitted_at": "2026-03-10T18:05:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_cremation_completion",
+      "goal": "Read one cremation id with every completion version and currentness.",
+      "behavior": "Lookup by cremation_id; return current_version, the local admission_id, active as true when the current version has retired_at null, and a versions array containing every completion wire version. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Completion business id to read, e.g. CRM-2026-0061.",
+          "name": "cremation_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cremation_id": "CRM-2026-0061",
+            "current_version": 1,
+            "admission_id": "ADM-2026-0001",
+            "active": true,
+            "versions": [
+              {
+                "cremation_id": "CRM-2026-0061",
+                "cremation_version": 1,
+                "supersedes_version": null,
+                "retired_at": null,
+                "retirement_reason": null,
+                "authorization_id": "CA-2026-0074",
+                "authorization_version": 1,
+                "case_ref": "DEC-2026-0146",
+                "permit_id": "PMT-2026-0451",
+                "permit_version": 1,
+                "retort_id": "CR-02",
+                "id_verification_method": "TWO_PERSON_ID_CHECK",
+                "metal_tag_number": "TAG-2026-0061",
+                "started_at": "2026-03-12T13:00:00Z",
+                "completed_at": "2026-03-12T16:20:00Z",
+                "cremains_weight_grams": 2380,
+                "cremains_container_id": "URN-2026-0061",
+                "seal_number": "SEAL-88412",
+                "cremains_disposition": "RELEASED_TO_FUNERAL_HOME",
+                "crematory_operator_id": "CRM-OP-04"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_cremation_record",
+      "goal": "Read one filing id with every filing version and a computed staleness flag against the cited completion.",
+      "behavior": "Lookup by filing_id; return current_version, a versions array containing every filing wire version, and stale plus stale_reason computed without writes. stale is false only when the cited cremation_id's current version is non-retired and equals the cited cremation_version; otherwise it is true because the filing no longer cites the current active completion.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filing business id to read, e.g. CF-2026-0033.",
+          "name": "filing_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filing_id": "CF-2026-0033",
+            "current_version": 1,
+            "stale": false,
+            "stale_reason": null,
+            "versions": [
+              {
+                "filing_id": "CF-2026-0033",
+                "filing_version": 1,
+                "supersedes_version": null,
+                "cremation_id": "CRM-2026-0061",
+                "cremation_version": 1,
+                "permit_id": "PMT-2026-0451",
+                "permit_version": 1,
+                "case_ref": "DEC-2026-0146",
+                "cremated_at": "2026-03-12T16:20:00Z",
+                "retort_id": "CR-02",
+                "cremains_weight_grams": 2380,
+                "filed_by_staff_id": "CRM-OP-04",
+                "filed_at": "2026-03-13T14:15:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_remains_admission",
+      "goal": "Read one admission with all local admission fields, current identity evidence and related completion ids.",
+      "behavior": "Lookup by admission_id; return every admission field, the current identity verification or null, the complete identity verification history, and completion_ids linked to the admission. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local admission id to read.",
+          "name": "admission_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "admission_id": "ADM-2026-0001",
+            "status": "OPEN",
+            "authorization_id": "CA-2026-0074",
+            "authorization_version": 1,
+            "case_ref": "DEC-2026-0146",
+            "current_identity_verification": {
+              "verification_id": "IDV-2026-0001",
+              "verification_version": 1,
+              "status": "ACTIVE",
+              "id_verification_method": "TWO_PERSON_ID_CHECK",
+              "metal_tag_number": "TAG-2026-0061"
+            },
+            "identity_verifications": [],
+            "completion_ids": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_cremation_authorization",
+      "goal": "Receive Cedar Brook's exact cremation-authorization wire, preserve every version, and make the highest version current for admission and completion gates.",
+      "behavior": "Validate the fixed wire enums and version chain. Version 1 requires supersedes_version null and record_action SUBMIT. A version above 1 requires supersedes_version equal to the immediately previous stored version and record_action CORRECT or WITHDRAW; refuse a missing predecessor, a version not equal to current+1, or a conflicting same-id/same-version payload. An exact duplicate (same id, version and all wire fields identical) returns the shared refusal envelope with no write. Store every version immutably. If a CORRECT or WITHDRAW arrives after a completion exists, store it verbatim and make it current; it does not alter an exported completion or filing, but a current WITHDRAW blocks new admissions and new completion ids for that authorization. Return a local receipt. No state changes on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cedar Brook authorization id, e.g. CA-2026-0074; preserved verbatim.",
+          "name": "authorization_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer >= 1; the version being delivered.",
+          "name": "authorization_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version this one replaces; null only on version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMIT, CORRECT or WITHDRAW.",
+          "enum": [
+            "SUBMIT",
+            "CORRECT",
+            "WITHDRAW"
+          ],
+          "name": "record_action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DEC-YYYY-NNNN case reference; preserved verbatim.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registrar permit id cited by the authorization.",
+          "name": "permit_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer >= 1; cited permit version.",
+          "name": "permit_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Paper permit number that must match the physical permit.",
+          "name": "permit_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date YYYY-MM-DD bounding the run start.",
+          "name": "valid_through",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Decedent name as received.",
+          "name": "decedent_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD.",
+          "name": "decedent_date_of_birth",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NONE, PACEMAKER or OTHER_IMPLANT.",
+          "enum": [
+            "NONE",
+            "PACEMAKER",
+            "OTHER_IMPLANT"
+          ],
+          "name": "implant_flag",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "COMBUSTIBLE_CONTAINER or ALTERNATE_CONTAINER.",
+          "enum": [
+            "COMBUSTIBLE_CONTAINER",
+            "ALTERNATE_CONTAINER"
+          ],
+          "name": "container_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Funeral-home authorizing-agent reference, e.g. NOK-2026-0146.",
+          "name": "authorizing_agent_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPOUSE, CHILD, PARENT, SIBLING or OTHER.",
+          "enum": [
+            "SPOUSE",
+            "CHILD",
+            "PARENT",
+            "SIBLING",
+            "OTHER"
+          ],
+          "name": "authorizing_agent_relationship",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date YYYY-MM-DD; stored, not binding.",
+          "name": "requested_cremation_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cedar Brook staff id that authorized the cremation.",
+          "name": "authorized_by_staff_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z.",
+          "name": "submitted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "authorization_id": "CA-2026-0074",
+            "authorization_version": 1,
+            "current_version": 1,
+            "record_action": "SUBMIT",
+            "stored_at": "2026-03-10T18:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "duplicate_authorization_version",
+              "message": "Authorization CA-2026-0074 version 1 is already stored with identical content.",
+              "field": "authorization_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cremation_authorizations",
+      "goal": "Discover current authorization ids by case reference for admission and gate workflows.",
+      "behavior": "Return the highest stored version for each authorization_id, newest first. Optional case_ref filters exact matches. Pagination uses limit and offset. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact DEC-YYYY-NNNN case reference filter.",
+          "nullable": true,
+          "name": "case_ref",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, may be 0.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "authorizations": [
+              {
+                "authorization_id": "CA-2026-0074",
+                "authorization_version": 1,
+                "case_ref": "DEC-2026-0146",
+                "decedent_name": "Margaret A. Doyle",
+                "permit_id": "PMT-2026-0451",
+                "permit_version": 1,
+                "permit_number": "CR-2026-0451",
+                "valid_through": "2026-06-30",
+                "record_action": "SUBMIT",
+                "submitted_at": "2026-03-10T18:05:00Z"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cremation_completions",
+      "goal": "Discover completion ids by case reference and active or retired current status.",
+      "behavior": "Return the current version of each cremation_id newest first. Optional case_ref filters exact matches and active_only true excludes current retired versions. Include pagination totals. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact DEC-YYYY-NNNN case reference filter.",
+          "nullable": true,
+          "name": "case_ref",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only current versions that are not retired.",
+          "name": "active_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, may be 0.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "completions": [
+              {
+                "cremation_id": "CRM-2026-0061",
+                "cremation_version": 1,
+                "case_ref": "DEC-2026-0146",
+                "authorization_id": "CA-2026-0074",
+                "authorization_version": 1,
+                "permit_id": "PMT-2026-0451",
+                "permit_version": 1,
+                "retort_id": "CR-02",
+                "started_at": "2026-03-12T13:00:00Z",
+                "completed_at": "2026-03-12T16:20:00Z",
+                "cremains_weight_grams": 2380,
+                "retired_at": null,
+                "retirement_reason": null,
+                "admission_id": "ADM-2026-0001"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cremation_records",
+      "goal": "Discover filing ids by case reference or permit id and see which filings are stale.",
+      "behavior": "Return the current version of each filing_id newest first, optionally filtered by exact case_ref or permit_id. Include a computed stale flag for each row. Include pagination totals. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact DEC-YYYY-NNNN case reference filter.",
+          "nullable": true,
+          "name": "case_ref",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact permit id filter.",
+          "nullable": true,
+          "name": "permit_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, may be 0.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "filings": [
+              {
+                "filing_id": "CF-2026-0033",
+                "filing_version": 1,
+                "case_ref": "DEC-2026-0146",
+                "cremation_id": "CRM-2026-0061",
+                "cremation_version": 1,
+                "permit_id": "PMT-2026-0451",
+                "permit_version": 1,
+                "cremated_at": "2026-03-12T16:20:00Z",
+                "retort_id": "CR-02",
+                "cremains_weight_grams": 2380,
+                "filed_at": "2026-03-13T14:15:00Z",
+                "stale": false
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Read local retort, staff and facility references used by admission, gate and export operations.",
+      "behavior": "Return all static reference arrays. Read-only. No parameters.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "facilities": [
+              {
+                "facility_id": "FAC-CRM-02",
+                "facility_name": "Green Mountain Crematory"
+              },
+              {
+                "facility_id": "FAC-FH-014",
+                "facility_name": "Cedar Brook Funeral Home"
+              }
+            ],
+            "retorts": [
+              {
+                "retort_id": "CR-01",
+                "display_name": "Retort CR-01"
+              },
+              {
+                "retort_id": "CR-02",
+                "display_name": "Retort CR-02"
+              }
+            ],
+            "staff": [
+              {
+                "staff_id": "CRM-OP-04",
+                "display_name": "Avery Stone",
+                "active": true
+              },
+              {
+                "staff_id": "CRM-VER-02",
+                "display_name": "Jordan Pike",
+                "active": true
+              },
+              {
+                "staff_id": "CRM-VER-03",
+                "display_name": "Riley Chen",
+                "active": true
+              },
+              {
+                "staff_id": "CRM-FIL-01",
+                "display_name": "Morgan Lee",
+                "active": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_remains_admissions",
+      "goal": "Discover admissions by case reference or status.",
+      "behavior": "Return current admission summaries newest first, optionally filtered by exact case_ref or one of OPEN, COMPLETED, VOIDED. Include pagination totals. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact DEC-YYYY-NNNN case reference filter.",
+          "nullable": true,
+          "name": "case_ref",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional OPEN, COMPLETED or VOIDED filter.",
+          "enum": [
+            "OPEN",
+            "COMPLETED",
+            "VOIDED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50, may be 0.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "admissions": [
+              {
+                "admission_id": "ADM-2026-0001",
+                "case_ref": "DEC-2026-0146",
+                "decedent_name": "Margaret A. Doyle",
+                "authorization_id": "CA-2026-0074",
+                "authorization_version": 1,
+                "status": "OPEN",
+                "received_at": "2026-03-10T18:20:00Z",
+                "paper_permit_number": "CR-2026-0451",
+                "current_metal_tag_number": "TAG-2026-0061"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_cremation_gate",
+      "goal": "Non-mutating check of authorization, permit, identity, implant, timing and retort availability before exporting a completion.",
+      "behavior": "Load the admission and compute each gate. Report authorization_current as true only when the admission authorization_version equals the highest stored version and the current action is SUBMIT or CORRECT. Report paper permit and container matches from the admission, identity_verified from the current ACTIVE verification, implant clearance required/recorded from the authorization flag and admission fields, waiting_period_satisfied from the labeled 24-hour simulator floor, within_permit_validity from the started_at America/New_York local date against valid_through, and retort_available from half-open overlap against non-retired completions. Return eligible and blocking_reasons; do not write. A missing admission is a refusal, while business blockers return success with eligible false.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local admission id to evaluate.",
+          "name": "admission_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CR-01 or CR-02.",
+          "enum": [
+            "CR-01",
+            "CR-02"
+          ],
+          "name": "retort_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Proposed ISO 8601 UTC run start ending in Z.",
+          "name": "started_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Proposed ISO 8601 UTC run completion ending in Z.",
+          "name": "completed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "admission_id": "ADM-2026-0001",
+            "authorization_id": "CA-2026-0074",
+            "authorization_version": 1,
+            "authorization_current": true,
+            "authorization_action": "SUBMIT",
+            "paper_permit_match": true,
+            "container_match": true,
+            "identity_verified": true,
+            "implant_clearance_required": false,
+            "implant_clearance_recorded": false,
+            "waiting_period_satisfied": true,
+            "within_permit_validity": true,
+            "retort_available": true,
+            "eligible": true,
+            "blocking_reasons": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_identity_verification",
+      "goal": "Record the two-person or witnessed metal-tag identity check that supplies the completion wire identity fields.",
+      "behavior": "Load admission_id; require status not VOIDED and no non-retired completion. Validate both staff ids as active and distinct. Require metal_tag_number globally unique across all stored verifications, including superseded ones. If the admission already has a current verification, create the next verification_version superseding it and mark the previous SUPERSEDED; otherwise create version 1. Store method, two staff ids, tag and verified_at=current_time with status ACTIVE. Return the verification. Completion export uses the current ACTIVE verification.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local admission id from record_remains_admission.",
+          "name": "admission_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TWO_PERSON_ID_CHECK or WITNESSED_METAL_TAG.",
+          "enum": [
+            "TWO_PERSON_ID_CHECK",
+            "WITNESSED_METAL_TAG"
+          ],
+          "name": "id_verification_method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First active crematory staff verifier.",
+          "name": "primary_verifier_staff_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Second verifier or witness; must differ from the primary.",
+          "name": "second_verifier_staff_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Metal tag number that travels with the remains through the retort.",
+          "name": "metal_tag_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verification_id": "IDV-2026-0001",
+            "admission_id": "ADM-2026-0001",
+            "verification_version": 1,
+            "supersedes_version": null,
+            "status": "ACTIVE",
+            "id_verification_method": "TWO_PERSON_ID_CHECK",
+            "primary_verifier_staff_id": "CRM-VER-02",
+            "second_verifier_staff_id": "CRM-VER-03",
+            "metal_tag_number": "TAG-2026-0061",
+            "verified_at": "2026-03-12T12:50:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_implant_clearance",
+      "goal": "Document removal or clearance of a pacemaker or other hazardous implant before a retort run.",
+      "behavior": "Load the admission and its current authorization. Require implant_flag PACEMAKER or OTHER_IMPLANT; refuse when NONE because no clearance is required. Require admission status not VOIDED and no non-retired completion. Validate cleared_by_staff_id as active. Require cleared_at no later than current_time and no earlier than admission received_at. Store or replace implant_cleared_at, implant_cleared_by_staff_id and implant_clearance_note on the admission. Return the clearance fields. A later call before completion replaces the clearance as a correction.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Admission whose authorization carries a hazardous implant flag.",
+          "name": "admission_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active crematory staff id documenting the removal or clearance.",
+          "name": "cleared_by_staff_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z, no later than current_time and no earlier than the admission received_at.",
+          "name": "cleared_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty description of the removal or clearance.",
+          "name": "clearance_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "admission_id": "ADM-2026-0001",
+            "implant_flag": "PACEMAKER",
+            "implant_cleared_at": "2026-03-12T12:40:00Z",
+            "implant_cleared_by_staff_id": "CRM-OP-04",
+            "implant_clearance_note": "Pacemaker removed and disposed before container closure."
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_remains_admission",
+      "goal": "Record physical receipt of remains and the paper-permit/container match against the current authorization.",
+      "behavior": "Load the current authorization for authorization_id. Require record_action SUBMIT or CORRECT, paper_permit_number equal to the current permit_number, and observed_container_type equal to the current container_type. Require received_at no later than current_time and no earlier than the authorization submitted_at, and death_date_on_permit no later than the America/New_York received date. Validate staff ids as active. Refuse when an OPEN admission already exists for the same authorization_id and current authorization_version. Create admission_id, status OPEN, copy authorization id/version, case_ref and decedent, store permit-match evidence with permit_match_verified_at set to received_at, and store container label, death date, holding location and receiving staff. Return the full admission. No completion or filing is created.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current authorization id from get_cremation_authorization.",
+          "name": "authorization_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Number observed on the physical paper permit delivered with the remains.",
+          "name": "paper_permit_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Crematory staff id that compared the permit number.",
+          "name": "permit_match_verified_by_staff_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "COMBUSTIBLE_CONTAINER or ALTERNATE_CONTAINER.",
+          "enum": [
+            "COMBUSTIBLE_CONTAINER",
+            "ALTERNATE_CONTAINER"
+          ],
+          "name": "observed_container_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exterior identification label text observed on the container.",
+          "name": "container_label_text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date YYYY-MM-DD read off the paper permit.",
+          "name": "death_date_on_permit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name and organization of the person delivering the remains.",
+          "name": "delivered_by_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Crematory staff id taking custody.",
+          "name": "received_by_staff_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC timestamp ending in Z, not after current_time.",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local refrigeration or holding location label.",
+          "name": "holding_location",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "admission_id": "ADM-2026-0001",
+            "authorization_id": "CA-2026-0074",
+            "authorization_version": 1,
+            "case_ref": "DEC-2026-0146",
+            "decedent_name": "Margaret A. Doyle",
+            "received_at": "2026-03-10T18:20:00Z",
+            "delivered_by_name": "Cedar Brook Funeral Home courier",
+            "received_by_staff_id": "CRM-VER-02",
+            "paper_permit_number": "CR-2026-0451",
+            "permit_match_verified_at": "2026-03-10T18:20:00Z",
+            "permit_match_verified_by_staff_id": "CRM-VER-02",
+            "observed_container_type": "COMBUSTIBLE_CONTAINER",
+            "container_label_text": "Margaret A. Doyle / DEC-2026-0146",
+            "death_date_on_permit": "2026-03-09",
+            "holding_location": "HOLD-A",
+            "status": "OPEN",
+            "voided_at": null,
+            "void_reason": null,
+            "implant_cleared_at": null,
+            "implant_cleared_by_staff_id": null,
+            "implant_clearance_note": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_remains_admission",
+      "goal": "Correct a mistaken admission before any completion by ending local crematory custody and releasing the retort/tag obligations.",
+      "behavior": "Load admission_id; require status OPEN and no completion record for the admission. Set status VOIDED, voided_at to current_time, and store the reason. Mark the current identity verification VOIDED. No completion or filing is written. Return the admission summary. This is the terminal local custody outcome when remains are returned to the delivering funeral home because authority was withdrawn or the paper permit cannot be matched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local admission id from record_remains_admission.",
+          "name": "admission_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reason the admission is voided.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "admission_id": "ADM-2026-0001",
+            "status": "VOIDED",
+            "voided_at": "2026-03-10T19:00:00Z",
+            "void_reason": "Paper permit did not match; remains returned to Cedar Brook."
+          }
+        }
+      ]
+    }
+  ]
+}

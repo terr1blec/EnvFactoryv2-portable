@@ -1,0 +1,1270 @@
+{
+  "name": "GreatPlainsAdvantage",
+  "description": "Great Plains Advantage is the utilization-review nurse's console for the BHDME-2026 DME network. It imports Prairie DME prior-auth requests, resolves plan members and benefits, records reviews, and exports versioned APPROVED, PARTIAL, or DENIED auth decisions back to the supplier.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "Plan",
+      "role": "Fixed payer product configuration used to compute review deadlines and enforce the network season boundary.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening as GPA-2026 / BHDME-2026; read through list_reference_data and consumed by start_auth_review, set_review_status, list_auth_reviews, and export_auth_decision. Not editable in this scope.",
+      "fields": [
+        {
+          "name": "payer_id",
+          "type": "string",
+          "description": "Fixed payer identifier GPA-2026."
+        },
+        {
+          "name": "network_id",
+          "type": "string",
+          "description": "Fixed network identifier BHDME-2026."
+        },
+        {
+          "name": "plan_code",
+          "type": "string",
+          "description": "Plan product code used by PlanMember and reference reads."
+        },
+        {
+          "name": "plan_name",
+          "type": "string",
+          "description": "Commercial plan product name shown to the reviewer."
+        },
+        {
+          "name": "review_sla_days",
+          "type": "integer",
+          "description": "Standard review SLA in calendar days; seeded as 7 and used to derive AuthReview.sla_due_date from submitted_at in America/Denver."
+        },
+        {
+          "name": "season_start_date",
+          "type": "string",
+          "description": "First in-season calendar date, 2026-09-01, evaluated in America/Denver."
+        },
+        {
+          "name": "season_end_date",
+          "type": "string",
+          "description": "Last in-season calendar date, 2027-03-31, evaluated in America/Denver."
+        }
+      ]
+    },
+    {
+      "name": "EquipmentBenefit",
+      "role": "HCPCS-level benefit configuration used to determine coverage, quantity limits, and maximum authorization period.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for E0470, E0601, E1390, and E0302; read through list_reference_data and consumed by export_auth_decision.",
+      "fields": [
+        {
+          "name": "equipment_code",
+          "type": "string",
+          "description": "HCPCS equipment code: E0470, E0601, E1390, or E0302."
+        },
+        {
+          "name": "equipment_description",
+          "type": "string",
+          "description": "Plan label for the equipment code, using the brief's equipment labels."
+        },
+        {
+          "name": "covered",
+          "type": "boolean",
+          "description": "Whether the plan covers the equipment; false permits only a DENIED decision with NON_COVERED_EQUIPMENT."
+        },
+        {
+          "name": "quantity_limit_per_period",
+          "type": "integer",
+          "description": "Maximum approved quantity in whole units per authorization period; seeded as 1 for all four benefits."
+        },
+        {
+          "name": "max_authorization_days",
+          "type": "integer",
+          "description": "Maximum approved date difference in calendar days from approved_start_date to approved_end_date; seeded as 90 for all four benefits."
+        }
+      ]
+    },
+    {
+      "name": "DecisionReasonCode",
+      "role": "Closed local catalog supplying the single primary reason code carried by each decision version.",
+      "visibility": "direct",
+      "lifecycle": "Seeded and read through list_reference_data; selected by the reviewer, stored locally in AuthReview.candidate_reason_code, and written to AuthDecision.decision_reason_code by export_auth_decision.",
+      "fields": [
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Primary reason code such as MED_NEC_ESTABLISHED, MED_NEC_NOT_ESTABLISHED, CPAP_FAILURE_NOT_DOCUMENTED, MISSING_CLINICAL_DOCUMENTATION, QUANTITY_EXCEEDS_LIMIT, PERIOD_EXCEEDS_PLAN_LIMIT, MEMBER_NOT_ELIGIBLE, NON_COVERED_EQUIPMENT, or COVERAGE_ENDS_BEFORE_REQUESTED_END."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human-readable label shown to the reviewer."
+        },
+        {
+          "name": "applies_to",
+          "type": "array",
+          "description": "Decision values this code may accompany: APPROVED, PARTIAL, and/or DENIED."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Short explanation of when the code is used."
+        }
+      ]
+    },
+    {
+      "name": "PlanMember",
+      "role": "Plan eligibility record matched to a network patient_reference when deciding authorization.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening with PT-BH-7741 and PT-BH-7742 under GPA-2026, effective 2026-01-01 and active; read through list_plan_members, maintained through update_member_eligibility, and consumed by export_auth_decision. No member is created by this scope.",
+      "fields": [
+        {
+          "name": "member_id",
+          "type": "string",
+          "description": "Plan-local member identifier used by update_member_eligibility and list_plan_members."
+        },
+        {
+          "name": "patient_reference",
+          "type": "string",
+          "description": "Network patient reference, such as PT-BH-7742, matched exactly once at decision export."
+        },
+        {
+          "name": "member_name",
+          "type": "string",
+          "description": "Pseudonymous member display name used by the reviewer."
+        },
+        {
+          "name": "plan_code",
+          "type": "string",
+          "description": "Plan product code for the member."
+        },
+        {
+          "name": "coverage_effective_date",
+          "type": "string",
+          "description": "First covered calendar date in America/Denver."
+        },
+        {
+          "name": "coverage_termination_date",
+          "type": "string",
+          "description": "Last covered calendar date in America/Denver, or null when coverage has no end date."
+        },
+        {
+          "name": "eligibility_status",
+          "type": "string",
+          "description": "ACTIVE or INACTIVE; INACTIVE blocks APPROVED/PARTIAL decisions even when dates overlap."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedPriorAuthRequest",
+      "role": "Immutable local copy of one Prairie DME prior-auth request wire version, preserving every source value exactly.",
+      "visibility": "direct",
+      "lifecycle": "No request exists at opening. Created only by import_prior_auth_request; each auth_request_id/auth_request_version is immutable, and a later version marks the prior version non-current. Read through list_prior_auth_requests and consumed by start_auth_review and export_auth_decision.",
+      "fields": [
+        {
+          "name": "network_id",
+          "type": "string",
+          "description": "Wire value BHDME-2026."
+        },
+        {
+          "name": "auth_request_id",
+          "type": "string",
+          "description": "Supplier-assigned auth request business identifier."
+        },
+        {
+          "name": "auth_request_version",
+          "type": "integer",
+          "description": "Integer request version starting at 1; highest held version is current."
+        },
+        {
+          "name": "auth_request_status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN as received; DRAFT is not imported."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Hospital DME order identifier cited by the request."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Hospital order version cited by the request."
+        },
+        {
+          "name": "supplier_id",
+          "type": "string",
+          "description": "Fixed supplier identifier PRA-DME-01."
+        },
+        {
+          "name": "payer_id",
+          "type": "string",
+          "description": "Fixed payer identifier GPA-2026."
+        },
+        {
+          "name": "patient_reference",
+          "type": "string",
+          "description": "Network patient reference used to resolve exactly one PlanMember at export."
+        },
+        {
+          "name": "equipment_code",
+          "type": "string",
+          "description": "Requested HCPCS equipment code, such as E0470."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Requested quantity in whole units, at least 1."
+        },
+        {
+          "name": "requested_start_date",
+          "type": "string",
+          "description": "Requested authorization start date in America/Denver."
+        },
+        {
+          "name": "requested_end_date",
+          "type": "string",
+          "description": "Requested authorization end date in America/Denver."
+        },
+        {
+          "name": "medical_necessity_summary",
+          "type": "string",
+          "description": "Free-text clinical summary supplied by the supplier; empty summary supports only denial."
+        },
+        {
+          "name": "ordering_physician_npi",
+          "type": "string",
+          "description": "Ordering physician NPI as supplied."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "UTC ISO 8601 timestamp when the supplier submitted this request version."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior request version superseded by this version; null only for version 1."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local UTC receipt timestamp assigned by import_prior_auth_request."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest held version of this auth_request_id."
+        }
+      ]
+    },
+    {
+      "name": "AuthReview",
+      "role": "Local utilization-review work record linking one received request version to findings, candidate reason, SLA deadline, and review status.",
+      "visibility": "direct",
+      "lifecycle": "No review exists at opening. Created by start_auth_review, updated by record_review_finding and set_review_status, set DECIDED by export_auth_decision for a new FINAL decision, set SUPERSEDED automatically when import_prior_auth_request accepts a later request version, and read through list_auth_reviews.",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Local review identifier generated by start_auth_review."
+        },
+        {
+          "name": "auth_request_id",
+          "type": "string",
+          "description": "Received request business identifier under review."
+        },
+        {
+          "name": "auth_request_version",
+          "type": "integer",
+          "description": "Exact received request version under review."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN, PENDING_INTERNAL_EVIDENCE, READY_TO_DECIDE, DECIDED, SUPERSEDED, or CLOSED."
+        },
+        {
+          "name": "findings",
+          "type": "string",
+          "description": "Reviewer findings; must be non-empty before status READY_TO_DECIDE or a FINAL export."
+        },
+        {
+          "name": "candidate_reason_code",
+          "type": "string",
+          "description": "Selected DecisionReasonCode or null; must match the FINAL export decision_reason_code."
+        },
+        {
+          "name": "sla_due_date",
+          "type": "string",
+          "description": "America/Denver calendar date computed as the local date of submitted_at plus 7 calendar days."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC timestamp when the review was opened."
+        }
+      ]
+    },
+    {
+      "name": "AuthDecision",
+      "role": "Plan-authored versioned prior-authorization decision carrying exactly the outbound wire values for Prairie DME Supply.",
+      "visibility": "direct",
+      "lifecycle": "No decision exists at opening. Created and superseded only by export_auth_decision; the highest version per auth_decision_id is current, prior versions remain read-only, and all versions are read through list_auth_decisions.",
+      "fields": [
+        {
+          "name": "network_id",
+          "type": "string",
+          "description": "Wire value BHDME-2026."
+        },
+        {
+          "name": "auth_decision_id",
+          "type": "string",
+          "description": "Decision business identifier generated on first FINAL export and reused for AMENDED/WITHDRAWN versions."
+        },
+        {
+          "name": "auth_decision_version",
+          "type": "integer",
+          "description": "Integer decision version starting at 1; highest held version is current."
+        },
+        {
+          "name": "auth_decision_status",
+          "type": "string",
+          "description": "FINAL for version 1; AMENDED or WITHDRAWN for later versions."
+        },
+        {
+          "name": "auth_request_id",
+          "type": "string",
+          "description": "Exact request identifier authorized by this decision version."
+        },
+        {
+          "name": "auth_request_version",
+          "type": "integer",
+          "description": "Exact request version authorized by this decision version."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Order identifier copied from the cited request version."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Order version copied from the cited request version."
+        },
+        {
+          "name": "payer_id",
+          "type": "string",
+          "description": "Fixed payer identifier GPA-2026."
+        },
+        {
+          "name": "patient_reference",
+          "type": "string",
+          "description": "Patient reference copied from the cited request version."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "APPROVED, PARTIAL, or DENIED; preserved as the prior value on WITHDRAWN versions."
+        },
+        {
+          "name": "approved_quantity",
+          "type": "integer",
+          "description": "Approved whole-unit quantity; non-null for APPROVED/PARTIAL and null for DENIED."
+        },
+        {
+          "name": "approved_start_date",
+          "type": "string",
+          "description": "Approved start date in America/Denver; non-null for APPROVED/PARTIAL and null for DENIED."
+        },
+        {
+          "name": "approved_end_date",
+          "type": "string",
+          "description": "Approved end date in America/Denver; non-null for APPROVED/PARTIAL and null for DENIED."
+        },
+        {
+          "name": "decision_reason_code",
+          "type": "string",
+          "description": "Single primary reason code from DecisionReasonCode; preserved as the prior value on WITHDRAWN versions."
+        },
+        {
+          "name": "decision_at",
+          "type": "string",
+          "description": "UTC ISO 8601 timestamp of this decision version; must not be future and must be strictly later than the prior version for AMENDED/WITHDRAWN."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior decision version superseded by this version; null only for version 1."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local UTC export timestamp kept outside the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest version of this auth_decision_id."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_auth_decision",
+      "goal": "Validate a review-based determination and emit the exact flat Great Plains Advantage to Prairie DME Supply decision wire as FINAL, AMENDED, or WITHDRAWN.",
+      "behavior": "For FINAL, auth_decision_id must be omitted; the tool generates the next AUTHD-2026-NNNN, version 1, supersedes_version null, and requires a READY_TO_DECIDE review for the same request version whose findings are non-empty and whose candidate_reason_code equals decision_reason_code. For AMENDED or WITHDRAWN, auth_decision_id is required and must already exist; version=current+1 and supersedes_version=current. The cited auth_request_id/auth_request_version must match the prior decision chain. FINAL and AMENDED require the cited request version to be current and SUBMITTED. WITHDRAWN may cite a held but non-current or WITHDRAWN request version only to retire an existing decision for that same request version. decision_at must be ISO 8601 UTC, not later than current_time, not before submitted_at, and strictly later than the prior version for AMENDED/WITHDRAWN. At most one auth_decision_id may hold a non-WITHDRAWN current version per auth_request_version. PARTIAL/APPROVED require a non-empty medical_necessity_summary, exactly one matching PlanMember, ACTIVE coverage on requested_start_date and approved_start_date, a configured covered EquipmentBenefit, a reason code whose applies_to contains the decision, approved_quantity in 1..min(requested quantity, quantity_limit_per_period), approved dates inside requested dates and inside 2026-09-01..2027-03-31, approved_end_date no later than coverage_termination_date, and approved_end_date minus approved_start_date no greater than max_authorization_days. APPROVED must equal the full requested quantity and dates; PARTIAL must be strictly narrower in quantity or dates and still non-null; DENIED must have null approved_quantity, approved_start_date, and approved_end_date. Unconfigured or non-covered equipment permits only DENIED with NON_COVERED_EQUIPMENT; no coverage on requested_start_date permits only DENIED with MEMBER_NOT_ELIGIBLE. WITHDRAWN copies the prior current version's decision, approved values, and decision_reason_code, changing only auth_decision_status, version, decision_at, and supersedes_version. All validation occurs before writing; refusals leave state unchanged. Success returns exactly the 17-key wire with no local metadata.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact held request identifier cited by the decision.",
+          "name": "auth_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact held request version cited by the decision.",
+          "name": "auth_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, AMENDED or WITHDRAWN.",
+          "enum": [
+            "FINAL",
+            "AMENDED",
+            "WITHDRAWN"
+          ],
+          "name": "auth_decision_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO 8601 timestamp, not after current_time and not before submitted_at.",
+          "name": "decision_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing decision identifier for AMENDED or WITHDRAWN; omit for FINAL.",
+          "nullable": true,
+          "name": "auth_decision_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, PARTIAL or DENIED; required for FINAL and AMENDED, omitted for WITHDRAWN.",
+          "enum": [
+            "APPROVED",
+            "PARTIAL",
+            "DENIED"
+          ],
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Approved whole units for APPROVED/PARTIAL; null or omitted for DENIED.",
+          "nullable": true,
+          "name": "approved_quantity",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Approved start date (YYYY-MM-DD, America/Denver) for APPROVED/PARTIAL; null or omitted for DENIED.",
+          "nullable": true,
+          "name": "approved_start_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Approved end date (YYYY-MM-DD, America/Denver) for APPROVED/PARTIAL; null or omitted for DENIED.",
+          "nullable": true,
+          "name": "approved_end_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Configured reason code from list_reference_data; required for FINAL and AMENDED, omitted for WITHDRAWN.",
+          "nullable": true,
+          "name": "decision_reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "network_id": "BHDME-2026",
+            "auth_decision_id": "AUTHD-2026-0001",
+            "auth_decision_version": 1,
+            "auth_decision_status": "FINAL",
+            "auth_request_id": "AUTH-2026-0312",
+            "auth_request_version": 1,
+            "order_id": "DME-2026-0043",
+            "order_version": 1,
+            "payer_id": "GPA-2026",
+            "patient_reference": "PT-BH-7742",
+            "decision": "APPROVED",
+            "approved_quantity": 1,
+            "approved_start_date": "2026-09-15",
+            "approved_end_date": "2026-12-14",
+            "decision_reason_code": "MED_NEC_ESTABLISHED",
+            "decision_at": "2026-09-15T15:05:00Z",
+            "supersedes_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "<business_code>",
+              "message": "<human-readable message>",
+              "field": "<offending field>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_prior_auth_request",
+      "goal": "Receive one flat Prairie DME Supply prior-auth request wire, preserve every source value, maintain version currentness, and make the request available for review and decision export.",
+      "behavior": "Validates the exact flat wire: network_id BHDME-2026, supplier_id PRA-DME-01, payer_id GPA-2026, auth_request_status SUBMITTED or WITHDRAWN, auth_request_version >= 1, order_version >= 1, quantity >= 1, requested_end_date >= requested_start_date, and submitted_at not later than current_time. For a new auth_request_id, version must be 1 with supersedes_version null. For an existing auth_request_id, version must be current+1 with supersedes_version equal to the current version; missing predecessors and stale versions are refused. An identical repeat of an existing id/version is refused as duplicate_import; the same id/version with any different value is refused as version_collision. All refusals leave state unchanged. On success, stores an immutable record with received_at=current_time and is_current=true, marks the prior version non-current, and sets any OPEN, PENDING_INTERNAL_EVIDENCE, or READY_TO_DECIDE review for an earlier version of the same auth_request_id to SUPERSEDED. A current WITHDRAWN request never creates or reopens review work. Returns the stored request with all wire keys, received_at, is_current, and requires_decision_withdrawal=true when the stored version is current WITHDRAWN and any live decision for the same auth_request_id must still be withdrawn. Does not call or update any peer system.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Fixed network identifier BHDME-2026.",
+          "name": "network_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Supplier-assigned request business identifier, new or existing.",
+          "name": "auth_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version; 1 for a new id, otherwise current+1.",
+          "name": "auth_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "name": "auth_request_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hospital DME order identifier cited by the request.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Hospital order version cited by the request.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fixed supplier identifier PRA-DME-01.",
+          "name": "supplier_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fixed payer identifier GPA-2026.",
+          "name": "payer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Network patient reference such as PT-BH-7742.",
+          "name": "patient_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requested HCPCS code; unknown codes are stored and deniable as non-covered.",
+          "name": "equipment_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Requested whole units, at least 1.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First requested date (YYYY-MM-DD, America/Denver).",
+          "name": "requested_start_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last requested date (YYYY-MM-DD, America/Denver).",
+          "name": "requested_end_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text clinical summary as supplied; may be empty.",
+          "name": "medical_necessity_summary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Ordering physician NPI as supplied.",
+          "name": "ordering_physician_npi",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO 8601 submit timestamp, not later than current_time.",
+          "name": "submitted_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior request version; null for version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "network_id": "BHDME-2026",
+            "auth_request_id": "AUTH-2026-0312",
+            "auth_request_version": 1,
+            "auth_request_status": "SUBMITTED",
+            "order_id": "DME-2026-0043",
+            "order_version": 1,
+            "supplier_id": "PRA-DME-01",
+            "payer_id": "GPA-2026",
+            "patient_reference": "PT-BH-7742",
+            "equipment_code": "E0470",
+            "quantity": 1,
+            "requested_start_date": "2026-09-15",
+            "requested_end_date": "2026-12-14",
+            "medical_necessity_summary": "Severe OSA with documented CPAP failure; bi-level PAP requested.",
+            "ordering_physician_npi": "1234567890",
+            "submitted_at": "2026-09-14T18:20:00Z",
+            "supersedes_version": null,
+            "received_at": "2026-09-14T18:25:00Z",
+            "is_current": true,
+            "requires_decision_withdrawal": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "This auth request version is already stored with identical values.",
+              "field": "auth_request_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_auth_decisions",
+      "goal": "Read exported decision versions with every exact wire value, version history, and currentness for audit and correction workflows.",
+      "behavior": "Returns all matching decision versions, newest exported first, including non-current versions unless current_only=true. Filters are exact matches; omitted filters do not restrict. Every row includes the complete wire plus exported_at and is_current. An empty match is a successful empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact decision identifier filter.",
+          "nullable": true,
+          "name": "auth_decision_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact decision version filter.",
+          "nullable": true,
+          "name": "auth_decision_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact cited request identifier filter.",
+          "nullable": true,
+          "name": "auth_request_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact cited request version filter.",
+          "nullable": true,
+          "name": "auth_request_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact cited order identifier filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact cited order version filter.",
+          "nullable": true,
+          "name": "order_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact patient reference filter.",
+          "nullable": true,
+          "name": "patient_reference",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, PARTIAL or DENIED filter.",
+          "enum": [
+            "APPROVED",
+            "PARTIAL",
+            "DENIED"
+          ],
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FINAL, AMENDED or WITHDRAWN filter.",
+          "enum": [
+            "FINAL",
+            "AMENDED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "auth_decision_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per decision id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "network_id": "BHDME-2026",
+                "auth_decision_id": "AUTHD-2026-0001",
+                "auth_decision_version": 1,
+                "auth_decision_status": "FINAL",
+                "auth_request_id": "AUTH-2026-0312",
+                "auth_request_version": 1,
+                "order_id": "DME-2026-0043",
+                "order_version": 1,
+                "payer_id": "GPA-2026",
+                "patient_reference": "PT-BH-7742",
+                "decision": "APPROVED",
+                "approved_quantity": 1,
+                "approved_start_date": "2026-09-15",
+                "approved_end_date": "2026-12-14",
+                "decision_reason_code": "MED_NEC_ESTABLISHED",
+                "decision_at": "2026-09-15T15:05:00Z",
+                "supersedes_version": null,
+                "exported_at": "2026-09-15T15:06:00Z",
+                "is_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_auth_reviews",
+      "goal": "Read the review queue with findings, candidate reason, deadline, and a computed overdue flag for timely follow-up.",
+      "behavior": "Returns all matching review rows, earliest sla_due_date first. overdue is computed from current_time in America/Denver: true only for OPEN, PENDING_INTERNAL_EVIDENCE, or READY_TO_DECIDE reviews whose current Denver calendar date is strictly after sla_due_date; terminal reviews return false. The overdue filter, when supplied, matches that computed value. An empty match is a successful empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact review identifier filter.",
+          "nullable": true,
+          "name": "review_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact request identifier filter.",
+          "nullable": true,
+          "name": "auth_request_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact request version filter.",
+          "nullable": true,
+          "name": "auth_request_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Review status filter.",
+          "enum": [
+            "OPEN",
+            "PENDING_INTERNAL_EVIDENCE",
+            "READY_TO_DECIDE",
+            "DECIDED",
+            "SUPERSEDED",
+            "CLOSED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When supplied, true returns only computed-overdue reviews and false the rest.",
+          "nullable": true,
+          "name": "overdue",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "review_id": "REV-2026-0001",
+                "auth_request_id": "AUTH-2026-0312",
+                "auth_request_version": 1,
+                "status": "READY_TO_DECIDE",
+                "findings": "Documented CPAP failure; E0470 medically necessary for 90 days.",
+                "candidate_reason_code": "MED_NEC_ESTABLISHED",
+                "sla_due_date": "2026-09-21",
+                "created_at": "2026-09-14T18:30:00Z",
+                "overdue": false
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_plan_members",
+      "goal": "Discover plan eligibility records and match a received patient_reference to the member whose coverage is checked at decision export.",
+      "behavior": "Returns all matching PlanMember rows. Filters are exact matches; omitted filters do not restrict. Multiple matches for one patient_reference are returned so the reviewer can see the ambiguity that blocks export. An empty match is a successful empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact plan-local member identifier filter.",
+          "nullable": true,
+          "name": "member_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact network patient reference filter.",
+          "nullable": true,
+          "name": "patient_reference",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact plan code filter.",
+          "nullable": true,
+          "name": "plan_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE or INACTIVE filter.",
+          "enum": [
+            "ACTIVE",
+            "INACTIVE"
+          ],
+          "nullable": true,
+          "name": "eligibility_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "member_id": "GPA-MBR-0002",
+                "patient_reference": "PT-BH-7742",
+                "member_name": "Member PT-BH-7742",
+                "plan_code": "GPA-PPO-2026",
+                "coverage_effective_date": "2026-01-01",
+                "coverage_termination_date": null,
+                "eligibility_status": "ACTIVE"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_prior_auth_requests",
+      "goal": "Read received prior-auth request versions with exact wire values and currentness, supporting version history and patient/order discovery.",
+      "behavior": "Returns all matching stored request versions, including non-current history, newest received first. Filters are exact matches; omitted filters do not restrict. current_only=true returns only is_current rows. Includes requires_decision_withdrawal=true for a current WITHDRAWN request when any live decision for the same auth_request_id remains. An empty match is a successful empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact request identifier filter.",
+          "nullable": true,
+          "name": "auth_request_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact request version filter.",
+          "nullable": true,
+          "name": "auth_request_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact network patient reference filter.",
+          "nullable": true,
+          "name": "patient_reference",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact hospital order identifier filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN filter.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "nullable": true,
+          "name": "auth_request_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest held version per request id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "network_id": "BHDME-2026",
+                "auth_request_id": "AUTH-2026-0312",
+                "auth_request_version": 1,
+                "auth_request_status": "SUBMITTED",
+                "order_id": "DME-2026-0043",
+                "order_version": 1,
+                "supplier_id": "PRA-DME-01",
+                "payer_id": "GPA-2026",
+                "patient_reference": "PT-BH-7742",
+                "equipment_code": "E0470",
+                "quantity": 1,
+                "requested_start_date": "2026-09-15",
+                "requested_end_date": "2026-12-14",
+                "medical_necessity_summary": "Severe OSA with documented CPAP failure; bi-level PAP requested.",
+                "ordering_physician_npi": "1234567890",
+                "submitted_at": "2026-09-14T18:20:00Z",
+                "supersedes_version": null,
+                "received_at": "2026-09-14T18:25:00Z",
+                "is_current": true,
+                "requires_decision_withdrawal": false
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Read the payer's fixed plan, equipment benefit, and decision reason catalogs needed to review a request and construct a valid decision.",
+      "behavior": "Returns all configured plans, equipment benefits, and decision reason codes. This is the discoverable source for decision_reason_code values and for equipment coverage, quantity limit, maximum authorization period, review SLA, and season boundaries.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plans": [
+              {
+                "payer_id": "GPA-2026",
+                "network_id": "BHDME-2026",
+                "plan_code": "GPA-PPO-2026",
+                "plan_name": "Great Plains Advantage Commercial PPO",
+                "review_sla_days": 7,
+                "season_start_date": "2026-09-01",
+                "season_end_date": "2027-03-31"
+              }
+            ],
+            "equipment_benefits": [
+              {
+                "equipment_code": "E0470",
+                "equipment_description": "Bi-level PAP device",
+                "covered": true,
+                "quantity_limit_per_period": 1,
+                "max_authorization_days": 90
+              }
+            ],
+            "decision_reason_codes": [
+              {
+                "reason_code": "MED_NEC_ESTABLISHED",
+                "label": "Medical necessity established",
+                "applies_to": [
+                  "APPROVED",
+                  "PARTIAL"
+                ],
+                "description": "Clinical evidence supports the requested equipment and period."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_review_finding",
+      "goal": "Record the reviewer's findings and candidate primary reason code on an active local review before export.",
+      "behavior": "Requires an existing review in OPEN, PENDING_INTERNAL_EVIDENCE, or READY_TO_DECIDE. DECIDED, SUPERSEDED, and CLOSED reviews are locked. findings replaces the stored findings. candidate_reason_code, when provided, must be a DecisionReasonCode and replaces the stored value; explicit null clears it. If a READY_TO_DECIDE review ends with empty findings or null candidate_reason_code, its status automatically returns to OPEN. Does not change request or decision records. Returns the updated review.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local review identifier from start_auth_review or list_auth_reviews.",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reviewer findings text; must be non-empty before READY_TO_DECIDE or export.",
+          "name": "findings",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Configured reason code from list_reference_data; null clears it, omit the argument to keep the stored candidate.",
+          "nullable": true,
+          "name": "candidate_reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "REV-2026-0001",
+            "auth_request_id": "AUTH-2026-0312",
+            "auth_request_version": 1,
+            "status": "OPEN",
+            "findings": "Documented CPAP failure; E0470 medically necessary for 90 days.",
+            "candidate_reason_code": "MED_NEC_ESTABLISHED",
+            "sla_due_date": "2026-09-21",
+            "created_at": "2026-09-14T18:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "<business_code>",
+              "message": "<human-readable message>",
+              "field": "<offending field>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_review_status",
+      "goal": "Move an active local review between OPEN, PENDING_INTERNAL_EVIDENCE, READY_TO_DECIDE, and CLOSED without exporting anything.",
+      "behavior": "Requires an existing review that is not DECIDED, SUPERSEDED, or CLOSED. Status may be OPEN, PENDING_INTERNAL_EVIDENCE, READY_TO_DECIDE, or CLOSED. READY_TO_DECIDE is refused unless findings are non-empty and candidate_reason_code is non-null. Setting the current status again is a successful no-op. DECIDED is entered only by export_auth_decision for a new FINAL decision; SUPERSEDED is entered only by import_prior_auth_request. Returns the updated review.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local review identifier from start_auth_review or list_auth_reviews.",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target status: OPEN, PENDING_INTERNAL_EVIDENCE, READY_TO_DECIDE or CLOSED.",
+          "enum": [
+            "OPEN",
+            "PENDING_INTERNAL_EVIDENCE",
+            "READY_TO_DECIDE",
+            "CLOSED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "REV-2026-0001",
+            "auth_request_id": "AUTH-2026-0312",
+            "auth_request_version": 1,
+            "status": "READY_TO_DECIDE",
+            "findings": "Documented CPAP failure; E0470 medically necessary for 90 days.",
+            "candidate_reason_code": "MED_NEC_ESTABLISHED",
+            "sla_due_date": "2026-09-21",
+            "created_at": "2026-09-14T18:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "<business_code>",
+              "message": "<human-readable message>",
+              "field": "<offending field>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "start_auth_review",
+      "goal": "Open local utilization-review work for one exact current SUBMITTED request version and compute its standard review deadline.",
+      "behavior": "Requires a received request version held locally. Refuses when the version is not found, is not current, has auth_request_status WITHDRAWN, or already has an OPEN, PENDING_INTERNAL_EVIDENCE, or READY_TO_DECIDE review. On success creates review_id, status OPEN, empty findings, null candidate_reason_code, created_at=current_time, and sla_due_date equal to the America/Denver calendar date of submitted_at plus Plan.review_sla_days. No decision or wire is produced. Returns the new review.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received request identifier from list_prior_auth_requests.",
+          "name": "auth_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current received request version under review.",
+          "name": "auth_request_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review_id": "REV-2026-0001",
+            "auth_request_id": "AUTH-2026-0312",
+            "auth_request_version": 1,
+            "status": "OPEN",
+            "findings": "",
+            "candidate_reason_code": null,
+            "sla_due_date": "2026-09-21",
+            "created_at": "2026-09-14T18:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "<business_code>",
+              "message": "<human-readable message>",
+              "field": "<offending field>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_member_eligibility",
+      "goal": "Maintain a member's coverage dates or eligibility status, changing which future decisions may be approved without rewriting any already exported decision.",
+      "behavior": "Requires an existing member_id from list_plan_members and at least one of coverage_effective_date, coverage_termination_date, or eligibility_status. Omitted values stay unchanged; explicit null clears coverage_termination_date. The resulting termination date, when non-null, must be on or after the resulting effective date; otherwise nothing is written. The tool never changes patient_reference or member_id and never modifies AuthDecision rows. A live APPROVED/PARTIAL decision that no longer fits the updated coverage remains readable and must be amended or withdrawn through export_auth_decision. Returns the complete updated member.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Plan-local member identifier from list_plan_members.",
+          "name": "member_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New first covered date (YYYY-MM-DD, America/Denver).",
+          "nullable": true,
+          "name": "coverage_effective_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "New last covered date (YYYY-MM-DD, America/Denver); null clears it, omit the argument to keep the stored date.",
+          "nullable": true,
+          "name": "coverage_termination_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "New status, ACTIVE or INACTIVE.",
+          "enum": [
+            "ACTIVE",
+            "INACTIVE"
+          ],
+          "nullable": true,
+          "name": "eligibility_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_id": "GPA-MBR-0002",
+            "patient_reference": "PT-BH-7742",
+            "member_name": "Member PT-BH-7742",
+            "plan_code": "GPA-PPO-2026",
+            "coverage_effective_date": "2026-01-01",
+            "coverage_termination_date": "2026-12-31",
+            "eligibility_status": "ACTIVE"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "<business_code>",
+              "message": "<human-readable message>",
+              "field": "<offending field>"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

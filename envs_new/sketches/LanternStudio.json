@@ -1,0 +1,2462 @@
+{
+  "name": "LanternStudio",
+  "description": "LanternStudio is the account-director console for a Providence digital-marketing agency running Cobalt Ledger's Close Faster Demand campaign. It versions and exports campaign plans, creative briefs, media orders and performance reviews, and imports client approvals, final creative packages, delivery and outcome reports, and campaign decisions.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "CampaignPlan",
+      "role": "Agency-owned spend authorization for CL-2026-Q4, exported to CobaltLedger for approval and used by media-order and performance-review workflows.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced as an unsent Draft by save_plan_draft; export_campaign_plan freezes the next version, sets SENT or WITHDRAWN and submitted_at, and marks older versions non-current. Sent versions are immutable; corrections and withdrawals are new versions through the same handoff. A WITHDRAWN highest version ends the plan chain. list_records exposes every version and its authorized flag.",
+      "fields": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Stable plan business ID; for this environment CL-2026-Q4-PLAN."
+        },
+        {
+          "name": "plan_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Prior plan_version; null only at version 1."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Campaign business ID; CL-2026-Q4."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Client business ID; CBL-0142."
+        },
+        {
+          "name": "campaign_name",
+          "type": "string",
+          "description": "Close Faster Demand Campaign."
+        },
+        {
+          "name": "objective",
+          "type": "string",
+          "description": "Campaign objective; QUALIFIED_DEMO."
+        },
+        {
+          "name": "flight_start",
+          "type": "string",
+          "description": "America/New_York calendar date YYYY-MM-DD; 2026-09-08."
+        },
+        {
+          "name": "flight_end",
+          "type": "string",
+          "description": "America/New_York calendar date YYYY-MM-DD; 2026-11-20."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "total_budget",
+          "type": "number",
+          "description": "Authorized total in USD with two fraction digits; equals the sum of channels[].budget."
+        },
+        {
+          "name": "audience_segment_id",
+          "type": "string",
+          "description": "Client-owned segment identity; AUD-NE-MFG-01."
+        },
+        {
+          "name": "channels",
+          "type": "array",
+          "description": "Channel allocations, each {channel: PAID_SEARCH|PAID_SOCIAL, budget: USD decimal}."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Wire status SENT or WITHDRAWN."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant assigned by export_campaign_plan."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Local flag: true for the highest plan_version of this plan_id."
+        },
+        {
+          "name": "authorized",
+          "type": "boolean",
+          "description": "Local flag: true when this exact plan_id and plan_version has the current APPROVED plan decision."
+        }
+      ]
+    },
+    {
+      "name": "PlanDecision",
+      "role": "CobaltLedger's version-scoped decision on one received campaign-plan version; it controls whether that plan version authorizes a media order.",
+      "visibility": "direct",
+      "lifecycle": "Imported only by import_plan_decision. The wire values are preserved; a new CURRENT decision for the same plan makes the prior current decision non-current. A correction uses the same decision_id and a higher decision_version. list_records exposes every version.",
+      "fields": [
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Stable plan-decision business ID."
+        },
+        {
+          "name": "decision_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version for the decision is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Prior decision_version; null only at version 1."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan business ID being decided."
+        },
+        {
+          "name": "plan_version",
+          "type": "integer",
+          "description": "Exact plan version decided; the decision authorizes only this version."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "APPROVED, CHANGES_REQUESTED, REJECTED or WITHDRAWN."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 decision instant; must not precede the plan's submitted_at."
+        },
+        {
+          "name": "decided_by",
+          "type": "string",
+          "description": "Source decision authority."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Source notes; may be empty, never null."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Received wire status CURRENT or SUPERSEDED."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Local flag: true only for the one current decision for the plan, taking status and later decisions into account."
+        },
+        {
+          "name": "late_received",
+          "type": "boolean",
+          "description": "Local flag: true when decided_at is after 2026-08-27T17:00:00Z; late decisions remain valid imports."
+        }
+      ]
+    },
+    {
+      "name": "CreativeBrief",
+      "role": "Agency-owned production order sent to NorthQuill; it defines deliverables, key message, mandatory disclosure and production due time for CL-2026-Q4.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced as an unsent Draft by save_creative_brief_draft; export_creative_brief freezes the next version, sets SENT or WITHDRAWN and sent_at. Sent versions are immutable; corrections and withdrawals are new versions. A WITHDRAWN highest version ends the brief chain.",
+      "fields": [
+        {
+          "name": "brief_id",
+          "type": "string",
+          "description": "Stable creative-brief business ID."
+        },
+        {
+          "name": "brief_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Prior brief_version; null only at version 1."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "CL-2026-Q4."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "CL-2026-Q4-PLAN."
+        },
+        {
+          "name": "plan_version",
+          "type": "integer",
+          "description": "Sent plan version whose channels constrain permitted asset types."
+        },
+        {
+          "name": "audience_segment_id",
+          "type": "string",
+          "description": "Client-owned segment identity; must equal the cited plan version's audience_segment_id."
+        },
+        {
+          "name": "deliverables",
+          "type": "array",
+          "description": "Each {asset_type: PAID_SOCIAL_IMAGE|PAID_SEARCH_RESPONSIVE, quantity: positive integer, aspect_ratio: string}."
+        },
+        {
+          "name": "key_message",
+          "type": "string",
+          "description": "Primary campaign message for production."
+        },
+        {
+          "name": "mandatory_disclosure",
+          "type": "string",
+          "description": "Disclosure text that clearance will require on every asset."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 production due instant."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SENT or WITHDRAWN."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant assigned by export_creative_brief."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Local flag: true for the highest brief_version of this brief_id."
+        },
+        {
+          "name": "late_submission",
+          "type": "boolean",
+          "description": "Local flag: true when sent_at is after due_at; late briefs remain valid exports."
+        }
+      ]
+    },
+    {
+      "name": "FinalCreativePackage",
+      "role": "NorthQuill's cleared final asset package, with embedded ClearSign review evidence, received by LanternStudio and required for a media order.",
+      "visibility": "direct",
+      "lifecycle": "Imported only by import_final_creative_package. It preserves the package, review evidence and asset manifest. A newer version of the same package makes the earlier version non-current; only a current FINAL package whose embedded review_decision is APPROVED may be cited by a new ACTIVE media order.",
+      "fields": [
+        {
+          "name": "package_id",
+          "type": "string",
+          "description": "Stable package business ID; CP-2026-0914 for this campaign."
+        },
+        {
+          "name": "package_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Prior package_version; null only at version 1."
+        },
+        {
+          "name": "brief_id",
+          "type": "string",
+          "description": "Creative brief ID the package answers."
+        },
+        {
+          "name": "brief_version",
+          "type": "integer",
+          "description": "Exact creative brief version answered."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "CL-2026-Q4."
+        },
+        {
+          "name": "audience_segment_id",
+          "type": "string",
+          "description": "Client-owned segment identity; must match the media order's segment_id."
+        },
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "ClearSign review business ID embedded as clearance evidence."
+        },
+        {
+          "name": "review_version",
+          "type": "integer",
+          "description": "Exact review version embedded in the final package."
+        },
+        {
+          "name": "review_decision",
+          "type": "string",
+          "description": "APPROVED, CHANGES_REQUIRED, REJECTED or WITHDRAWN; only APPROVED is eligible for a new media order."
+        },
+        {
+          "name": "asset_count",
+          "type": "integer",
+          "description": "Non-negative count; must equal asset_manifest length and be non-zero."
+        },
+        {
+          "name": "asset_manifest",
+          "type": "array",
+          "description": "Each {asset_id, asset_type, file_name, asset_url}; transcribed exactly into a media order."
+        },
+        {
+          "name": "approved_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 approval instant; required when status is FINAL."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, SUPERSEDED or WITHDRAWN; LanternStudio does not receive FOR_REVIEW."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Local flag: true for the highest package_version of this package_id."
+        },
+        {
+          "name": "late_clearance",
+          "type": "boolean",
+          "description": "Local flag: true when approved_at is after 2026-09-04T17:00:00Z; late clearance remains valid."
+        }
+      ]
+    },
+    {
+      "name": "MediaOrder",
+      "role": "Agency-owned buy instruction exported to MeridianAds, citing the exact authorized plan version, final creative package version, segment version, flight, budgets and asset manifest.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced as an unsent Draft by save_media_order_draft; preview_media_order checks the gate read-only; export_media_order freezes the next version, sets the requested status and submitted_at, and marks older versions non-current. Export is not activation and does not confirm spend. ENDED and WITHDRAWN are terminal for the order chain.",
+      "fields": [
+        {
+          "name": "media_order_id",
+          "type": "string",
+          "description": "Stable order business ID; MO-2026-0902 for this campaign."
+        },
+        {
+          "name": "media_order_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Prior media_order_version; null only at version 1."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "CL-2026-Q4."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "CL-2026-Q4-PLAN."
+        },
+        {
+          "name": "plan_version",
+          "type": "integer",
+          "description": "Exact plan version whose approval and channel budgets are cited."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "CBL-0142."
+        },
+        {
+          "name": "segment_id",
+          "type": "string",
+          "description": "AUD-NE-MFG-01; must equal the cited plan version's audience_segment_id."
+        },
+        {
+          "name": "segment_version",
+          "type": "integer",
+          "description": "Operator-declared audience-segment version; LanternStudio has no segment import and cannot verify ACTIVE status."
+        },
+        {
+          "name": "creative_package_id",
+          "type": "string",
+          "description": "CP-2026-0914."
+        },
+        {
+          "name": "creative_package_version",
+          "type": "integer",
+          "description": "Exact final package version cited; must be current FINAL and APPROVED for a new ACTIVE order."
+        },
+        {
+          "name": "flight_start",
+          "type": "string",
+          "description": "America/New_York calendar date YYYY-MM-DD within the plan flight."
+        },
+        {
+          "name": "flight_end",
+          "type": "string",
+          "description": "America/New_York calendar date YYYY-MM-DD within the plan flight."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "total_budget",
+          "type": "number",
+          "description": "USD with two fraction digits; equals the sum of lines[].budget."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Each {channel: PAID_SEARCH|PAID_SOCIAL, budget: USD decimal, daily_cap: USD decimal > 0}."
+        },
+        {
+          "name": "asset_manifest",
+          "type": "array",
+          "description": "Exact transcription of the cited final package's asset_id, asset_type, file_name and asset_url values."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, PAUSED, ENDED or WITHDRAWN."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant assigned by export_media_order."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Local flag: true for the highest media_order_version of this media_order_id."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryReport",
+      "role": "MeridianAds' versioned delivery and spend evidence, imported by LanternStudio and used for performance reviews; it is the only source of confirmed spend, impressions, clicks and platform leads.",
+      "visibility": "direct",
+      "lifecycle": "Imported only by import_delivery_report. Highest report_version for a report_id is current; a CORRECTED version replaces its FINAL predecessor for aggregation. Prior versions remain readable with their wire values.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Stable delivery-report business ID."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version for the report_id is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Prior report_version; null only at version 1."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "CL-2026-Q4."
+        },
+        {
+          "name": "media_order_id",
+          "type": "string",
+          "description": "Held media-order business ID."
+        },
+        {
+          "name": "media_order_version",
+          "type": "integer",
+          "description": "Exact held media-order version."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Inclusive America/New_York date YYYY-MM-DD within the cited order flight."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Inclusive America/New_York date YYYY-MM-DD within the cited order flight."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "impressions",
+          "type": "integer",
+          "description": "Non-negative impression count."
+        },
+        {
+          "name": "clicks",
+          "type": "integer",
+          "description": "Non-negative click count."
+        },
+        {
+          "name": "spend",
+          "type": "number",
+          "description": "Confirmed USD spend with two fraction digits."
+        },
+        {
+          "name": "leads",
+          "type": "integer",
+          "description": "Non-negative platform lead count."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL or CORRECTED."
+        },
+        {
+          "name": "generated_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 generation instant; must not be after current_time."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Local flag: true for the highest report_version of this report_id."
+        }
+      ]
+    },
+    {
+      "name": "LeadOutcomeReport",
+      "role": "CobaltCRM's versioned qualification funnel for imported leads, used with delivery reports to compute performance reviews.",
+      "visibility": "direct",
+      "lifecycle": "Imported only by import_lead_outcome_report. A new CURRENT version for the same outcome_report_id supersedes the prior CURRENT version; all versions remain readable. Counts are preserved even when funnel consistency flags are raised.",
+      "fields": [
+        {
+          "name": "outcome_report_id",
+          "type": "string",
+          "description": "Stable outcome-report business ID."
+        },
+        {
+          "name": "outcome_report_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version for the outcome_report_id is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Prior outcome_report_version; null only at version 1."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "CL-2026-Q4."
+        },
+        {
+          "name": "media_order_id",
+          "type": "string",
+          "description": "Held media-order business ID."
+        },
+        {
+          "name": "media_order_version",
+          "type": "integer",
+          "description": "Exact held media-order version."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Inclusive America/New_York date YYYY-MM-DD within the cited order flight."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Inclusive America/New_York date YYYY-MM-DD within the cited order flight."
+        },
+        {
+          "name": "leads_received",
+          "type": "integer",
+          "description": "Non-negative count of leads the CRM imported."
+        },
+        {
+          "name": "leads_contacted",
+          "type": "integer",
+          "description": "Non-negative count of contacted leads."
+        },
+        {
+          "name": "qualified",
+          "type": "integer",
+          "description": "Non-negative qualified-lead count; denominator for CPQL."
+        },
+        {
+          "name": "disqualified",
+          "type": "integer",
+          "description": "Non-negative disqualified-lead count."
+        },
+        {
+          "name": "converted",
+          "type": "integer",
+          "description": "Non-negative converted-lead count."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED."
+        },
+        {
+          "name": "generated_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 generation instant; must not be after current_time."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Local flag: true for the highest outcome_report_version of this outcome_report_id."
+        },
+        {
+          "name": "consistency_flags",
+          "type": "array",
+          "description": "Local anomaly codes such as CONVERTED_EXCEEDS_QUALIFIED, QUALIFIED_EXCEEDS_CONTACTED, CONTACTED_EXCEEDS_RECEIVED, FUNNEL_DISPOSITION_EXCEEDS_CONTACTED; flags never reject the report."
+        }
+      ]
+    },
+    {
+      "name": "PerformanceReview",
+      "role": "Agency-owned optimization argument exported to CobaltLedger, citing current delivery and outcome report versions and proposing a recommendation with derived cost per qualified lead.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced as an unsent Draft by save_performance_review_draft; preview_performance_review derives the CPQL read-only; export_performance_review freezes the next version, computes CPQL, sets SENT or WITHDRAWN and submitted_at, and marks older versions non-current. A new review version makes campaign decisions on the prior review non-actionable.",
+      "fields": [
+        {
+          "name": "performance_review_id",
+          "type": "string",
+          "description": "Stable performance-review business ID."
+        },
+        {
+          "name": "performance_review_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Prior performance_review_version; null only at version 1."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "CL-2026-Q4."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "CL-2026-Q4-PLAN."
+        },
+        {
+          "name": "plan_version",
+          "type": "integer",
+          "description": "Exact plan version whose flight and authorized budget are cited."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "America/New_York calendar date YYYY-MM-DD within the plan flight."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "America/New_York calendar date YYYY-MM-DD within the plan flight."
+        },
+        {
+          "name": "delivery_report_id",
+          "type": "string",
+          "description": "Held delivery-report ID cited for spend and delivery."
+        },
+        {
+          "name": "delivery_report_version",
+          "type": "integer",
+          "description": "Exact delivery-report version; must be current for a SENT review."
+        },
+        {
+          "name": "outcome_report_id",
+          "type": "string",
+          "description": "Held lead-outcome-report ID cited for qualified leads."
+        },
+        {
+          "name": "outcome_report_version",
+          "type": "integer",
+          "description": "Exact outcome-report version; must be current for a SENT review."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "cost_per_qualified_lead",
+          "type": "number",
+          "description": "Derived USD at two fraction digits = cited spend divided by cited qualified, rounded half-up after unrounded division; null only when qualified is zero and recommendation_detail explains it."
+        },
+        {
+          "name": "recommendation",
+          "type": "string",
+          "description": "CONTINUE, REALLOCATE_TO_PAID_SEARCH, REALLOCATE_TO_PAID_SOCIAL, PAUSE or END."
+        },
+        {
+          "name": "recommendation_detail",
+          "type": "string",
+          "description": "Free-text professional judgement; required non-empty when qualified is zero."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SENT or WITHDRAWN."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant assigned by export_performance_review."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Local flag: true for the highest performance_review_version of this performance_review_id."
+        }
+      ]
+    },
+    {
+      "name": "CampaignDecision",
+      "role": "CobaltLedger's versioned CONTINUE, PAUSE, REVISE or END decision on a received performance-review version; REVISE controls the next plan's permitted total budget.",
+      "visibility": "direct",
+      "lifecycle": "Imported only by import_campaign_decision. A new CURRENT decision for the campaign makes the prior current decision non-current. The decision is actionable only while its named review version is current SENT and the decision is current.",
+      "fields": [
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Stable campaign-decision business ID."
+        },
+        {
+          "name": "decision_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version for the decision is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Prior decision_version; null only at version 1."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "CL-2026-Q4."
+        },
+        {
+          "name": "performance_review_id",
+          "type": "string",
+          "description": "Held performance-review ID being decided."
+        },
+        {
+          "name": "performance_review_version",
+          "type": "integer",
+          "description": "Exact review version decided."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "CONTINUE, PAUSE, REVISE or END."
+        },
+        {
+          "name": "approved_budget_change",
+          "type": "number",
+          "description": "Signed USD with two fraction digits; must be 0.00 for CONTINUE, PAUSE and END; used for REVISE."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 decision instant; must not precede the cited review's submitted_at."
+        },
+        {
+          "name": "decided_by",
+          "type": "string",
+          "description": "Source decision authority."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Source notes; may be empty, never null."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Local flag: true only for the one current decision for the campaign."
+        },
+        {
+          "name": "actionable",
+          "type": "boolean",
+          "description": "Local flag: true only when the decision is current and its named performance-review version is current SENT."
+        }
+      ]
+    },
+    {
+      "name": "Draft",
+      "role": "Agency-local mutable unsent work for a plan, creative brief, media order or performance review; it has no peer identity until an export tool freezes it.",
+      "visibility": "direct",
+      "lifecycle": "One open draft per draft_type and business ID may exist. save_* tools create or replace it; discard_draft deletes it; the matching export tool validates, stores the frozen wire version, and removes the draft. Drafts may hold intermediate values that export later refuses.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier used by save, discard, preview and export tools."
+        },
+        {
+          "name": "draft_type",
+          "type": "string",
+          "description": "PLAN, BRIEF, MEDIA_ORDER or PERFORMANCE_REVIEW."
+        },
+        {
+          "name": "payload",
+          "type": "object",
+          "description": "Type-specific candidate fields exactly as accepted by the corresponding save tool; contains no wire version, predecessor or submitted/sent timestamp."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the draft was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of the latest save."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discard_draft",
+      "goal": "Delete an unsent local draft so wrong or abandoned work leaves no peer trace.",
+      "behavior": "Deletes the identified open draft from local storage. Refuses unknown or already exported/discarded draft_id. No wire record is created or changed. Returns the draft_id and discarded true. Refusals use the shared envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier from a save tool or from list_records with record_type draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRAFT-PLAN-0001",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_campaign_plan",
+      "goal": "Freeze the next campaign-plan version and send it through the LanternStudio-to-CobaltLedger handoff.",
+      "behavior": "Requires an open PLAN draft. Derives plan_version as the next version and predecessor_version as the prior highest version. Refuses draft values that are not for CL-2026-Q4-PLAN, CL-2026-Q4, CBL-0142, QUALIFIED_DEMO, USD, AUD-NE-MFG-01, or the fixed 2026-09-08 to 2026-11-20 flight; requires exactly PAID_SEARCH and PAID_SOCIAL, two-decimal USD amounts, total_budget equal to channels sum, non-negative channel budgets, flight_start <= flight_end, and no unchanged SENT export. A WITHDRAWN version requires a prior version; a WITHDRAWN highest version ends the chain. An actionable current REVISE campaign decision requires total_budget to equal the cited review plan's total plus approved_budget_change; an actionable CONTINUE requires no total change; an actionable PAUSE or END refuses a new SENT plan. Sets submitted_at to current_time, stores the immutable version, marks the prior version non-current, recomputes plan authorization, removes the draft, and returns the exact handoff payload with all wire keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open PLAN draft from save_plan_draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plan_id": "CL-2026-Q4-PLAN",
+            "plan_version": 1,
+            "predecessor_version": null,
+            "campaign_id": "CL-2026-Q4",
+            "client_id": "CBL-0142",
+            "campaign_name": "Close Faster Demand Campaign",
+            "objective": "QUALIFIED_DEMO",
+            "flight_start": "2026-09-08",
+            "flight_end": "2026-11-20",
+            "currency": "USD",
+            "total_budget": 85000.0,
+            "audience_segment_id": "AUD-NE-MFG-01",
+            "channels": [
+              {
+                "channel": "PAID_SEARCH",
+                "budget": 30000.0
+              },
+              {
+                "channel": "PAID_SOCIAL",
+                "budget": 55000.0
+              }
+            ],
+            "status": "SENT",
+            "submitted_at": "2026-08-24T13:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_creative_brief",
+      "goal": "Freeze the next creative-brief version and send it through the LanternStudio-to-NorthQuill handoff.",
+      "behavior": "Requires an open BRIEF draft. Derives brief_version and predecessor_version. Validates that the cited plan version exists and is SENT, campaign and segment match, the plan has a channel creatable for each deliverable asset type (PAID_SOCIAL_IMAGE requires PAID_SOCIAL; PAID_SEARCH_RESPONSIVE requires PAID_SEARCH), quantities are positive, aspect ratios are 1:1 for social image and 1.91:1 for search responsive, and strings are non-empty. Refuses an unchanged SENT export. A WITHDRAWN version requires a prior version; a WITHDRAWN highest version ends the chain. Sets sent_at to current_time, stores the immutable version, marks the prior version non-current, removes the draft, and returns the exact handoff payload.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open BRIEF draft from save_creative_brief_draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "brief_id": "CL-CREATIVE-BRIEF-01",
+            "brief_version": 1,
+            "predecessor_version": null,
+            "campaign_id": "CL-2026-Q4",
+            "plan_id": "CL-2026-Q4-PLAN",
+            "plan_version": 1,
+            "audience_segment_id": "AUD-NE-MFG-01",
+            "deliverables": [
+              {
+                "asset_type": "PAID_SOCIAL_IMAGE",
+                "quantity": 3,
+                "aspect_ratio": "1:1"
+              },
+              {
+                "asset_type": "PAID_SEARCH_RESPONSIVE",
+                "quantity": 1,
+                "aspect_ratio": "1.91:1"
+              }
+            ],
+            "key_message": "Close your books in days, not weeks.",
+            "mandatory_disclosure": "Cobalt Ledger is a financial operations platform for mid-market manufacturers.",
+            "due_at": "2026-09-01T17:00:00Z",
+            "status": "SENT",
+            "sent_at": "2026-08-26T14:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_media_order",
+      "goal": "Freeze the next media-order version and send it through the LanternStudio-to-MeridianAds handoff.",
+      "behavior": "Requires an open MEDIA_ORDER draft. Derives media_order_version and predecessor_version. For ACTIVE, requires media_order_id MO-2026-0902, campaign/client/plan/package IDs as shared, the cited plan version to be the highest SENT version with a current APPROVED plan decision, the cited package to be the current held version with status FINAL and review_decision APPROVED and matching campaign/segment, the manifest to exactly equal the package's asset_manifest, flight inside plan flight, total equal to lines sum, one line per plan channel with line budget at or below the plan channel budget, daily_cap > 0, segment_id matching the plan, segment_version declared, and no competing current ACTIVE order for the campaign. For PAUSED, ENDED or WITHDRAWN, requires a prior version, a non-terminal predecessor, and status-only changes. Sets submitted_at to current_time, stores the immutable version, marks the prior version non-current, removes the draft, and returns the exact handoff payload. Export is not activation and never confirms spend.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open MEDIA_ORDER draft from save_media_order_draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "media_order_id": "MO-2026-0902",
+            "media_order_version": 1,
+            "predecessor_version": null,
+            "campaign_id": "CL-2026-Q4",
+            "plan_id": "CL-2026-Q4-PLAN",
+            "plan_version": 1,
+            "client_id": "CBL-0142",
+            "segment_id": "AUD-NE-MFG-01",
+            "segment_version": 1,
+            "creative_package_id": "CP-2026-0914",
+            "creative_package_version": 2,
+            "flight_start": "2026-09-08",
+            "flight_end": "2026-11-20",
+            "currency": "USD",
+            "total_budget": 85000.0,
+            "lines": [
+              {
+                "channel": "PAID_SEARCH",
+                "budget": 30000.0,
+                "daily_cap": 700.0
+              },
+              {
+                "channel": "PAID_SOCIAL",
+                "budget": 55000.0,
+                "daily_cap": 1300.0
+              }
+            ],
+            "asset_manifest": [
+              {
+                "asset_id": "AST-001",
+                "asset_type": "PAID_SOCIAL_IMAGE",
+                "file_name": "close-faster-square-01-v2.png",
+                "asset_url": "https://assets.northquill.example/cp-2026-0914/close-faster-square-01-v2.png"
+              },
+              {
+                "asset_id": "AST-002",
+                "asset_type": "PAID_SOCIAL_IMAGE",
+                "file_name": "close-faster-square-02-v2.png",
+                "asset_url": "https://assets.northquill.example/cp-2026-0914/close-faster-square-02-v2.png"
+              },
+              {
+                "asset_id": "AST-003",
+                "asset_type": "PAID_SOCIAL_IMAGE",
+                "file_name": "close-faster-square-03-v2.png",
+                "asset_url": "https://assets.northquill.example/cp-2026-0914/close-faster-square-03-v2.png"
+              },
+              {
+                "asset_id": "AST-004",
+                "asset_type": "PAID_SEARCH_RESPONSIVE",
+                "file_name": "close-faster-responsive-01-v2.zip",
+                "asset_url": "https://assets.northquill.example/cp-2026-0914/close-faster-responsive-01-v2.zip"
+              }
+            ],
+            "status": "ACTIVE",
+            "submitted_at": "2026-09-05T14:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_performance_review",
+      "goal": "Freeze the next performance-review version, derive CPQL from cited evidence, and send it through the LanternStudio-to-CobaltLedger handoff.",
+      "behavior": "Requires an open PERFORMANCE_REVIEW draft. Derives performance_review_version and predecessor_version. Validates plan/campaign, period order and plan-flight bounds, USD, recommendation enum, and that cited report versions are held. For SENT, both cited versions must be current and each report period must cover the review period; the two reports must cite the same existing media order version. Computes cost_per_qualified_lead from unrounded cited spend divided by cited qualified and rounds half-up to two decimal USD; when qualified is zero it stores null and requires non-empty recommendation_detail. Refuses an unchanged SENT export. A WITHDRAWN version requires a prior version and ends the review chain at that version. Sets submitted_at to current_time, stores the immutable version, marks the prior version non-current, marks campaign decisions on older review versions non-actionable, removes the draft, and returns the exact handoff payload.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open PERFORMANCE_REVIEW draft from save_performance_review_draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "performance_review_id": "PR-2026-09-19",
+            "performance_review_version": 1,
+            "predecessor_version": null,
+            "campaign_id": "CL-2026-Q4",
+            "plan_id": "CL-2026-Q4-PLAN",
+            "plan_version": 1,
+            "period_start": "2026-09-08",
+            "period_end": "2026-09-18",
+            "delivery_report_id": "DR-2026-09-18",
+            "delivery_report_version": 1,
+            "outcome_report_id": "LOR-2026-09-18",
+            "outcome_report_version": 1,
+            "currency": "USD",
+            "cost_per_qualified_lead": 566.0,
+            "recommendation": "REALLOCATE_TO_PAID_SEARCH",
+            "recommendation_detail": "Shift USD 8000 from paid social to paid search for the next two weeks.",
+            "status": "SENT",
+            "submitted_at": "2026-09-20T14:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_campaign_decision",
+      "goal": "Import CobaltLedger's versioned campaign decision on a received performance review and make its budget or status authority available to the agency workflows.",
+      "behavior": "Accepts the flat campaign-decision wire keys as top-level parameters. Requires the named performance_review_id+version to exist locally, campaign match, USD, decision enum, decided_at not before the review's submitted_at and not after current_time, and approved_budget_change 0.00 for CONTINUE, PAUSE and END. Exact duplicate decision_id+decision_version returns DUPLICATE_IMPORT without a write. A higher version must use the prior highest version as predecessor. A CURRENT decision makes the prior current decision for the campaign non-current. action is actionable only when the decision is current and its named review version is current SENT. Returns the imported record with local is_current and actionable flags.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable campaign-decision ID, e.g. CD-2026-09-21.",
+          "name": "decision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive source decision version.",
+          "name": "decision_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior decision_version; null only at version 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign business ID; CL-2026-Q4.",
+          "name": "campaign_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Held performance-review ID decided.",
+          "name": "performance_review_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact held performance-review version decided.",
+          "name": "performance_review_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONTINUE, PAUSE, REVISE or END.",
+          "enum": [
+            "CONTINUE",
+            "PAUSE",
+            "REVISE",
+            "END"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Signed USD delta with two fraction digits; 0.00 unless REVISE.",
+          "name": "approved_budget_change",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Currency; USD.",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 decision instant.",
+          "format": "date-time",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source decision authority.",
+          "name": "decided_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source notes; an empty string is allowed, null is not.",
+          "name": "notes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED.",
+          "enum": [
+            "CURRENT",
+            "SUPERSEDED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record": {
+              "decision_id": "string",
+              "decision_version": "integer",
+              "predecessor_version": "integer|null",
+              "campaign_id": "CL-2026-Q4",
+              "performance_review_id": "string",
+              "performance_review_version": "integer",
+              "decision": "CONTINUE|PAUSE|REVISE|END",
+              "approved_budget_change": "number",
+              "currency": "USD",
+              "decided_at": "date-time",
+              "decided_by": "string",
+              "notes": "string",
+              "status": "CURRENT|SUPERSEDED"
+            },
+            "is_current": "boolean",
+            "actionable": "boolean",
+            "superseded_record_ids": "array of strings"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_report",
+      "goal": "Import MeridianAds' versioned delivery and spend report through the declared handoff; it is the sole source of confirmed delivery and spend.",
+      "behavior": "Accepts the flat delivery-report wire keys as top-level parameters. Requires the cited media_order_id+media_order_version to exist locally, campaign match, period_start <= period_end and inside that order version's flight, USD, non-negative integer counts, two-decimal spend, generated_at not after current_time and not before the period_end date. Version 1 must be FINAL; higher versions must be CORRECTED, use the prior highest version as predecessor, and keep the same report period. Exact duplicate report_id+report_version returns DUPLICATE_IMPORT without a write. Highest version per report_id becomes current and supersedes the prior version. A daily spend above a media-order daily_cap is imported and flagged, never refused. Returns the imported record with local is_current and superseded_record_ids.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable delivery-report ID, e.g. DR-2026-09-12.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive source report version.",
+          "name": "report_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior report_version; null only at version 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign business ID; CL-2026-Q4.",
+          "name": "campaign_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Held media-order business ID.",
+          "name": "media_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact held media-order version.",
+          "name": "media_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/New_York date YYYY-MM-DD.",
+          "name": "period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/New_York date YYYY-MM-DD.",
+          "name": "period_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Currency; USD.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative impression count.",
+          "name": "impressions",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative click count.",
+          "name": "clicks",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Confirmed USD spend with two fraction digits.",
+          "name": "spend",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative platform lead count.",
+          "name": "leads",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL for version 1, CORRECTED for later versions.",
+          "enum": [
+            "FINAL",
+            "CORRECTED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 generation instant.",
+          "format": "date-time",
+          "name": "generated_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record": {
+              "report_id": "string",
+              "report_version": "integer",
+              "predecessor_version": "integer|null",
+              "campaign_id": "CL-2026-Q4",
+              "media_order_id": "string",
+              "media_order_version": "integer",
+              "period_start": "YYYY-MM-DD",
+              "period_end": "YYYY-MM-DD",
+              "currency": "USD",
+              "impressions": "integer",
+              "clicks": "integer",
+              "spend": "number",
+              "leads": "integer",
+              "status": "FINAL|CORRECTED",
+              "generated_at": "date-time"
+            },
+            "is_current": "boolean",
+            "superseded_record_ids": "array of strings"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_final_creative_package",
+      "goal": "Import NorthQuill's versioned final creative package and embedded ClearSign clearance evidence for media-order gating.",
+      "behavior": "Accepts the flat final-package wire keys as top-level parameters. Requires package campaign CL-2026-Q4, asset_count equal to a non-empty asset_manifest length, valid asset types, version-chain integrity, approved_at not after current_time, and status FINAL, SUPERSEDED or WITHDRAWN. A FINAL package requires review_decision APPROVED and a non-null approved_at; non-FINAL versions preserve their review evidence. Exact duplicate package_id+package_version returns DUPLICATE_IMPORT without a write. A higher version must name the prior highest version as predecessor. The imported version becomes current; older versions remain readable. Returns the imported record with local is_current and late_clearance flags.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable package ID; CP-2026-0914.",
+          "name": "package_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive source package version.",
+          "name": "package_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior package_version; null only at version 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Creative brief ID the package answers.",
+          "name": "brief_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact creative brief version answered.",
+          "name": "brief_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign business ID; CL-2026-Q4.",
+          "name": "campaign_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Audience segment identity; AUD-NE-MFG-01.",
+          "name": "audience_segment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ClearSign review ID embedded as clearance evidence.",
+          "name": "review_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Embedded review version.",
+          "name": "review_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, CHANGES_REQUIRED, REJECTED or WITHDRAWN.",
+          "enum": [
+            "APPROVED",
+            "CHANGES_REQUIRED",
+            "REJECTED",
+            "WITHDRAWN"
+          ],
+          "name": "review_decision",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Must equal the asset_manifest length and be non-zero.",
+          "name": "asset_count",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of {asset_id, asset_type, file_name, asset_url}.",
+          "items": {
+            "type": "object"
+          },
+          "name": "asset_manifest",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 approval instant; required for FINAL.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "approved_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, SUPERSEDED or WITHDRAWN.",
+          "enum": [
+            "FINAL",
+            "SUPERSEDED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record": {
+              "package_id": "string",
+              "package_version": "integer",
+              "predecessor_version": "integer|null",
+              "brief_id": "string",
+              "brief_version": "integer",
+              "campaign_id": "CL-2026-Q4",
+              "audience_segment_id": "AUD-NE-MFG-01",
+              "review_id": "string",
+              "review_version": "integer",
+              "review_decision": "string",
+              "asset_count": "integer",
+              "asset_manifest": "array",
+              "approved_at": "date-time",
+              "status": "string"
+            },
+            "is_current": "boolean",
+            "late_clearance": "boolean",
+            "superseded_record_ids": "array of strings"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_lead_outcome_report",
+      "goal": "Import CobaltCRM's versioned lead-outcome funnel for use with delivery reports in performance reviews.",
+      "behavior": "Accepts the flat outcome-report wire keys as top-level parameters. Requires the cited media_order_id+media_order_version to exist locally, campaign match, period_start <= period_end and inside the order flight, non-negative integer counts, generated_at not after current_time and not before the period_end date, and a legal version chain. Exact duplicate outcome_report_id+outcome_report_version returns DUPLICATE_IMPORT without a write. A CURRENT version makes the prior current version for the same outcome_report_id non-current; SUPERSEDED versions are retained without becoming current. Funnel inconsistencies are stored and surfaced as consistency_flags, never used to reject the peer report. Returns the imported record with local is_current and consistency_flags.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable outcome-report ID, e.g. LOR-2026-09-18.",
+          "name": "outcome_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive source report version.",
+          "name": "outcome_report_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior version; null only at version 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign business ID; CL-2026-Q4.",
+          "name": "campaign_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Held media-order business ID.",
+          "name": "media_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact held media-order version.",
+          "name": "media_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/New_York date YYYY-MM-DD.",
+          "name": "period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/New_York date YYYY-MM-DD.",
+          "name": "period_end",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative count of leads the CRM imported.",
+          "name": "leads_received",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative contacted lead count.",
+          "name": "leads_contacted",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative qualified lead count, the CPQL denominator.",
+          "name": "qualified",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative disqualified lead count.",
+          "name": "disqualified",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative converted lead count.",
+          "name": "converted",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED.",
+          "enum": [
+            "CURRENT",
+            "SUPERSEDED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 generation instant.",
+          "format": "date-time",
+          "name": "generated_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record": {
+              "outcome_report_id": "string",
+              "outcome_report_version": "integer",
+              "predecessor_version": "integer|null",
+              "campaign_id": "CL-2026-Q4",
+              "media_order_id": "string",
+              "media_order_version": "integer",
+              "period_start": "YYYY-MM-DD",
+              "period_end": "YYYY-MM-DD",
+              "leads_received": "integer",
+              "leads_contacted": "integer",
+              "qualified": "integer",
+              "disqualified": "integer",
+              "converted": "integer",
+              "status": "CURRENT|SUPERSEDED",
+              "generated_at": "date-time"
+            },
+            "is_current": "boolean",
+            "consistency_flags": "array of strings",
+            "superseded_record_ids": "array of strings"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_plan_decision",
+      "goal": "Import CobaltLedger's versioned plan decision through the declared LanternStudio-receiving handoff, preserving every wire value and updating plan authorization.",
+      "behavior": "Accepts the flat CobaltLedger plan-decision wire keys as top-level parameters. Requires the named plan_id and plan_version to exist locally; decided_at must not precede that plan version's submitted_at and must not be after current_time. Rejects unknown plan version, malformed instants, non-USD-independent fields not supplied here, version-chain gaps, and exact duplicate decision_id+decision_version with DUPLICATE_IMPORT and no write. A higher decision_version must use predecessor_version equal to the prior highest version. A CURRENT decision makes the prior current decision for the same plan non-current; a SUPERSEDED decision is stored without becoming current. Recomputes the affected plan version's authorized flag. Returns the imported record with local is_current and late_received flags; the nested record preserves all wire keys.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Source decision business ID, e.g. CL-PLAN-DEC-001.",
+          "name": "decision_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive source decision version.",
+          "name": "decision_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior decision_version; null only at version 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Held plan business ID.",
+          "name": "plan_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact held plan version decided.",
+          "name": "plan_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, CHANGES_REQUESTED, REJECTED or WITHDRAWN.",
+          "enum": [
+            "APPROVED",
+            "CHANGES_REQUESTED",
+            "REJECTED",
+            "WITHDRAWN"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 decision instant.",
+          "format": "date-time",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source decision authority.",
+          "name": "decided_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source notes; an empty string is allowed, null is not.",
+          "name": "notes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED.",
+          "enum": [
+            "CURRENT",
+            "SUPERSEDED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record": {
+              "decision_id": "CL-PLAN-DEC-001",
+              "decision_version": 1,
+              "predecessor_version": null,
+              "plan_id": "CL-2026-Q4-PLAN",
+              "plan_version": 1,
+              "decision": "APPROVED",
+              "decided_at": "2026-08-25T15:30:00Z",
+              "decided_by": "Marketing Director, Cobalt Ledger",
+              "notes": "Approved as submitted.",
+              "status": "CURRENT"
+            },
+            "is_current": true,
+            "late_received": false,
+            "superseded_record_ids": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_records",
+      "goal": "List and look up any local plan, decision, brief, package, media order, delivery report, outcome report, performance review, campaign decision or open draft with full wire readback.",
+      "behavior": "Returns a page of records of the requested type. business_id maps to the stable ID of that type (plan_id, decision_id, brief_id, package_id, media_order_id, report_id, outcome_report_id, performance_review_id, campaign_decision decision_id, or draft_id). version filters by version; status filters by exact wire status. Every imported record retains every received wire field; rows also include local is_current and other local flags defined on the entity. campaign_plan rows include authorized. lead_outcome_report rows include consistency_flags. draft rows return draft_id, draft_type, payload, created_at and updated_at. The result is ordered by stable ID then version ascending. limit defaults to 50 (1-100) and offset defaults to 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "One of campaign_plan, plan_decision, creative_brief, final_creative_package, media_order, delivery_report, lead_outcome_report, performance_review, campaign_decision or draft.",
+          "enum": [
+            "campaign_plan",
+            "plan_decision",
+            "creative_brief",
+            "final_creative_package",
+            "media_order",
+            "delivery_report",
+            "lead_outcome_report",
+            "performance_review",
+            "campaign_decision",
+            "draft"
+          ],
+          "name": "record_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional exact stable business ID (or draft_id) to filter.",
+          "nullable": true,
+          "name": "business_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter; ignored for draft.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact wire status filter.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 100; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "decision_id": "CL-PLAN-DEC-001",
+                "decision_version": 1,
+                "predecessor_version": null,
+                "plan_id": "CL-2026-Q4-PLAN",
+                "plan_version": 1,
+                "decision": "APPROVED",
+                "decided_at": "2026-08-25T15:30:00Z",
+                "decided_by": "Marketing Director, Cobalt Ledger",
+                "notes": "Approved as submitted.",
+                "status": "CURRENT",
+                "is_current": true,
+                "late_received": false
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_rows",
+      "goal": "List the static shared reference rows needed to discover agency, client, campaign, audience, package, media-order, clearance, ad-account and CRM identities.",
+      "behavior": "Returns all static reference rows shipped with the environment: AGY-0031 Lantern Studio, CBL-0142 Cobalt Ledger, CL-2026-Q4 Close Faster Demand Campaign, AUD-NE-MFG-01 New England Manufacturing Finance Directors, CP-2026-0914 Close Faster creative package, MO-2026-0902 media order, REV-014 ClearSign, MADS-CBL-0142 MeridianAds account and CRM-CBL-0142 Cobalt CRM instance. Reference rows have no lifecycle and are not changed by operational tools.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reference_rows": [
+              {
+                "reference_id": "AGY-0031",
+                "reference_type": "AGENCY",
+                "display_name": "Lantern Studio"
+              },
+              {
+                "reference_id": "CBL-0142",
+                "reference_type": "CLIENT",
+                "display_name": "Cobalt Ledger, Inc."
+              },
+              {
+                "reference_id": "CL-2026-Q4",
+                "reference_type": "CAMPAIGN",
+                "display_name": "Close Faster Demand Campaign"
+              },
+              {
+                "reference_id": "AUD-NE-MFG-01",
+                "reference_type": "AUDIENCE_SEGMENT_IDENTITY",
+                "display_name": "New England Manufacturing Finance Directors"
+              },
+              {
+                "reference_id": "CP-2026-0914",
+                "reference_type": "CREATIVE_PACKAGE",
+                "display_name": "Close Faster creative package"
+              },
+              {
+                "reference_id": "MO-2026-0902",
+                "reference_type": "MEDIA_ORDER",
+                "display_name": "MO-2026-0902 media order"
+              },
+              {
+                "reference_id": "REV-014",
+                "reference_type": "CLEARANCE_REVIEWER",
+                "display_name": "ClearSign"
+              },
+              {
+                "reference_id": "MADS-CBL-0142",
+                "reference_type": "AD_ACCOUNT",
+                "display_name": "MeridianAds account"
+              },
+              {
+                "reference_id": "CRM-CBL-0142",
+                "reference_type": "CRM_INSTANCE",
+                "display_name": "Cobalt CRM instance"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_media_order",
+      "goal": "Read-only preflight of a media-order draft showing every gate result before export_media_order.",
+      "behavior": "Loads an open MEDIA_ORDER draft and returns ready plus checks. For an ACTIVE order it checks: media_order_id is MO-2026-0902 or an existing stable ID; cited plan version exists, is the highest SENT plan version, and has a current APPROVED plan decision; cited package version is held, is the current version, is FINAL with review_decision APPROVED, and its campaign/segment match; manifest matches package asset_id/asset_type/file_name/asset_url; flight lies inside the plan flight; total equals lines sum; lines cover each plan channel once and do not exceed that plan channel's budget; daily_cap > 0; segment_id matches the plan and segment_version is declared; no other current ACTIVE media order competes for the campaign. For PAUSED, ENDED or WITHDRAWN it requires a prior order version, a non-terminal predecessor, and status-only changes. It never writes, reserves budget or contacts MeridianAds. Unknown draft is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open MEDIA_ORDER draft from save_media_order_draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "string",
+            "ready": "boolean",
+            "requested_status": "ACTIVE|PAUSED|ENDED|WITHDRAWN",
+            "next_version": "integer",
+            "plan_authorized": "boolean",
+            "package_eligible": "boolean",
+            "manifest_matches": "boolean",
+            "budget_valid": "boolean",
+            "flight_valid": "boolean",
+            "segment_version_declared": "boolean",
+            "media_order_id_available": "boolean",
+            "checks": "array of {code, passed, detail}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_performance_review",
+      "goal": "Read-only computation and validation of a performance-review draft before export_performance_review.",
+      "behavior": "Loads an open PERFORMANCE_REVIEW draft and derives cited spend, qualified leads, CPQL, authorized plan total and lead-count differences from the exact cited report versions. For a SENT review it requires both cited versions to be held and current, each report period to cover the review period, period_start <= period_end and within the plan flight, the two reports to cite the same existing media order version, campaign and currency matches, and CPQL definable. If qualified is zero, derived CPQL is null and the draft's recommendation_detail must be non-empty. It surfaces funnel/lead-count anomalies but never rejects a source report for them. No state is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open PERFORMANCE_REVIEW draft from save_performance_review_draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "string",
+            "ready": "boolean",
+            "checks": "array of {code, passed, detail}",
+            "derived": {
+              "cited_spend": "number|null",
+              "qualified": "integer|null",
+              "cost_per_qualified_lead": "number|null",
+              "authorized_total_budget": "number|null",
+              "platform_leads": "integer|null",
+              "crm_leads_received": "integer|null",
+              "lead_count_difference": "integer|null",
+              "delivery_period": "object|null",
+              "outcome_period": "object|null"
+            },
+            "channel_spend": "empty array because delivery reports carry no channel split",
+            "anomalies": "array of strings"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_creative_brief_draft",
+      "goal": "Create or replace an unsent creative-brief draft consumed by export_creative_brief.",
+      "behavior": "With no draft_id, create a new open BRIEF draft and refuse if an open BRIEF draft already exists for brief_id. With draft_id, replace that draft's payload. Stores structural values even if export later refuses invalid plan/channel combinations. Version, predecessor and sent_at are assigned only by export. Refusals use the shared envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable creative-brief business ID, e.g. CL-CREATIVE-BRIEF-01.",
+          "name": "brief_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign business ID; CL-2026-Q4.",
+          "name": "campaign_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plan business ID the brief answers; CL-2026-Q4-PLAN.",
+          "name": "plan_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact plan version cited for flight and channels.",
+          "name": "plan_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client-owned segment identity; AUD-NE-MFG-01.",
+          "name": "audience_segment_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of {asset_type: PAID_SOCIAL_IMAGE|PAID_SEARCH_RESPONSIVE,",
+          "items": {
+            "type": "object"
+          },
+          "name": "deliverables",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Primary campaign message.",
+          "name": "key_message",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Disclosure text clearance will require on every asset.",
+          "name": "mandatory_disclosure",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 production due instant.",
+          "format": "date-time",
+          "name": "due_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Intended wire status; SENT or WITHDRAWN.",
+          "enum": [
+            "SENT",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing open BRIEF draft to replace; omit to create a new draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "string",
+            "draft_type": "BRIEF",
+            "payload": {
+              "brief_id": "string",
+              "campaign_id": "CL-2026-Q4",
+              "plan_id": "CL-2026-Q4-PLAN",
+              "plan_version": "integer",
+              "audience_segment_id": "AUD-NE-MFG-01",
+              "deliverables": "array of {asset_type, quantity, aspect_ratio}",
+              "key_message": "string",
+              "mandatory_disclosure": "string",
+              "due_at": "date-time",
+              "status": "SENT|WITHDRAWN"
+            },
+            "created_at": "date-time",
+            "updated_at": "date-time"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_media_order_draft",
+      "goal": "Create or replace an unsent media-order draft consumed by preview_media_order and export_media_order.",
+      "behavior": "With no draft_id, create a new open MEDIA_ORDER draft and refuse if an open MEDIA_ORDER draft already exists for media_order_id. With draft_id, replace that draft's payload. Draft values may fail the export gate; no order, activation or budget spend occurs until export. Version, predecessor and submitted_at are assigned only by export. Refusals use the shared envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable order ID; MO-2026-0902.",
+          "name": "media_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign business ID; CL-2026-Q4.",
+          "name": "campaign_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plan business ID; CL-2026-Q4-PLAN.",
+          "name": "plan_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact held plan version cited.",
+          "name": "plan_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client business ID; CBL-0142.",
+          "name": "client_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Audience segment identity; AUD-NE-MFG-01.",
+          "name": "segment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Operator-declared positive segment version; the agency cannot verify it.",
+          "name": "segment_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cleared creative package ID; CP-2026-0914.",
+          "name": "creative_package_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact held final creative-package version cited.",
+          "name": "creative_package_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York date YYYY-MM-DD inside the plan flight.",
+          "name": "flight_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York date YYYY-MM-DD inside the plan flight.",
+          "name": "flight_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Currency; USD.",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Total USD number; export requires it to equal the line budgets.",
+          "name": "total_budget",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of {channel: PAID_SEARCH|PAID_SOCIAL, budget: USD number,",
+          "items": {
+            "type": "object"
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of {asset_id, asset_type, file_name, asset_url} to transcribe.",
+          "items": {
+            "type": "object"
+          },
+          "name": "asset_manifest",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Intended wire status; ACTIVE, PAUSED, ENDED or WITHDRAWN.",
+          "enum": [
+            "ACTIVE",
+            "PAUSED",
+            "ENDED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing open MEDIA_ORDER draft to replace; omit to create a new draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "string",
+            "draft_type": "MEDIA_ORDER",
+            "payload": {
+              "media_order_id": "MO-2026-0902",
+              "campaign_id": "CL-2026-Q4",
+              "plan_id": "CL-2026-Q4-PLAN",
+              "plan_version": "integer",
+              "client_id": "CBL-0142",
+              "segment_id": "AUD-NE-MFG-01",
+              "segment_version": "integer",
+              "creative_package_id": "CP-2026-0914",
+              "creative_package_version": "integer",
+              "flight_start": "YYYY-MM-DD",
+              "flight_end": "YYYY-MM-DD",
+              "currency": "USD",
+              "total_budget": "number",
+              "lines": "array of {channel, budget, daily_cap}",
+              "asset_manifest": "array of {asset_id, asset_type, file_name, asset_url}",
+              "status": "ACTIVE|PAUSED|ENDED|WITHDRAWN"
+            },
+            "created_at": "date-time",
+            "updated_at": "date-time"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_performance_review_draft",
+      "goal": "Create or replace an unsent performance-review draft consumed by preview_performance_review and export_performance_review.",
+      "behavior": "With no draft_id, create a new open PERFORMANCE_REVIEW draft and refuse if an open review draft already exists for performance_review_id. With draft_id, replace that draft's payload. cost_per_qualified_lead is not caller-supplied; it is derived at preview/export. Version, predecessor and submitted_at are assigned only by export. Refusals use the shared envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable performance-review business ID, e.g. PR-2026-09-19.",
+          "name": "performance_review_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign business ID; CL-2026-Q4.",
+          "name": "campaign_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plan business ID; CL-2026-Q4-PLAN.",
+          "name": "plan_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact held plan version whose flight bounds the review period.",
+          "name": "plan_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York date YYYY-MM-DD inside the plan flight.",
+          "name": "period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York date YYYY-MM-DD inside the plan flight.",
+          "name": "period_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Held delivery-report ID cited for spend.",
+          "name": "delivery_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact held delivery-report version.",
+          "name": "delivery_report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Held lead-outcome-report ID cited for qualified leads.",
+          "name": "outcome_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact held lead-outcome-report version.",
+          "name": "outcome_report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Currency; USD.",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONTINUE, REALLOCATE_TO_PAID_SEARCH, REALLOCATE_TO_PAID_SOCIAL, PAUSE or END.",
+          "enum": [
+            "CONTINUE",
+            "REALLOCATE_TO_PAID_SEARCH",
+            "REALLOCATE_TO_PAID_SOCIAL",
+            "PAUSE",
+            "END"
+          ],
+          "name": "recommendation",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text judgement; must be non-empty when cited qualified is zero.",
+          "name": "recommendation_detail",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Intended wire status; SENT or WITHDRAWN.",
+          "enum": [
+            "SENT",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing open PERFORMANCE_REVIEW draft to replace; omit to create a new draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "string",
+            "draft_type": "PERFORMANCE_REVIEW",
+            "payload": {
+              "performance_review_id": "string",
+              "campaign_id": "CL-2026-Q4",
+              "plan_id": "CL-2026-Q4-PLAN",
+              "plan_version": "integer",
+              "period_start": "YYYY-MM-DD",
+              "period_end": "YYYY-MM-DD",
+              "delivery_report_id": "string",
+              "delivery_report_version": "integer",
+              "outcome_report_id": "string",
+              "outcome_report_version": "integer",
+              "currency": "USD",
+              "recommendation": "CONTINUE|REALLOCATE_TO_PAID_SEARCH|REALLOCATE_TO_PAID_SOCIAL|PAUSE|END",
+              "recommendation_detail": "string",
+              "status": "SENT|WITHDRAWN"
+            },
+            "created_at": "date-time",
+            "updated_at": "date-time"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_plan_draft",
+      "goal": "Create or replace an unsent campaign-plan draft for export_campaign_plan; a draft is local and has no peer effect until exported.",
+      "behavior": "With no draft_id, create a new open PLAN draft and refuse OPEN_DRAFT_EXISTS if an open PLAN draft already exists for the same plan_id. With draft_id, replace the payload of that open PLAN draft, preserving created_at and setting updated_at to current_time. Structural values are stored even if business validation will fail at export; version, predecessor and submitted_at are assigned only by export. Returns the draft. All refusals use the shared envelope shown below.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable plan business ID; use CL-2026-Q4-PLAN.",
+          "name": "plan_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign business ID; CL-2026-Q4.",
+          "name": "campaign_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client business ID; CBL-0142.",
+          "name": "client_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign name; Close Faster Demand Campaign.",
+          "name": "campaign_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Objective; QUALIFIED_DEMO.",
+          "enum": [
+            "QUALIFIED_DEMO"
+          ],
+          "name": "objective",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date YYYY-MM-DD; 2026-09-08.",
+          "name": "flight_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date YYYY-MM-DD; 2026-11-20.",
+          "name": "flight_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Currency; USD.",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Total USD amount; export requires it to equal the channel budgets.",
+          "name": "total_budget",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client-owned segment identity; AUD-NE-MFG-01.",
+          "name": "audience_segment_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of {channel: PAID_SEARCH|PAID_SOCIAL, budget: USD number}.",
+          "items": {
+            "type": "object"
+          },
+          "name": "channels",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Intended wire status; SENT or WITHDRAWN.",
+          "enum": [
+            "SENT",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing open PLAN draft to replace; omit to create a new draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRAFT-PLAN-0001",
+            "draft_type": "PLAN",
+            "payload": {
+              "plan_id": "CL-2026-Q4-PLAN",
+              "campaign_id": "CL-2026-Q4",
+              "client_id": "CBL-0142",
+              "campaign_name": "Close Faster Demand Campaign",
+              "objective": "QUALIFIED_DEMO",
+              "flight_start": "2026-09-08",
+              "flight_end": "2026-11-20",
+              "currency": "USD",
+              "total_budget": 85000.0,
+              "audience_segment_id": "AUD-NE-MFG-01",
+              "channels": [
+                {
+                  "channel": "PAID_SEARCH",
+                  "budget": 30000.0
+                },
+                {
+                  "channel": "PAID_SOCIAL",
+                  "budget": 55000.0
+                }
+              ],
+              "status": "SENT"
+            },
+            "created_at": "2026-08-24T13:00:00Z",
+            "updated_at": "2026-08-24T13:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OPEN_DRAFT_EXISTS",
+              "message": "An open PLAN draft already exists for this business ID.",
+              "field": "plan_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

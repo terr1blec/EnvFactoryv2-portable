@@ -1,0 +1,1319 @@
+{
+  "name": "NorthRiverCentralLab",
+  "description": "The laboratory manager console for NorthRiver Central Laboratory in Riverbend, Virginia, handling received protocol lab requisitions, specimen custody and accessioning, test-result entry, and versioned FINAL, CORRECTED or VOID result exports.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "ReceivedLabRequisition",
+      "role": "Holds each version of a peer-owned lab order exactly as received; supplies the protocol, subject, collection, specimen and ordered-test facts that authorize a local accession.",
+      "visibility": "indirect",
+      "lifecycle": "Created and extended only by import_lab_requisition; all versions of a requisition_id are retained and the highest requisition_version is current. A current SUBMITTED version with non-empty test_codes can be accessioned; a current CANCELLED version blocks new FINAL/CORRECTED exports but not a terminal VOID. Read by list_requisitions and get_requisition; consumed by create_accession and export_lab_result.",
+      "fields": [
+        {
+          "name": "requisition_id",
+          "type": "string",
+          "description": "Peer-owned business ID shared by all versions, e.g. LAB-2026-0091."
+        },
+        {
+          "name": "requisition_version",
+          "type": "integer",
+          "description": "Positive integer; the highest value for a requisition_id is current, and earlier versions remain readable."
+        },
+        {
+          "name": "protocol_id",
+          "type": "string",
+          "description": "Protocol business ID, e.g. ONC-2026-014; copied as received with no local reference row."
+        },
+        {
+          "name": "protocol_version",
+          "type": "integer",
+          "description": "Positive protocol version cited by this requisition version."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site business ID, e.g. SITE-RB-03; copied as received."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Subject business ID, e.g. SUB-0007; copied as received with no local enrollment record."
+        },
+        {
+          "name": "visit_code",
+          "type": "string",
+          "description": "Visit code, e.g. V2."
+        },
+        {
+          "name": "collection_date",
+          "type": "string",
+          "description": "Calendar date of collection in America/New_York, formatted YYYY-MM-DD."
+        },
+        {
+          "name": "specimen_type",
+          "type": "string",
+          "description": "One of SERUM, PLASMA, WHOLE_BLOOD, URINE, TISSUE."
+        },
+        {
+          "name": "test_codes",
+          "type": "array",
+          "description": "Ordered test codes from CBC, CMP and CA125; may be empty."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED means actionable; CANCELLED blocks new FINAL/CORRECTED exports for this current version."
+        }
+      ]
+    },
+    {
+      "name": "SpecimenAccession",
+      "role": "Records the laboratory's custody of one physical specimen and its pre-analytic disposition; an accepted accession is the sole source for result drafts and result versions.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_accession from the current SUBMITTED requisition version, with at most one ACCEPTED accession per requisition_id plus requisition_version. ACCEPTED can become REJECTED by reject_accession before any result draft or result version exists, or VOID by void_accession while no non-void result version exists. REJECTED can be voided. VOID is terminal. Read by list_accessions.",
+      "fields": [
+        {
+          "name": "accession_id",
+          "type": "string",
+          "description": "Lab-local accession number generated as ACC-<year>-<4-digit sequence>."
+        },
+        {
+          "name": "requisition_id",
+          "type": "string",
+          "description": "The received requisition business ID."
+        },
+        {
+          "name": "requisition_version",
+          "type": "integer",
+          "description": "The requisition version accessioned; local only, not present on the result wire."
+        },
+        {
+          "name": "specimen_type",
+          "type": "string",
+          "description": "Copied from the accessioned requisition version."
+        },
+        {
+          "name": "collection_date",
+          "type": "string",
+          "description": "Copied from the accessioned requisition version, as an America/New_York date."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the lab took custody; defaults to current_time, may not be later than current_time, and its New York date may not precede collection_date."
+        },
+        {
+          "name": "accessioned_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the accession record was created."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Local enum: ACCEPTED, REJECTED or VOID."
+        },
+        {
+          "name": "rejection_reason",
+          "type": "string",
+          "description": "One of HEMOLYZED, CLOTTED, INSUFFICIENT_VOLUME, UNLABELED, MISLABELED, BROKEN_CONTAINER, IMPROPER_TEMPERATURE, STABILITY_EXCEEDED; empty unless REJECTED."
+        },
+        {
+          "name": "disposition_note",
+          "type": "string",
+          "description": "Rejection disposition text; empty unless REJECTED."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason the accession was entered in error; empty unless VOID."
+        },
+        {
+          "name": "specimen_type_deviations",
+          "type": "array",
+          "description": "Ordered test_codes whose TestCatalogEntry accepted specimen types exclude this accession's specimen_type; empty when none. A deviation does not block accession."
+        }
+      ]
+    },
+    {
+      "name": "ResultDraft",
+      "role": "Unsent staging record for a first result or a correction; it is never exported and may be freely edited or discarded before release.",
+      "visibility": "direct",
+      "lifecycle": "Created by draft_lab_result as FIRST_RELEASE or by draft_result_correction as CORRECTION; updated by update_result_draft; deleted by discard_result_draft or consumed by a successful export_lab_result. Read by list_result_drafts.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Lab-local draft ID generated as DRF-<year>-<4-digit sequence>."
+        },
+        {
+          "name": "result_id",
+          "type": "string",
+          "description": "Empty for a FIRST_RELEASE draft until export assigns a result_id; for a CORRECTION draft, the existing target result_id."
+        },
+        {
+          "name": "accession_id",
+          "type": "string",
+          "description": "Accepted accession supplying the specimen and requisition facts."
+        },
+        {
+          "name": "test_code",
+          "type": "string",
+          "description": "One of CBC, CMP or CA125; immutable for the draft."
+        },
+        {
+          "name": "value",
+          "type": "number",
+          "description": "Result value as entered; stored and exported without rounding or unit conversion."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Reporting unit; defaulted from TestCatalogEntry for a new result or from the current result for a correction."
+        },
+        {
+          "name": "reference_range",
+          "type": "string",
+          "description": "Reporting reference interval as a string; defaulted similarly."
+        },
+        {
+          "name": "collected_at",
+          "type": "string",
+          "description": "ISO 8601 UTC specimen collection event; its America/New_York date must equal the accession collection_date and it may not be later than current_time."
+        },
+        {
+          "name": "draft_kind",
+          "type": "string",
+          "description": "FIRST_RELEASE or CORRECTION; determines which export transition is legal."
+        }
+      ]
+    },
+    {
+      "name": "LabResult",
+      "role": "Versioned laboratory report and the sole outbound lab-result wire; preserves the full correction and void history.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_lab_result. One FINAL version is released once; later versions are CORRECTED or terminal VOID, each incrementing result_version by exactly one. Earlier versions are never mutated or deleted. Read by list_results and get_result; exported through export_lab_result.",
+      "fields": [
+        {
+          "name": "result_id",
+          "type": "string",
+          "description": "Lab-owned result business ID, e.g. LR-2026-0001; one result_id maps to one requisition_id plus test_code pair."
+        },
+        {
+          "name": "result_version",
+          "type": "integer",
+          "description": "Positive integer; the highest version for a result_id is current."
+        },
+        {
+          "name": "requisition_id",
+          "type": "string",
+          "description": "From the accessioned requisition version."
+        },
+        {
+          "name": "protocol_id",
+          "type": "string",
+          "description": "From the accessioned requisition version."
+        },
+        {
+          "name": "protocol_version",
+          "type": "integer",
+          "description": "From the accessioned requisition version."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "From the accessioned requisition version."
+        },
+        {
+          "name": "test_code",
+          "type": "string",
+          "description": "One of CBC, CMP or CA125."
+        },
+        {
+          "name": "value",
+          "type": "number",
+          "description": "Reported numeric value; exact, with no rounding."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Reporting unit, e.g. U/mL."
+        },
+        {
+          "name": "reference_range",
+          "type": "string",
+          "description": "Reporting reference interval, e.g. 0-35."
+        },
+        {
+          "name": "collected_at",
+          "type": "string",
+          "description": "ISO 8601 UTC collection event; preserved on value-only corrections and changed only by the erroneous-event-time replacement path."
+        },
+        {
+          "name": "resulted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC report time; defaults to export current_time and may not precede collected_at, received_at, accessioned_at or the prior version's resulted_at."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID; VOID is terminal."
+        },
+        {
+          "name": "accession_id",
+          "type": "string",
+          "description": "Lab-local source accession; not present on the wire."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Local correction or void reason; empty for FINAL and not present on the wire."
+        }
+      ]
+    },
+    {
+      "name": "TestCatalogEntry",
+      "role": "Lab reporting reference for each ordered test code; supplies default units and ranges and the accepted specimen types used to flag pre-analytic deviations.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only; read by get_reference_data and used by create_accession and draft_lab_result. Not created or changed by any tool.",
+      "fields": [
+        {
+          "name": "test_code",
+          "type": "string",
+          "description": "CBC, CMP or CA125."
+        },
+        {
+          "name": "measurand",
+          "type": "string",
+          "description": "Reporting measurand: CA-125, hemoglobin or creatinine."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Default reporting unit: U/mL for CA125, g/dL for CBC, mg/dL for CMP."
+        },
+        {
+          "name": "reference_range",
+          "type": "string",
+          "description": "Default reporting interval: 0-35 for CA125; local seed intervals for CBC and CMP."
+        },
+        {
+          "name": "accepted_specimen_types",
+          "type": "array",
+          "description": "Advisory specimen types for the code; used only to compute specimen_type_deviations."
+        },
+        {
+          "name": "is_panel",
+          "type": "boolean",
+          "description": "True for CBC and CMP; false for CA125. The fixed wire reports one designated measurand per code."
+        }
+      ]
+    },
+    {
+      "name": "LabIdentity",
+      "role": "The laboratory's own reporting identity; reference only, not part of the result wire.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only; read by get_reference_data. No tool changes it.",
+      "fields": [
+        {
+          "name": "lab_id",
+          "type": "string",
+          "description": "CLB-RB-01."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "NorthRiver Central Laboratory."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Riverbend, Virginia, United States."
+        },
+        {
+          "name": "clia_certificate",
+          "type": "string",
+          "description": "Placeholder CLIA certificate value for local reference."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_accession",
+      "goal": "Take specimen custody against the current actionable requisition version and create the sole accession that can generate results.",
+      "behavior": "Preconditions: requisition_id exists; its current version has status SUBMITTED, non-empty test_codes, and collection_date not later than current_time's America/New_York date; no ACCEPTED accession already exists for the same requisition_id plus requisition_version; received_at, if supplied, is not later than current_time and its New York date is not before collection_date. On success create accession_id ACC-<year>-<4-digit sequence>, copy specimen_type and collection_date from that requisition version, set received_at to the supplied value or current_time, set accessioned_at to current_time, set status ACCEPTED, set specimen_type_deviations to the ordered test_codes whose TestCatalogEntry accepted_specimen_types excludes the accession specimen_type, and leave rejection_reason, disposition_note and void_reason empty. A specimen-type deviation is recorded but does not block custody. Refuse with the shared envelope for unknown requisition, CANCELLED current version, empty test_codes, future collection_date, duplicate ACCEPTED accession for the same version, or invalid received_at; no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Received requisition business ID whose current version is accessioned.",
+          "name": "requisition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional ISO 8601 UTC custody instant; defaults to the current instant and must not be later than it, and its America/New_York date must not precede the requisition collection_date.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accession_id": "ACC-2026-0001",
+            "requisition_id": "LAB-2026-0091",
+            "requisition_version": 1,
+            "specimen_type": "SERUM",
+            "collection_date": "2026-10-12",
+            "received_at": "2026-10-12T13:00:00Z",
+            "accessioned_at": "2026-10-12T13:00:00Z",
+            "status": "ACCEPTED",
+            "rejection_reason": "",
+            "disposition_note": "",
+            "void_reason": "",
+            "specimen_type_deviations": [
+              "CBC"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_result_draft",
+      "goal": "Discard an unsent draft without creating a result version or a wire record.",
+      "behavior": "Preconditions: draft exists. Delete it. Return draft_id and discarded true. Unknown draft returns DRAFT_NOT_FOUND via the shared envelope and writes nothing. No result_id or result_version is consumed by the discard.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft to discard.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "discarded": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "draft_lab_result",
+      "goal": "Create an unsent first-release result for one ordered test code on an accepted accession; the draft can be inspected, edited or discarded before export.",
+      "behavior": "Preconditions: accession exists and is ACCEPTED; test_code is one of CBC/CMP/CA125 and is present in the current requisition version's test_codes; no LabResult version and no open ResultDraft exists for this accession_id plus test_code; collected_at is not later than current_time and its America/New_York date equals the accession collection_date. Generate draft_id DRF-<year>-<4-digit sequence> and leave result_id empty; unit and reference_range default to the TestCatalogEntry values when omitted; value is stored exactly as supplied. Create a FIRST_RELEASE draft and return it. Refuse with the shared envelope for unknown or non-accepted accession, unoffered test_code, existing result or draft for the pair, invalid collected_at, or empty unit/reference_range when supplied; no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACCEPTED accession supplying the specimen and requisition facts.",
+          "name": "accession_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of CBC, CMP, CA125; must be ordered on the current requisition version.",
+          "name": "test_code",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Result value as entered; stored without rounding or unit conversion.",
+          "name": "value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC collection event; its America/New_York date must equal the accession collection_date and it may not be later than the current instant.",
+          "name": "collected_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional reporting unit; defaults to the catalog unit for the test code.",
+          "nullable": true,
+          "name": "unit",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional reporting interval; defaults to the catalog reference_range.",
+          "nullable": true,
+          "name": "reference_range",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0001",
+            "result_id": "",
+            "accession_id": "ACC-2026-0001",
+            "test_code": "CA125",
+            "value": 18.4,
+            "unit": "U/mL",
+            "reference_range": "0-35",
+            "collected_at": "2026-10-12T13:05:00Z",
+            "draft_kind": "FIRST_RELEASE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "draft_result_correction",
+      "goal": "Create an unsent correction version for an already released result, preserving collected_at by default or replacing it when the event time was wrong.",
+      "behavior": "Preconditions: result_id exists; the latest result_version has status FINAL or CORRECTED, not VOID; its accession is ACCEPTED; no open ResultDraft exists for this result_id. value is required; unit and reference_range default to the latest version's values; collected_at defaults to the latest version's collected_at, and if supplied must be at or before current_time and have the accession collection_date in America/New_York. Generate draft_id and a CORRECTION draft; do not change any result version yet. Refuse with the shared envelope for unknown result, VOID latest version, non-accepted accession, existing draft, or invalid collected_at; no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Released result whose current version is FINAL or CORRECTED.",
+          "name": "result_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected result value; stored without rounding.",
+          "name": "value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected unit; defaults to the current version's unit.",
+          "nullable": true,
+          "name": "unit",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected interval; defaults to the current version's reference_range.",
+          "nullable": true,
+          "name": "reference_range",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected collection event for a wrong event time; defaults to the current version's collected_at and must keep the accession collection_date in America/New_York.",
+          "nullable": true,
+          "name": "collected_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0002",
+            "result_id": "LR-2026-0158",
+            "accession_id": "ACC-2026-0001",
+            "test_code": "CA125",
+            "value": 19.0,
+            "unit": "U/mL",
+            "reference_range": "0-35",
+            "collected_at": "2026-10-12T13:05:00Z",
+            "draft_kind": "CORRECTION"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_lab_result",
+      "goal": "Release or amend a lab result through the declared result wire, producing FINAL, CORRECTED or terminal VOID versions with exact shared wire keys.",
+      "behavior": "This is the only tool that returns a result wire. Validate the requested status against current state before any write. FINAL requires a FIRST_RELEASE draft_id, no supplied result_id, no reason, and no existing LabResult for that draft. CORRECTED requires a CORRECTION draft_id, a matching result_id, a non-empty reason, and an existing latest version in FINAL or CORRECTED. VOID requires result_id, no draft_id, a non-empty reason, and an existing latest version in FINAL or CORRECTED. For FINAL/CORRECTED, the accession must be ACCEPTED, the current requisition version must be SUBMITTED, and the draft test_code must still be in that current version's test_codes; a CANCELLED current version or removed test_code refuses FINAL/CORRECTED but not VOID. For FINAL/CORRECTED, derive requisition_id, protocol_id, protocol_version and subject_id from the accessioned requisition version, and copy value, unit, reference_range and collected_at from the draft. For VOID, repeat the latest version's requisition_id, protocol_id, protocol_version, subject_id, test_code, value, unit, reference_range and collected_at unchanged. resulted_at defaults to current_time, must not be later than current_time, and may not precede collected_at, the accession received_at or accessioned_at, or the prior version's resulted_at for CORRECTED and VOID. Value is emitted exactly as stored with no rounding or unit conversion. A successful FINAL/CORRECTED consumes and deletes the draft; a successful VOID writes a new version. Return exactly the 13 wire keys, with no local reason, accession_id or other fields. On any refusal, return the shared refusal envelope and write no version and delete no draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Requested transition: FINAL (from a FIRST_RELEASE draft), CORRECTED (from a CORRECTION draft naming an existing result_id) or VOID (terminal, naming an existing result_id).",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required for FINAL and CORRECTED; must be omitted for VOID.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required for CORRECTED and VOID; must be omitted for FINAL, which allocates a new one.",
+          "nullable": true,
+          "name": "result_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required non-empty local reason for CORRECTED and VOID; must be omitted for FINAL.",
+          "nullable": true,
+          "name": "reason",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional ISO 8601 UTC report time; defaults to the current instant and may not precede collected_at, the accession receipt, or the prior version's resulted_at.",
+          "nullable": true,
+          "name": "resulted_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_id": "LR-2026-0158",
+            "result_version": 1,
+            "requisition_id": "LAB-2026-0091",
+            "protocol_id": "ONC-2026-014",
+            "protocol_version": 3,
+            "subject_id": "SUB-0007",
+            "test_code": "CA125",
+            "value": 18.4,
+            "unit": "U/mL",
+            "reference_range": "0-35",
+            "collected_at": "2026-10-12T13:05:00Z",
+            "resulted_at": "2026-10-13T16:20:00Z",
+            "status": "FINAL"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Read the lab's reporting identity, specimen-type list, test catalog and rejection reason codes needed to interpret accessions and draft results.",
+      "behavior": "Return lab_identity, specimen_types, test_catalog and rejection_reason_codes exactly as seeded; no write. Test catalog entries contain test_code, measurand, unit, reference_range, accepted_specimen_types and is_panel.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lab_identity": {
+              "lab_id": "CLB-RB-01",
+              "name": "NorthRiver Central Laboratory",
+              "address": "Riverbend, Virginia, United States",
+              "clia_certificate": "CLIA-PLACEHOLDER"
+            },
+            "specimen_types": [
+              "SERUM",
+              "PLASMA",
+              "WHOLE_BLOOD",
+              "URINE",
+              "TISSUE"
+            ],
+            "test_catalog": [
+              {
+                "test_code": "CA125",
+                "measurand": "CA-125",
+                "unit": "U/mL",
+                "reference_range": "0-35",
+                "accepted_specimen_types": [
+                  "SERUM",
+                  "PLASMA"
+                ],
+                "is_panel": false
+              },
+              {
+                "test_code": "CBC",
+                "measurand": "hemoglobin",
+                "unit": "g/dL",
+                "reference_range": "12.0-16.0",
+                "accepted_specimen_types": [
+                  "WHOLE_BLOOD"
+                ],
+                "is_panel": true
+              },
+              {
+                "test_code": "CMP",
+                "measurand": "creatinine",
+                "unit": "mg/dL",
+                "reference_range": "0.6-1.2",
+                "accepted_specimen_types": [
+                  "SERUM",
+                  "PLASMA"
+                ],
+                "is_panel": true
+              }
+            ],
+            "rejection_reason_codes": [
+              "HEMOLYZED",
+              "CLOTTED",
+              "INSUFFICIENT_VOLUME",
+              "UNLABELED",
+              "MISLABELED",
+              "BROKEN_CONTAINER",
+              "IMPROPER_TEMPERATURE",
+              "STABILITY_EXCEEDED"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_requisition",
+      "goal": "Read one received requisition with every stored version and identify the current one; needed to retain all wire values and audit earlier versions.",
+      "behavior": "Return the requisition_id, the current record, and all versions sorted ascending by requisition_version. Each version contains every wire field plus is_current, which is true only for the highest requisition_version. Unknown requisition_id returns REQUISITION_NOT_FOUND via the shared refusal envelope; no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Requisition business ID shared by all versions, e.g. \"LAB-2026-0091\".",
+          "name": "requisition_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requisition_id": "LAB-2026-0091",
+            "current_version": {
+              "requisition_id": "LAB-2026-0091",
+              "requisition_version": 1,
+              "protocol_id": "ONC-2026-014",
+              "protocol_version": 3,
+              "site_id": "SITE-RB-03",
+              "subject_id": "SUB-0007",
+              "visit_code": "V2",
+              "collection_date": "2026-10-12",
+              "specimen_type": "SERUM",
+              "test_codes": [
+                "CBC",
+                "CMP",
+                "CA125"
+              ],
+              "status": "SUBMITTED",
+              "is_current": true
+            },
+            "versions": [
+              {
+                "requisition_id": "LAB-2026-0091",
+                "requisition_version": 1,
+                "protocol_id": "ONC-2026-014",
+                "protocol_version": 3,
+                "site_id": "SITE-RB-03",
+                "subject_id": "SUB-0007",
+                "visit_code": "V2",
+                "collection_date": "2026-10-12",
+                "specimen_type": "SERUM",
+                "test_codes": [
+                  "CBC",
+                  "CMP",
+                  "CA125"
+                ],
+                "status": "SUBMITTED",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_result",
+      "goal": "Read one result_id with every version and local reason, preserving the correction and void audit trail.",
+      "behavior": "Return result_id, current_version, and versions sorted ascending by result_version. Each version contains the 13 wire fields plus accession_id, reason and is_current, which is true only for the highest result_version. Unknown result_id returns RESULT_NOT_FOUND via the shared envelope; no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Result business ID shared by all versions, e.g. \"LR-2026-0158\".",
+          "name": "result_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_id": "LR-2026-0158",
+            "current_version": {
+              "result_id": "LR-2026-0158",
+              "result_version": 1,
+              "requisition_id": "LAB-2026-0091",
+              "protocol_id": "ONC-2026-014",
+              "protocol_version": 3,
+              "subject_id": "SUB-0007",
+              "test_code": "CA125",
+              "value": 18.4,
+              "unit": "U/mL",
+              "reference_range": "0-35",
+              "collected_at": "2026-10-12T13:05:00Z",
+              "resulted_at": "2026-10-13T16:20:00Z",
+              "status": "FINAL",
+              "accession_id": "ACC-2026-0001",
+              "reason": "",
+              "is_current": true
+            },
+            "versions": [
+              {
+                "result_id": "LR-2026-0158",
+                "result_version": 1,
+                "requisition_id": "LAB-2026-0091",
+                "protocol_id": "ONC-2026-014",
+                "protocol_version": 3,
+                "subject_id": "SUB-0007",
+                "test_code": "CA125",
+                "value": 18.4,
+                "unit": "U/mL",
+                "reference_range": "0-35",
+                "collected_at": "2026-10-12T13:05:00Z",
+                "resulted_at": "2026-10-13T16:20:00Z",
+                "status": "FINAL",
+                "accession_id": "ACC-2026-0001",
+                "reason": "",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_lab_requisition",
+      "goal": "Receive a site-produced lab requisition wire into local custody; the producer IDs and values become the source for accessioning and result export.",
+      "behavior": "Validate the 11 top-level wire keys, positive versions, date format, specimen_type enum, test_codes items in CBC/CMP/CA125, and status in SUBMITTED/CANCELLED; nulls or extra keys are refused. If requisition_id is new, store the supplied positive version as the first local copy. If the same requisition_id and requisition_version already exist with identical JSON values including array order, return the shared refusal envelope with code DUPLICATE_IMPORT and write nothing. If the same version exists with any different value, refuse with VERSION_CONFLICT and write nothing. Any unseen version is stored; the highest requisition_version becomes current, and a lower late version remains historical without reviving. A CANCELLED version is accepted and stored. Success returns exactly the received wire record with the same 11 keys and no local extra. No partial write on any refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Peer-owned requisition business ID shared by all versions, e.g. \"LAB-2026-0091\".",
+          "name": "requisition_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; the highest stored version becomes current.",
+          "name": "requisition_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Protocol business ID, e.g. \"ONC-2026-014\".",
+          "name": "protocol_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive protocol version cited by this requisition version.",
+          "name": "protocol_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site business ID, e.g. \"SITE-RB-03\".",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Subject business ID, e.g. \"SUB-0007\".",
+          "name": "subject_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Visit code, e.g. \"V2\".",
+          "name": "visit_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Collection date in America/New_York as \"YYYY-MM-DD\".",
+          "name": "collection_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of SERUM, PLASMA, WHOLE_BLOOD, URINE, TISSUE.",
+          "name": "specimen_type",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered test codes, each CBC, CMP or CA125; an empty list is allowed.",
+          "items": {
+            "type": "string"
+          },
+          "name": "test_codes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED (actionable) or CANCELLED.",
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requisition_id": "LAB-2026-0091",
+            "requisition_version": 1,
+            "protocol_id": "ONC-2026-014",
+            "protocol_version": 3,
+            "site_id": "SITE-RB-03",
+            "subject_id": "SUB-0007",
+            "visit_code": "V2",
+            "collection_date": "2026-10-12",
+            "specimen_type": "SERUM",
+            "test_codes": [
+              "CBC",
+              "CMP",
+              "CA125"
+            ],
+            "status": "SUBMITTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Requisition LAB-2026-0091 version 1 has already been imported with identical values.",
+              "field": "requisition_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_accessions",
+      "goal": "Read accession custody, status, rejection and void reasons, and specimen-type deviations; supplies accession_id for draft creation.",
+      "behavior": "Return accessions matching all supplied filters, sorted by accession_id and paginated. Each item contains accession_id, requisition_id, requisition_version, specimen_type, collection_date, received_at, accessioned_at, status, rejection_reason, disposition_note, void_reason and specimen_type_deviations. total is the matching count. No write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional accession ID filter.",
+          "nullable": true,
+          "name": "accession_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional requisition business ID filter.",
+          "nullable": true,
+          "name": "requisition_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional accession status filter: ACCEPTED, REJECTED or VOID.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum number of items to return (default 50).",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip (default 0).",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "accession_id": "ACC-2026-0001",
+                "requisition_id": "LAB-2026-0091",
+                "requisition_version": 1,
+                "specimen_type": "SERUM",
+                "collection_date": "2026-10-12",
+                "received_at": "2026-10-12T13:00:00Z",
+                "accessioned_at": "2026-10-12T13:00:00Z",
+                "status": "ACCEPTED",
+                "rejection_reason": "",
+                "disposition_note": "",
+                "void_reason": "",
+                "specimen_type_deviations": [
+                  "CBC"
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_requisitions",
+      "goal": "Find current requisitions by protocol, site, subject or status so the lab can select one for accessioning or inspect its wire values.",
+      "behavior": "Return only the current highest-version record per requisition_id that matches all supplied filters; each item contains every wire field. Unsupplied filters are not applied. Results are sorted by requisition_id and paginated by limit and offset. total is the matching current-record count. Unknown filter values simply yield an empty page; no write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional protocol business ID filter, e.g. \"ONC-2026-014\".",
+          "nullable": true,
+          "name": "protocol_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional site business ID filter, e.g. \"SITE-RB-03\".",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional subject business ID filter, e.g. \"SUB-0007\".",
+          "nullable": true,
+          "name": "subject_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional current-version status filter: SUBMITTED or CANCELLED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum number of items to return (default 50).",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip (default 0).",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "requisition_id": "LAB-2026-0091",
+                "requisition_version": 1,
+                "protocol_id": "ONC-2026-014",
+                "protocol_version": 3,
+                "site_id": "SITE-RB-03",
+                "subject_id": "SUB-0007",
+                "visit_code": "V2",
+                "collection_date": "2026-10-12",
+                "specimen_type": "SERUM",
+                "test_codes": [
+                  "CBC",
+                  "CMP",
+                  "CA125"
+                ],
+                "status": "SUBMITTED"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_result_drafts",
+      "goal": "Discover open unsent drafts by accession or target result so they can be edited, discarded or exported.",
+      "behavior": "Return open drafts matching all supplied filters, sorted by draft_id and paginated. Each item contains draft_id, result_id, accession_id, test_code, value, unit, reference_range, collected_at and draft_kind. total is the matching count. No write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional accession ID filter.",
+          "nullable": true,
+          "name": "accession_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional target result ID filter; pass \"\" to match first-release drafts.",
+          "nullable": true,
+          "name": "result_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum number of items to return (default 50).",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip (default 0).",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "draft_id": "DRF-2026-0001",
+                "result_id": "",
+                "accession_id": "ACC-2026-0001",
+                "test_code": "CA125",
+                "value": 18.4,
+                "unit": "U/mL",
+                "reference_range": "0-35",
+                "collected_at": "2026-10-12T13:05:00Z",
+                "draft_kind": "FIRST_RELEASE"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_results",
+      "goal": "Find current result versions by requisition, subject, test code or status; supplies result_id for corrections or voids.",
+      "behavior": "Return only the current highest-version LabResult per result_id that matches all supplied filters, sorted by result_id and paginated. Each item contains the 13 wire fields plus local accession_id and reason. total is the matching current-result count. No write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional requisition business ID filter.",
+          "nullable": true,
+          "name": "requisition_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional subject business ID filter.",
+          "nullable": true,
+          "name": "subject_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional test code filter: CBC, CMP or CA125.",
+          "nullable": true,
+          "name": "test_code",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional current-version status filter: FINAL, CORRECTED or VOID.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum number of items to return (default 50).",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip (default 0).",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "result_id": "LR-2026-0158",
+                "result_version": 1,
+                "requisition_id": "LAB-2026-0091",
+                "protocol_id": "ONC-2026-014",
+                "protocol_version": 3,
+                "subject_id": "SUB-0007",
+                "test_code": "CA125",
+                "value": 18.4,
+                "unit": "U/mL",
+                "reference_range": "0-35",
+                "collected_at": "2026-10-12T13:05:00Z",
+                "resulted_at": "2026-10-13T16:20:00Z",
+                "status": "FINAL",
+                "accession_id": "ACC-2026-0001",
+                "reason": ""
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "reject_accession",
+      "goal": "Document a specimen that fails acceptability so the accession is not used for testing; the rejection stays local because the handoff has no rejection wire.",
+      "behavior": "Preconditions: accession exists, status ACCEPTED, and no ResultDraft or LabResult version exists for it. Set status REJECTED, rejection_reason to the supplied enum, and disposition_note to the supplied text; leave received_at, accessioned_at, specimen_type_deviations and void_reason unchanged. No result wire is produced and the peer requisition remains SUBMITTED. Refuse with the shared envelope for unknown accession, non-ACCEPTED status, an existing draft or result, invalid reason, or empty disposition text; no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Accession to reject, as returned by create_accession.",
+          "name": "accession_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of HEMOLYZED, CLOTTED, INSUFFICIENT_VOLUME, UNLABELED, MISLABELED, BROKEN_CONTAINER, IMPROPER_TEMPERATURE, STABILITY_EXCEEDED.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mandatory text describing the rejection disposition.",
+          "name": "disposition_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accession_id": "ACC-2026-0001",
+            "requisition_id": "LAB-2026-0091",
+            "requisition_version": 1,
+            "specimen_type": "SERUM",
+            "collection_date": "2026-10-12",
+            "received_at": "2026-10-12T13:00:00Z",
+            "accessioned_at": "2026-10-12T13:00:00Z",
+            "status": "REJECTED",
+            "rejection_reason": "HEMOLYZED",
+            "disposition_note": "Specimen hemolyzed; recollect requested.",
+            "void_reason": "",
+            "specimen_type_deviations": [
+              "CBC"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_result_draft",
+      "goal": "Edit an unsent first-release or correction draft before export; no recipient sees the change.",
+      "behavior": "Preconditions: draft exists; at least one of value, unit, reference_range or collected_at is supplied; for a FIRST_RELEASE draft no LabResult version exists yet for the draft's accession_id plus test_code; for a CORRECTION draft the target result's latest version is not VOID; the underlying accession is ACCEPTED. Apply supplied values; collected_at must still be at or before current_time and match the accession collection_date in America/New_York. Return the updated draft. Refuse with the shared envelope for unknown draft, no supplied change, invalid collected_at, empty unit or reference_range, or a stale or voided target; no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft to update, as returned by draft_lab_result or draft_result_correction.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Optional replacement result value; stored without rounding.",
+          "nullable": true,
+          "name": "value",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement reporting unit; must be non-empty.",
+          "nullable": true,
+          "name": "unit",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement reporting interval; must be non-empty.",
+          "nullable": true,
+          "name": "reference_range",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional replacement collection event; must stay at or before the current instant and keep the accession collection_date in America/New_York.",
+          "nullable": true,
+          "name": "collected_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-2026-0002",
+            "result_id": "LR-2026-0158",
+            "accession_id": "ACC-2026-0001",
+            "test_code": "CA125",
+            "value": 19.2,
+            "unit": "U/mL",
+            "reference_range": "0-35",
+            "collected_at": "2026-10-12T13:05:00Z",
+            "draft_kind": "CORRECTION"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_accession",
+      "goal": "Nullify an accession entered in error so custody is released for a correct accession, while preserving any prior rejection evidence.",
+      "behavior": "Preconditions: accession exists, status is not already VOID, and no non-void LabResult version with status FINAL or CORRECTED exists for it. Set status VOID and void_reason to the supplied text; keep rejection_reason and disposition_note unchanged if the accession had been REJECTED. Any open ResultDraft for the accession is discarded. If only VOID result versions exist, voiding is allowed and clears the ACCEPTED-accession block so a new specimen can be accessioned for the same requisition version. Refuse with the shared envelope for unknown accession, already VOID, or a non-void result version; no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Accession to void.",
+          "name": "accession_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mandatory text stating why the accession was entered in error.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "accession_id": "ACC-2026-0001",
+            "requisition_id": "LAB-2026-0091",
+            "requisition_version": 1,
+            "specimen_type": "SERUM",
+            "collection_date": "2026-10-12",
+            "received_at": "2026-10-12T13:00:00Z",
+            "accessioned_at": "2026-10-12T13:00:00Z",
+            "status": "VOID",
+            "rejection_reason": "",
+            "disposition_note": "",
+            "void_reason": "Wrong requisition version accessioned.",
+            "specimen_type_deviations": [
+              "CBC"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

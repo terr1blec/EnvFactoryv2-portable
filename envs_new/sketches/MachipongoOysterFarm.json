@@ -1,0 +1,1751 @@
+{
+  "name": "MachipongoOysterFarm",
+  "description": "Oyster farm manager console for Machipongo Oyster Farm on VMRC lease VA-ES-0142 during the 2026 Eastern Shore season. It manages plots and harvest lots, drafts and exports seed orders, harvest applications and tagged deliveries, imports hatchery seed shipments and authority harvest decisions, and gates releases on current authority authorization.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "FarmLease",
+      "role": "Reference record for the VMRC oyster planting ground lease that every farm seed order, harvest application and delivery cites.",
+      "visibility": "indirect",
+      "lifecycle": "Static reference seeded with VA-ES-0142; observed through records that cite it; no farm tool creates or changes it.",
+      "fields": [
+        {
+          "name": "lease_id",
+          "type": "string",
+          "description": "VA-ES-0142, the VMRC lease identifier used in every seed order, harvest application and delivery."
+        },
+        {
+          "name": "lease_name",
+          "type": "string",
+          "description": "Machipongo Oyster Farm lease."
+        },
+        {
+          "name": "locality",
+          "type": "string",
+          "description": "Machipongo, Northampton County, Virginia."
+        },
+        {
+          "name": "program_id",
+          "type": "string",
+          "description": "ESVA-OYSTER-2026."
+        }
+      ]
+    },
+    {
+      "name": "GrowingArea",
+      "role": "Reference record for the seaside growing area that applications and decisions must match; the farm does not store a competing classification.",
+      "visibility": "indirect",
+      "lifecycle": "Static reference seeded with GA-ES-0142; consumed by harvest-lot creation, application authoring and the release gate; classification status is not stored here.",
+      "fields": [
+        {
+          "name": "growing_area_id",
+          "type": "string",
+          "description": "GA-ES-0142."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Seaside Growing Area 0142."
+        },
+        {
+          "name": "county",
+          "type": "string",
+          "description": "Northampton County."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "VA."
+        }
+      ]
+    },
+    {
+      "name": "Plot",
+      "role": "Farm production unit on the lease used to group seed postings and harvest lots.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_plot; listed by list_plots; referenced by create_harvest_lot. Opening state includes PLOT-0142-A with BOTTOM gear and PLOT-0142-B with CAGE gear.",
+      "fields": [
+        {
+          "name": "plot_id",
+          "type": "string",
+          "description": "Generated local plot identifier, e.g. PLOT-0142-C."
+        },
+        {
+          "name": "farm_lease_id",
+          "type": "string",
+          "description": "VA-ES-0142."
+        },
+        {
+          "name": "growing_area_id",
+          "type": "string",
+          "description": "GA-ES-0142."
+        },
+        {
+          "name": "plot_code",
+          "type": "string",
+          "description": "Operator-facing code unique on the lease, e.g. A or B."
+        },
+        {
+          "name": "gear_type",
+          "type": "string",
+          "description": "BOTTOM, CAGE or TRAY."
+        }
+      ]
+    },
+    {
+      "name": "HarvestLot",
+      "role": "Farm lot that receives seed postings and is the subject of harvest applications and deliveries.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_harvest_lot; record_seed_receipt increments received_seed_count; create_harvest_application and the release gate consume its lease, growing area, plot and standing quantity. Opening lot HARV-LOT-2026-0011 has 18.5 bushels and planned harvest date 2026-04-22.",
+      "fields": [
+        {
+          "name": "harvest_lot_id",
+          "type": "string",
+          "description": "Generated or supplied business ID, e.g. HARV-LOT-2026-0011."
+        },
+        {
+          "name": "farm_lease_id",
+          "type": "string",
+          "description": "VA-ES-0142."
+        },
+        {
+          "name": "growing_area_id",
+          "type": "string",
+          "description": "GA-ES-0142."
+        },
+        {
+          "name": "plot_id",
+          "type": "string",
+          "description": "Plot where the lot sits."
+        },
+        {
+          "name": "species",
+          "type": "string",
+          "description": "Always CRASSOSTREA_VIRGINICA."
+        },
+        {
+          "name": "standing_quantity_bushels",
+          "type": "number",
+          "description": "Estimated standing stock in decimal bushels with one decimal place; cumulative deliveries from the lot cannot exceed it."
+        },
+        {
+          "name": "planned_harvest_date",
+          "type": "string",
+          "description": "America/New_York calendar date for the intended harvest, within 2026-03-01 to 2026-11-30."
+        },
+        {
+          "name": "received_seed_count",
+          "type": "integer",
+          "description": "Count of seed received into this lot through record_seed_receipt; starts at 0 and changes only by receipt correction."
+        }
+      ]
+    },
+    {
+      "name": "SeedOrder",
+      "role": "Farm-authored, versioned seed order sent to SeasideHatchery.",
+      "visibility": "direct",
+      "lifecycle": "create_seed_order saves an unexported staging draft; export_seed_order sends the draft and makes it the current exported version; list_seed_orders reads all versions. Opening SEED-ORD-2026-0003 v1 is already exported SUBMITTED. Highest exported version is current; CANCELLED is terminal.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Business ID, e.g. SEED-ORD-2026-0003."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version; the highest exported version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise the immediately preceding exported version."
+        },
+        {
+          "name": "farm_lease_id",
+          "type": "string",
+          "description": "VA-ES-0142."
+        },
+        {
+          "name": "species",
+          "type": "string",
+          "description": "Always CRASSOSTREA_VIRGINICA."
+        },
+        {
+          "name": "seed_count",
+          "type": "integer",
+          "description": "Number of seed oysters requested."
+        },
+        {
+          "name": "size_grade",
+          "type": "string",
+          "description": "SEED, SMALL or MARKET."
+        },
+        {
+          "name": "requested_ship_date",
+          "type": "string",
+          "description": "America/New_York calendar date for requested shipment, formatted YYYY-MM-DD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or CANCELLED; the farm never fabricates ACCEPTED."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC timestamp when exported; null while the version is an unexported staging draft."
+        }
+      ]
+    },
+    {
+      "name": "SeedShipment",
+      "role": "Hatchery-authored, versioned seed shipment imported by the farm; the local receipt is the custody event.",
+      "visibility": "direct",
+      "lifecycle": "import_seed_shipment stores each legal version verbatim; record_seed_receipt attaches or corrects the local receipt for the current version and posts count to a harvest lot; list_seed_shipments reads all versions. No shipment exists at opening. Highest imported version is current; VOID is terminal.",
+      "fields": [
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Hatchery business ID, e.g. SEED-SHIP-2026-0012."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Farm seed order ID cited by the hatchery."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version; highest imported version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise the immediately preceding version."
+        },
+        {
+          "name": "hatchery_lot_id",
+          "type": "string",
+          "description": "Hatchery lot identifier, e.g. HAT-2026-0088."
+        },
+        {
+          "name": "species",
+          "type": "string",
+          "description": "Always CRASSOSTREA_VIRGINICA."
+        },
+        {
+          "name": "seed_count",
+          "type": "integer",
+          "description": "Seed count on the shipment wire."
+        },
+        {
+          "name": "size_grade",
+          "type": "string",
+          "description": "SEED, SMALL or MARKET."
+        },
+        {
+          "name": "ship_date",
+          "type": "string",
+          "description": "America/New_York calendar date of shipment."
+        },
+        {
+          "name": "disease_certificate_id",
+          "type": "string",
+          "description": "Hatchery disease certificate identifier or null."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "IN_TRANSIT, RECEIVED or VOID, preserved verbatim from the hatchery wire."
+        },
+        {
+          "name": "imported_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC timestamp when the version was imported."
+        },
+        {
+          "name": "receipt",
+          "type": "object",
+          "description": "Null until record_seed_receipt; then an object with received_at (ISO 8601 UTC), harvest_lot_id, received_seed_count (integer) and condition (GOOD, SHORT or DAMAGED)."
+        }
+      ]
+    },
+    {
+      "name": "HarvestApplication",
+      "role": "Farm-authored, versioned application to the authority for a specific harvest lot and date.",
+      "visibility": "direct",
+      "lifecycle": "create_harvest_application saves an unexported staging draft; export_harvest_application sends the draft and makes it the current exported version; list_harvest_applications reads all versions. Opening HARV-APP-2026-0007 v1 is already exported SUBMITTED. Highest exported version is current; WITHDRAWN is terminal.",
+      "fields": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Business ID, e.g. HARV-APP-2026-0007."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version; the highest exported version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise the immediately preceding exported version."
+        },
+        {
+          "name": "farm_lease_id",
+          "type": "string",
+          "description": "VA-ES-0142."
+        },
+        {
+          "name": "growing_area_id",
+          "type": "string",
+          "description": "GA-ES-0142."
+        },
+        {
+          "name": "harvest_lot_id",
+          "type": "string",
+          "description": "Farm harvest lot covered by the application."
+        },
+        {
+          "name": "species",
+          "type": "string",
+          "description": "Always CRASSOSTREA_VIRGINICA."
+        },
+        {
+          "name": "quantity_bushels",
+          "type": "number",
+          "description": "Requested harvest quantity in decimal bushels with one decimal place."
+        },
+        {
+          "name": "harvest_date",
+          "type": "string",
+          "description": "America/New_York calendar date of the planned harvest."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN; the farm never fabricates UNDER_REVIEW."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC timestamp when exported; null while the version is an unexported staging draft."
+        }
+      ]
+    },
+    {
+      "name": "HarvestDecision",
+      "role": "Authority-authored, versioned harvest decision imported by the farm; it authorizes only the named application version.",
+      "visibility": "direct",
+      "lifecycle": "import_harvest_decision stores each legal version verbatim; list_harvest_decisions reads all versions; check_release_eligibility and export_harvest_lot_delivery consume the highest imported version. No decision exists at opening. Highest imported version is current; VOID is terminal; application_id and application_version are fixed across versions of one decision_id.",
+      "fields": [
+        {
+          "name": "decision_id",
+          "type": "string",
+          "description": "Authority business ID, e.g. HARV-DEC-2026-0088."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Farm application ID covered by the decision."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "Exact farm application version authorized by this decision version."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive decision version; highest imported version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise the immediately preceding decision version."
+        },
+        {
+          "name": "growing_area_id",
+          "type": "string",
+          "description": "GA-ES-0142 or the growing area named by the authority."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "APPROVED, CONDITIONAL, DENIED or WITHDRAWN."
+        },
+        {
+          "name": "valid_from",
+          "type": "string",
+          "description": "America/New_York inclusive start date of authority validity."
+        },
+        {
+          "name": "valid_through",
+          "type": "string",
+          "description": "America/New_York inclusive end date of authority validity."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or VOID."
+        },
+        {
+          "name": "imported_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC timestamp when the version was imported."
+        }
+      ]
+    },
+    {
+      "name": "HarvestLotDelivery",
+      "role": "Farm-authored, versioned delivery of a harvest lot to Cape Charles Dealer, citing the exact authorization version and harvester tag.",
+      "visibility": "direct",
+      "lifecycle": "create_harvest_lot_delivery saves an unexported staging draft; export_harvest_lot_delivery gates SHIPPED drafts, emits the wire and makes the draft the current exported version; list_harvest_lot_deliveries reads all versions. No delivery exists at opening. Highest exported version is current; VOID is terminal.",
+      "fields": [
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Business ID, e.g. DEL-2026-0210."
+        },
+        {
+          "name": "harvest_lot_id",
+          "type": "string",
+          "description": "Farm harvest lot delivered."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive version; the highest exported version is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Null only for version 1; otherwise the immediately preceding exported version."
+        },
+        {
+          "name": "authorization_id",
+          "type": "string",
+          "description": "Harvest decision ID cited as authority."
+        },
+        {
+          "name": "authorization_version",
+          "type": "integer",
+          "description": "Exact harvest decision version cited as authority."
+        },
+        {
+          "name": "farm_lease_id",
+          "type": "string",
+          "description": "VA-ES-0142."
+        },
+        {
+          "name": "quantity_bushels",
+          "type": "number",
+          "description": "Delivered quantity in decimal bushels with one decimal place."
+        },
+        {
+          "name": "harvest_date",
+          "type": "string",
+          "description": "America/New_York calendar date the lot was harvested."
+        },
+        {
+          "name": "tag_number",
+          "type": "string",
+          "description": "Pre-approved Virginia harvester tag number, preserved verbatim."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SHIPPED or VOID; RECEIVED and REJECTED are dealer-owned and are not authored here."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local ISO 8601 UTC timestamp when exported; null while the version is an unexported staging draft."
+        }
+      ]
+    },
+    {
+      "name": "HarvesterTag",
+      "role": "Pre-approved Virginia harvester tag stock; tag numbers are opaque and are assigned to shipped deliveries.",
+      "visibility": "direct",
+      "lifecycle": "Seeded AVAILABLE; check_release_eligibility returns available tag numbers; export_harvest_lot_delivery assigns one to a SHIPPED delivery; a VOID delivery leaves the tag ASSIGNED and it never returns to AVAILABLE.",
+      "fields": [
+        {
+          "name": "tag_number",
+          "type": "string",
+          "description": "Opaque approved tag string, e.g. VA-ES-0142-2026-0011."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "AVAILABLE or ASSIGNED; never returns to AVAILABLE."
+        },
+        {
+          "name": "assigned_delivery_id",
+          "type": "string",
+          "description": "Null while AVAILABLE; delivery_id after assignment."
+        },
+        {
+          "name": "assigned_delivery_version",
+          "type": "integer",
+          "description": "Null while AVAILABLE; delivery version that first assigned the tag."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_release_eligibility",
+      "goal": "Preview whether a proposed harvest-lot delivery is authorized by the cited current decision, so the operator can fix blockers before drafting or exporting.",
+      "behavior": "Requires harvest_lot_id, authorization_id, authorization_version, harvest_date and quantity_bushels; optional delivery_id excludes that delivery current exported version from cumulative quantity when checking a correction. Finds the harvest lot, the decision version named by authorization_id plus authorization_version, and the current exported application version for that decision application_id. Eligible only when: authorization_version is the highest imported version for authorization_id; decision status is ACTIVE; decision is APPROVED or CONDITIONAL; decision.application_version equals the current exported application version; the current application is SUBMITTED; application.harvest_lot_id equals harvest_lot_id; decision.growing_area_id and application.growing_area_id equal the lot growing_area_id; harvest_date is within decision.valid_from through decision.valid_through inclusive and within 2026-03-01 to 2026-11-30; quantity_bushels is greater than 0, one decimal place, and quantity plus current non-VOID deliveries citing that authorization_id plus authorization_version, excluding delivery_id, is no greater than the current application quantity_bushels; and quantity plus current non-VOID deliveries from the lot, excluding delivery_id, is no greater than the lot standing_quantity_bushels. Returns eligible, blocking_reason (empty when eligible), authorized_quantity_bushels, delivered_against_authorization_bushels, remaining_authorization_bushels, delivered_from_lot_bushels, remaining_lot_bushels and available_tag_numbers. This is a read; it persists no gate result.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Harvest lot proposed for delivery.",
+          "name": "harvest_lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Decision ID cited by the proposed delivery.",
+          "name": "authorization_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact decision version cited; must equal the current imported version.",
+          "name": "authorization_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Proposed America/New_York harvest date (YYYY-MM-DD).",
+          "name": "harvest_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Proposed quantity, greater than 0, one decimal place.",
+          "name": "quantity_bushels",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional delivery being corrected, excluded from cumulative delivered quantities.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "eligible": true,
+            "blocking_reason": "",
+            "authorized_quantity_bushels": 18.5,
+            "delivered_against_authorization_bushels": 0.0,
+            "remaining_authorization_bushels": 18.5,
+            "delivered_from_lot_bushels": 0.0,
+            "remaining_lot_bushels": 18.5,
+            "available_tag_numbers": [
+              "VA-ES-0142-2026-0011",
+              "VA-ES-0142-2026-0012"
+            ]
+          }
+        },
+        {
+          "label": "blocked",
+          "return": {
+            "eligible": false,
+            "blocking_reason": "APPLICATION_VERSION_SUPERSEDED",
+            "authorized_quantity_bushels": 0.0,
+            "delivered_against_authorization_bushels": 0.0,
+            "remaining_authorization_bushels": 0.0,
+            "delivered_from_lot_bushels": 0.0,
+            "remaining_lot_bushels": 0.0,
+            "available_tag_numbers": [
+              "VA-ES-0142-2026-0011"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_harvest_application",
+      "goal": "Save an unexported staging draft harvest application version for later export to EasternShoreShellfishAuthority, including corrections and withdrawals.",
+      "behavior": "For a new application, application_id is generated when omitted and version 1 is created with predecessor_version null; harvest_lot_id must exist and quantity_bushels must be greater than 0, one decimal place, and no greater than the lot standing_quantity_bushels; harvest_date must be an America/New_York date within 2026-03-01 to 2026-11-30 and not before the current America/New_York date for a new SUBMITTED version. Copies farm_lease_id, growing_area_id and species from the lot. Refuses a new SUBMITTED application when another current exported application for the same harvest_lot_id and harvest_date has status SUBMITTED. For an existing application, if the highest exported status is WITHDRAWN the application is terminal and the call is refused; otherwise an existing unexported draft is replaced in place, or a new draft is created with version equal to highest exported version plus 1 and predecessor_version equal to the highest exported version. A WITHDRAWN version is allowed only for an existing application and must keep all non-status fields equal to the current exported version. status is SUBMITTED or WITHDRAWN. Returns the staging draft with exported_at null.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing application ID to revise; omit to create a new application with a generated ID.",
+          "nullable": true,
+          "name": "application_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing lot ID; required for a new application, copied when omitted for an existing one.",
+          "nullable": true,
+          "name": "harvest_lot_id",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Requested quantity, greater than 0, one decimal place, no more than lot standing stock.",
+          "nullable": true,
+          "name": "quantity_bushels",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "America/New_York date (YYYY-MM-DD) within the season; not before today for a new SUBMITTED application.",
+          "nullable": true,
+          "name": "harvest_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED (default) or WITHDRAWN, which is only allowed for an exported application.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "HARV-APP-2026-0007",
+            "version": 2,
+            "predecessor_version": 1,
+            "farm_lease_id": "VA-ES-0142",
+            "growing_area_id": "GA-ES-0142",
+            "harvest_lot_id": "HARV-LOT-2026-0011",
+            "species": "CRASSOSTREA_VIRGINICA",
+            "quantity_bushels": 18.0,
+            "harvest_date": "2026-04-22",
+            "status": "SUBMITTED",
+            "exported_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TERMINAL_STATUS",
+              "message": "The current application version is WITHDRAWN and cannot be revised",
+              "field": "application_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_harvest_lot",
+      "goal": "Create a harvest lot that can receive seed postings and later be named in a harvest application and delivery.",
+      "behavior": "Requires an existing plot_id; copies farm_lease_id and growing_area_id from the plot; species is fixed CRASSOSTREA_VIRGINICA. Requires standing_quantity_bushels greater than 0 with one decimal place and planned_harvest_date within 2026-03-01 to 2026-11-30 America/New_York. Writes a new lot with received_seed_count 0; harvest_lot_id is generated when omitted and must be unique when supplied. Returns the lot.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing plot ID from list_plots; lease, growing area and species are copied from it.",
+          "name": "plot_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Estimated standing stock in decimal bushels, greater than 0, at most one decimal place.",
+          "name": "standing_quantity_bushels",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date (YYYY-MM-DD) within 2026-03-01 to 2026-11-30.",
+          "name": "planned_harvest_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional business ID, e.g. \"HARV-LOT-2026-0012\"; generated when omitted and must be unused.",
+          "nullable": true,
+          "name": "harvest_lot_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "harvest_lot_id": "HARV-LOT-2026-0012",
+            "farm_lease_id": "VA-ES-0142",
+            "growing_area_id": "GA-ES-0142",
+            "plot_id": "PLOT-0142-B",
+            "species": "CRASSOSTREA_VIRGINICA",
+            "standing_quantity_bushels": 22.0,
+            "planned_harvest_date": "2026-05-20",
+            "received_seed_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_harvest_lot_delivery",
+      "goal": "Save an unexported staging draft delivery version citing an authorization version and harvester tag, for later export to Cape Charles Dealer.",
+      "behavior": "For a new delivery, delivery_id is generated when omitted and version 1 is created with predecessor_version null. Requires an existing harvest_lot_id and an existing decision authorization_id with authorization_version being one of its versions. quantity_bushels must be greater than 0 with one decimal place; harvest_date must be within 2026-03-01 to 2026-11-30 for a SHIPPED version. tag_number is preserved verbatim and must be AVAILABLE or already assigned to this delivery_id; an AVAILABLE tag is not reserved until export. For an existing delivery, if the highest exported status is VOID the delivery is terminal and the call is refused; otherwise an existing unexported draft is replaced in place, or a new draft is created with version equal to highest exported version plus 1 and predecessor_version equal to the highest exported version. A VOID version is allowed only for an existing delivery and must keep all non-status fields equal to the current exported version. status is SHIPPED or VOID. The gate is not run here. Returns the staging draft with exported_at null.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing delivery ID to revise; omit to create a new delivery with a generated ID.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing lot ID; required for a new delivery, copied when omitted.",
+          "nullable": true,
+          "name": "harvest_lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Imported decision ID to cite; required for a new delivery, copied when omitted.",
+          "nullable": true,
+          "name": "authorization_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "An existing version of that decision to cite; required for a new delivery.",
+          "nullable": true,
+          "name": "authorization_version",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Delivery quantity, greater than 0, one decimal place.",
+          "nullable": true,
+          "name": "quantity_bushels",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "America/New_York harvest date (YYYY-MM-DD) within the 2026 season for SHIPPED drafts.",
+          "nullable": true,
+          "name": "harvest_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Approved harvester tag number, preserved verbatim; AVAILABLE or already assigned to this delivery.",
+          "nullable": true,
+          "name": "tag_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SHIPPED (default) or VOID, which is only allowed for an exported delivery.",
+          "enum": [
+            "SHIPPED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DEL-2026-0210",
+            "harvest_lot_id": "HARV-LOT-2026-0011",
+            "version": 1,
+            "predecessor_version": null,
+            "authorization_id": "HARV-DEC-2026-0088",
+            "authorization_version": 1,
+            "farm_lease_id": "VA-ES-0142",
+            "quantity_bushels": 18.5,
+            "harvest_date": "2026-04-22",
+            "tag_number": "VA-ES-0142-2026-0011",
+            "status": "SHIPPED",
+            "exported_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TAG_NOT_AVAILABLE",
+              "message": "tag_number is not available and is not assigned to this delivery",
+              "field": "tag_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_plot",
+      "goal": "Create a farm plot on lease VA-ES-0142 so seed postings and harvest lots can be grouped by production unit; the resulting plot_id is discovered with list_plots.",
+      "behavior": "Requires farm_lease_id VA-ES-0142 and growing_area_id GA-ES-0142; plot_code must be unique on the lease; gear_type must be BOTTOM, CAGE or TRAY. Writes a new plot with a generated plot_id (next available PLOT-0142-<letter>) and returns it. Refuses duplicate plot_code on the same lease; no other records change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Lease ID the plot sits on; must be VA-ES-0142.",
+          "name": "farm_lease_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Growing area ID of the plot; must be GA-ES-0142.",
+          "name": "growing_area_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator-facing code, unique among the plots on that lease, e.g. \"C\".",
+          "name": "plot_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BOTTOM, CAGE or TRAY.",
+          "enum": [
+            "BOTTOM",
+            "CAGE",
+            "TRAY"
+          ],
+          "name": "gear_type",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plot_id": "PLOT-0142-C",
+            "farm_lease_id": "VA-ES-0142",
+            "growing_area_id": "GA-ES-0142",
+            "plot_code": "C",
+            "gear_type": "BOTTOM"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_PLOT_CODE",
+              "message": "plot_code already exists on this lease",
+              "field": "plot_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_seed_order",
+      "goal": "Save an unexported staging draft seed order version for later export to SeasideHatchery, including corrections and cancellations.",
+      "behavior": "For a new order, order_id is generated when omitted and version 1 is created with predecessor_version null. For an existing order, if the highest exported status is CANCELLED the order is terminal and the call is refused; otherwise an existing unexported draft is replaced in place, or a new draft is created with version equal to highest exported version plus 1 and predecessor_version equal to the highest exported version. Species must be CRASSOSTREA_VIRGINICA; seed_count greater than 0; size_grade SEED, SMALL or MARKET; requested_ship_date is an America/New_York date within 2026-03-01 to 2026-11-30 for SUBMITTED versions. status is SUBMITTED or CANCELLED; CANCELLED is allowed only for an existing order and must keep all non-status fields equal to the current exported version. Writes the staging draft and returns it with exported_at null. No wire is sent.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing order ID to revise; omit to create a new order with a generated ID.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Lease placing the order, must be VA-ES-0142; required for a new order, copied when omitted.",
+          "nullable": true,
+          "name": "farm_lease_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Must be CRASSOSTREA_VIRGINICA; required for a new order, copied when omitted.",
+          "enum": [
+            "CRASSOSTREA_VIRGINICA"
+          ],
+          "nullable": true,
+          "name": "species",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer seed count; required for a new order, copied when omitted.",
+          "nullable": true,
+          "name": "seed_count",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SEED, SMALL or MARKET; required for a new order, copied when omitted.",
+          "enum": [
+            "SEED",
+            "SMALL",
+            "MARKET"
+          ],
+          "nullable": true,
+          "name": "size_grade",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "America/New_York date (YYYY-MM-DD) within 2026-03-01 to 2026-11-30 for SUBMITTED.",
+          "nullable": true,
+          "name": "requested_ship_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED (default) or CANCELLED, which is only allowed for an already exported order.",
+          "enum": [
+            "SUBMITTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "SEED-ORD-2026-0014",
+            "version": 1,
+            "predecessor_version": null,
+            "farm_lease_id": "VA-ES-0142",
+            "species": "CRASSOSTREA_VIRGINICA",
+            "seed_count": 150000,
+            "size_grade": "SEED",
+            "requested_ship_date": "2026-05-18",
+            "status": "SUBMITTED",
+            "exported_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TERMINAL_STATUS",
+              "message": "The current order version is CANCELLED and cannot be revised",
+              "field": "order_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_harvest_application",
+      "goal": "Send the current unexported staging draft harvest application version to EasternShoreShellfishAuthority through the declared wire.",
+      "behavior": "Requires application_id. Finds the highest unexported draft; it must exist and no later exported version may already exist. For a SUBMITTED draft of version 1, harvest_date must still be within 2026-03-01 to 2026-11-30 and not before the current America/New_York date; correction versions greater than 1 may retain a past harvest date, and WITHDRAWN drafts skip the current-date check. Emits exactly the ten wire keys with no local audit fields, sets exported_at to current_time and makes that version current. If there is no draft, refuses with NO_DRAFT. It does not create a new version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Application ID returned by create_harvest_application.",
+          "name": "application_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "HARV-APP-2026-0007",
+            "version": 2,
+            "predecessor_version": 1,
+            "farm_lease_id": "VA-ES-0142",
+            "growing_area_id": "GA-ES-0142",
+            "harvest_lot_id": "HARV-LOT-2026-0011",
+            "species": "CRASSOSTREA_VIRGINICA",
+            "quantity_bushels": 18.0,
+            "harvest_date": "2026-04-22",
+            "status": "SUBMITTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_DRAFT",
+              "message": "No unexported harvest application draft exists for this application_id",
+              "field": "application_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_harvest_lot_delivery",
+      "goal": "Send the current unexported staging draft harvest-lot delivery version to Cape Charles Dealer through the declared wire, gating SHIPPED releases on current authority.",
+      "behavior": "Requires delivery_id. Finds the highest unexported draft; it must exist and no later exported version may already exist. For a SHIPPED draft, runs the same eligibility rules as check_release_eligibility with delivery_id excluded from cumulative quantity, using the draft harvest_lot_id, authorization_id, authorization_version, harvest_date and quantity_bushels; if not eligible, refuses with NOT_AUTHORIZED and the blocking reason, leaving the draft unchanged. Also requires tag_number to be AVAILABLE, in which case it assigns the tag to this delivery with status ASSIGNED, or already assigned to this delivery_id. For a VOID draft, skips the gate and does not release or reassign the tag. Emits exactly the eleven wire keys with no local audit fields, sets exported_at to current_time and makes that version current. It does not change lot custody; custody transfers only when the dealer records receipt.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery ID returned by create_harvest_lot_delivery.",
+          "name": "delivery_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DEL-2026-0210",
+            "harvest_lot_id": "HARV-LOT-2026-0011",
+            "version": 1,
+            "predecessor_version": null,
+            "authorization_id": "HARV-DEC-2026-0088",
+            "authorization_version": 1,
+            "farm_lease_id": "VA-ES-0142",
+            "quantity_bushels": 18.5,
+            "harvest_date": "2026-04-22",
+            "tag_number": "VA-ES-0142-2026-0011",
+            "status": "SHIPPED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_AUTHORIZED",
+              "message": "Release gate failed: APPLICATION_VERSION_SUPERSEDED",
+              "field": "authorization_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_seed_order",
+      "goal": "Send the current unexported staging draft seed order version to SeasideHatchery through the declared export_seed_order wire.",
+      "behavior": "Requires order_id. Finds the highest unexported draft; it must exist and no later exported version may already exist. Emits exactly the nine wire keys with no local audit fields, sets exported_at to current_time and makes that version current. If there is no draft, refuses with NO_DRAFT and leaves state unchanged. It does not create a new version; call create_seed_order first for corrections or cancellations.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Seed order ID returned by create_seed_order.",
+          "name": "order_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "SEED-ORD-2026-0014",
+            "version": 1,
+            "predecessor_version": null,
+            "farm_lease_id": "VA-ES-0142",
+            "species": "CRASSOSTREA_VIRGINICA",
+            "seed_count": 150000,
+            "size_grade": "SEED",
+            "requested_ship_date": "2026-05-18",
+            "status": "SUBMITTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_DRAFT",
+              "message": "No unexported seed order draft exists for this order_id",
+              "field": "order_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_harvest_decision",
+      "goal": "Receive an authority-authored harvest decision version, preserving every wire value and version chain.",
+      "behavior": "Accepts exactly the flat wire keys decision_id, application_id, application_version, version, predecessor_version, growing_area_id, decision, valid_from, valid_through and status. application_id must exist and application_version must be an existing version of it. For a new decision_id, version must be 1 and predecessor_version null. For an existing decision_id whose highest version is VOID, the decision is terminal and the call is refused; otherwise version must equal highest version plus 1 and predecessor_version must equal the highest version. Exact re-import of an existing version with identical values is refused as DUPLICATE_IMPORT with no write; the same version with different values is refused as VERSION_CONFLICT. For an existing decision_id, application_id and application_version must match the prior version, otherwise refuse as APPLICATION_VERSION_MISMATCH. decision is APPROVED, CONDITIONAL, DENIED or WITHDRAWN; status is ACTIVE or VOID; valid_from and valid_through are America/New_York dates with valid_from less than or equal to valid_through. Stores imported_at. Importing does not transfer custody or mark a lot harvested. Returns the stored record with all wire fields plus imported_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Authority decision ID, e.g. \"HARV-DEC-2026-0088\".",
+          "name": "decision_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Farm application ID covered by the decision; must exist locally.",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact existing application version this decision version authorizes.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive decision version, exactly one greater than the highest imported version.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1; otherwise the immediately preceding decision version.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Growing area named by the authority; must match the lot to pass the release gate.",
+          "name": "growing_area_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, CONDITIONAL, DENIED or WITHDRAWN.",
+          "enum": [
+            "APPROVED",
+            "CONDITIONAL",
+            "DENIED",
+            "WITHDRAWN"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/New_York validity start date (YYYY-MM-DD).",
+          "name": "valid_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/New_York validity end date (YYYY-MM-DD).",
+          "name": "valid_through",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE or VOID.",
+          "enum": [
+            "ACTIVE",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_id": "HARV-DEC-2026-0088",
+            "application_id": "HARV-APP-2026-0007",
+            "application_version": 1,
+            "version": 1,
+            "predecessor_version": null,
+            "growing_area_id": "GA-ES-0142",
+            "decision": "APPROVED",
+            "valid_from": "2026-04-18",
+            "valid_through": "2026-04-30",
+            "status": "ACTIVE",
+            "imported_at": "2026-04-17T18:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "This decision version has already been imported with identical values",
+              "field": "decision_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_seed_shipment",
+      "goal": "Receive a hatchery-authored seed shipment version for an order the farm holds, preserving every wire value and version chain.",
+      "behavior": "Accepts exactly the flat wire keys shipment_id, order_id, version, predecessor_version, hatchery_lot_id, species, seed_count, size_grade, ship_date, disease_certificate_id and status. order_id must exist in local seed orders; species must be CRASSOSTREA_VIRGINICA. For a new shipment_id, version must be 1 and predecessor_version null. For an existing shipment_id whose highest version is VOID, the shipment is terminal and the call is refused; otherwise version must equal highest version plus 1 and predecessor_version must equal the highest version. Exact re-import of an existing version with identical values is refused as DUPLICATE_IMPORT with no write; the same version with different values is refused as VERSION_CONFLICT. Stores imported_at and receipt null. Returns the stored record with all wire fields plus imported_at. Importing does not transfer custody or change any lot.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Hatchery shipment ID, e.g. \"SEED-SHIP-2026-0012\".",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local seed order ID cited by the hatchery; must be an order the farm holds.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive shipment version, exactly one greater than the highest imported version.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for version 1; otherwise the immediately preceding version.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hatchery lot identifier, e.g. \"HAT-2026-0088\".",
+          "name": "hatchery_lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be CRASSOSTREA_VIRGINICA.",
+          "enum": [
+            "CRASSOSTREA_VIRGINICA"
+          ],
+          "name": "species",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer seed count on the shipment wire.",
+          "name": "seed_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SEED, SMALL or MARKET.",
+          "enum": [
+            "SEED",
+            "SMALL",
+            "MARKET"
+          ],
+          "name": "size_grade",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date (YYYY-MM-DD) of shipment.",
+          "name": "ship_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hatchery disease certificate identifier, or null.",
+          "nullable": true,
+          "name": "disease_certificate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IN_TRANSIT, RECEIVED or VOID.",
+          "enum": [
+            "IN_TRANSIT",
+            "RECEIVED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_id": "SEED-SHIP-2026-0012",
+            "order_id": "SEED-ORD-2026-0003",
+            "version": 1,
+            "predecessor_version": null,
+            "hatchery_lot_id": "HAT-2026-0088",
+            "species": "CRASSOSTREA_VIRGINICA",
+            "seed_count": 250000,
+            "size_grade": "SEED",
+            "ship_date": "2026-05-04",
+            "disease_certificate_id": "VA-DC-2026-0411",
+            "status": "IN_TRANSIT",
+            "imported_at": "2026-05-04T19:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "This shipment version has already been imported with identical values",
+              "field": "shipment_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_harvest_applications",
+      "goal": "Read all versions of harvest applications, including staging and exported state, for correction and audit.",
+      "behavior": "Returns applications sorted by application_id and version, optionally filtered by application_id, harvest_lot_id, version or status. Each row contains the ten wire fields plus exported_at. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact application ID filter.",
+          "nullable": true,
+          "name": "application_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional harvest lot ID filter.",
+          "nullable": true,
+          "name": "harvest_lot_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: SUBMITTED or WITHDRAWN.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "applications": [
+              {
+                "application_id": "HARV-APP-2026-0007",
+                "version": 1,
+                "predecessor_version": null,
+                "farm_lease_id": "VA-ES-0142",
+                "growing_area_id": "GA-ES-0142",
+                "harvest_lot_id": "HARV-LOT-2026-0011",
+                "species": "CRASSOSTREA_VIRGINICA",
+                "quantity_bushels": 18.5,
+                "harvest_date": "2026-04-22",
+                "status": "SUBMITTED",
+                "exported_at": "2026-04-15T13:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_harvest_decisions",
+      "goal": "Read all versions of received harvest decisions for gate evaluation and audit.",
+      "behavior": "Returns decisions sorted by decision_id and version, optionally filtered by decision_id, application_id, version or status. Each row contains all ten wire fields plus imported_at. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact decision ID filter.",
+          "nullable": true,
+          "name": "decision_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional application ID filter.",
+          "nullable": true,
+          "name": "application_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: ACTIVE or VOID.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decisions": [
+              {
+                "decision_id": "HARV-DEC-2026-0088",
+                "application_id": "HARV-APP-2026-0007",
+                "application_version": 1,
+                "version": 1,
+                "predecessor_version": null,
+                "growing_area_id": "GA-ES-0142",
+                "decision": "APPROVED",
+                "valid_from": "2026-04-18",
+                "valid_through": "2026-04-30",
+                "status": "ACTIVE",
+                "imported_at": "2026-04-17T18:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_harvest_lot_deliveries",
+      "goal": "Read all delivery versions and tag assignments for audit and correction.",
+      "behavior": "Returns deliveries sorted by delivery_id and version, optionally filtered by delivery_id, harvest_lot_id, version or status. Each row contains the eleven wire fields plus exported_at. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact delivery ID filter.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional harvest lot ID filter.",
+          "nullable": true,
+          "name": "harvest_lot_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: SHIPPED or VOID.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deliveries": [
+              {
+                "delivery_id": "DEL-2026-0210",
+                "harvest_lot_id": "HARV-LOT-2026-0011",
+                "version": 1,
+                "predecessor_version": null,
+                "authorization_id": "HARV-DEC-2026-0088",
+                "authorization_version": 1,
+                "farm_lease_id": "VA-ES-0142",
+                "quantity_bushels": 18.5,
+                "harvest_date": "2026-04-22",
+                "tag_number": "VA-ES-0142-2026-0011",
+                "status": "SHIPPED",
+                "exported_at": "2026-04-22T15:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_harvest_lots",
+      "goal": "Read harvest lots, their plot, standing quantity, planned date and seed received, for application authoring and audit.",
+      "behavior": "Returns harvest lots optionally filtered by harvest_lot_id, plot_id or growing_area_id; each row includes harvest_lot_id, farm_lease_id, growing_area_id, plot_id, species, standing_quantity_bushels, planned_harvest_date and received_seed_count. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact lot ID filter.",
+          "nullable": true,
+          "name": "harvest_lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional plot ID filter.",
+          "nullable": true,
+          "name": "plot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional growing area ID filter.",
+          "nullable": true,
+          "name": "growing_area_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lots": [
+              {
+                "harvest_lot_id": "HARV-LOT-2026-0011",
+                "farm_lease_id": "VA-ES-0142",
+                "growing_area_id": "GA-ES-0142",
+                "plot_id": "PLOT-0142-A",
+                "species": "CRASSOSTREA_VIRGINICA",
+                "standing_quantity_bushels": 18.5,
+                "planned_harvest_date": "2026-04-22",
+                "received_seed_count": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_plots",
+      "goal": "List farm plots and their lease/growing-area references so callers can choose a plot_id for a new harvest lot.",
+      "behavior": "Returns all plots on VA-ES-0142, optionally filtered by plot_id or gear_type. Each row contains plot_id, farm_lease_id, growing_area_id, plot_code and gear_type. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact plot ID filter, e.g. \"PLOT-0142-A\".",
+          "nullable": true,
+          "name": "plot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional gear filter: BOTTOM, CAGE or TRAY.",
+          "nullable": true,
+          "name": "gear_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plots": [
+              {
+                "plot_id": "PLOT-0142-A",
+                "farm_lease_id": "VA-ES-0142",
+                "growing_area_id": "GA-ES-0142",
+                "plot_code": "A",
+                "gear_type": "BOTTOM"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_seed_orders",
+      "goal": "Read all versions of seed orders, including staging and exported state, for correction and audit.",
+      "behavior": "Returns seed orders sorted by order_id and version, optionally filtered by order_id, version or status. Each row contains the nine wire fields plus exported_at (ISO 8601 UTC or null). No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact order ID filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: SUBMITTED or CANCELLED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "orders": [
+              {
+                "order_id": "SEED-ORD-2026-0003",
+                "version": 1,
+                "predecessor_version": null,
+                "farm_lease_id": "VA-ES-0142",
+                "species": "CRASSOSTREA_VIRGINICA",
+                "seed_count": 250000,
+                "size_grade": "SEED",
+                "requested_ship_date": "2026-05-04",
+                "status": "SUBMITTED",
+                "exported_at": "2026-04-15T13:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_seed_shipments",
+      "goal": "Read imported seed shipment versions and their local receipt/custody data.",
+      "behavior": "Returns shipments sorted by shipment_id and version, optionally filtered by shipment_id, order_id, version or status. Each row contains all eleven wire fields plus imported_at and receipt, where receipt is null or an object with received_at, harvest_lot_id, received_seed_count and condition. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact shipment ID filter.",
+          "nullable": true,
+          "name": "shipment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional seed order ID filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: IN_TRANSIT, RECEIVED or VOID.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipments": [
+              {
+                "shipment_id": "SEED-SHIP-2026-0012",
+                "order_id": "SEED-ORD-2026-0003",
+                "version": 1,
+                "predecessor_version": null,
+                "hatchery_lot_id": "HAT-2026-0088",
+                "species": "CRASSOSTREA_VIRGINICA",
+                "seed_count": 250000,
+                "size_grade": "SEED",
+                "ship_date": "2026-05-04",
+                "disease_certificate_id": "VA-DC-2026-0411",
+                "status": "IN_TRANSIT",
+                "imported_at": "2026-05-04T19:00:00Z",
+                "receipt": {
+                  "received_at": "2026-05-04T21:30:00Z",
+                  "harvest_lot_id": "HARV-LOT-2026-0011",
+                  "received_seed_count": 250000,
+                  "condition": "GOOD"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_seed_receipt",
+      "goal": "Record physical dock receipt of the current seed shipment version, transferring seed custody and posting the received count to a harvest lot.",
+      "behavior": "Requires shipment_id and shipment_version; that version must be the current highest version and its status must be IN_TRANSIT. Requires an existing harvest_lot_id. received_seed_count must be greater than 0; condition is GOOD, SHORT or DAMAGED. GOOD requires received_seed_count equal to shipment.seed_count; SHORT requires less; DAMAGED accepts any positive count. If no receipt exists for this shipment_id, creates one with received_at equal to current_time and increases the lot received_seed_count by the received count. If a receipt exists on any version of this shipment_id, the call is a correction: moves the receipt to the specified current version, decreases the old lot by the old count, increases the new lot by the new count, and keeps the original received_at. Imported wire fields never change. Returns the shipment record with receipt.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Imported shipment ID from list_seed_shipments.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current highest version to receive.",
+          "name": "shipment_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing harvest lot that receives the seed posting.",
+          "name": "harvest_lot_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive physically counted seed.",
+          "name": "received_seed_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "GOOD, SHORT or DAMAGED.",
+          "enum": [
+            "GOOD",
+            "SHORT",
+            "DAMAGED"
+          ],
+          "name": "condition",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_id": "SEED-SHIP-2026-0012",
+            "order_id": "SEED-ORD-2026-0003",
+            "version": 1,
+            "predecessor_version": null,
+            "hatchery_lot_id": "HAT-2026-0088",
+            "species": "CRASSOSTREA_VIRGINICA",
+            "seed_count": 250000,
+            "size_grade": "SEED",
+            "ship_date": "2026-05-04",
+            "disease_certificate_id": "VA-DC-2026-0411",
+            "status": "IN_TRANSIT",
+            "imported_at": "2026-05-04T19:00:00Z",
+            "receipt": {
+              "received_at": "2026-05-04T21:30:00Z",
+              "harvest_lot_id": "HARV-LOT-2026-0011",
+              "received_seed_count": 250000,
+              "condition": "GOOD"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SHIPMENT_NOT_RECEIVABLE",
+              "message": "The current shipment version is not IN_TRANSIT",
+              "field": "shipment_version"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

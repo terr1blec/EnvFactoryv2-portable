@@ -1,0 +1,1269 @@
+{
+  "name": "CommonwealthCannabisControl",
+  "description": "Compliance desk for the Massachusetts Cannabis Control Commission in the Pioneer Valley 2026 outdoor-harvest cycle. The officer receives cultivation reports, laboratory COAs and retail sales reports, preserves every version, and issues versioned recall notices to the cultivator and dispensary.",
+  "domain": "legal",
+  "entities": [
+    {
+      "name": "LicenseReference",
+      "role": "Read-only shared license and facility identity rows that the compliance desk validates recall affected licenses against.",
+      "visibility": "direct",
+      "lifecycle": "Supplied at opening and read by list_licenses; export_recall_notice checks every affected_license_ids entry against these rows. No tool creates, updates or deletes a license row.",
+      "fields": [
+        {
+          "name": "license_id",
+          "type": "string",
+          "description": "Exact shared Massachusetts Cannabis Control Commission license ID, such as CUL-0142."
+        },
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Exact legal name of the licensee."
+        },
+        {
+          "name": "facility_id",
+          "type": "string",
+          "description": "Exact facility identifier associated with the license."
+        },
+        {
+          "name": "license_type",
+          "type": "string",
+          "description": "One of Marijuana Cultivator, Independent Testing Laboratory, Marijuana Transporter or Marijuana Retailer."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "License status in the shared reference row; ACTIVE for all four opening rows."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "Calendar date on which the license validity ends, evaluated in America/New_York."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedCultivationReport",
+      "role": "Verbatim compliance intake of one cultivation-report wire version from the cultivator, used for monthly harvest-weight reporting readback.",
+      "visibility": "direct",
+      "lifecycle": "import_cultivation_report stores each wire version verbatim; currentness is the highest cultivation_report_version per business ID. The first version is 1 with status FINAL and supersedes_version null; each later version is max+1 with status CORRECTED or VOID and supersedes_version equal to max; a stored VOID ends the chain. Exact duplicate imports are refused without writes. list_cultivation_reports reads all versions and computes is_current.",
+      "fields": [
+        {
+          "name": "cultivation_report_id",
+          "type": "string",
+          "description": "Business identifier of the cultivation report; exact string."
+        },
+        {
+          "name": "cultivation_report_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version is current."
+        },
+        {
+          "name": "cultivator_license_id",
+          "type": "string",
+          "description": "Cultivator license ID named on the wire."
+        },
+        {
+          "name": "reporting_period",
+          "type": "string",
+          "description": "Calendar month in YYYY-MM format evaluated in America/New_York."
+        },
+        {
+          "name": "harvest_batch_id",
+          "type": "string",
+          "description": "Harvest batch identifier named on the wire."
+        },
+        {
+          "name": "cultivar_name",
+          "type": "string",
+          "description": "Cultivar name named on the wire."
+        },
+        {
+          "name": "harvest_date",
+          "type": "string",
+          "description": "Calendar harvest date in YYYY-MM-DD format."
+        },
+        {
+          "name": "wet_weight_grams",
+          "type": "number",
+          "description": "Decimal grams of wet harvest weight."
+        },
+        {
+          "name": "dry_weight_grams",
+          "type": "number",
+          "description": "Decimal grams of dry harvest weight."
+        },
+        {
+          "name": "destroyed_weight_grams",
+          "type": "number",
+          "description": "Decimal grams destroyed; zero is a real measured value."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of FINAL, CORRECTED or VOID."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "nullable": true,
+          "description": "Null on the first version; otherwise the immediately prior integer version of the same cultivation_report_id."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedLabResult",
+      "role": "Verbatim copy of one laboratory COA wire version, held as laboratory evidence and as the citation source for recall notices.",
+      "visibility": "direct",
+      "lifecycle": "import_lab_result stores each COA wire version verbatim with the same version-chain and VOID-terminal rules as other received families. It sets identity_conflict when sample_order_id, sample_order_version, harvest_batch_id, cultivator_license_id, lab_license_id, accession_id or analysis_completed_at differs from the immediately prior version; a current identity-conflicted COA cannot be cited by a FINAL or CORRECTED recall. list_lab_results reads all versions and computes is_current, testing_expired and unknown_license_ids without altering wire values.",
+      "fields": [
+        {
+          "name": "coa_id",
+          "type": "string",
+          "description": "Business identifier of the certificate of analysis; exact string."
+        },
+        {
+          "name": "coa_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version is current."
+        },
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Sample-order identifier named on the COA wire."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Integer sample-order version named on the COA wire."
+        },
+        {
+          "name": "harvest_batch_id",
+          "type": "string",
+          "description": "Harvest batch identifier named on the COA wire."
+        },
+        {
+          "name": "cultivator_license_id",
+          "type": "string",
+          "description": "Cultivator license ID named on the COA wire."
+        },
+        {
+          "name": "lab_license_id",
+          "type": "string",
+          "description": "Laboratory license ID named on the COA wire."
+        },
+        {
+          "name": "accession_id",
+          "type": "string",
+          "description": "Laboratory accession identifier named on the COA wire."
+        },
+        {
+          "name": "analysis_completed_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when analysis completed."
+        },
+        {
+          "name": "overall_result",
+          "type": "string",
+          "description": "One of PASS or FAIL."
+        },
+        {
+          "name": "potency",
+          "type": "object",
+          "description": "Object with numeric keys thca_percent, delta9_thc_percent and total_thc_percent, all decimal percent values."
+        },
+        {
+          "name": "pesticides",
+          "type": "object",
+          "description": "Object with status PASS or FAIL and detected_analytes string array preserved in sent order."
+        },
+        {
+          "name": "microbials",
+          "type": "object",
+          "description": "Object with status PASS or FAIL and detected_organisms string array preserved in sent order."
+        },
+        {
+          "name": "heavy_metals",
+          "type": "object",
+          "description": "Object with status PASS or FAIL and detected_metals string array preserved in sent order."
+        },
+        {
+          "name": "moisture_percent",
+          "type": "number",
+          "description": "Decimal percent moisture value."
+        },
+        {
+          "name": "water_activity",
+          "type": "number",
+          "description": "Decimal fraction water activity, in the range 0 to 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of FINAL, CORRECTED or VOID."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "nullable": true,
+          "description": "Null on the first version; otherwise the immediately prior integer version of the same coa_id."
+        },
+        {
+          "name": "identity_conflict",
+          "type": "boolean",
+          "description": "Local flag set at import when a later version changes sample, batch, license, accession or analysis-completion identity from the prior version; wire values remain unchanged."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedSalesReport",
+      "role": "Verbatim compliance intake of one monthly retail sales-report wire version.",
+      "visibility": "direct",
+      "lifecycle": "import_sales_report stores each wire version verbatim; currentness is the highest sales_report_version per business ID. The first version is 1 with status FINAL and supersedes_version null; each later version is max+1 with status CORRECTED or VOID and supersedes_version equal to max; a stored VOID ends the chain. Exact duplicate imports are refused without writes. list_sales_reports reads all versions and computes is_current.",
+      "fields": [
+        {
+          "name": "sales_report_id",
+          "type": "string",
+          "description": "Business identifier of the sales report; exact string."
+        },
+        {
+          "name": "sales_report_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version is current."
+        },
+        {
+          "name": "retail_license_id",
+          "type": "string",
+          "description": "Retail license ID named on the wire."
+        },
+        {
+          "name": "reporting_period",
+          "type": "string",
+          "description": "Calendar month in YYYY-MM format evaluated in America/New_York."
+        },
+        {
+          "name": "gross_sales_usd",
+          "type": "number",
+          "description": "Gross sales in USD decimal; no rounding."
+        },
+        {
+          "name": "units_sold",
+          "type": "integer",
+          "description": "Integer package or unit count; zero is a real count."
+        },
+        {
+          "name": "recalled_units_quarantined",
+          "type": "integer",
+          "description": "Integer recalled units quarantined; zero is a real count."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of FINAL, CORRECTED or VOID."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "nullable": true,
+          "description": "Null on the first version; otherwise the immediately prior integer version of the same sales_report_id."
+        }
+      ]
+    },
+    {
+      "name": "RecallNotice",
+      "role": "The desk's own versioned regulatory direction, citing a held COA version and affected licenses; it does not move, destroy or accept custody of product.",
+      "visibility": "direct",
+      "lifecycle": "export_recall_notice creates version 1 FINAL for a new recall_notice_id and later CORRECTED or VOID versions for the same ID, each with supersedes_version naming the immediately prior integer version. A VOID version ends the chain. Issued versions are immutable and read by list_recall_notices; the notice is a regulatory direction that recipients execute locally and never changes another member's inventory or custody.",
+      "fields": [
+        {
+          "name": "recall_notice_id",
+          "type": "string",
+          "description": "Business identifier of the recall notice; exact string. New ID for a first direction, reused for corrections and withdrawals."
+        },
+        {
+          "name": "recall_notice_version",
+          "type": "integer",
+          "description": "Positive integer version assigned by the desk; highest version is current."
+        },
+        {
+          "name": "issuing_agency",
+          "type": "string",
+          "description": "Must be CommonwealthCannabisControl."
+        },
+        {
+          "name": "affected_license_ids",
+          "type": "array",
+          "description": "Ordered array of license IDs; each must exist in LicenseReference."
+        },
+        {
+          "name": "harvest_batch_id",
+          "type": "string",
+          "description": "Harvest batch identifier named in the direction."
+        },
+        {
+          "name": "coa_id",
+          "type": "string",
+          "description": "COA business identifier cited by the direction."
+        },
+        {
+          "name": "coa_version",
+          "type": "integer",
+          "description": "Integer COA version cited by the direction."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "One of LABELING_ERROR, CONTAMINATION or LICENSE_ACTION."
+        },
+        {
+          "name": "instructions",
+          "type": "string",
+          "description": "One of QUARANTINE_AND_RETURN or QUARANTINE_ONLY."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the direction was issued."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the direction becomes effective, evaluated in America/New_York."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of FINAL, CORRECTED or VOID."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "nullable": true,
+          "description": "Null on the first version; otherwise the immediately prior integer version of the same recall_notice_id."
+        }
+      ]
+    },
+    {
+      "name": "RecallDispatch",
+      "role": "Local routing history showing that each exported recall version was sent to the two fixed handoff recipients.",
+      "visibility": "indirect",
+      "lifecycle": "export_recall_notice creates one SENT row for CUL-0142 and one for RET-0311 for every exported recall version; list_recall_notices exposes them as dispatched_to. No tool updates or deletes a dispatch row.",
+      "fields": [
+        {
+          "name": "recall_notice_id",
+          "type": "string",
+          "description": "Recall notice business identifier."
+        },
+        {
+          "name": "recall_notice_version",
+          "type": "integer",
+          "description": "Recall notice integer version dispatched."
+        },
+        {
+          "name": "recipient_license_id",
+          "type": "string",
+          "description": "Fixed handoff recipient license ID: CUL-0142 or RET-0311."
+        },
+        {
+          "name": "dispatched_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the dispatch was recorded at current_time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Dispatch status; SENT for every created row."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_recall_notice",
+      "goal": "Issue one versioned recall notice to both fixed handoff recipients, Pioneer Cultivation (CUL-0142) and Elm Street Cannabis (RET-0311), with exact shared wire keys.",
+      "behavior": "Caller supplies the wire values; the desk assigns recall_notice_version: 1 for a new recall_notice_id, otherwise current_max+1. issuing_agency must be CommonwealthCannabisControl. affected_license_ids must be a non-empty ordered array whose entries all exist in LicenseReference. reason_code must be LABELING_ERROR, CONTAMINATION or LICENSE_ACTION; instructions must be QUARANTINE_AND_RETURN or QUARANTINE_ONLY. issued_at and effective_at are timezone-aware instants; issued_at must not be after current_time; effective_at must be at or after issued_at; for a later version issued_at must be at or after the prior version issued_at. For a new ID, status must be FINAL and supersedes_version null. For an existing ID, the current version must not be VOID; status must be CORRECTED or VOID; supersedes_version must equal current_max. For FINAL or CORRECTED, coa_id and coa_version must identify the current held ReceivedLabResult version for harvest_batch_id, with status FINAL or CORRECTED and identity_conflict false. For VOID, harvest_batch_id, coa_id, coa_version and affected_license_ids must equal the immediately prior recall version and the cited COA need only be held with matching harvest_batch_id, so withdrawal remains possible after a COA correction. On success stores the new immutable recall version and creates one SENT RecallDispatch row for CUL-0142 and one for RET-0311 at current_time. It does not alter any COA, report or license row. Returns the stored recall wire record only, with exactly the 13 shared wire keys. Refusal leaves all state unchanged and consumes no version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New business ID for a first direction, or an existing ID from list_recall_notices for a correction or withdrawal.",
+          "name": "recall_notice_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be \"CommonwealthCannabisControl\".",
+          "name": "issuing_agency",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered non-empty array of license IDs, each present in list_licenses.",
+          "items": {
+            "type": "string"
+          },
+          "name": "affected_license_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Harvest batch identifier; must match the cited COA.",
+          "name": "harvest_batch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "COA business ID from list_lab_results.",
+          "name": "coa_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "COA version from list_lab_results.",
+          "name": "coa_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"LABELING_ERROR\", \"CONTAMINATION\" or \"LICENSE_ACTION\".",
+          "enum": [
+            "LABELING_ERROR",
+            "CONTAMINATION",
+            "LICENSE_ACTION"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"QUARANTINE_AND_RETURN\" or \"QUARANTINE_ONLY\".",
+          "enum": [
+            "QUARANTINE_AND_RETURN",
+            "QUARANTINE_ONLY"
+          ],
+          "name": "instructions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of issuance, not after current_time.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the direction becomes effective, at or after issued_at.",
+          "format": "date-time",
+          "name": "effective_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"FINAL\" for a new ID; \"CORRECTED\" or \"VOID\" for an existing non-VOID chain.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for a new ID, otherwise the current maximum integer version of the same recall_notice_id.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recall_notice_id": "RC-2026-0007",
+            "recall_notice_version": 1,
+            "issuing_agency": "CommonwealthCannabisControl",
+            "affected_license_ids": [
+              "CUL-0142",
+              "RET-0311"
+            ],
+            "harvest_batch_id": "HB-2026-0142",
+            "coa_id": "COA-2026-0142",
+            "coa_version": 1,
+            "reason_code": "LABELING_ERROR",
+            "instructions": "QUARANTINE_AND_RETURN",
+            "issued_at": "2026-10-02T15:00:00Z",
+            "effective_at": "2026-10-02T15:00:00Z",
+            "status": "FINAL",
+            "supersedes_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_coa_citation",
+              "message": "Cited COA version is not current for the harvest batch",
+              "field": "coa_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_cultivation_report",
+      "goal": "Receive one verbatim cultivation-report wire version from Pioneer Cultivation through the shared cultivation-report handoff and retain it for current-version readback.",
+      "behavior": "Accepts the shared wire keys as top-level parameters; no nested payload object and no extra fields. Preconditions: cultivation_report_version is a positive integer; the first version for an ID is 1 with status FINAL and supersedes_version null; a later version is exactly current_max+1 with status CORRECTED or VOID and supersedes_version equal to current_max; a current VOID ends the chain and later versions are refused. reporting_period must be YYYY-MM not later than the current month in America/New_York; harvest_date must be a valid calendar date not after the current date in America/New_York; weights are non-negative decimal grams and zero is a real value. Exact duplicate of the same ID, version and all wire values is refused with duplicate_import and no write; the same ID and version with different values, an out-of-order version or a broken supersedes_version chain is refused with version_conflict or invalid_supersedes and no write. On success stores the wire version verbatim and returns the stored wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business identifier from the cultivator wire; exact string.",
+          "name": "cultivation_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version from the wire.",
+          "name": "cultivation_report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cultivator license ID named on the wire.",
+          "name": "cultivator_license_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar month in YYYY-MM format in America/New_York.",
+          "name": "reporting_period",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Harvest batch identifier named on the wire.",
+          "name": "harvest_batch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cultivar name named on the wire.",
+          "name": "cultivar_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar harvest date in YYYY-MM-DD format.",
+          "format": "date",
+          "name": "harvest_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal grams of wet harvest weight; zero allowed.",
+          "name": "wet_weight_grams",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal grams of dry harvest weight; zero allowed.",
+          "name": "dry_weight_grams",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal grams destroyed; zero is meaningful.",
+          "name": "destroyed_weight_grams",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL for a first version, CORRECTED or VOID for a later version.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for a first version, otherwise the immediately prior integer version of the same cultivation_report_id.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cultivation_report_id": "CR-2026-09-0142",
+            "cultivation_report_version": 1,
+            "cultivator_license_id": "CUL-0142",
+            "reporting_period": "2026-09",
+            "harvest_batch_id": "HB-2026-0142",
+            "cultivar_name": "Riverbank Haze",
+            "harvest_date": "2026-09-08",
+            "wet_weight_grams": 18400.0,
+            "dry_weight_grams": 5120.0,
+            "destroyed_weight_grams": 0.0,
+            "status": "FINAL",
+            "supersedes_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "Exact version already imported",
+              "field": "cultivation_report_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_lab_result",
+      "goal": "Receive one verbatim COA wire version from Hampden Cannabis Analytical Laboratory through the shared COA handoff and retain it as laboratory evidence for recall citation.",
+      "behavior": "Accepts the shared COA wire keys as top-level parameters; no nested payload object and no extra fields. Preconditions: coa_version positive; first version is 1 FINAL with supersedes_version null; later version is current_max+1 CORRECTED or VOID with supersedes_version current_max; current VOID ends chain. analysis_completed_at must be a timezone-aware instant not later than current_time. potency requires numeric thca_percent, delta9_thc_percent and total_thc_percent; pesticides, microbials and heavy_metals each require status PASS or FAIL and the ordered detected_analytes, detected_organisms or detected_metals string array; moisture_percent is non-negative decimal percent; water_activity is a decimal fraction in the range 0 to 1; overall_result is PASS or FAIL; status is FINAL, CORRECTED or VOID. Exact duplicate same ID, version and all values is refused duplicate_import no write; same version with different values or out-of-order is version_conflict no write; broken supersedes is invalid_supersedes no write. On success stores the wire version verbatim. If any of sample_order_id, sample_order_version, harvest_batch_id, cultivator_license_id, lab_license_id, accession_id or analysis_completed_at differs from the immediately prior version, stores identity_conflict true without changing wire values; a current identity-conflicted COA cannot be cited by a FINAL or CORRECTED recall. Returns the stored wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "COA business identifier from the laboratory wire; exact string.",
+          "name": "coa_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer COA version from the wire.",
+          "name": "coa_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sample-order identifier named on the wire.",
+          "name": "sample_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer sample-order version named on the wire.",
+          "name": "sample_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Harvest batch identifier named on the wire.",
+          "name": "harvest_batch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cultivator license ID named on the wire.",
+          "name": "cultivator_license_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Laboratory license ID named on the wire.",
+          "name": "lab_license_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Laboratory accession identifier named on the wire.",
+          "name": "accession_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant analysis completed; not after current_time.",
+          "format": "date-time",
+          "name": "analysis_completed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"PASS\" or \"FAIL\".",
+          "enum": [
+            "PASS",
+            "FAIL"
+          ],
+          "name": "overall_result",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with thca_percent, delta9_thc_percent and total_thc_percent numbers.",
+          "name": "potency",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with status and detected_analytes string array, order preserved.",
+          "name": "pesticides",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with status and detected_organisms string array, order preserved.",
+          "name": "microbials",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with status and detected_metals string array, order preserved.",
+          "name": "heavy_metals",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Non-negative decimal percent moisture value.",
+          "name": "moisture_percent",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal fraction water activity from 0 to 1.",
+          "name": "water_activity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL for a first version, CORRECTED or VOID for a later version.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for a first version, otherwise the immediately prior integer COA version of the same coa_id.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coa_id": "COA-2026-0142",
+            "coa_version": 1,
+            "sample_order_id": "SO-2026-0031",
+            "sample_order_version": 1,
+            "harvest_batch_id": "HB-2026-0142",
+            "cultivator_license_id": "CUL-0142",
+            "lab_license_id": "LAB-0087",
+            "accession_id": "AC-2026-0087",
+            "analysis_completed_at": "2026-09-18T19:40:00Z",
+            "overall_result": "PASS",
+            "potency": {
+              "thca_percent": 22.4,
+              "delta9_thc_percent": 0.8,
+              "total_thc_percent": 20.4
+            },
+            "pesticides": {
+              "status": "PASS",
+              "detected_analytes": []
+            },
+            "microbials": {
+              "status": "PASS",
+              "detected_organisms": []
+            },
+            "heavy_metals": {
+              "status": "PASS",
+              "detected_metals": []
+            },
+            "moisture_percent": 10.8,
+            "water_activity": 0.55,
+            "status": "FINAL",
+            "supersedes_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "Exact version already imported",
+              "field": "coa_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_sales_report",
+      "goal": "Receive one verbatim monthly sales-report wire version from Elm Street Cannabis through the shared sales-report handoff.",
+      "behavior": "Accepts the shared wire keys as top-level parameters; no nested payload object and no extra fields. Preconditions: sales_report_version positive; first version is 1 FINAL with supersedes_version null; later version is max+1 CORRECTED or VOID with supersedes_version max; current VOID ends chain. reporting_period must be YYYY-MM not later than the current month in America/New_York; gross_sales_usd is non-negative USD decimal; units_sold and recalled_units_quarantined are non-negative integers and zero is a real count. Exact duplicate same ID, version and all values is refused duplicate_import no write; same version with different values or out-of-order is version_conflict no write; broken supersedes is invalid_supersedes no write. On success stores the wire version verbatim and returns the stored wire record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business identifier from the retailer wire; exact string.",
+          "name": "sales_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version from the wire.",
+          "name": "sales_report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Retail license ID named on the wire.",
+          "name": "retail_license_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar month in YYYY-MM format in America/New_York.",
+          "name": "reporting_period",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Non-negative gross sales in USD; no rounding.",
+          "name": "gross_sales_usd",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative integer package or unit count.",
+          "name": "units_sold",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative integer recalled units quarantined.",
+          "name": "recalled_units_quarantined",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL for a first version, CORRECTED or VOID for a later version.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for a first version, otherwise the immediately prior integer version of the same sales_report_id.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sales_report_id": "SR-2026-09-0311",
+            "sales_report_version": 1,
+            "retail_license_id": "RET-0311",
+            "reporting_period": "2026-09",
+            "gross_sales_usd": 184250.75,
+            "units_sold": 2140,
+            "recalled_units_quarantined": 0,
+            "status": "FINAL",
+            "supersedes_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "Exact version already imported",
+              "field": "sales_report_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cultivation_reports",
+      "goal": "Read received cultivation-report versions with exact filters, retaining every wire field and showing which version is current.",
+      "behavior": "Pure read. Filters are exact; omitted filters match all. reporting_period, when supplied, must be YYYY-MM. current_only defaults to false; when true, returns only the highest cultivation_report_version for each cultivation_report_id. Results are ordered by cultivation_report_id then cultivation_report_version ascending. Each item contains every stored wire field plus is_current boolean. No pagination and no writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact cultivation-report business ID to filter.",
+          "nullable": true,
+          "name": "cultivation_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact YYYY-MM reporting period to filter.",
+          "nullable": true,
+          "name": "reporting_period",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact harvest batch identifier to filter.",
+          "nullable": true,
+          "name": "harvest_batch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact status to filter: \"FINAL\", \"CORRECTED\" or \"VOID\".",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest cultivation_report_version for each cultivation_report_id. Defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cultivation_reports": [
+              {
+                "cultivation_report_id": "CR-2026-09-0142",
+                "cultivation_report_version": 1,
+                "cultivator_license_id": "CUL-0142",
+                "reporting_period": "2026-09",
+                "harvest_batch_id": "HB-2026-0142",
+                "cultivar_name": "Riverbank Haze",
+                "harvest_date": "2026-09-08",
+                "wet_weight_grams": 18400.0,
+                "dry_weight_grams": 5120.0,
+                "destroyed_weight_grams": 0.0,
+                "status": "FINAL",
+                "supersedes_version": null,
+                "is_current": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "Invalid filter value",
+              "field": "reporting_period"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lab_results",
+      "goal": "Read held COA versions with nested panel evidence, currentness, identity-conflict and testing-age flags for recall citation.",
+      "behavior": "Pure read. Filters are exact; current_only defaults false; when true returns the highest coa_version per coa_id. Results are ordered by coa_id then coa_version ascending. Each item contains every stored wire field, including potency, pesticides, microbials and heavy_metals with detected arrays in sent order, plus is_current, identity_conflict, testing_expired and unknown_license_ids. testing_expired is true exactly when analysis_completed_at is strictly more than one calendar year before current_time in America/New_York; at exactly one year it is false. unknown_license_ids lists cultivator_license_id or lab_license_id not found in LicenseReference. Reads never alter stored values or flags. No pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact COA business ID to filter.",
+          "nullable": true,
+          "name": "coa_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact harvest batch identifier to filter.",
+          "nullable": true,
+          "name": "harvest_batch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact status to filter: \"FINAL\", \"CORRECTED\" or \"VOID\".",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest coa_version for each coa_id. Defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lab_results": [
+              {
+                "coa_id": "COA-2026-0142",
+                "coa_version": 1,
+                "sample_order_id": "SO-2026-0031",
+                "sample_order_version": 1,
+                "harvest_batch_id": "HB-2026-0142",
+                "cultivator_license_id": "CUL-0142",
+                "lab_license_id": "LAB-0087",
+                "accession_id": "AC-2026-0087",
+                "analysis_completed_at": "2026-09-18T19:40:00Z",
+                "overall_result": "PASS",
+                "potency": {
+                  "thca_percent": 22.4,
+                  "delta9_thc_percent": 0.8,
+                  "total_thc_percent": 20.4
+                },
+                "pesticides": {
+                  "status": "PASS",
+                  "detected_analytes": []
+                },
+                "microbials": {
+                  "status": "PASS",
+                  "detected_organisms": []
+                },
+                "heavy_metals": {
+                  "status": "PASS",
+                  "detected_metals": []
+                },
+                "moisture_percent": 10.8,
+                "water_activity": 0.55,
+                "status": "FINAL",
+                "supersedes_version": null,
+                "is_current": true,
+                "identity_conflict": false,
+                "testing_expired": false,
+                "unknown_license_ids": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "Invalid filter value",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_licenses",
+      "goal": "Read the four shared license and facility reference rows used to validate recall affected licenses and to discover recipient and facility IDs.",
+      "behavior": "Pure read. Returns the matching shared reference rows in fixed opening order CUL-0142, LAB-0087, TRA-0214, RET-0311. Filters are exact; omitted filters return all four. valid_until is a calendar date evaluated in America/New_York. No pagination and no writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact shared license ID to filter, such as \"CUL-0142\". Omitted returns every row.",
+          "nullable": true,
+          "name": "license_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact license type to filter: \"Marijuana Cultivator\", \"Independent Testing Laboratory\", \"Marijuana Transporter\" or \"Marijuana Retailer\". Omitted returns every row.",
+          "nullable": true,
+          "name": "license_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "licenses": [
+              {
+                "license_id": "CUL-0142",
+                "legal_name": "Pioneer Cultivation, LLC",
+                "facility_id": "FAC-CUL-0142",
+                "license_type": "Marijuana Cultivator",
+                "status": "ACTIVE",
+                "valid_until": "2027-03-31"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "Invalid filter value",
+              "field": "license_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_recall_notices",
+      "goal": "Read issued recall versions with exact filters, every wire field, local dispatch history and derived citation and hearing-eligibility flags.",
+      "behavior": "Pure read. Filters are exact; current_only defaults false; when true returns the highest recall_notice_version per recall_notice_id. Results are ordered by recall_notice_id then recall_notice_version ascending. Each item contains every stored wire field plus is_current, dispatched_to array of objects with recipient_license_id, status and dispatched_at in fixed recipient order CUL-0142 then RET-0311, cited_coa_is_current boolean, hearing_eligible_at and hearing_eligible. cited_coa_is_current is true exactly when coa_id and coa_version equal the highest coa_version held for that coa_id. hearing_eligible_at is effective_at plus 21 calendar days in America/New_York for the current version when status is FINAL or CORRECTED, and null for a VOID or superseded version; hearing_eligible is true only when that timestamp is non-null and current_time is strictly after it. Reads never change stored values or flags. No pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact recall notice business ID to filter.",
+          "nullable": true,
+          "name": "recall_notice_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact harvest batch identifier to filter.",
+          "nullable": true,
+          "name": "harvest_batch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact status to filter: \"FINAL\", \"CORRECTED\" or \"VOID\".",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest recall_notice_version for each recall_notice_id. Defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recall_notices": [
+              {
+                "recall_notice_id": "RC-2026-0007",
+                "recall_notice_version": 1,
+                "issuing_agency": "CommonwealthCannabisControl",
+                "affected_license_ids": [
+                  "CUL-0142",
+                  "RET-0311"
+                ],
+                "harvest_batch_id": "HB-2026-0142",
+                "coa_id": "COA-2026-0142",
+                "coa_version": 1,
+                "reason_code": "LABELING_ERROR",
+                "instructions": "QUARANTINE_AND_RETURN",
+                "issued_at": "2026-10-02T15:00:00Z",
+                "effective_at": "2026-10-02T15:00:00Z",
+                "status": "FINAL",
+                "supersedes_version": null,
+                "is_current": true,
+                "dispatched_to": [
+                  {
+                    "recipient_license_id": "CUL-0142",
+                    "status": "SENT",
+                    "dispatched_at": "2026-10-02T15:00:00Z"
+                  },
+                  {
+                    "recipient_license_id": "RET-0311",
+                    "status": "SENT",
+                    "dispatched_at": "2026-10-02T15:00:00Z"
+                  }
+                ],
+                "cited_coa_is_current": true,
+                "hearing_eligible_at": "2026-10-23T15:00:00Z",
+                "hearing_eligible": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "Invalid filter value",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sales_reports",
+      "goal": "Read received sales-report versions with exact filters, retaining every wire field and showing currentness.",
+      "behavior": "Pure read. Filters are exact; current_only defaults false; when true returns the highest sales_report_version per sales_report_id. Results are ordered by sales_report_id then sales_report_version ascending. Each item contains every stored wire field plus is_current boolean. No pagination and no writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact sales-report business ID to filter.",
+          "nullable": true,
+          "name": "sales_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact YYYY-MM reporting period to filter.",
+          "nullable": true,
+          "name": "reporting_period",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact status to filter: \"FINAL\", \"CORRECTED\" or \"VOID\".",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest sales_report_version for each sales_report_id. Defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sales_reports": [
+              {
+                "sales_report_id": "SR-2026-09-0311",
+                "sales_report_version": 1,
+                "retail_license_id": "RET-0311",
+                "reporting_period": "2026-09",
+                "gross_sales_usd": 184250.75,
+                "units_sold": 2140,
+                "recalled_units_quarantined": 0,
+                "status": "FINAL",
+                "supersedes_version": null,
+                "is_current": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "Invalid filter value",
+              "field": "reporting_period"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

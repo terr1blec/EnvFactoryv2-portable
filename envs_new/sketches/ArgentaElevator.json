@@ -1,0 +1,2249 @@
+{
+  "name": "ArgentaElevator",
+  "description": "Scale master and merchandiser console at the Argenta, Piatt County, Illinois country elevator: receives Hollis Farm delivery appointments, weighs inbound shelled corn and mints lots and samples, issues versioned scale tickets, orders official grading and laboratory analyses, releases lots to the Sangamon Feed Mill and settles with the grower.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "DeliveryAppointment",
+      "role": "The grower-owned delivery intent the elevator imports; the only record that authorizes an inbound weighing.",
+      "visibility": "indirect",
+      "lifecycle": "One row per version created only by import_delivery_appointment and never edited; the highest appointment_version is current. A current WITHDRAWN version blocks weigh_inbound_load while earlier versions stay readable. Read by list_delivery_appointments and consumed by weigh_inbound_load.",
+      "fields": [
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Grower-minted identity, e.g. APT-2026-0087; echoed verbatim."
+        },
+        {
+          "name": "appointment_version",
+          "type": "integer",
+          "description": "Version of this appointment, >= 1; highest received version is current."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Grower reference row; the only planted grower is GRW-0142 (Hollis Farm)."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Always 'YELLOW_CORN'."
+        },
+        {
+          "name": "estimated_bushels",
+          "type": "number",
+          "description": "Grower's estimate in US bushels; the weighed net_bushels may differ and that mismatch is not an error."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Always 'bu' (56 lb shelled corn)."
+        },
+        {
+          "name": "delivery_date",
+          "type": "string",
+          "description": "America/Chicago calendar date YYYY-MM-DD the grower intends to deliver."
+        },
+        {
+          "name": "window",
+          "type": "string",
+          "description": "'AM' or 'PM' delivery window on delivery_date."
+        },
+        {
+          "name": "truck_id",
+          "type": "string",
+          "description": "Grower truck identifier, e.g. TRK-HF-04."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'SCHEDULED' authorizes weighing; 'WITHDRAWN' removes the authorizing intent."
+        },
+        {
+          "name": "predecessor_appointment_version",
+          "type": "integer",
+          "description": "Immediately prior version; null only on version 1."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local receipt instant of this version, ISO 8601 with Z."
+        }
+      ]
+    },
+    {
+      "name": "Lot",
+      "role": "The binned physical parcel of shelled yellow corn that grading, lab testing, release and settlement trace to; owns the lot and sample identity every peer echoes.",
+      "visibility": "direct",
+      "lifecycle": "Created by weigh_inbound_load together with its bin, its sample and scale-ticket version 1. received_bushels is the lot's current non-VOID ticket version net_bushels (0 when that version is VOID); released_bushels is the sum of the current versions of its releases whose status is ISSUED or CORRECTED; remaining_bushels = received - released. Read by list_lots; consumed by export_lot_release, export_inspection_request and export_sample_order.",
+      "fields": [
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Elevator-minted LOT-2026-####; no peer mints a lot id."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "Owner of the grain, GRW-0142."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Always 'YELLOW_CORN'."
+        },
+        {
+          "name": "bin_id",
+          "type": "string",
+          "description": "Bin assigned at weighing: lowest-numbered of BIN-01..BIN-06 with available capacity for the load."
+        },
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "Elevator-minted SMP-2026-##### drawn from this lot; one sample serves both official grading and laboratory analysis."
+        },
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "The delivery appointment this load was weighed against."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "The scale ticket that recorded this lot."
+        },
+        {
+          "name": "weighed_at",
+          "type": "string",
+          "description": "Instant the load crossed the elevator scale; custody of the grain passed to the elevator then."
+        },
+        {
+          "name": "received_bushels",
+          "type": "number",
+          "description": "Derived: current non-VOID ticket net_bushels, 0 when the current ticket version is VOID."
+        },
+        {
+          "name": "released_bushels",
+          "type": "number",
+          "description": "Derived: bushels named by the current versions of releases that are not WITHDRAWN."
+        },
+        {
+          "name": "remaining_bushels",
+          "type": "number",
+          "description": "Derived: received_bushels minus released_bushels; the quantity available to release."
+        }
+      ]
+    },
+    {
+      "name": "ScaleTicket",
+      "role": "The elevator's authoritative record of settlement weight and moisture, and the instant custody passes to the elevator; versioned so a certificate can correct quality factors without rewriting scale facts.",
+      "visibility": "direct",
+      "lifecycle": "weigh_inbound_load creates version 1 unsent (sent_at null). revise_scale_ticket rewrites an unsent version in place when retiring it, or appends CORRECTED/VOID version N+1 to a sent version. export_scale_ticket sends the pending version and stamps sent_at. The highest version is current; a VOID version retires the ticket and zeroes the lot's received bushels. Read by list_scale_tickets and list_lots; consumed by export_settlement_statement.",
+      "fields": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Elevator-minted TKT-2026-####; identity shared by all versions."
+        },
+        {
+          "name": "ticket_version",
+          "type": "integer",
+          "description": "Version number, >= 1; highest is current."
+        },
+        {
+          "name": "appointment_id",
+          "type": "string",
+          "description": "Appointment the load was weighed against."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "GRW-0142."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot minted at this weighing."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Always 'YELLOW_CORN'."
+        },
+        {
+          "name": "gross_weight_lb",
+          "type": "integer",
+          "description": "Scale gross pounds; a scale fact never rewritten by a correction."
+        },
+        {
+          "name": "tare_weight_lb",
+          "type": "integer",
+          "description": "Scale tare pounds; a scale fact never rewritten by a correction."
+        },
+        {
+          "name": "net_weight_lb",
+          "type": "integer",
+          "description": "gross_weight_lb minus tare_weight_lb."
+        },
+        {
+          "name": "net_bushels",
+          "type": "number",
+          "description": "net_weight_lb / 56 rounded half-up to two decimals; test weight is never a divisor."
+        },
+        {
+          "name": "moisture_percent",
+          "type": "number",
+          "description": "Elevator's own receiving-meter moisture, 0-100 at one decimal; copied from the certifying certificate on a CORRECTED version."
+        },
+        {
+          "name": "test_weight_lb_bu",
+          "type": "number",
+          "description": "Elevator's own test weight at one decimal; copied from the certifying certificate on a CORRECTED version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'FINAL' | 'CORRECTED' | 'VOID'; VOID retires the ticket."
+        },
+        {
+          "name": "predecessor_ticket_version",
+          "type": "integer",
+          "description": "Immediately prior version; null only on version 1."
+        },
+        {
+          "name": "weighed_at",
+          "type": "string",
+          "description": "Instant of weighing, preserved unchanged on every CORRECTED and VOID version."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Local instant this version was exported to HollisFarm; null while the version is an unsent draft."
+        },
+        {
+          "name": "correction_basis_certificate_id",
+          "type": "string",
+          "description": "Local: the received certificate whose values a CORRECTED version copied; null otherwise."
+        },
+        {
+          "name": "correction_basis_certificate_version",
+          "type": "integer",
+          "description": "Local: version of the basis certificate."
+        }
+      ]
+    },
+    {
+      "name": "InspectionRequest",
+      "role": "The elevator's request that Prairie Grain Inspection grade the lot's sample, naming the official factors wanted and carrying the withdrawal instruction.",
+      "visibility": "direct",
+      "lifecycle": "Opened (version 1, SUBMITTED) and sent by export_inspection_request; withdrawn by a later version sent by the same tool. Highest version is current. Read by list_inspection_requests; import_inspection_certificate validates the request/sample/lot triple against it.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Elevator-minted GIR-2026-####; shared by all versions."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Version number, >= 1; highest is current."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot being graded."
+        },
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "The lot's sample sent for grading."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Always 'YELLOW_CORN'."
+        },
+        {
+          "name": "requested_tests",
+          "type": "array",
+          "description": "Non-empty subset of 'MOISTURE', 'TEST_WEIGHT', 'DAMAGED_KERNELS', 'FOREIGN_MATERIAL'."
+        },
+        {
+          "name": "elevator_site_id",
+          "type": "string",
+          "description": "Always 'ELEV-IL-0142'."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Instant the request was submitted; preserved across withdrawal versions."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'SUBMITTED' | 'WITHDRAWN'."
+        },
+        {
+          "name": "predecessor_request_version",
+          "type": "integer",
+          "description": "Immediately prior version; null only on version 1."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Local instant this version was exported."
+        }
+      ]
+    },
+    {
+      "name": "InspectionCertificate",
+      "role": "Prairie Grain Inspection's official grading of one sample; the sole grounded basis for a CORRECTED ticket version and required evidence for releasing the lot.",
+      "visibility": "indirect",
+      "lifecycle": "Rows created only by import_inspection_certificate; highest certificate_version is current; a CORRECTED version supersedes and repeats issued_at; a VOID version retires the grading. Read by list_inspection_certificates; consumed by revise_scale_ticket and export_lot_release.",
+      "fields": [
+        {
+          "name": "certificate_id",
+          "type": "string",
+          "description": "Inspectorate-minted OGC-2026-####; grades exactly one sample for its whole life."
+        },
+        {
+          "name": "certificate_version",
+          "type": "integer",
+          "description": "Version number, >= 1; highest received is current."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "The inspection request graded; must exist locally with matching sample and lot."
+        },
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "Sample graded; must equal the request's sample."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot the sample came from."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Always 'YELLOW_CORN'."
+        },
+        {
+          "name": "official_grade",
+          "type": "string",
+          "description": "'U.S. NO. 1 YELLOW CORN' | 'U.S. NO. 2 YELLOW CORN' | 'U.S. NO. 3 YELLOW CORN' | 'U.S. SAMPLE GRADE'; stored and echoed, never re-derived."
+        },
+        {
+          "name": "moisture_percent",
+          "type": "number",
+          "description": "Official moisture, 0-100 at one decimal."
+        },
+        {
+          "name": "test_weight_lb_bu",
+          "type": "number",
+          "description": "Official test weight, lb/bu at one decimal."
+        },
+        {
+          "name": "damaged_kernels_percent",
+          "type": "number",
+          "description": "Official damaged kernels, 0-100 at one decimal."
+        },
+        {
+          "name": "foreign_material_percent",
+          "type": "number",
+          "description": "Official foreign material, 0-100 at one decimal."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'FINAL' | 'CORRECTED' | 'VOID'; VOID retires the grading."
+        },
+        {
+          "name": "predecessor_certificate_version",
+          "type": "integer",
+          "description": "Immediately prior version; null only on version 1."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Instant grading was performed; identical on every CORRECTED version."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local instant this version was imported."
+        }
+      ]
+    },
+    {
+      "name": "SampleOrder",
+      "role": "The elevator's order asking CornBelt Laboratory to analyze the lot's sample for named analytes.",
+      "visibility": "direct",
+      "lifecycle": "Opened (version 1, SUBMITTED) and sent by export_sample_order; withdrawn by a later version sent by the same tool. Highest version is current. Read by list_sample_orders; import_lab_result validates against it.",
+      "fields": [
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Elevator-minted LSO-2026-####; shared by all versions and by every analyte result."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Version number, >= 1; highest is current."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot the sample came from."
+        },
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "The lot's sample sent to the laboratory."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Always 'YELLOW_CORN'."
+        },
+        {
+          "name": "analyses",
+          "type": "array",
+          "description": "Non-empty subset of 'AFLATOXIN_PPB', 'VOMITOXIN_PPM', 'PROTEIN_PCT'."
+        },
+        {
+          "name": "sampled_at",
+          "type": "string",
+          "description": "Instant the sample was drawn; at or after the lot's weighed_at and not later than current_time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'SUBMITTED' | 'WITHDRAWN'."
+        },
+        {
+          "name": "predecessor_sample_order_version",
+          "type": "integer",
+          "description": "Immediately prior version; null only on version 1."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Local instant this version was exported."
+        }
+      ]
+    },
+    {
+      "name": "LabResult",
+      "role": "CornBelt Laboratory's one-analyte result per record; the aflatoxin result is the evidence a lot release must cite.",
+      "visibility": "indirect",
+      "lifecycle": "Rows created only by import_lab_result; highest result_version per result_id is current; a CORRECTED version supersedes; a VOID version retires the result. Read by list_lab_results; consumed by export_lot_release.",
+      "fields": [
+        {
+          "name": "result_id",
+          "type": "string",
+          "description": "Laboratory-minted LAB-2026-####; covers exactly one analyte."
+        },
+        {
+          "name": "result_version",
+          "type": "integer",
+          "description": "Version number, >= 1; highest received is current."
+        },
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Sample order analysed; must exist locally with matching sample and lot."
+        },
+        {
+          "name": "sample_id",
+          "type": "string",
+          "description": "Sample analysed."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot the sample came from."
+        },
+        {
+          "name": "analyte",
+          "type": "string",
+          "description": "'AFLATOXIN_PPB' | 'VOMITOXIN_PPM' | 'PROTEIN_PCT'."
+        },
+        {
+          "name": "value",
+          "type": "number",
+          "description": "Measured value in the analyte's unit."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "'ppb' for AFLATOXIN_PPB, 'ppm' for VOMITOXIN_PPM, '%' for PROTEIN_PCT; any other pairing is refused."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "description": "'HPLC' | 'ELISA' | 'NIR'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'FINAL' | 'CORRECTED' | 'VOID'; VOID retires the result."
+        },
+        {
+          "name": "predecessor_result_version",
+          "type": "integer",
+          "description": "Immediately prior version; null only on version 1."
+        },
+        {
+          "name": "reported_at",
+          "type": "string",
+          "description": "Instant this version was reported (per version, not preserved across corrections)."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local instant this version was imported."
+        }
+      ]
+    },
+    {
+      "name": "LotRelease",
+      "role": "The elevator's versioned authorization to ship a quantity of the lot to Sangamon Feed Mill, naming the exact certificate and aflatoxin result versions relied on.",
+      "visibility": "direct",
+      "lifecycle": "Issued, corrected and withdrawn (then sent) by export_lot_release; the highest release_version is current. A WITHDRAWN current version returns its bushels to the lot balance; a superseded version authorizes nothing and any acceptance naming it is stale. Read by list_lot_releases; import_receipt_acceptance validates against it.",
+      "fields": [
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Elevator-minted REL-2026-####; shared by all versions."
+        },
+        {
+          "name": "release_version",
+          "type": "integer",
+          "description": "Version number, >= 1; highest is current."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot being shipped."
+        },
+        {
+          "name": "commodity",
+          "type": "string",
+          "description": "Always 'YELLOW_CORN'."
+        },
+        {
+          "name": "bushels",
+          "type": "number",
+          "description": "Bushels authorized for this release; may be less than the lot balance."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Always 'bu'."
+        },
+        {
+          "name": "moisture_percent",
+          "type": "number",
+          "description": "Echo of the cited certificate version's official moisture."
+        },
+        {
+          "name": "official_certificate_id",
+          "type": "string",
+          "description": "Certificate relied on; its current version must not be VOID at issue time."
+        },
+        {
+          "name": "official_certificate_version",
+          "type": "integer",
+          "description": "Exact certificate version relied on."
+        },
+        {
+          "name": "aflatoxin_result_id",
+          "type": "string",
+          "description": "AFLATOXIN_PPB result relied on."
+        },
+        {
+          "name": "aflatoxin_ppb",
+          "type": "number",
+          "description": "Value of that aflatoxin result in ppb, echoed."
+        },
+        {
+          "name": "ship_date",
+          "type": "string",
+          "description": "America/Chicago calendar date YYYY-MM-DD the lot ships."
+        },
+        {
+          "name": "transport_mode",
+          "type": "string",
+          "description": "'ELEVATOR_TRUCK' | 'GROWER_TRUCK' | 'COMMON_CARRIER'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'ISSUED' | 'CORRECTED' | 'WITHDRAWN'."
+        },
+        {
+          "name": "predecessor_release_version",
+          "type": "integer",
+          "description": "Immediately prior version; null only on version 1."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Local instant this version was exported."
+        }
+      ]
+    },
+    {
+      "name": "ReceiptAcceptance",
+      "role": "Sangamon Feed Mill's versioned inbound receipt decision naming one release version; the instant custody leaves the elevator.",
+      "visibility": "indirect",
+      "lifecycle": "Rows created only by import_receipt_acceptance; highest acceptance_version per acceptance_id is current. Read inside list_lot_releases under the release version it names; it determines the lot's mill-custody bushels and marks a release version stale once a newer release version is exported.",
+      "fields": [
+        {
+          "name": "acceptance_id",
+          "type": "string",
+          "description": "Mill-minted ACC-2026-####; shared by all versions."
+        },
+        {
+          "name": "acceptance_version",
+          "type": "integer",
+          "description": "Version number, >= 1; highest received is current."
+        },
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Release received against."
+        },
+        {
+          "name": "release_version",
+          "type": "integer",
+          "description": "Exact release version authorized; an acceptance naming another version does not apply."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Lot received; must equal the named release version's lot."
+        },
+        {
+          "name": "received_bushels",
+          "type": "number",
+          "description": "Mill's own intake measure; a variance against the release is retained and never written back."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Always 'bu'."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "'ACCEPTED' | 'DOWNGRADED' | 'REJECTED'."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "null exactly when decision is ACCEPTED; otherwise one of 'MOISTURE', 'AFLATOXIN', 'DAMAGE', 'WEIGHT_SHORT'."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Instant custody passed to the mill; at or after the release version was exported and not later than current_time."
+        },
+        {
+          "name": "predecessor_acceptance_version",
+          "type": "integer",
+          "description": "Immediately prior version; null only on version 1."
+        }
+      ]
+    },
+    {
+      "name": "SettlementStatement",
+      "role": "The elevator's versioned payment obligation to the grower, naming the exact scale-ticket version paid; all amounts derive from that ticket.",
+      "visibility": "direct",
+      "lifecycle": "Issued, corrected and voided (then sent) by export_settlement_statement; the highest settlement_version is current and only one non-VOID statement may exist per ticket_id. A VOID version retires the payment and frees the ticket for a new statement. Read by list_settlements, where a statement is flagged non-current when its cited ticket version is no longer the ticket's current version or is VOID.",
+      "fields": [
+        {
+          "name": "settlement_id",
+          "type": "string",
+          "description": "Elevator-minted SET-2026-####; shared by all versions."
+        },
+        {
+          "name": "settlement_version",
+          "type": "integer",
+          "description": "Version number, >= 1; highest is current."
+        },
+        {
+          "name": "grower_id",
+          "type": "string",
+          "description": "GRW-0142, taken from the ticket."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Scale ticket paid."
+        },
+        {
+          "name": "ticket_version",
+          "type": "integer",
+          "description": "Exact ticket version relied on; the current non-VOID version at issue time."
+        },
+        {
+          "name": "net_bushels",
+          "type": "number",
+          "description": "Copied from the cited ticket version."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Always 'bu'."
+        },
+        {
+          "name": "price_per_bushel",
+          "type": "number",
+          "description": "USD per bushel copied from the elevator's posted price for YELLOW_CORN (4.12); never caller supplied."
+        },
+        {
+          "name": "gross_amount",
+          "type": "number",
+          "description": "round(net_bushels x price_per_bushel, 2) half-up."
+        },
+        {
+          "name": "drying_charge",
+          "type": "number",
+          "description": "round(net_bushels x 0.075 x max(0, ticket moisture_percent - 15.0), 2) half-up: 7.5 cents per bushel per point above the 15.0% base."
+        },
+        {
+          "name": "net_amount",
+          "type": "number",
+          "description": "gross_amount minus drying_charge."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always 'USD'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "'FINAL' | 'CORRECTED' | 'VOID'; VOID retires the payment."
+        },
+        {
+          "name": "predecessor_settlement_version",
+          "type": "integer",
+          "description": "Immediately prior version; null only on version 1."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Instant this version was issued (per version)."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "Local instant this version was exported."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_inspection_request",
+      "goal": "Open or withdraw the elevator's official-grading request for a lot's sample and send it to Prairie Grain Inspection on the declared inspection_request handoff.",
+      "behavior": "New request (request_id omitted): requires lot_id and a non-empty requested_tests array of 'MOISTURE', 'TEST_WEIGHT', 'DAMAGED_KERNELS', 'FOREIGN_MATERIAL' (VALIDATION_ERROR on requested_tests when empty or unknown); mints request_id (GIR-2026-####), sets request_version 1, predecessor null, sample_id and commodity from the lot, elevator_site_id 'ELEV-IL-0142', submitted_at = current_time, status 'SUBMITTED'; stores sent_at and returns the wire payload. Neither the lot may be unknown (NOT_FOUND) nor status 'WITHDRAWN' supplied for a new request (VALIDATION_ERROR on status). Withdrawal (request_id supplied with status 'WITHDRAWN'): requires the current version status 'SUBMITTED' (CONFLICT otherwise); appends version N+1 with the same lot_id, sample_id, commodity, requested_tests and submitted_at, predecessor N, status 'WITHDRAWN'; sends and returns it. Supplying request_id with status 'SUBMITTED' is refused (VALIDATION_ERROR): open a new request with lot_id instead.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Omit to open a new request; supply a held request id such as 'GIR-2026-0219' to withdraw it.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Lot whose sample is graded; required when opening.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of 'MOISTURE', 'TEST_WEIGHT', 'DAMAGED_KERNELS', 'FOREIGN_MATERIAL'; required when opening.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "requested_tests",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "'SUBMITTED' for a new request (default); 'WITHDRAWN' to withdraw the named request.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_id": "GIR-2026-0219",
+            "request_version": 1,
+            "lot_id": "LOT-2026-0451",
+            "sample_id": "SMP-2026-00714",
+            "commodity": "YELLOW_CORN",
+            "requested_tests": [
+              "MOISTURE",
+              "TEST_WEIGHT",
+              "DAMAGED_KERNELS",
+              "FOREIGN_MATERIAL"
+            ],
+            "elevator_site_id": "ELEV-IL-0142",
+            "submitted_at": "2026-10-06T16:05:00Z",
+            "status": "SUBMITTED",
+            "predecessor_request_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "requested_tests must contain at least one of MOISTURE, TEST_WEIGHT, DAMAGED_KERNELS, FOREIGN_MATERIAL.",
+              "field": "requested_tests"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_lot_release",
+      "goal": "Issue, correct or withdraw the elevator's authorization to ship lot bushels to Sangamon Feed Mill, citing the exact certificate and aflatoxin evidence versions, and send it on the declared lot_release handoff.",
+      "behavior": "Issue (release_id omitted, lot_id/bushels/ship_date/transport_mode supplied): requires the lot (NOT_FOUND); a held inspection certificate for the lot whose current version status is 'FINAL' or 'CORRECTED' (CONFLICT NO_CERTIFICATE when absent or VOID); a held AFLATOXIN_PPB lab result for the lot's sample whose current version is not VOID (CONFLICT NO_AFLATOXIN); bushels > 0 and no greater than the lot's remaining_bushels (VALIDATION_ERROR on bushels); ship_date a real YYYY-MM-DD date; transport_mode 'ELEVATOR_TRUCK'|'GROWER_TRUCK'|'COMMON_CARRIER'. Mints release_id (REL-2026-####), sets release_version 1, predecessor null, official_certificate_id/version and aflatoxin_result_id/aflatoxin_ppb from those current evidence versions and moisture_percent from the cited certificate version, stores sent_at, returns the wire payload. Correct (release_id with status 'CORRECTED'): requires the current version not to be WITHDRAWN; appends version N+1 with predecessor N, the supplied bushels/ship_date/transport_mode or the prior values when omitted, and freshly re-cited current certificate and aflatoxin versions; the balance check applies to the new bushels. Withdraw (release_id with status 'WITHDRAWN'): appends version N+1 carrying the prior values and citations with status WITHDRAWN; its bushels return to the balance. Superseded versions no longer authorize anything and any acceptance naming them is stale.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Omit to issue a new release; supply a held release id such as 'REL-2026-0078' to correct or withdraw it.",
+          "nullable": true,
+          "name": "release_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Lot to ship; required when issuing.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Bushels authorized, greater than 0 and no more than the lot's remaining balance; required when issuing, defaults to the prior value when correcting.",
+          "nullable": true,
+          "name": "bushels",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago calendar date YYYY-MM-DD; required when issuing.",
+          "nullable": true,
+          "name": "ship_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "'ELEVATOR_TRUCK', 'GROWER_TRUCK' or 'COMMON_CARRIER'; required when issuing.",
+          "nullable": true,
+          "name": "transport_mode",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "'ISSUED' for a new release (default), 'CORRECTED' or 'WITHDRAWN' for the named release_id.",
+          "enum": [
+            "ISSUED",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release_id": "REL-2026-0078",
+            "release_version": 1,
+            "lot_id": "LOT-2026-0451",
+            "commodity": "YELLOW_CORN",
+            "bushels": 1200.0,
+            "unit": "bu",
+            "moisture_percent": 15.6,
+            "official_certificate_id": "OGC-2026-0219",
+            "official_certificate_version": 1,
+            "aflatoxin_result_id": "LAB-2026-0588",
+            "aflatoxin_ppb": 3.2,
+            "ship_date": "2026-10-09",
+            "transport_mode": "ELEVATOR_TRUCK",
+            "status": "ISSUED",
+            "predecessor_release_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "bushels 1500.0 exceeds the lot's remaining balance of 241.07 bu.",
+              "field": "bushels"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_sample_order",
+      "goal": "Open or withdraw the elevator's laboratory sample order for a lot's sample and send it to CornBelt Laboratory on the declared sample_order handoff.",
+      "behavior": "New order (sample_order_id omitted): requires lot_id, a non-empty analyses array of 'AFLATOXIN_PPB', 'VOMITOXIN_PPM', 'PROTEIN_PCT' (VALIDATION_ERROR when empty or unknown) and sampled_at, which must be at or after the lot's weighed_at and not later than current_time (VALIDATION_ERROR on sampled_at). Mints sample_order_id (LSO-2026-####), sets sample_order_version 1, predecessor null, sample_id and commodity from the lot, status 'SUBMITTED'; stores sent_at and returns the wire payload. Withdrawal (sample_order_id with status 'WITHDRAWN'): requires the current version status 'SUBMITTED' (CONFLICT otherwise); appends version N+1 with the same lot_id, sample_id, commodity, analyses and sampled_at, predecessor N, status 'WITHDRAWN'; sends and returns it. Unknown lot is NOT_FOUND; supplying sample_order_id with status 'SUBMITTED' is refused (VALIDATION_ERROR).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Omit to open a new order; supply a held order id such as 'LSO-2026-0341' to withdraw it.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Lot whose sample is analysed; required when opening.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Non-empty array of 'AFLATOXIN_PPB', 'VOMITOXIN_PPM', 'PROTEIN_PCT'; required when opening.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "analyses",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant the sample was drawn; required when opening and not before the lot's weighing.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "sampled_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "'SUBMITTED' for a new order (default); 'WITHDRAWN' to withdraw the named order.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_order_id": "LSO-2026-0341",
+            "sample_order_version": 1,
+            "lot_id": "LOT-2026-0451",
+            "sample_id": "SMP-2026-00714",
+            "commodity": "YELLOW_CORN",
+            "analyses": [
+              "AFLATOXIN_PPB",
+              "VOMITOXIN_PPM"
+            ],
+            "sampled_at": "2026-10-06T16:10:00Z",
+            "status": "SUBMITTED",
+            "predecessor_sample_order_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "sampled_at 2026-10-06T13:00:00Z precedes the lot's weighing at 2026-10-06T14:22:00Z.",
+              "field": "sampled_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_scale_ticket",
+      "goal": "Send the elevator's pending scale-ticket version to HollisFarm on the declared scale_ticket handoff; the grower's import_scale_ticket consumes the payload keys exactly.",
+      "behavior": "Sends the current version of the ticket, which must not already have been exported (CONFLICT NOTHING_TO_SEND when sent_at is set; NOT_FOUND when the ticket is unknown). Status FINAL, CORRECTED and VOID versions all travel the same way. Stamps sent_at = current_time and returns exactly the eleven wire keys, with no additional fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Scale ticket whose current unsent version is to be sent, e.g. 'TKT-2026-0412'.",
+          "name": "ticket_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket_id": "TKT-2026-0412",
+            "ticket_version": 1,
+            "appointment_id": "APT-2026-0087",
+            "grower_id": "GRW-0142",
+            "lot_id": "LOT-2026-0451",
+            "commodity": "YELLOW_CORN",
+            "gross_weight_lb": 112840,
+            "tare_weight_lb": 32140,
+            "net_weight_lb": 80700,
+            "net_bushels": 1441.07,
+            "moisture_percent": 15.8,
+            "test_weight_lb_bu": 56.4,
+            "status": "FINAL",
+            "predecessor_ticket_version": null,
+            "weighed_at": "2026-10-06T14:22:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONFLICT",
+              "message": "Ticket TKT-2026-0412 version 1 has already been exported; revise the ticket instead.",
+              "field": "ticket_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_settlement_statement",
+      "goal": "Issue, correct or void the elevator's payment statement for a scale ticket, with all amounts derived from that ticket and the elevator's posted price and drying schedule, and send it on the declared settlement_statement handoff.",
+      "behavior": "Issue (ticket_id supplied, settlement_id omitted, status 'FINAL' or omitted): requires the ticket (NOT_FOUND), its current version not VOID (CONFLICT TICKET_VOID) and no existing non-VOID settlement for that ticket_id (CONFLICT ALREADY_SETTLED); mints settlement_id (SET-2026-####), sets settlement_version 1, predecessor null and cites the ticket's current version. Correct (settlement_id with status 'CORRECTED'): requires the current settlement version not VOID and the ticket's current version not VOID; appends version N+1 citing the ticket's current version and recomputing all amounts. Void (settlement_id with status 'VOID'): appends version N+1 keeping the current version's ticket_id, ticket_version and amounts, retiring the payment and freeing the ticket for a new statement. Amounts are always derived, never caller supplied: net_bushels equals the cited ticket version's net_bushels; price_per_bushel is the posted YELLOW_CORN price 4.12 USD/bu; gross_amount = round(net_bushels x price_per_bushel, 2) half-up; drying_charge = round(net_bushels x 0.075 x max(0, cited ticket moisture_percent - 15.0), 2) half-up (7.5 cents per bushel per point above the 15.0% base, charged on delivered bushels); net_amount = gross_amount - drying_charge; currency 'USD'; issued_at = current_time. Stores sent_at and returns the wire payload.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Scale ticket to pay; required when issuing a new statement.",
+          "nullable": true,
+          "name": "ticket_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Held statement to correct or void, e.g. 'SET-2026-0311'; omit when issuing.",
+          "nullable": true,
+          "name": "settlement_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "'FINAL' for a new statement (default), 'CORRECTED' or 'VOID' for the named settlement_id.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_id": "SET-2026-0311",
+            "settlement_version": 1,
+            "grower_id": "GRW-0142",
+            "ticket_id": "TKT-2026-0412",
+            "ticket_version": 1,
+            "net_bushels": 1441.07,
+            "unit": "bu",
+            "price_per_bushel": 4.12,
+            "gross_amount": 5937.21,
+            "drying_charge": 86.46,
+            "net_amount": 5850.75,
+            "currency": "USD",
+            "status": "FINAL",
+            "predecessor_settlement_version": null,
+            "issued_at": "2026-10-12T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONFLICT",
+              "message": "Ticket TKT-2026-0412 is VOID at version 3 and cannot be settled; void the existing statement instead.",
+              "field": "ticket_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_appointment",
+      "goal": "Receive a versioned Hollis Farm delivery appointment exactly as the grower exported it so the elevator holds the current authorizing intent; weigh_inbound_load consumes the current version and list_delivery_appointments reads it back.",
+      "behavior": "Stores one row per appointment_version keyed by appointment_id. If no version of this appointment_id is held, appointment_version must be 1 and predecessor_appointment_version null; otherwise appointment_version must equal the highest held version + 1 and predecessor must equal that highest version, else CONFLICT. grower_id must be GRW-0142, commodity 'YELLOW_CORN', unit 'bu', window 'AM'|'PM', status 'SCHEDULED'|'WITHDRAWN', delivery_date a real YYYY-MM-DD America/Chicago date, estimated_bushels > 0. An exact duplicate (same identity and every value) or a re-sent existing version with any different value is refused as DUPLICATE_IMPORT with no write. Sets received_at = current_time and returns the stored version with is_current true when it is the highest version. A current WITHDRAWN version blocks weighing; earlier versions stay readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Grower-minted appointment identity, e.g. 'APT-2026-0087'.",
+          "name": "appointment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version being delivered; 1 for a new appointment_id, else highest held + 1.",
+          "name": "appointment_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Grower reference id; the held grower is 'GRW-0142'.",
+          "name": "grower_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be 'YELLOW_CORN'.",
+          "name": "commodity",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Grower's estimate in US bushels, greater than 0; not a gate on the weighed quantity.",
+          "name": "estimated_bushels",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be 'bu'.",
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago calendar date the grower intends to deliver, YYYY-MM-DD.",
+          "name": "delivery_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'AM' or 'PM' delivery window on delivery_date.",
+          "name": "window",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Grower truck identifier, e.g. 'TRK-HF-04'.",
+          "name": "truck_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'SCHEDULED' authorizes weighing; 'WITHDRAWN' removes the authorizing intent.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version; null only on version 1.",
+          "nullable": true,
+          "name": "predecessor_appointment_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_id": "APT-2026-0087",
+            "appointment_version": 1,
+            "grower_id": "GRW-0142",
+            "commodity": "YELLOW_CORN",
+            "estimated_bushels": 980.0,
+            "unit": "bu",
+            "delivery_date": "2026-10-06",
+            "window": "AM",
+            "truck_id": "TRK-HF-04",
+            "status": "SCHEDULED",
+            "predecessor_appointment_version": null,
+            "received_at": "2026-10-05T12:40:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONFLICT",
+              "message": "appointment_version 3 does not follow held version 1; predecessor_appointment_version must be 1.",
+              "field": "appointment_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_inspection_certificate",
+      "goal": "File Prairie Grain Inspection's official grading of the elevator's sample so it can ground a corrected ticket version and be cited by a lot release; list_inspection_certificates reads it back.",
+      "behavior": "Stores one row per certificate_version keyed by certificate_id after validating the request/sample/lot triple against a held inspection request (NOT_FOUND otherwise) and that the certificate's sample_id and lot_id equal that request's. Version rules as usual: with no held version, certificate_version must be 1 and predecessor null; otherwise version = highest + 1 and predecessor = highest (CONFLICT). One certificate_id grades one sample: a version whose sample_id differs from earlier versions of the same certificate_id is refused CONFLICT. issued_at must equal the issued_at of version 1 exactly (VALIDATION_ERROR on issued_at), must not precede the request's submitted_at and must not be later than current_time. official_grade is closed to the four U.S. grade strings; moisture_percent, damaged_kernels_percent and foreign_material_percent are 0-100 at one decimal; test_weight_lb_bu is lb/bu at one decimal. A current version whose status is FINAL or CORRECTED is usable evidence; VOID retires the grading. Exact duplicate refused as DUPLICATE_IMPORT with no write. Sets received_at = current_time.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inspectorate-minted certificate identity, e.g. 'OGC-2026-0219'.",
+          "name": "certificate_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version being delivered; 1 for a new certificate_id, else highest held + 1.",
+          "name": "certificate_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The held inspection request graded.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sample graded; must equal that request's sample.",
+          "name": "sample_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lot the sample came from; must equal that request's lot.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be 'YELLOW_CORN'.",
+          "name": "commodity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'U.S. NO. 1 YELLOW CORN', 'U.S. NO. 2 YELLOW CORN', 'U.S. NO. 3 YELLOW CORN' or 'U.S. SAMPLE GRADE'.",
+          "name": "official_grade",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Official moisture, 0-100 with one decimal.",
+          "name": "moisture_percent",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Official test weight in lb/bu with one decimal.",
+          "name": "test_weight_lb_bu",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Official damaged kernels, 0-100 with one decimal.",
+          "name": "damaged_kernels_percent",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Official foreign material, 0-100 with one decimal.",
+          "name": "foreign_material_percent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'FINAL', 'CORRECTED' or 'VOID'; VOID retires the grading.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version; null only on version 1.",
+          "nullable": true,
+          "name": "predecessor_certificate_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant grading was performed; identical on every version.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificate_id": "OGC-2026-0219",
+            "certificate_version": 1,
+            "request_id": "GIR-2026-0219",
+            "sample_id": "SMP-2026-00714",
+            "lot_id": "LOT-2026-0451",
+            "commodity": "YELLOW_CORN",
+            "official_grade": "U.S. NO. 2 YELLOW CORN",
+            "moisture_percent": 15.6,
+            "test_weight_lb_bu": 56.4,
+            "damaged_kernels_percent": 2.8,
+            "foreign_material_percent": 0.9,
+            "status": "FINAL",
+            "predecessor_certificate_version": null,
+            "issued_at": "2026-10-07T13:30:00Z",
+            "received_at": "2026-10-07T14:02:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "issued_at must equal the instant recorded on certificate version 1.",
+              "field": "issued_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_lab_result",
+      "goal": "File one CornBelt Laboratory analyte result per record so the aflatoxin evidence exists for a lot release; list_lab_results reads results back with full history.",
+      "behavior": "Stores one row per result_version keyed by result_id. Requires a held sample_order_id whose sample_id and lot_id match the payload (NOT_FOUND/ VALIDATION_ERROR on sample_order_id). unit must match analyte: 'ppb' for AFLATOXIN_PPB, 'ppm' for VOMITOXIN_PPM, '%' for PROTEIN_PCT, else VALIDATION_ERROR on unit. method is 'HPLC'|'ELISA'|'NIR'. Version rules as usual (CONFLICT). reported_at is per version, must not precede the sample order's sampled_at and not be later than current_time. A two-analyte order yields two result_ids sharing sample_order_id; this tool accepts each separately. A current version whose status is FINAL or CORRECTED is usable evidence; VOID retires it. Exact duplicate refused as DUPLICATE_IMPORT with no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Laboratory-minted result identity, e.g. 'LAB-2026-0588'.",
+          "name": "result_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version being delivered; 1 for a new result_id, else highest held + 1.",
+          "name": "result_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The held sample order analysed.",
+          "name": "sample_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sample analysed; must equal the order's sample.",
+          "name": "sample_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lot the sample came from; must equal the order's lot.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'AFLATOXIN_PPB', 'VOMITOXIN_PPM' or 'PROTEIN_PCT'.",
+          "name": "analyte",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Measured value in the analyte's unit, zero or greater.",
+          "name": "value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'ppb', 'ppm' or '%', fixed by the analyte.",
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'HPLC', 'ELISA' or 'NIR'.",
+          "name": "method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'FINAL', 'CORRECTED' or 'VOID'; VOID retires the result.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version; null only on version 1.",
+          "nullable": true,
+          "name": "predecessor_result_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant this version was reported.",
+          "format": "date-time",
+          "name": "reported_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_id": "LAB-2026-0588",
+            "result_version": 1,
+            "sample_order_id": "LSO-2026-0341",
+            "sample_id": "SMP-2026-00714",
+            "lot_id": "LOT-2026-0451",
+            "analyte": "AFLATOXIN_PPB",
+            "value": 3.2,
+            "unit": "ppb",
+            "method": "HPLC",
+            "status": "FINAL",
+            "predecessor_result_version": null,
+            "reported_at": "2026-10-07T15:05:00Z",
+            "received_at": "2026-10-07T15:20:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "unit 'ppm' is not valid for analyte AFLATOXIN_PPB; use 'ppb'.",
+              "field": "unit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_receipt_acceptance",
+      "goal": "Record the Sangamon Feed Mill's receipt decision for one release version, which is the instant custody leaves the elevator; list_lot_releases shows it under that release version.",
+      "behavior": "Stores one row per acceptance_version keyed by acceptance_id. The named release_id must be held and that exact release_version must already have been exported (sent_at set) with a matching lot_id, else VALIDATION_ERROR on release_version. reason_code must be null exactly when decision is 'ACCEPTED' and non-null ('MOISTURE'|'AFLATOXIN'|'DAMAGE'|'WEIGHT_SHORT') otherwise, else VALIDATION_ERROR on reason_code. received_bushels > 0, unit 'bu'. received_at must be at or after the instant that release version was exported and not later than current_time. Version rules as usual per acceptance_id (CONFLICT). Exact duplicate refused as DUPLICATE_IMPORT with no write. Received bushels are stored as the mill's own measure; any variance against the release is never written back to the release or the ticket.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mill-minted acceptance identity, e.g. 'ACC-2026-0064'.",
+          "name": "acceptance_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version being delivered; 1 for a new acceptance_id, else highest held + 1.",
+          "name": "acceptance_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Release received against.",
+          "name": "release_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact exported release version authorized.",
+          "name": "release_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lot received; must equal that release version's lot.",
+          "name": "lot_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Mill's intake bushels, greater than 0.",
+          "name": "received_bushels",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be 'bu'.",
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'ACCEPTED', 'DOWNGRADED' or 'REJECTED'.",
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null exactly when decision is 'ACCEPTED'; otherwise 'MOISTURE', 'AFLATOXIN', 'DAMAGE' or 'WEIGHT_SHORT'.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant custody passed to the mill.",
+          "format": "date-time",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version; null only on version 1.",
+          "nullable": true,
+          "name": "predecessor_acceptance_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance_id": "ACC-2026-0064",
+            "acceptance_version": 1,
+            "release_id": "REL-2026-0078",
+            "release_version": 1,
+            "lot_id": "LOT-2026-0451",
+            "received_bushels": 1200.0,
+            "unit": "bu",
+            "decision": "ACCEPTED",
+            "reason_code": null,
+            "received_at": "2026-10-09T18:40:00Z",
+            "predecessor_acceptance_version": null,
+            "received_at_local": "2026-10-09T18:55:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "reason_code must be non-null when decision is DOWNGRADED.",
+              "field": "reason_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_appointments",
+      "goal": "Discover and read back every received delivery-appointment version with all wire values so the operator can pick an appointment to weigh or see a withdrawal.",
+      "behavior": "Pure read. Returns every stored version matching the supplied filters, ordered by appointment_id then appointment_version, with no pagination. Each row carries all wire fields plus received_at and is_current (true for the highest version of that appointment_id). An empty filter returns all held versions.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact appointment identity filter, e.g. 'APT-2026-0087'.",
+          "nullable": true,
+          "name": "appointment_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional grower filter; the held grower is 'GRW-0142'.",
+          "nullable": true,
+          "name": "grower_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional America/Chicago delivery date filter, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "delivery_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional 'SCHEDULED' or 'WITHDRAWN' filter.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointments": [
+              {
+                "appointment_id": "APT-2026-0087",
+                "appointment_version": 1,
+                "grower_id": "GRW-0142",
+                "commodity": "YELLOW_CORN",
+                "estimated_bushels": 980.0,
+                "unit": "bu",
+                "delivery_date": "2026-10-06",
+                "window": "AM",
+                "truck_id": "TRK-HF-04",
+                "status": "SCHEDULED",
+                "predecessor_appointment_version": null,
+                "received_at": "2026-10-05T12:40:00Z",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inspection_certificates",
+      "goal": "Read back every received official-grade certificate version with all wire values so the operator can see current grade factors and superseded or voided gradings.",
+      "behavior": "Pure read. Returns every stored version matching the filters, ordered by certificate_id then certificate_version, with all wire fields plus received_at and is_current (true for the highest version of that certificate_id).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact certificate filter, e.g. 'OGC-2026-0219'.",
+          "nullable": true,
+          "name": "certificate_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional lot filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional sample filter.",
+          "nullable": true,
+          "name": "sample_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "certificates": [
+              {
+                "certificate_id": "OGC-2026-0219",
+                "certificate_version": 1,
+                "request_id": "GIR-2026-0219",
+                "sample_id": "SMP-2026-00714",
+                "lot_id": "LOT-2026-0451",
+                "commodity": "YELLOW_CORN",
+                "official_grade": "U.S. NO. 2 YELLOW CORN",
+                "moisture_percent": 15.6,
+                "test_weight_lb_bu": 56.4,
+                "damaged_kernels_percent": 2.8,
+                "foreign_material_percent": 0.9,
+                "status": "FINAL",
+                "predecessor_certificate_version": null,
+                "issued_at": "2026-10-07T13:30:00Z",
+                "received_at": "2026-10-07T14:02:00Z",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inspection_requests",
+      "goal": "Read back every official-grading request version so the operator can see which request is current, whether it was withdrawn, and which sample and factors it names.",
+      "behavior": "Pure read. Returns every stored version matching the filters, ordered by request_id then request_version, with all wire fields plus sent_at and is_current.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact request filter, e.g. 'GIR-2026-0219'.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional lot filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional 'SUBMITTED' or 'WITHDRAWN' filter.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requests": [
+              {
+                "request_id": "GIR-2026-0219",
+                "request_version": 1,
+                "lot_id": "LOT-2026-0451",
+                "sample_id": "SMP-2026-00714",
+                "commodity": "YELLOW_CORN",
+                "requested_tests": [
+                  "MOISTURE",
+                  "TEST_WEIGHT",
+                  "DAMAGED_KERNELS",
+                  "FOREIGN_MATERIAL"
+                ],
+                "elevator_site_id": "ELEV-IL-0142",
+                "submitted_at": "2026-10-06T16:05:00Z",
+                "status": "SUBMITTED",
+                "predecessor_request_version": null,
+                "sent_at": "2026-10-06T16:05:00Z",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lab_results",
+      "goal": "Read back every received laboratory result version with analyte, value, unit and method so the operator can see current aflatoxin evidence and superseded or voided results.",
+      "behavior": "Pure read. Returns every stored version matching the filters, ordered by result_id then result_version, with all wire fields plus received_at and is_current (true for the highest version of that result_id).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact result filter, e.g. 'LAB-2026-0588'.",
+          "nullable": true,
+          "name": "result_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional lot filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional sample filter.",
+          "nullable": true,
+          "name": "sample_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional 'AFLATOXIN_PPB', 'VOMITOXIN_PPM' or 'PROTEIN_PCT' filter.",
+          "nullable": true,
+          "name": "analyte",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "result_id": "LAB-2026-0588",
+                "result_version": 1,
+                "sample_order_id": "LSO-2026-0341",
+                "sample_id": "SMP-2026-00714",
+                "lot_id": "LOT-2026-0451",
+                "analyte": "AFLATOXIN_PPB",
+                "value": 3.2,
+                "unit": "ppb",
+                "method": "HPLC",
+                "status": "FINAL",
+                "predecessor_result_version": null,
+                "reported_at": "2026-10-07T15:05:00Z",
+                "received_at": "2026-10-07T15:20:00Z",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lot_releases",
+      "goal": "Read back every lot-release version together with the mill acceptances received against that exact version, so the operator can see which release authorizes shipment and where custody stands.",
+      "behavior": "Pure read. Returns every stored release version matching the filters, ordered by release_id then release_version, each with all wire fields plus sent_at, is_current, evidence_current (false when the cited certificate id/version or aflatoxin result id is no longer that record's current version or is VOID) and acceptances: every acceptance version naming this exact release_id and release_version, each with all its wire fields plus received_at and is_current.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact release filter, e.g. 'REL-2026-0078'.",
+          "nullable": true,
+          "name": "release_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional lot filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "releases": [
+              {
+                "release_id": "REL-2026-0078",
+                "release_version": 1,
+                "lot_id": "LOT-2026-0451",
+                "commodity": "YELLOW_CORN",
+                "bushels": 1200.0,
+                "unit": "bu",
+                "moisture_percent": 15.6,
+                "official_certificate_id": "OGC-2026-0219",
+                "official_certificate_version": 1,
+                "aflatoxin_result_id": "LAB-2026-0588",
+                "aflatoxin_ppb": 3.2,
+                "ship_date": "2026-10-09",
+                "transport_mode": "ELEVATOR_TRUCK",
+                "status": "ISSUED",
+                "predecessor_release_version": null,
+                "sent_at": "2026-10-08T15:00:00Z",
+                "is_current": true,
+                "evidence_current": true,
+                "acceptances": [
+                  {
+                    "acceptance_id": "ACC-2026-0064",
+                    "acceptance_version": 1,
+                    "release_id": "REL-2026-0078",
+                    "release_version": 1,
+                    "lot_id": "LOT-2026-0451",
+                    "received_bushels": 1200.0,
+                    "unit": "bu",
+                    "decision": "ACCEPTED",
+                    "reason_code": null,
+                    "received_at": "2026-10-09T18:40:00Z",
+                    "predecessor_acceptance_version": null,
+                    "received_at_local": "2026-10-09T18:55:00Z",
+                    "is_current": true
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_lots",
+      "goal": "Show each lot's position (received, released, remaining bushels, custody) together with the current ticket, certificate and aflatoxin evidence, so the operator can judge whether a release may be issued.",
+      "behavior": "Pure read. Returns every matching lot with no pagination. Derived values: received_bushels is the lot's current non-VOID ticket net_bushels (0 when that version is VOID); released_bushels is the sum of current release versions that are not WITHDRAWN; remaining_bushels = received - released; custody.at_mill_bushels is the bushels of the current release version covered by the latest acceptance received against that exact release version, and custody.at_elevator_bushels is the rest. current_certificate and current_aflatoxin are the current versions of the certificate and of the AFLATOXIN_PPB result (null when none). mill_spec is the buyer's advisory spec and is never an elevator refusal condition.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact lot filter, e.g. 'LOT-2026-0451'.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional grower filter.",
+          "nullable": true,
+          "name": "grower_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lots": [
+              {
+                "lot_id": "LOT-2026-0451",
+                "grower_id": "GRW-0142",
+                "commodity": "YELLOW_CORN",
+                "bin_id": "BIN-01",
+                "sample_id": "SMP-2026-00714",
+                "appointment_id": "APT-2026-0087",
+                "ticket_id": "TKT-2026-0412",
+                "weighed_at": "2026-10-06T14:22:00Z",
+                "received_bushels": 1441.07,
+                "released_bushels": 1200.0,
+                "remaining_bushels": 241.07,
+                "unit": "bu",
+                "custody": {
+                  "at_elevator_bushels": 241.07,
+                  "at_mill_bushels": 1200.0
+                },
+                "current_ticket": {
+                  "ticket_version": 1,
+                  "status": "FINAL",
+                  "net_bushels": 1441.07,
+                  "moisture_percent": 15.8,
+                  "test_weight_lb_bu": 56.4,
+                  "weighed_at": "2026-10-06T14:22:00Z"
+                },
+                "current_certificate": {
+                  "certificate_id": "OGC-2026-0219",
+                  "certificate_version": 1,
+                  "official_grade": "U.S. NO. 2 YELLOW CORN",
+                  "moisture_percent": 15.6,
+                  "test_weight_lb_bu": 56.4,
+                  "status": "FINAL",
+                  "issued_at": "2026-10-07T13:30:00Z"
+                },
+                "current_aflatoxin": {
+                  "result_id": "LAB-2026-0588",
+                  "result_version": 1,
+                  "value": 3.2,
+                  "unit": "ppb",
+                  "status": "FINAL",
+                  "reported_at": "2026-10-07T15:05:00Z"
+                },
+                "mill_spec": {
+                  "aflatoxin_ppb_max": 20,
+                  "moisture_percent_max": 15.0
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sample_orders",
+      "goal": "Read back every laboratory sample-order version so the operator can see which order is current, its analytes and whether it was withdrawn.",
+      "behavior": "Pure read. Returns every stored version matching the filters, ordered by sample_order_id then sample_order_version, with all wire fields plus sent_at and is_current.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact order filter, e.g. 'LSO-2026-0341'.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional lot filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional 'SUBMITTED' or 'WITHDRAWN' filter.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_orders": [
+              {
+                "sample_order_id": "LSO-2026-0341",
+                "sample_order_version": 1,
+                "lot_id": "LOT-2026-0451",
+                "sample_id": "SMP-2026-00714",
+                "commodity": "YELLOW_CORN",
+                "analyses": [
+                  "AFLATOXIN_PPB",
+                  "VOMITOXIN_PPM"
+                ],
+                "sampled_at": "2026-10-06T16:10:00Z",
+                "status": "SUBMITTED",
+                "predecessor_sample_order_version": null,
+                "sent_at": "2026-10-06T16:10:00Z",
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_scale_tickets",
+      "goal": "Read back every scale-ticket version with its wire values, send state and correction basis so the operator can see which version is current and whether a version is still pending.",
+      "behavior": "Pure read. Returns every stored version matching the filters, ordered by ticket_id then ticket_version, with all wire fields plus sent_at (null while pending), is_current and correction_basis ({certificate_id, certificate_version} or null).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact ticket filter, e.g. 'TKT-2026-0412'.",
+          "nullable": true,
+          "name": "ticket_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional lot filter.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional 'FINAL', 'CORRECTED' or 'VOID' filter.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tickets": [
+              {
+                "ticket_id": "TKT-2026-0412",
+                "ticket_version": 2,
+                "appointment_id": "APT-2026-0087",
+                "grower_id": "GRW-0142",
+                "lot_id": "LOT-2026-0451",
+                "commodity": "YELLOW_CORN",
+                "gross_weight_lb": 112840,
+                "tare_weight_lb": 32140,
+                "net_weight_lb": 80700,
+                "net_bushels": 1441.07,
+                "moisture_percent": 15.6,
+                "test_weight_lb_bu": 56.4,
+                "status": "CORRECTED",
+                "predecessor_ticket_version": 1,
+                "weighed_at": "2026-10-06T14:22:00Z",
+                "sent_at": null,
+                "is_current": true,
+                "correction_basis": {
+                  "certificate_id": "OGC-2026-0219",
+                  "certificate_version": 1
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_settlements",
+      "goal": "Read back every settlement version with its derived amounts and whether it still rests on the ticket version it cites, so the operator can see what was paid and what has gone stale.",
+      "behavior": "Pure read. Returns every stored settlement version matching the filters, ordered by settlement_id then settlement_version, each with all wire fields plus sent_at, is_current and ticket_current (false when the cited ticket version is no longer that ticket's current version or is VOID, meaning a CORRECTED or VOID statement is required).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact settlement filter, e.g. 'SET-2026-0311'.",
+          "nullable": true,
+          "name": "settlement_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional scale-ticket filter.",
+          "nullable": true,
+          "name": "ticket_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlements": [
+              {
+                "settlement_id": "SET-2026-0311",
+                "settlement_version": 1,
+                "grower_id": "GRW-0142",
+                "ticket_id": "TKT-2026-0412",
+                "ticket_version": 1,
+                "net_bushels": 1441.07,
+                "unit": "bu",
+                "price_per_bushel": 4.12,
+                "gross_amount": 5937.21,
+                "drying_charge": 86.46,
+                "net_amount": 5850.75,
+                "currency": "USD",
+                "status": "FINAL",
+                "predecessor_settlement_version": null,
+                "issued_at": "2026-10-12T14:00:00Z",
+                "sent_at": "2026-10-12T14:00:00Z",
+                "is_current": true,
+                "ticket_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_scale_ticket",
+      "goal": "Retire or certificate-correct a scale ticket through its own version path so a mis-keyed load or an official-factor change never rewrites scale facts; export_scale_ticket then sends the resulting version.",
+      "behavior": "status 'VOID': if the current version has not been exported (sent_at null) that draft version is rewritten in place to status VOID carrying the same weights, net_bushels, moisture, test weight and weighed_at; if it has been exported, version N+1 is appended with status VOID, predecessor N and the same values. Either way the ticket is retired, the lot's received bushels become 0, exports of the ticket are refused thereafter, and the appointment becomes weighable again. status 'CORRECTED': requires the current version to have been exported (CONFLICT otherwise - a correction is not a way to avoid sending the original) and the lot's current certificate version to exist with status 'FINAL' or 'CORRECTED' (CONFLICT NO_CERTIFICATE when absent or VOID); appends version N+1 with status CORRECTED, predecessor N, moisture_percent and test_weight_lb_bu copied from that certificate version, and gross, tare, net weights, net_bushels and weighed_at unchanged; records the certificate id and version as the local correction basis. Refuses CONFLICT when the certificate values already equal the ticket's current values (nothing to correct) and CONFLICT TICKET_VOID when the current version is already VOID. The new or rewritten version has no sent_at and must be exported.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Held scale ticket, e.g. 'TKT-2026-0412'.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "'CORRECTED' copies the current certificate's moisture and test weight; 'VOID' retires the ticket.",
+          "enum": [
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket_id": "TKT-2026-0412",
+            "ticket_version": 2,
+            "status": "CORRECTED",
+            "predecessor_ticket_version": 1,
+            "net_weight_lb": 80700,
+            "net_bushels": 1441.07,
+            "moisture_percent": 15.6,
+            "test_weight_lb_bu": 56.4,
+            "weighed_at": "2026-10-06T14:22:00Z",
+            "correction_basis": {
+              "certificate_id": "OGC-2026-0219",
+              "certificate_version": 1
+            },
+            "sent_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONFLICT",
+              "message": "No current certificate: lot LOT-2026-0451 has no received non-VOID inspection certificate.",
+              "field": "ticket_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "weigh_inbound_load",
+      "goal": "Record the truck scale readings for an inbound load against a scheduled appointment, minting the lot, the sample and scale-ticket version 1 (the authoritative settlement weight and moisture, and the instant custody passes to the elevator).",
+      "behavior": "Preconditions: the appointment is held and its current version status is 'SCHEDULED' (CONFLICT on appointment_id when WITHDRAWN); no ticket whose current version is not VOID cites this appointment (CONFLICT ALREADY_WEIGHED; after revise_scale_ticket voids the ticket the load may be weighed again). gross_weight_lb and tare_weight_lb must be integers with gross >= tare (VALIDATION_ERROR); moisture_percent 0-100 and test_weight_lb_bu > 0, each stored at one decimal with half-up rounding. weighed_at must not be later than current_time nor earlier than the received_at of the current appointment version (VALIDATION_ERROR on weighed_at). Mints lot_id (LOT-2026-####), sample_id (SMP-2026-#####) and ticket_id (TKT-2026-####) sequentially, and assigns the lowest-numbered bin in BIN-01..BIN-06 whose capacity minus the remaining bushels of lots already in it covers the load (VALIDATION_ERROR on bin when none does). Computes net_weight_lb = gross - tare and net_bushels = net_weight_lb / 56 rounded half-up to two decimals; test weight is never a divisor. Creates the lot, the sample and ticket version 1 with status FINAL, predecessor null and no sent_at (a pending draft). Returns the ticket, the lot, the sample, the assigned bin_id and window_match, an advisory boolean that is false when weighed_at falls outside the appointment's delivery_date/window (no refusal for early or late arrival).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Held appointment whose current version must be 'SCHEDULED', e.g. 'APT-2026-0087'.",
+          "name": "appointment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of weighing; not later than the current time and not before the appointment version was received.",
+          "format": "date-time",
+          "name": "weighed_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Scale gross weight in whole pounds.",
+          "name": "gross_weight_lb",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Scale tare weight in whole pounds; must not exceed gross.",
+          "name": "tare_weight_lb",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Receiving-meter moisture, 0-100, stored at one decimal.",
+          "name": "moisture_percent",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Receiving-meter test weight in lb/bu, greater than 0, stored at one decimal.",
+          "name": "test_weight_lb_bu",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket": {
+              "ticket_id": "TKT-2026-0001",
+              "ticket_version": 1,
+              "appointment_id": "APT-2026-0087",
+              "grower_id": "GRW-0142",
+              "lot_id": "LOT-2026-0001",
+              "commodity": "YELLOW_CORN",
+              "gross_weight_lb": 112840,
+              "tare_weight_lb": 32140,
+              "net_weight_lb": 80700,
+              "net_bushels": 1441.07,
+              "moisture_percent": 15.8,
+              "test_weight_lb_bu": 56.4,
+              "status": "FINAL",
+              "predecessor_ticket_version": null,
+              "weighed_at": "2026-10-06T14:22:00Z",
+              "sent_at": null
+            },
+            "lot": {
+              "lot_id": "LOT-2026-0001",
+              "grower_id": "GRW-0142",
+              "commodity": "YELLOW_CORN",
+              "bin_id": "BIN-01",
+              "sample_id": "SMP-2026-00001",
+              "appointment_id": "APT-2026-0087",
+              "ticket_id": "TKT-2026-0001",
+              "weighed_at": "2026-10-06T14:22:00Z"
+            },
+            "bin_id": "BIN-01",
+            "window_match": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONFLICT",
+              "message": "appointment APT-2026-0087 is WITHDRAWN at version 2 and cannot be weighed.",
+              "field": "appointment_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

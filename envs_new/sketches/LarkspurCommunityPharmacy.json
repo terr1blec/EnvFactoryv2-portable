@@ -1,0 +1,2931 @@
+{
+  "name": "LarkspurCommunityPharmacy",
+  "description": "Larkspur Community Pharmacy's pharmacist-manager console for the 2026 summer fill cycle: it imports clinic prescription versions, submits claims to Wabash Prescription Benefits, dispenses only against current PAID decisions, receives wholesale shipments into lots, and hands packages to Blue River Courier, with every wire version and local dispense readable.",
+  "domain": "health",
+  "entities": [
+    {
+      "name": "PrescriptionRecord",
+      "role": "Received, clinic-owned prescription version; the sole authority for what the pharmacy may fill, and the source of patient, prescriber, drug, quantity and refill values for claims and renewals.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_prescription; immutable per prescription_id + prescription_version. Read by list_prescriptions and consumed by export_pharmacy_claim, export_renewal_request, export_delivery_request and create_dispense_record. Currentness is the highest prescription_version; CANCELLED is terminal for the whole prescription_id, and no superseded or CANCELLED version may be claimed, dispensed or delivered. The opening world holds RX-2026-004182 version 1 exactly as supplied.",
+      "fields": [
+        {
+          "name": "prescription_id",
+          "type": "string",
+          "description": "Clinic business identifier, e.g. RX-2026-004182."
+        },
+        {
+          "name": "prescription_version",
+          "type": "integer",
+          "description": "Starts at 1; each correction or cancellation is a new higher version."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior version this one replaces; null only for version 1, otherwise less than prescription_version."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Pseudonymous patient identifier; matches the delivery address owner."
+        },
+        {
+          "name": "prescriber_id",
+          "type": "string",
+          "description": "Prescriber/clinic reference, PRS-2207 for Larkspur Family Practice."
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Must be PHM-014; any other value is refused at import."
+        },
+        {
+          "name": "drug_ndc",
+          "type": "string",
+          "description": "11-digit NDC stored verbatim, e.g. 00093-7180-56; must exist in the drug reference file."
+        },
+        {
+          "name": "drug_name",
+          "type": "string",
+          "description": "Labeled drug name carried on the wire."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Prescribed quantity, in quantity_unit."
+        },
+        {
+          "name": "quantity_unit",
+          "type": "string",
+          "description": "One of tablet, capsule, ml, gram, patch, vial."
+        },
+        {
+          "name": "directions",
+          "type": "string",
+          "description": "Sig text carried verbatim."
+        },
+        {
+          "name": "refills_authorized",
+          "type": "integer",
+          "description": "Refills beyond the original fill granted by this version; base allowance for fill accounting."
+        },
+        {
+          "name": "written_date",
+          "type": "string",
+          "description": "Local America/Indiana/Indianapolis written date, YYYY-MM-DD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or CANCELLED; CANCELLED ends the prescription_id."
+        },
+        {
+          "name": "priority",
+          "type": "string",
+          "description": "ROUTINE or URGENT."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Clinic note carried verbatim; null means none."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "UTC instant the pharmacy stored this version."
+        }
+      ]
+    },
+    {
+      "name": "RenewalRequestRecord",
+      "role": "Outbound refill request to Larkspur Family Practice, and the container for the clinic's returned renewal decisions that can extend a prescription version's fill allowance.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_renewal_request as version 1 for a new renewal_request_id or as a higher version naming the prior version; CANCELLED is terminal for the request. Decisions are attached by import_renewal_decision only while the cited request version is OPEN; a CANCELLED request version is not reviewable. Read by list_renewal_requests; the current decision of a current OPEN request version is consumed by create_dispense_record and list_prescriptions fill accounting.",
+      "fields": [
+        {
+          "name": "renewal_request_id",
+          "type": "string",
+          "description": "Pharmacy business identifier, e.g. RR-2026-000001."
+        },
+        {
+          "name": "renewal_request_version",
+          "type": "integer",
+          "description": "Starts at 1 and increases for each superseding request version."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior request version; null only for version 1."
+        },
+        {
+          "name": "prescription_id",
+          "type": "string",
+          "description": "Prescription the request asks about."
+        },
+        {
+          "name": "prescription_version",
+          "type": "integer",
+          "description": "Exact prescription version the request cites; currentness is evaluated against it."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Derived from the cited prescription version."
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Always PHM-014."
+        },
+        {
+          "name": "prescriber_id",
+          "type": "string",
+          "description": "Derived from the cited prescription version."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "NO_REFILLS_REMAINING, CLARIFY_DIRECTIONS, DOSE_CHANGE_REQUEST or LOST_PRESCRIPTION."
+        },
+        {
+          "name": "requested_refills",
+          "type": "integer",
+          "description": "Refills asked for; at least 1."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "UTC instant the request version was exported."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN or CANCELLED; a CANCELLED request grants nothing and is terminal."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text note carried on the wire; null means none."
+        },
+        {
+          "name": "decisions",
+          "type": "array",
+          "description": "Received renewal decision versions, each holding renewal_request_id, renewal_request_version, decision_version, supersedes_decision_version, prescription_id, prescription_version, patient_id, pharmacy_id, prescriber_id, decision, authorized_refills, expires_on, denial_reason, decided_at and received_at, plus derived is_current_decision and applicable."
+        }
+      ]
+    },
+    {
+      "name": "DispenseRecord",
+      "role": "Append-only local record of each physical fill attempt that consumed a specific inventory lot under a specific current PAID claim decision; the only record that decrements stock and collects patient pay.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_dispense_record after all eligibility checks; DISPENSED consumes one fill slot and decrements its lot. void_dispense_record moves it to VOIDED with a reason, restores the lot quantity and returns the fill slot, but only while no current REQUESTED delivery request and no delivery confirmation cite it; a current CANCELLED or superseded request alone does not block. Read by list_dispenses, which returns every field including voided_reason; list_prescriptions reports fills_recorded and list_inventory_lots reports quantity_on_hand aggregates. Terminal DISPENSED records that were delivered stay as evidence.",
+      "fields": [
+        {
+          "name": "dispense_id",
+          "type": "string",
+          "description": "Local identifier assigned at creation."
+        },
+        {
+          "name": "prescription_id",
+          "type": "string",
+          "description": "Prescription filled."
+        },
+        {
+          "name": "prescription_version",
+          "type": "integer",
+          "description": "Exact prescription version that was current and ACTIVE at fill time."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient from the prescription version."
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Always PHM-014."
+        },
+        {
+          "name": "drug_ndc",
+          "type": "string",
+          "description": "NDC of the consumed lot."
+        },
+        {
+          "name": "drug_name",
+          "type": "string",
+          "description": "Drug name from the prescription/drug file."
+        },
+        {
+          "name": "quantity_dispensed",
+          "type": "integer",
+          "description": "Integer quantity taken from the lot."
+        },
+        {
+          "name": "quantity_unit",
+          "type": "string",
+          "description": "Unit from the prescription version."
+        },
+        {
+          "name": "days_supply",
+          "type": "integer",
+          "description": "Integer days supplied; must equal the applied claim's days_supply."
+        },
+        {
+          "name": "fill_number",
+          "type": "integer",
+          "description": "0 for the original fill, 1-99 for refills, assigned as the count of non-voided fills for this prescription version."
+        },
+        {
+          "name": "fill_date",
+          "type": "string",
+          "description": "Local America/Indiana/Indianapolis date of the fill; must equal the applied claim's fill_date."
+        },
+        {
+          "name": "dispensed_at",
+          "type": "string",
+          "description": "UTC instant the fill was recorded."
+        },
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Inventory lot consumed."
+        },
+        {
+          "name": "lot_number",
+          "type": "string",
+          "description": "Manufacturer lot number of the consumed lot."
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "Expiration date of the consumed lot; strictly after fill_date."
+        },
+        {
+          "name": "ingredient_cost",
+          "type": "number",
+          "description": "Decimal USD: consumed lot unit_cost times quantity_dispensed, rounded half-up to two places."
+        },
+        {
+          "name": "dispensing_fee",
+          "type": "number",
+          "description": "Decimal USD from the local fee schedule (1.25)."
+        },
+        {
+          "name": "patient_pay_collected",
+          "type": "number",
+          "description": "Decimal USD copied verbatim from the applied PAID decision's patient_pay."
+        },
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Claim applied."
+        },
+        {
+          "name": "claim_version",
+          "type": "integer",
+          "description": "Claim version applied; must have been the current claim version."
+        },
+        {
+          "name": "decision_version",
+          "type": "integer",
+          "description": "Decision version applied; must have been the current PAID decision for that claim version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DISPENSED or VOIDED."
+        },
+        {
+          "name": "voided_reason",
+          "type": "string",
+          "description": "Reason supplied when voided; null while DISPENSED; returned by list_dispenses."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant of voiding; null while DISPENSED."
+        }
+      ]
+    },
+    {
+      "name": "PharmacyClaimRecord",
+      "role": "Outbound NCPDP-style claim version sent to Wabash Prescription Benefits for a planned fill, and the container for the benefit decisions returned against each claim version.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_pharmacy_claim as version 1 for a new claim_id or as a higher version superseding the prior claim version. Decisions are attached by import_claim_decision. Read by list_claims; only the current claim version with its current PAID decision version authorizes create_dispense_record.",
+      "fields": [
+        {
+          "name": "claim_id",
+          "type": "string",
+          "description": "Pharmacy business identifier, e.g. CLM-2026-0803-0001."
+        },
+        {
+          "name": "claim_version",
+          "type": "integer",
+          "description": "Starts at 1; a resubmission is a new higher claim_version, never a decision on the old one."
+        },
+        {
+          "name": "supersedes_claim_version",
+          "type": "integer",
+          "description": "Prior claim version; null only for version 1."
+        },
+        {
+          "name": "prescription_id",
+          "type": "string",
+          "description": "Prescription being billed."
+        },
+        {
+          "name": "prescription_version",
+          "type": "integer",
+          "description": "Exact current prescription version at submission."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Patient from the prescription version."
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Always PHM-014."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Always PBM-441."
+        },
+        {
+          "name": "drug_ndc",
+          "type": "string",
+          "description": "NDC submitted, stored verbatim."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Planned fill quantity; a dispense must match it."
+        },
+        {
+          "name": "quantity_unit",
+          "type": "string",
+          "description": "One of tablet, capsule, ml, gram, patch, vial."
+        },
+        {
+          "name": "days_supply",
+          "type": "integer",
+          "description": "Planned days supply; a dispense must match it."
+        },
+        {
+          "name": "fill_date",
+          "type": "string",
+          "description": "Local fill date assigned at submission; a dispense must match it."
+        },
+        {
+          "name": "ingredient_cost",
+          "type": "number",
+          "description": "Decimal USD: drug file unit_cost times quantity, rounded half-up to two places."
+        },
+        {
+          "name": "dispensing_fee",
+          "type": "number",
+          "description": "Decimal USD from the local fee schedule (1.25)."
+        },
+        {
+          "name": "submitted_charge",
+          "type": "number",
+          "description": "ingredient_cost plus dispensing_fee, rounded half-up to two places."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "UTC instant of submission."
+        },
+        {
+          "name": "decisions",
+          "type": "array",
+          "description": "Received claim decision versions, each holding claim_id, claim_version, decision_version, supersedes_decision_version, patient_id, pharmacy_id, plan_id, status, plan_pay, patient_pay, reject_code, reject_reason, payment_reference and adjudicated_at, plus received_at and derived is_current_decision."
+        }
+      ]
+    },
+    {
+      "name": "PurchaseOrderRecord",
+      "role": "Outbound replenishment order version sent to Kettle Wholesale Drug for WHL-118, carrying the lines and total the wholesaler fulfils.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_purchase_order as version 1 for a new purchase_order_id or as a higher version superseding the prior version; CANCELLED retires the order and is terminal. The cited order_version is current only if it is the highest version; import_shipment_confirmation and record_inventory_receipt accept a shipment only when its cited order_version is the current version and that order's status is SUBMITTED. Cancellation is refused while any shipment version citing the exact order_version is received or has status SHIPPED or BACKORDERED. Read by list_purchase_orders and cited by import_shipment_confirmation.",
+      "fields": [
+        {
+          "name": "purchase_order_id",
+          "type": "string",
+          "description": "Pharmacy business identifier, e.g. PO-2026-00001."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Starts at 1; each correction or cancellation is a higher version."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior order version; null only for version 1."
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Always PHM-014."
+        },
+        {
+          "name": "distributor_account_id",
+          "type": "string",
+          "description": "Always WHL-118."
+        },
+        {
+          "name": "line_items",
+          "type": "array",
+          "description": "Each line: line_number, drug_ndc, drug_name, quantity_ordered, quantity_unit and unit_cost, all derived from the drug file and line position."
+        },
+        {
+          "name": "order_total",
+          "type": "number",
+          "description": "Decimal USD: sum of quantity_ordered times unit_cost over all lines, rounded half-up to two places."
+        },
+        {
+          "name": "requested_delivery_date",
+          "type": "string",
+          "description": "Local requested delivery date, YYYY-MM-DD."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "UTC instant of submission."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or CANCELLED; CANCELLED retires the order and no shipment may cite that version."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text note on the wire; null means none."
+        }
+      ]
+    },
+    {
+      "name": "ShipmentConfirmationRecord",
+      "role": "Received wholesaler shipment version carrying carrier, tracking, lot and expiration data; the only evidence the pharmacy may use to create inventory.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_shipment_confirmation per shipment_id + shipment_version only while the cited order version is the current version of its purchase_order_id and that order is SUBMITTED. Highest shipment_version is current; CANCELLED is terminal for that shipment_id. Receipt is terminal for a shipment_id: once any version has received_at set, later superseding versions may be imported as correction evidence but record_inventory_receipt refuses them, so one physical shipment cannot double inventory. Read by list_purchase_orders.",
+      "fields": [
+        {
+          "name": "purchase_order_id",
+          "type": "string",
+          "description": "Order this shipment fulfils."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact current order version cited."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Wholesaler shipment identifier."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Starts at 1; highest version is current."
+        },
+        {
+          "name": "supersedes_shipment_version",
+          "type": "integer",
+          "description": "Prior shipment version; null only for version 1."
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Must be PHM-014."
+        },
+        {
+          "name": "distributor_account_id",
+          "type": "string",
+          "description": "Must be WHL-118."
+        },
+        {
+          "name": "carrier",
+          "type": "string",
+          "description": "Named physical carrier taking custody at shipped_at."
+        },
+        {
+          "name": "tracking_number",
+          "type": "string",
+          "description": "Carrier tracking value."
+        },
+        {
+          "name": "shipped_at",
+          "type": "string",
+          "description": "UTC instant custody transferred to the carrier."
+        },
+        {
+          "name": "expected_delivery_date",
+          "type": "string",
+          "description": "Local expected delivery date, an estimate only."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SHIPPED, BACKORDERED or CANCELLED; CANCELLED is terminal for that shipment_id."
+        },
+        {
+          "name": "line_items",
+          "type": "array",
+          "description": "Each line: line_number, drug_ndc, quantity_shipped, quantity_backordered, quantity_unit, lot_number and expiration_date; lot and expiration are null only when quantity_shipped is 0."
+        },
+        {
+          "name": "total_quantity_shipped",
+          "type": "integer",
+          "description": "Sum of quantity_shipped over lines, validated at import."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "UTC instant the pharmacy recorded physical receipt of this version; null until recorded. At most one version per shipment_id can have a received_at."
+        },
+        {
+          "name": "receipt_lot_ids",
+          "type": "array",
+          "description": "Inventory lot identifiers created from this shipment version; empty until receipt and empty on a later version that cannot be received because an earlier version was already received."
+        }
+      ]
+    },
+    {
+      "name": "InventoryLot",
+      "role": "Local lot-level stock that dispensing consumes; holds lot number and expiration date from the source shipment or from the opening pre-receipt stock.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_inventory_receipt from each positive-quantity line of the one receivable current SHIPPED shipment version whose cited order version is current and SUBMITTED, or exists at opening as a pre-opening receipt lot not attributed to any shipment wire (LOT-OPEN-0626, 120 tablets of 00093-7180-56, expiring 2027-06-30). Only the received version of a shipment_id creates lots; later corrections to that shipment cannot create more. quantity_on_hand is decremented by create_dispense_record and restored by void_dispense_record. Read by list_inventory_lots.",
+      "fields": [
+        {
+          "name": "lot_id",
+          "type": "string",
+          "description": "Local lot identifier."
+        },
+        {
+          "name": "drug_ndc",
+          "type": "string",
+          "description": "NDC stocked."
+        },
+        {
+          "name": "drug_name",
+          "type": "string",
+          "description": "Drug name from the drug file."
+        },
+        {
+          "name": "lot_number",
+          "type": "string",
+          "description": "Manufacturer lot number, never fabricated by the pharmacy."
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "Expiration date captured from the shipment line or opening stock; a lot is dispensable only strictly after the fill date."
+        },
+        {
+          "name": "quantity_received",
+          "type": "integer",
+          "description": "Integer quantity received into this lot."
+        },
+        {
+          "name": "quantity_on_hand",
+          "type": "integer",
+          "description": "Integer remaining quantity; decremented by fills and restored by voids."
+        },
+        {
+          "name": "quantity_unit",
+          "type": "string",
+          "description": "One of tablet, capsule, ml, gram, patch, vial."
+        },
+        {
+          "name": "unit_cost",
+          "type": "number",
+          "description": "Decimal USD per unit from the matched order line or opening stock (0.08)."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "UTC instant the pharmacy took custody."
+        },
+        {
+          "name": "source_type",
+          "type": "string",
+          "description": "OPENING_RECEIPT or SHIPMENT_RECEIPT."
+        },
+        {
+          "name": "shipment_id",
+          "type": "string",
+          "description": "Source shipment; null for an opening lot."
+        },
+        {
+          "name": "shipment_version",
+          "type": "integer",
+          "description": "Source shipment version that was actually received; null for an opening lot."
+        },
+        {
+          "name": "purchase_order_id",
+          "type": "string",
+          "description": "Source order; null for an opening lot."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Source order version; null for an opening lot."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryRequestRecord",
+      "role": "Outbound courier dispatch request for a dispensed package, carrying the patient, address, window, temperature control and package count.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_delivery_request as version 1 for a new delivery_id or as a higher version superseding the prior version; CANCELLED is terminal and not dispatchable. Read by list_deliveries and cited by import_delivery_confirmation. The local dispense_id link is not on the wire and governs whether the fill may still be voided: a current REQUESTED request or any confirmation blocks void, while a current CANCELLED or superseded request alone does not.",
+      "fields": [
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Pharmacy business identifier, e.g. DEL-2026-00001."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Starts at 1; each correction or cancellation is a higher version."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior request version; null only for version 1."
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Always PHM-014."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Derived from the cited prescription version."
+        },
+        {
+          "name": "prescription_id",
+          "type": "string",
+          "description": "Prescription whose dispensed package is being delivered."
+        },
+        {
+          "name": "prescription_version",
+          "type": "integer",
+          "description": "Exact current prescription version at request time."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Number of physical packages, at least 1."
+        },
+        {
+          "name": "temperature_control",
+          "type": "string",
+          "description": "AMBIENT, REFRIGERATED or FROZEN; any other value is refused."
+        },
+        {
+          "name": "delivery_address_id",
+          "type": "string",
+          "description": "Address file key, ADDR-008431-01 in the opening catalog."
+        },
+        {
+          "name": "delivery_address_line1",
+          "type": "string",
+          "description": "Street line derived from the address file."
+        },
+        {
+          "name": "delivery_city",
+          "type": "string",
+          "description": "City derived from the address file."
+        },
+        {
+          "name": "delivery_state",
+          "type": "string",
+          "description": "Two-letter state derived from the address file."
+        },
+        {
+          "name": "delivery_postal_code",
+          "type": "string",
+          "description": "Postal code derived from the address file."
+        },
+        {
+          "name": "delivery_instructions",
+          "type": "string",
+          "description": "Instruction text for the courier; null means none."
+        },
+        {
+          "name": "requested_window_start",
+          "type": "string",
+          "description": "UTC start instant of the requested local delivery window."
+        },
+        {
+          "name": "requested_window_end",
+          "type": "string",
+          "description": "UTC end instant of the requested local delivery window; after the start."
+        },
+        {
+          "name": "contact_phone",
+          "type": "string",
+          "description": "Patient contact number given to the courier."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REQUESTED or CANCELLED."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Free-text note on the wire; null means none."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant this request version was exported; delivery confirmations may not precede it."
+        },
+        {
+          "name": "dispense_id",
+          "type": "string",
+          "description": "Local link to the most recent non-voided dispense for the cited prescription version; not part of the wire."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryConfirmationRecord",
+      "role": "Received courier confirmation version recording delivery, exception or cancellation, plus the pharmacy's local custody receipts for it.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_delivery_confirmation per delivery_id + request_version + confirmation_version; the highest confirmation_version is current. A DELIVERED confirmation records physical delivery at delivered_at and creates no payment; an EXCEPTION closes that request version without custody. record_delivery_receipt appends a RECORDED local receipt for the current DELIVERED version or voids an existing RECORDED receipt; neither retracts the confirmation. Read by list_deliveries.",
+      "fields": [
+        {
+          "name": "delivery_id",
+          "type": "string",
+          "description": "Request delivered."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Exact request version confirmed."
+        },
+        {
+          "name": "confirmation_version",
+          "type": "integer",
+          "description": "Starts at 1; highest version is current for that request version."
+        },
+        {
+          "name": "supersedes_confirmation_version",
+          "type": "integer",
+          "description": "Prior confirmation version; null only for version 1."
+        },
+        {
+          "name": "pharmacy_id",
+          "type": "string",
+          "description": "Must be PHM-014."
+        },
+        {
+          "name": "patient_id",
+          "type": "string",
+          "description": "Must match the request version's patient."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DELIVERED, EXCEPTION or CANCELLED."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "UTC physical delivery instant; null unless DELIVERED."
+        },
+        {
+          "name": "recipient_name",
+          "type": "string",
+          "description": "Person receiving the package; null when none was recorded."
+        },
+        {
+          "name": "signature_captured",
+          "type": "boolean",
+          "description": "Whether a signature was captured."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Packages handed over."
+        },
+        {
+          "name": "temperature_at_delivery_c",
+          "type": "number",
+          "description": "Decimal degrees Celsius; null only when no reading was recorded."
+        },
+        {
+          "name": "exception_code",
+          "type": "string",
+          "description": "NO_ANSWER, REFUSED, DAMAGED or WRONG_ADDRESS; null when not an exception."
+        },
+        {
+          "name": "exception_note",
+          "type": "string",
+          "description": "Failure note; null when DELIVERED."
+        },
+        {
+          "name": "receipts",
+          "type": "array",
+          "description": "Local custody receipts, each holding receipt_id, delivery_id, request_version, confirmation_version, patient_id, prescription_id, prescription_version, package_count, received_at, temperature_at_receipt_c, status RECORDED or VOIDED, voided_reason and voided_at; record_delivery_receipt records or voids them."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceCatalog",
+      "role": "Static local reference rows that price claims and orders and resolve delivery addresses and account identities, so no caller ever supplies a price or address text.",
+      "visibility": "internal",
+      "lifecycle": "Ships with the environment and never changes. Read internally by export_pharmacy_claim and export_purchase_order for unit_cost, drug_name, quantity_unit and the dispensing fee, by export_delivery_request for address text and patient ownership, and by import validations for pharmacy, plan, wholesaler and courier identities.",
+      "fields": [
+        {
+          "name": "pharmacy",
+          "type": "object",
+          "description": "PHM-014 Larkspur Community Pharmacy, Larkspur, IN, America/Indiana/Indianapolis."
+        },
+        {
+          "name": "plan",
+          "type": "object",
+          "description": "PBM-441 Wabash Standard 2026."
+        },
+        {
+          "name": "wholesaler_account",
+          "type": "object",
+          "description": "WHL-118 Kettle Wholesale Drug."
+        },
+        {
+          "name": "courier_account",
+          "type": "object",
+          "description": "CRL-032 Blue River Courier."
+        },
+        {
+          "name": "prescriber",
+          "type": "object",
+          "description": "PRS-2207 Larkspur Family Practice."
+        },
+        {
+          "name": "drugs",
+          "type": "array",
+          "description": "Drug file rows keyed by NDC: drug_name, quantity_unit, unit_cost and dispensing_fee; the opening row is 00093-7180-56 Metformin HCl 500 mg tablet, tablet, 0.08, 1.25."
+        },
+        {
+          "name": "addresses",
+          "type": "array",
+          "description": "Address rows keyed by delivery_address_id with patient_id, line1, city, state and postal_code; the opening row is ADDR-008431-01 for PT-008431, 1427 Wren Street, Larkspur, IN 46077."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_dispense_record",
+      "goal": "Record a physical fill that consumes one unexpired inventory lot under the exact current PAID claim decision, decrementing stock and collecting the wire patient pay.",
+      "behavior": "Requires the cited prescription version to exist, be the current version and ACTIVE (PRESCRIPTION_NOT_DISPENSABLE); quantity_dispensed and days_supply positive. The cited claim_id plus claim_version must exist, be the current claim version for that claim_id, cite the same prescription version, and match quantity_dispensed, the prescription quantity_unit, days_supply and today's local fill date exactly (CLAIM_MISMATCH). decision_version must be the current decision for that claim version with status PAID (CLAIM_NOT_PAYABLE); a REJECTED or superseded decision never authorizes. allowed_fills = 1 + the prescription version's refills_authorized + the authorized_refills of the current applicable APPROVED decision of each distinct current OPEN renewal request citing that version; fills_recorded is the count of non-voided dispenses for the version, and the fill is refused with REFILLS_EXHAUSTED when fills_recorded reaches allowed_fills or when the base refills are spent and no applicable approval with expires_on on or after the fill date exists. fill_number is fills_recorded (0-99) and fill_date is the local America/Indiana/Indianapolis date of current_time. The lot is lot_id when supplied or otherwise the unexpired lot (expiration_date strictly after fill_date) with the earliest expiration_date, tie-broken by lot_id, that holds at least quantity_dispensed; no such lot gives INSUFFICIENT_STOCK or LOT_EXPIRED. Effects: quantity_on_hand decreases by quantity_dispensed; ingredient_cost is the lot unit_cost times quantity rounded half-up to two decimals, dispensing_fee is 1.25, patient_pay_collected is the applied decision's patient_pay, dispensed_at is current_time. Returns the DISPENSED record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Prescription being filled, from list_prescriptions.",
+          "name": "prescription_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current ACTIVE prescription version being filled.",
+          "name": "prescription_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer quantity consumed; must equal the claim quantity.",
+          "name": "quantity_dispensed",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer days supply; must equal the claim days_supply.",
+          "name": "days_supply",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Claim being applied, from list_claims.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact claim version; must be the current version for that claim identifier.",
+          "name": "claim_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact decision version; must be the current PAID decision for that claim version.",
+          "name": "decision_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lot to consume from list_inventory_lots; omit to pick the earliest-expiring sufficient lot.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dispense_id": "DSP-2026-000001",
+            "prescription_id": "RX-2026-004182",
+            "prescription_version": 1,
+            "patient_id": "PT-008431",
+            "pharmacy_id": "PHM-014",
+            "drug_ndc": "00093-7180-56",
+            "drug_name": "Metformin HCl 500 mg tablet",
+            "quantity_dispensed": 60,
+            "quantity_unit": "tablet",
+            "days_supply": 30,
+            "fill_number": 0,
+            "fill_date": "2026-08-03",
+            "dispensed_at": "2026-08-03T13:20:00Z",
+            "lot_id": "LOT-OPEN-0626",
+            "lot_number": "LOT-OPEN-0626",
+            "expiration_date": "2027-06-30",
+            "ingredient_cost": 4.8,
+            "dispensing_fee": 1.25,
+            "patient_pay_collected": 4.0,
+            "claim_id": "CLM-2026-0803-0001",
+            "claim_version": 1,
+            "decision_version": 1,
+            "status": "DISPENSED",
+            "voided_reason": null,
+            "voided_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CLAIM_MISMATCH",
+              "message": "The claim quantity, unit, days supply or fill date does not match the planned fill.",
+              "field": "claim_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_delivery_request",
+      "goal": "Send a versioned delivery request to Blue River Courier for the most recent non-voided dispense of a prescription version, or a CANCELLED version retiring it, so a delivery confirmation can be received.",
+      "behavior": "With status REQUESTED, prescription_id, prescription_version, package_count, temperature_control, delivery_address_id, requested_window_start, requested_window_end and contact_phone are required. temperature_control must be exactly AMBIENT, REFRIGERATED or FROZEN; status must be REQUESTED or CANCELLED; any other value is refused with VALIDATION_ERROR and no write. The prescription version must exist, be current and ACTIVE (PRESCRIPTION_NOT_DISPENSABLE) and must have at least one non-voided dispense, whose most recent record is linked as the local dispense_id (NOTHING_DISPENSED); package_count must be at least 1; the window end must be after the window start and the window start must not precede current_time (WINDOW_INVALID); the address must exist in the address file and belong to the prescription's patient (ADDRESS_MISMATCH). patient_id comes from the prescription, address line1, city, state and postal code come from the address file, pharmacy_id is PHM-014 and no caller supplies address text. With status CANCELLED, delivery_id must name an existing request that is not already CANCELLED (REQUEST_CANCELLED) and has no confirmation for its current request version (CONFIRMATION_EXISTS); all other wire fields are copied from the superseded version. A new identifier is assigned as DEL-YYYY-NNNNN when delivery_id is omitted; a supplied identifier receives the next request_version naming the current highest version. Returns the flat wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing request identifier for a superseding or cancelled version; omit to create one.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "REQUESTED to create or correct a request, CANCELLED to retire it; default REQUESTED.",
+          "enum": [
+            "REQUESTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Prescription whose dispensed package is delivered; required unless CANCELLED.",
+          "nullable": true,
+          "name": "prescription_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact current prescription version; required unless CANCELLED.",
+          "nullable": true,
+          "name": "prescription_version",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of physical packages, at least 1; required unless CANCELLED.",
+          "nullable": true,
+          "name": "package_count",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "AMBIENT, REFRIGERATED or FROZEN; required unless CANCELLED.",
+          "enum": [
+            "AMBIENT",
+            "REFRIGERATED",
+            "FROZEN"
+          ],
+          "nullable": true,
+          "name": "temperature_control",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Address file key, e.g. ADDR-008431-01; required unless CANCELLED.",
+          "nullable": true,
+          "name": "delivery_address_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Courier instruction text; null or omitted means none.",
+          "nullable": true,
+          "name": "delivery_instructions",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "UTC start instant of the requested window, not before the current instant.",
+          "nullable": true,
+          "name": "requested_window_start",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "UTC end instant of the requested window, after the start.",
+          "nullable": true,
+          "name": "requested_window_end",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Patient contact number for the courier; required unless CANCELLED.",
+          "nullable": true,
+          "name": "contact_phone",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional note; null or omitted means none.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DEL-2026-00001",
+            "request_version": 1,
+            "supersedes_version": null,
+            "pharmacy_id": "PHM-014",
+            "patient_id": "PT-008431",
+            "prescription_id": "RX-2026-004182",
+            "prescription_version": 1,
+            "package_count": 1,
+            "temperature_control": "AMBIENT",
+            "delivery_address_id": "ADDR-008431-01",
+            "delivery_address_line1": "1427 Wren Street",
+            "delivery_city": "Larkspur",
+            "delivery_state": "IN",
+            "delivery_postal_code": "46077",
+            "delivery_instructions": "Leave with building concierge",
+            "requested_window_start": "2026-08-03T21:00:00Z",
+            "requested_window_end": "2026-08-03T23:00:00Z",
+            "contact_phone": "555-0142",
+            "status": "REQUESTED",
+            "notes": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "temperature_control must be AMBIENT, REFRIGERATED or FROZEN.",
+              "field": "temperature_control"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_pharmacy_claim",
+      "goal": "Submit a versioned pharmacy claim for a planned fill to Wabash Prescription Benefits, or a resubmission superseding a prior claim version, so a benefit decision can be received against it.",
+      "behavior": "The cited prescription version must exist, be current and ACTIVE (PRESCRIPTION_NOT_DISPENSABLE); quantity and days_supply must be positive. A new claim_id gets claim_version 1 with a null supersedes_claim_version; a supplied claim_id must exist and receives the next claim_version naming the current highest version (UNKNOWN_RECORD, VERSION_CHAIN_INVALID). patient_id, pharmacy_id PHM-014, plan_id PBM-441 and drug_ndc come from the prescription version; fill_date is today's local date; submitted_at is current_time. ingredient_cost is the drug file unit_cost times quantity rounded half-up to two places, dispensing_fee is 1.25, and submitted_charge is their sum rounded half-up to two places. No price or unit cost is accepted from the caller. Returns the flat wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Prescription being billed, from list_prescriptions.",
+          "name": "prescription_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current ACTIVE prescription version.",
+          "name": "prescription_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Planned fill quantity, positive integer.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Planned days supply, positive integer.",
+          "name": "days_supply",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing claim identifier for a resubmission; omit to create a new claim.",
+          "nullable": true,
+          "name": "claim_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-2026-0803-0001",
+            "claim_version": 1,
+            "supersedes_claim_version": null,
+            "prescription_id": "RX-2026-004182",
+            "prescription_version": 1,
+            "patient_id": "PT-008431",
+            "pharmacy_id": "PHM-014",
+            "plan_id": "PBM-441",
+            "drug_ndc": "00093-7180-56",
+            "quantity": 60,
+            "quantity_unit": "tablet",
+            "days_supply": 30,
+            "fill_date": "2026-08-03",
+            "ingredient_cost": 4.8,
+            "dispensing_fee": 1.25,
+            "submitted_charge": 6.05,
+            "submitted_at": "2026-08-03T13:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PRESCRIPTION_NOT_DISPENSABLE",
+              "message": "Claims may only be submitted for the current ACTIVE prescription version.",
+              "field": "prescription_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_purchase_order",
+      "goal": "Submit a versioned replenishment order to Kettle Wholesale Drug for WHL-118, or a CANCELLED version retiring an existing order, so a shipment confirmation can be received against it.",
+      "behavior": "With status SUBMITTED, at least one line item is required, each drug_ndc must exist in the drug file (UNKNOWN_DRUG) and each quantity_ordered must be positive; line_number is assigned 1..n, and drug_name, quantity_unit and unit_cost come from the drug file, so no price is caller-supplied. order_total is the sum of quantity_ordered times unit_cost rounded half-up to two places. requested_delivery_date must be on or after the local current date. With status CANCELLED, purchase_order_id must name an existing order that is not already CANCELLED (REQUEST_CANCELLED) and has no shipment version citing that exact order_version that is received or has status SHIPPED or BACKORDERED (SHIPMENT_EXISTS); line_items and requested_delivery_date are copied from the superseded version. A new identifier is assigned as PO-YYYY-NNNNN when purchase_order_id is omitted; a supplied identifier receives the next order_version naming the current highest version. pharmacy_id PHM-014 and distributor_account_id WHL-118 are fixed, and submitted_at is current_time. Returns the flat wire object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing order identifier for a superseding or cancelled version; omit to create one.",
+          "nullable": true,
+          "name": "purchase_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED to create or correct an order, CANCELLED to retire it; default SUBMITTED.",
+          "enum": [
+            "SUBMITTED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Order lines required for SUBMITTED; each item carries drug_ndc (string) and quantity_ordered (positive integer). Prices come from the drug file, never from the caller.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "line_items",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Local requested delivery date YYYY-MM-DD, on or after today, for SUBMITTED.",
+          "nullable": true,
+          "name": "requested_delivery_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional note; null or omitted means none.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "purchase_order_id": "PO-2026-00001",
+            "order_version": 1,
+            "supersedes_version": null,
+            "pharmacy_id": "PHM-014",
+            "distributor_account_id": "WHL-118",
+            "line_items": [
+              {
+                "line_number": 1,
+                "drug_ndc": "00093-7180-56",
+                "drug_name": "Metformin HCl 500 mg tablet",
+                "quantity_ordered": 300,
+                "quantity_unit": "tablet",
+                "unit_cost": 0.08
+              }
+            ],
+            "order_total": 24.0,
+            "requested_delivery_date": "2026-08-05",
+            "submitted_at": "2026-08-03T13:15:00Z",
+            "status": "SUBMITTED",
+            "notes": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SHIPMENT_EXISTS",
+              "message": "A shipment confirmation already cites this order version or has been received, so the order cannot be cancelled.",
+              "field": "purchase_order_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_renewal_request",
+      "goal": "Emit a versioned renewal request to Larkspur Family Practice for a current prescription version, or a CANCELLED version retiring an existing request, so a renewal decision can be received against it.",
+      "behavior": "Creates the next renewal_request_version and returns the flat wire object. With status OPEN, prescription_id, prescription_version, reason and requested_refills are required; the cited version must exist, be current and be ACTIVE (PRESCRIPTION_NOT_DISPENSABLE), and requested_refills must be at least 1. With status CANCELLED, renewal_request_id must name an existing request; the request must not already be CANCELLED (REQUEST_CANCELLED) and must have no decision for its current version (DECISION_EXISTS); the other wire fields are copied from the version being superseded. patient_id, prescriber_id, pharmacy_id and requested_at are derived from the cited prescription version and current_time; a new identifier is assigned as RR-YYYY-NNNNNN when renewal_request_id is omitted. Refuses an unknown identifier (UNKNOWN_RECORD) or a version chain error (VERSION_CHAIN_INVALID).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing request identifier for a superseding or cancelled version; omit to create one.",
+          "nullable": true,
+          "name": "renewal_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "OPEN to create or correct a request, CANCELLED to retire it; default OPEN.",
+          "enum": [
+            "OPEN",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Prescription the request concerns; required unless status is CANCELLED.",
+          "nullable": true,
+          "name": "prescription_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact current prescription version; required unless status is CANCELLED.",
+          "nullable": true,
+          "name": "prescription_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "NO_REFILLS_REMAINING, CLARIFY_DIRECTIONS, DOSE_CHANGE_REQUEST or LOST_PRESCRIPTION.",
+          "enum": [
+            "NO_REFILLS_REMAINING",
+            "CLARIFY_DIRECTIONS",
+            "DOSE_CHANGE_REQUEST",
+            "LOST_PRESCRIPTION"
+          ],
+          "nullable": true,
+          "name": "reason",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Refills requested, at least 1; required unless status is CANCELLED.",
+          "nullable": true,
+          "name": "requested_refills",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional note; null or omitted means none.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "renewal_request_id": "RR-2026-000001",
+            "renewal_request_version": 1,
+            "supersedes_version": null,
+            "prescription_id": "RX-2026-004182",
+            "prescription_version": 1,
+            "patient_id": "PT-008431",
+            "pharmacy_id": "PHM-014",
+            "prescriber_id": "PRS-2207",
+            "reason": "CLARIFY_DIRECTIONS",
+            "requested_refills": 2,
+            "requested_at": "2026-08-03T13:05:00Z",
+            "status": "OPEN",
+            "notes": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PRESCRIPTION_NOT_DISPENSABLE",
+              "message": "The cited prescription version is not the current ACTIVE version.",
+              "field": "prescription_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Read the static local reference rows used by every workflow.",
+      "parameters": []
+    },
+    {
+      "name": "import_claim_decision",
+      "goal": "Receive one PBM claim decision version for a stored claim version, preserving the payment split or reject values verbatim so list_claims and create_dispense_record can apply exactly the current decision.",
+      "behavior": "Flat wire import with no extra fields. The cited claim_id plus claim_version must exist (UNKNOWN_RECORD); pharmacy_id must be PHM-014, plan_id PBM-441, and patient_id must equal the claim's patient (MISMATCH); adjudicated_at must be at or after the claim's submitted_at and not later than current_time (TIMESTAMP_INVALID); version 1 requires a null supersedes_decision_version and a higher version requires one below decision_version (VERSION_CHAIN_INVALID). PAID requires plan_pay and patient_pay at least 0, a non-null payment_reference, and null reject_code and reject_reason; REJECTED requires both pays exactly 0, a non-null reject_code and reject_reason of any value, and a null payment_reference (VALIDATION_ERROR). The payment split is never checked against submitted_charge and the reject code is never interpreted as a pharmacy coverage verdict. Re-importing an existing claim version plus decision version is refused with DUPLICATE_VERSION and no write. Returns the stored wire object unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Claim being decided; must already be stored.",
+          "name": "claim_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact claim version decided.",
+          "name": "claim_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Starts at 1 for this claim version; highest stored version is current.",
+          "name": "decision_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior decision version; null only for decision version 1.",
+          "nullable": true,
+          "name": "supersedes_decision_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must match the claim's patient.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PHM-014.",
+          "name": "pharmacy_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PBM-441.",
+          "name": "plan_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PAID or REJECTED.",
+          "enum": [
+            "PAID",
+            "REJECTED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal USD plan payment, zero or greater when PAID and exactly 0 when REJECTED.",
+          "name": "plan_pay",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal USD patient pay, zero or greater when PAID and exactly 0 when REJECTED.",
+          "name": "patient_pay",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PBM reject code stored verbatim, e.g. 75; null for PAID.",
+          "nullable": true,
+          "name": "reject_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PBM reject description stored verbatim; null for PAID.",
+          "nullable": true,
+          "name": "reject_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Payer payment reference, required for PAID and null for REJECTED.",
+          "nullable": true,
+          "name": "payment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC adjudication instant, at or after submitted_at and not after the current instant.",
+          "name": "adjudicated_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_id": "CLM-2026-0803-0001",
+            "claim_version": 1,
+            "decision_version": 1,
+            "supersedes_decision_version": null,
+            "patient_id": "PT-008431",
+            "pharmacy_id": "PHM-014",
+            "plan_id": "PBM-441",
+            "status": "PAID",
+            "plan_pay": 2.05,
+            "patient_pay": 4.0,
+            "reject_code": null,
+            "reject_reason": null,
+            "payment_reference": "PMT-2026-0803-0001",
+            "adjudicated_at": "2026-08-03T13:10:14Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_VERSION",
+              "message": "Decision version 1 already exists for claim CLM-2026-0803-0001 version 1.",
+              "field": "decision_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_confirmation",
+      "goal": "Receive one courier delivery confirmation version against a stored request version, preserving delivered time, signature, temperature and exception data so custody can be receipted or the failure read back.",
+      "behavior": "Flat wire import with no extra fields. delivery_id plus request_version must exist and be REQUESTED, not CANCELLED (UNKNOWN_RECORD, REQUEST_CANCELLED); pharmacy_id must be PHM-014 and patient_id must match the request version (MISMATCH); version 1 requires a null supersedes_confirmation_version and a higher version requires one below confirmation_version (VERSION_CHAIN_INVALID). DELIVERED requires a non-null delivered_at at or after the request version's created_at and not later than current_time, with null exception_code and exception_note; EXCEPTION requires a non-null exception_code of NO_ANSWER, REFUSED, DAMAGED or WRONG_ADDRESS and a null delivered_at; CANCELLED requires all three null (VALIDATION_ERROR); a future delivered_at is refused as TIMESTAMP_INVALID. temperature_at_delivery_c is stored verbatim and may be null; package_count and recipient_name are stored as sent. Re-importing an existing delivery_id, request_version and confirmation_version is refused with DUPLICATE_VERSION and no write. Returns the stored wire object unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request being confirmed; must already be stored and still REQUESTED.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact request version confirmed.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Starts at 1 for this request version; highest stored version is current.",
+          "name": "confirmation_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior confirmation version; null only for version 1.",
+          "nullable": true,
+          "name": "supersedes_confirmation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PHM-014.",
+          "name": "pharmacy_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must match the request version's patient.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED, EXCEPTION or CANCELLED.",
+          "enum": [
+            "DELIVERED",
+            "EXCEPTION",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC physical delivery instant, at or after created_at and not after the current instant; null unless DELIVERED.",
+          "nullable": true,
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Person who received the package; null when none was recorded.",
+          "nullable": true,
+          "name": "recipient_name",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether a signature was captured.",
+          "name": "signature_captured",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Packages handed over.",
+          "name": "package_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal degrees Celsius; null only when no reading was recorded.",
+          "nullable": true,
+          "name": "temperature_at_delivery_c",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NO_ANSWER, REFUSED, DAMAGED or WRONG_ADDRESS; null unless EXCEPTION.",
+          "enum": [
+            "NO_ANSWER",
+            "REFUSED",
+            "DAMAGED",
+            "WRONG_ADDRESS"
+          ],
+          "nullable": true,
+          "name": "exception_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Failure note; null when DELIVERED.",
+          "nullable": true,
+          "name": "exception_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_id": "DEL-2026-00001",
+            "request_version": 1,
+            "confirmation_version": 1,
+            "supersedes_confirmation_version": null,
+            "pharmacy_id": "PHM-014",
+            "patient_id": "PT-008431",
+            "status": "DELIVERED",
+            "delivered_at": "2026-08-03T22:14:00Z",
+            "recipient_name": "A. Morgan",
+            "signature_captured": true,
+            "package_count": 1,
+            "temperature_at_delivery_c": 22.0,
+            "exception_code": null,
+            "exception_note": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_VERSION",
+              "message": "Confirmation version 1 already exists for delivery DEL-2026-00001 request version 1.",
+              "field": "confirmation_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_prescription",
+      "goal": "Receive one clinic prescription version (Larkspur Family Practice to Larkspur Community Pharmacy handoff) into the pharmacy inbox, preserving every wire value so list_prescriptions, export_pharmacy_claim, create_dispense_record and export_renewal_request can operate on it.",
+      "behavior": "Flat wire import with no extra fields. Refuses when pharmacy_id is not PHM-014 (WRONG_PHARMACY), when drug_ndc is absent from the drug file (UNKNOWN_DRUG), when quantity is not positive or refills_authorized is negative (VALIDATION_ERROR), when supersedes_version is non-null for version 1 or null or not less than prescription_version above version 1 (VERSION_CHAIN_INVALID), when any stored version of this prescription_id has status CANCELLED (PRESCRIPTION_CANCELLED), or when prescription_id plus prescription_version already exists, whether or not values match (DUPLICATE_VERSION). A legal higher version is stored even if its predecessor is absent; it never mutates an earlier version. Returns the stored wire object unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Clinic prescription identifier from the wire, e.g. RX-2026-004182.",
+          "name": "prescription_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number starting at 1; highest stored version is current.",
+          "name": "prescription_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior version replaced; must be null for version 1 and a lower version otherwise.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pseudonymous patient identifier.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Prescriber reference, PRS-2207 for Larkspur Family Practice.",
+          "name": "prescriber_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PHM-014.",
+          "name": "pharmacy_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "11-digit NDC stored verbatim; must exist in the drug file.",
+          "name": "drug_ndc",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Labeled drug name stored verbatim.",
+          "name": "drug_name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prescribed quantity, positive integer.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "tablet, capsule, ml, gram, patch or vial.",
+          "enum": [
+            "tablet",
+            "capsule",
+            "ml",
+            "gram",
+            "patch",
+            "vial"
+          ],
+          "name": "quantity_unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sig text stored verbatim.",
+          "name": "directions",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Refills beyond the original fill, zero or greater.",
+          "name": "refills_authorized",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local America/Indiana/Indianapolis written date, YYYY-MM-DD.",
+          "name": "written_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE or CANCELLED; CANCELLED ends the prescription identifier.",
+          "enum": [
+            "ACTIVE",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROUTINE or URGENT.",
+          "enum": [
+            "ROUTINE",
+            "URGENT"
+          ],
+          "name": "priority",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Clinic note stored verbatim; null means none.",
+          "nullable": true,
+          "name": "notes",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "prescription_id": "RX-2026-004182",
+            "prescription_version": 1,
+            "supersedes_version": null,
+            "patient_id": "PT-008431",
+            "prescriber_id": "PRS-2207",
+            "pharmacy_id": "PHM-014",
+            "drug_ndc": "00093-7180-56",
+            "drug_name": "Metformin HCl 500 mg tablet",
+            "quantity": 60,
+            "quantity_unit": "tablet",
+            "directions": "Take 1 tablet by mouth twice daily with meals",
+            "refills_authorized": 2,
+            "written_date": "2026-08-03",
+            "status": "ACTIVE",
+            "priority": "ROUTINE",
+            "notes": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_VERSION",
+              "message": "Prescription RX-2026-004182 version 1 is already stored; corrections must arrive as a new version.",
+              "field": "prescription_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_renewal_decision",
+      "goal": "Receive one clinic renewal decision version against a stored OPEN renewal request, preserving every wire value so the fill allowance can be recomputed.",
+      "behavior": "Flat wire import with no extra fields. The cited renewal_request_id plus renewal_request_version must exist and have status OPEN; a CANCELLED request version is not reviewable (UNKNOWN_RECORD for missing, REQUEST_CANCELLED for cancelled). pharmacy_id must be PHM-014 and prescriber_id, patient_id, prescription_id and prescription_version must equal the request's cited values (MISMATCH); decided_at must be at or after the request's requested_at and not later than current_time (TIMESTAMP_INVALID); version 1 requires a null supersedes_decision_version and a higher version requires one below decision_version (VERSION_CHAIN_INVALID). APPROVED requires authorized_refills at least 0, a non-null expires_on on or after the local date of decided_at, and a null denial_reason; DENIED or CHANGE_REQUIRED require authorized_refills 0, a null expires_on and a non-null denial_reason (VALIDATION_ERROR). Re-importing an existing request plus decision version is refused with DUPLICATE_VERSION and no write. Returns the stored wire object unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Request being answered; must already be stored.",
+          "name": "renewal_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact request version the decision answers.",
+          "name": "renewal_request_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Starts at 1 for this request version; highest stored version is current.",
+          "name": "decision_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior decision version; null only for decision version 1.",
+          "nullable": true,
+          "name": "supersedes_decision_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Prescription named by the decision; must match the request.",
+          "name": "prescription_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prescription version named by the decision; must match the request.",
+          "name": "prescription_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Patient named by the decision; must match the request.",
+          "name": "patient_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PHM-014.",
+          "name": "pharmacy_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Prescriber named by the decision; must match the request.",
+          "name": "prescriber_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, DENIED or CHANGE_REQUIRED.",
+          "enum": [
+            "APPROVED",
+            "DENIED",
+            "CHANGE_REQUIRED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Refills granted; at least 0 for APPROVED and exactly 0 otherwise.",
+          "name": "authorized_refills",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local expiry date YYYY-MM-DD for APPROVED; null otherwise.",
+          "nullable": true,
+          "name": "expires_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reason text for DENIED or CHANGE_REQUIRED; null for APPROVED.",
+          "nullable": true,
+          "name": "denial_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC decision instant, at or after requested_at and not after the current instant.",
+          "name": "decided_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "renewal_request_id": "RR-2026-000001",
+            "renewal_request_version": 1,
+            "decision_version": 1,
+            "supersedes_decision_version": null,
+            "prescription_id": "RX-2026-004182",
+            "prescription_version": 1,
+            "patient_id": "PT-008431",
+            "pharmacy_id": "PHM-014",
+            "prescriber_id": "PRS-2207",
+            "decision": "APPROVED",
+            "authorized_refills": 2,
+            "expires_on": "2027-02-03",
+            "denial_reason": null,
+            "decided_at": "2026-08-03T14:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_VERSION",
+              "message": "Decision version 1 already exists for this request version.",
+              "field": "decision_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_shipment_confirmation",
+      "goal": "Receive one wholesaler shipment confirmation version citing an exact current order version, preserving carrier, lot and expiry data so the one receivable SHIPPED shipment version can later be received into inventory.",
+      "behavior": "Flat wire import with no extra fields. purchase_order_id plus order_version must exist (UNKNOWN_RECORD) and must be the highest version for that purchase_order_id with status SUBMITTED; a superseded version or a current CANCELLED order is refused with ORDER_RETIRED and no write. pharmacy_id must be PHM-014 and distributor_account_id WHL-118 (MISMATCH); status is SHIPPED, BACKORDERED or CANCELLED, and CANCELLED is terminal for that shipment_id, so a later version for a shipment_id that already has a CANCELLED version is refused with SHIPMENT_CANCELLED; version 1 requires a null supersedes_shipment_version and a higher version requires one below shipment_version (VERSION_CHAIN_INVALID). shipped_at must be at or after the order's submitted_at (TIMESTAMP_INVALID) and may be in the future, but receipt will wait for it. Each line must match an order line by line_number and drug_ndc (MISMATCH), have non-negative quantity_shipped and quantity_backordered, carry lot_number and expiration_date exactly when quantity_shipped is positive and null them when it is zero, and a non-null expiration_date must be after the local date of shipped_at. total_quantity_shipped must equal the sum of quantity_shipped (VALIDATION_ERROR). expected_delivery_date must be on or after the local date of shipped_at. A higher shipment_version may supersede an already-received version and is stored as correction evidence, but record_inventory_receipt will refuse to create stock for it. Re-importing an existing shipment_id plus shipment_version is refused with DUPLICATE_VERSION and no write. Returns the stored wire object unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order this shipment fulfils; must already be stored and not CANCELLED.",
+          "name": "purchase_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact order version cited.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Wholesaler shipment identifier.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Starts at 1 for this shipment identifier; highest stored version is current.",
+          "name": "shipment_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior shipment version; null only for version 1.",
+          "nullable": true,
+          "name": "supersedes_shipment_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PHM-014.",
+          "name": "pharmacy_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be WHL-118.",
+          "name": "distributor_account_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Named physical carrier taking custody at shipped_at.",
+          "name": "carrier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Carrier tracking value.",
+          "name": "tracking_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC custody-transfer instant, at or after the order's submitted_at.",
+          "name": "shipped_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local expected delivery date YYYY-MM-DD, on or after the shipped local date.",
+          "name": "expected_delivery_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHIPPED, BACKORDERED or CANCELLED.",
+          "enum": [
+            "SHIPPED",
+            "BACKORDERED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Each item carries line_number, drug_ndc, quantity_shipped, quantity_backordered, quantity_unit, lot_number and expiration_date; lot and expiry are null only when quantity_shipped is 0.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "line_items",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Must equal the sum of quantity_shipped over lines.",
+          "name": "total_quantity_shipped",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "purchase_order_id": "PO-2026-00001",
+            "order_version": 1,
+            "shipment_id": "SHP-2026-00001",
+            "shipment_version": 1,
+            "supersedes_shipment_version": null,
+            "pharmacy_id": "PHM-014",
+            "distributor_account_id": "WHL-118",
+            "carrier": "Wabash Freight Lines",
+            "tracking_number": "1Z-884-201-993",
+            "shipped_at": "2026-08-03T13:30:00Z",
+            "expected_delivery_date": "2026-08-05",
+            "status": "SHIPPED",
+            "line_items": [
+              {
+                "line_number": 1,
+                "drug_ndc": "00093-7180-56",
+                "quantity_shipped": 300,
+                "quantity_backordered": 0,
+                "quantity_unit": "tablet",
+                "lot_number": "LOT-26H091",
+                "expiration_date": "2027-11-30"
+              }
+            ],
+            "total_quantity_shipped": 300
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ORDER_RETIRED",
+              "message": "The cited purchase order version is not the current SUBMITTED order version.",
+              "field": "order_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_claims",
+      "goal": "Read stored claim versions with their decision versions and which decision is current, so the operator can pick the exact claim and decision version a dispense will apply.",
+      "behavior": "Pure read. Returns claim versions ordered by claim_id then descending claim_version, each with every stored wire key plus is_current (highest version for that claim_id) and a decisions array of every received decision version. Each decision item carries its full wire keys plus received_at and is_current_decision (highest decision_version for that claim version). Filters combine with AND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Return only this claim identifier; omit for all.",
+          "nullable": true,
+          "name": "claim_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return only claims for this prescription; omit for all.",
+          "nullable": true,
+          "name": "prescription_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items returned; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items skipped; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "claim_id": "CLM-2026-0803-0001",
+                "claim_version": 1,
+                "supersedes_claim_version": null,
+                "prescription_id": "RX-2026-004182",
+                "prescription_version": 1,
+                "patient_id": "PT-008431",
+                "pharmacy_id": "PHM-014",
+                "plan_id": "PBM-441",
+                "drug_ndc": "00093-7180-56",
+                "quantity": 60,
+                "quantity_unit": "tablet",
+                "days_supply": 30,
+                "fill_date": "2026-08-03",
+                "ingredient_cost": 4.8,
+                "dispensing_fee": 1.25,
+                "submitted_charge": 6.05,
+                "submitted_at": "2026-08-03T13:10:00Z",
+                "is_current": true,
+                "decisions": [
+                  {
+                    "claim_id": "CLM-2026-0803-0001",
+                    "claim_version": 1,
+                    "decision_version": 1,
+                    "supersedes_decision_version": null,
+                    "patient_id": "PT-008431",
+                    "pharmacy_id": "PHM-014",
+                    "plan_id": "PBM-441",
+                    "status": "PAID",
+                    "plan_pay": 2.05,
+                    "patient_pay": 4.0,
+                    "reject_code": null,
+                    "reject_reason": null,
+                    "payment_reference": "PMT-2026-0803-0001",
+                    "adjudicated_at": "2026-08-03T13:10:14Z",
+                    "received_at": "2026-08-03T13:10:16Z",
+                    "is_current_decision": true
+                  }
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deliveries",
+      "goal": "Read stored delivery request versions with every courier confirmation version and local receipt, so the operator can choose a DELIVERED confirmation to receipt or inspect an exception.",
+      "behavior": "Pure read. Returns request versions ordered by delivery_id then descending request_version, each with every stored wire key plus created_at, dispense_id, is_current and a confirmations array of every confirmation version for that request version. Each confirmation item carries its full wire keys plus is_current_confirmation, cold_chain_exception (true when the request temperature_control is REFRIGERATED or FROZEN, the confirmation is DELIVERED and temperature_at_delivery_c is null) and its receipts array with every receipt field, including voided_reason and voided_at. Filters combine with AND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Return only this delivery identifier; omit for all.",
+          "nullable": true,
+          "name": "delivery_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return only requests citing this prescription; omit for all.",
+          "nullable": true,
+          "name": "prescription_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return only requests for this patient; omit for all.",
+          "nullable": true,
+          "name": "patient_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items returned; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items skipped; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "delivery_id": "DEL-2026-00001",
+                "request_version": 1,
+                "supersedes_version": null,
+                "pharmacy_id": "PHM-014",
+                "patient_id": "PT-008431",
+                "prescription_id": "RX-2026-004182",
+                "prescription_version": 1,
+                "package_count": 1,
+                "temperature_control": "AMBIENT",
+                "delivery_address_id": "ADDR-008431-01",
+                "delivery_address_line1": "1427 Wren Street",
+                "delivery_city": "Larkspur",
+                "delivery_state": "IN",
+                "delivery_postal_code": "46077",
+                "delivery_instructions": "Leave with building concierge",
+                "requested_window_start": "2026-08-03T21:00:00Z",
+                "requested_window_end": "2026-08-03T23:00:00Z",
+                "contact_phone": "555-0142",
+                "status": "REQUESTED",
+                "notes": null,
+                "created_at": "2026-08-03T13:40:00Z",
+                "dispense_id": "DSP-2026-000001",
+                "is_current": true,
+                "confirmations": [
+                  {
+                    "delivery_id": "DEL-2026-00001",
+                    "request_version": 1,
+                    "confirmation_version": 1,
+                    "supersedes_confirmation_version": null,
+                    "pharmacy_id": "PHM-014",
+                    "patient_id": "PT-008431",
+                    "status": "DELIVERED",
+                    "delivered_at": "2026-08-03T22:14:00Z",
+                    "recipient_name": "A. Morgan",
+                    "signature_captured": true,
+                    "package_count": 1,
+                    "temperature_at_delivery_c": 22.0,
+                    "exception_code": null,
+                    "exception_note": null,
+                    "is_current_confirmation": true,
+                    "cold_chain_exception": false,
+                    "receipts": [
+                      {
+                        "receipt_id": "RCP-2026-000001",
+                        "delivery_id": "DEL-2026-00001",
+                        "request_version": 1,
+                        "confirmation_version": 1,
+                        "patient_id": "PT-008431",
+                        "prescription_id": "RX-2026-004182",
+                        "prescription_version": 1,
+                        "package_count": 1,
+                        "received_at": "2026-08-03T22:20:00Z",
+                        "temperature_at_receipt_c": 21.5,
+                        "status": "RECORDED",
+                        "voided_reason": null,
+                        "voided_at": null
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_dispenses",
+      "goal": "Read local dispense records with every stored field, including voided_reason after a void, so the operator can verify what was filled, from which lot, under which claim and decision, and why a fill was voided.",
+      "behavior": "Pure read. Returns dispense records ordered by dispensed_at then dispense_id. Each item carries every DispenseRecord field: dispense_id, prescription_id, prescription_version, patient_id, pharmacy_id, drug_ndc, drug_name, quantity_dispensed, quantity_unit, days_supply, fill_number, fill_date, dispensed_at, lot_id, lot_number, expiration_date, ingredient_cost, dispensing_fee, patient_pay_collected, claim_id, claim_version, decision_version, status, voided_reason and voided_at. Filters combine with AND; status is DISPENSED or VOIDED. Voided records remain returned unless a status filter excludes them. Pagination is limit and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Return only this local dispense identifier; omit for all.",
+          "nullable": true,
+          "name": "dispense_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return only dispenses of this prescription; omit for all.",
+          "nullable": true,
+          "name": "prescription_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Return only dispenses of this exact prescription version; omit for all.",
+          "nullable": true,
+          "name": "prescription_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return only dispenses for this pseudonymous patient; omit for all.",
+          "nullable": true,
+          "name": "patient_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return only DISPENSED or VOIDED records; omit for all.",
+          "enum": [
+            "DISPENSED",
+            "VOIDED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items returned; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items skipped; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "dispense_id": "DSP-2026-000001",
+                "prescription_id": "RX-2026-004182",
+                "prescription_version": 1,
+                "patient_id": "PT-008431",
+                "pharmacy_id": "PHM-014",
+                "drug_ndc": "00093-7180-56",
+                "drug_name": "Metformin HCl 500 mg tablet",
+                "quantity_dispensed": 60,
+                "quantity_unit": "tablet",
+                "days_supply": 30,
+                "fill_number": 0,
+                "fill_date": "2026-08-03",
+                "dispensed_at": "2026-08-03T13:20:00Z",
+                "lot_id": "LOT-OPEN-0626",
+                "lot_number": "LOT-OPEN-0626",
+                "expiration_date": "2027-06-30",
+                "ingredient_cost": 4.8,
+                "dispensing_fee": 1.25,
+                "patient_pay_collected": 4.0,
+                "claim_id": "CLM-2026-0803-0001",
+                "claim_version": 1,
+                "decision_version": 1,
+                "status": "VOIDED",
+                "voided_reason": "Wrong lot selected",
+                "voided_at": "2026-08-03T13:35:00Z"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inventory_lots",
+      "goal": "Read local lot stock with lot number, expiration date, unit cost and quantity on hand, so the operator can choose a lot for a fill or judge replenishment need.",
+      "behavior": "Pure read. Returns lots ordered by expiration_date then lot_id. Each item carries every InventoryLot field. Filters combine with AND; depleted lots are hidden unless include_depleted is true.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Return only lots of this NDC; omit for all.",
+          "nullable": true,
+          "name": "drug_ndc",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return only this lot identifier; omit for all.",
+          "nullable": true,
+          "name": "lot_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true also return lots with zero quantity_on_hand; default false.",
+          "name": "include_depleted",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items returned; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items skipped; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "lot_id": "LOT-OPEN-0626",
+                "drug_ndc": "00093-7180-56",
+                "drug_name": "Metformin HCl 500 mg tablet",
+                "lot_number": "LOT-OPEN-0626",
+                "expiration_date": "2027-06-30",
+                "quantity_received": 120,
+                "quantity_on_hand": 120,
+                "quantity_unit": "tablet",
+                "unit_cost": 0.08,
+                "received_at": "2026-07-28T15:00:00Z",
+                "source_type": "OPENING_RECEIPT",
+                "shipment_id": null,
+                "shipment_version": null,
+                "purchase_order_id": null,
+                "order_version": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_prescriptions",
+      "goal": "Read every stored prescription version with its wire values and derived fill accounting, so the operator can choose the current version and see how many fills remain.",
+      "behavior": "Pure read. Returns the matching prescription versions ordered by prescription_id then descending prescription_version. Each item carries every stored wire key plus received_at, is_current (highest version for that prescription_id), fills_recorded (non-voided dispenses for that exact version), allowed_fills and refills_remaining. allowed_fills is 1 plus refills_authorized plus, for each distinct renewal_request_id whose current request version is OPEN and cites this prescription version, the authorized_refills of its current APPROVED decision when that decision is applicable (cites this version, expiry on or after the local current date). refills_remaining is max(0, allowed_fills minus fills_recorded). Filters combine with AND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Return only versions of this prescription identifier; omit for all.",
+          "nullable": true,
+          "name": "prescription_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return only prescriptions for this pseudonymous patient; omit for all.",
+          "nullable": true,
+          "name": "patient_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return only ACTIVE or CANCELLED versions; omit for all.",
+          "enum": [
+            "ACTIVE",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the highest version of each prescription identifier.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items returned; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items skipped; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "prescription_id": "RX-2026-004182",
+                "prescription_version": 1,
+                "supersedes_version": null,
+                "patient_id": "PT-008431",
+                "prescriber_id": "PRS-2207",
+                "pharmacy_id": "PHM-014",
+                "drug_ndc": "00093-7180-56",
+                "drug_name": "Metformin HCl 500 mg tablet",
+                "quantity": 60,
+                "quantity_unit": "tablet",
+                "directions": "Take 1 tablet by mouth twice daily with meals",
+                "refills_authorized": 2,
+                "written_date": "2026-08-03",
+                "status": "ACTIVE",
+                "priority": "ROUTINE",
+                "notes": null,
+                "received_at": "2026-08-03T13:00:00Z",
+                "is_current": true,
+                "fills_recorded": 0,
+                "allowed_fills": 3,
+                "refills_remaining": 3
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_purchase_orders",
+      "goal": "Read stored purchase order versions with the shipment confirmation versions citing each order version, so the operator can cancel an unshipped order or choose the one receivable shipment to receive.",
+      "behavior": "Pure read. Returns order versions ordered by purchase_order_id then descending order_version, each with every stored wire key plus is_current and a shipments array of every shipment version citing that exact order_version. Each shipment item carries its full wire keys plus received_at, receipt_lot_ids, is_current_shipment, received (true when this exact version's received_at is non-null) and same_shipment_received_version (the version of this same shipment_id that was actually received, or null). Filters combine with AND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Return only this order identifier; omit for all.",
+          "nullable": true,
+          "name": "purchase_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return only SUBMITTED or CANCELLED order versions; omit for all.",
+          "enum": [
+            "SUBMITTED",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items returned; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items skipped; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "purchase_order_id": "PO-2026-00001",
+                "order_version": 1,
+                "supersedes_version": null,
+                "pharmacy_id": "PHM-014",
+                "distributor_account_id": "WHL-118",
+                "line_items": [
+                  {
+                    "line_number": 1,
+                    "drug_ndc": "00093-7180-56",
+                    "drug_name": "Metformin HCl 500 mg tablet",
+                    "quantity_ordered": 300,
+                    "quantity_unit": "tablet",
+                    "unit_cost": 0.08
+                  }
+                ],
+                "order_total": 24.0,
+                "requested_delivery_date": "2026-08-05",
+                "submitted_at": "2026-08-03T13:15:00Z",
+                "status": "SUBMITTED",
+                "notes": null,
+                "is_current": true,
+                "shipments": [
+                  {
+                    "purchase_order_id": "PO-2026-00001",
+                    "order_version": 1,
+                    "shipment_id": "SHP-2026-00001",
+                    "shipment_version": 1,
+                    "supersedes_shipment_version": null,
+                    "pharmacy_id": "PHM-014",
+                    "distributor_account_id": "WHL-118",
+                    "carrier": "Wabash Freight Lines",
+                    "tracking_number": "1Z-884-201-993",
+                    "shipped_at": "2026-08-03T13:30:00Z",
+                    "expected_delivery_date": "2026-08-05",
+                    "status": "SHIPPED",
+                    "line_items": [
+                      {
+                        "line_number": 1,
+                        "drug_ndc": "00093-7180-56",
+                        "quantity_shipped": 300,
+                        "quantity_backordered": 0,
+                        "quantity_unit": "tablet",
+                        "lot_number": "LOT-26H091",
+                        "expiration_date": "2027-11-30"
+                      }
+                    ],
+                    "total_quantity_shipped": 300,
+                    "received_at": "2026-08-03T13:45:00Z",
+                    "receipt_lot_ids": [
+                      "LOT-0001"
+                    ],
+                    "is_current_shipment": true,
+                    "received": true,
+                    "same_shipment_received_version": 1
+                  }
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_renewal_requests",
+      "goal": "Read stored renewal request versions with their decision versions and applicability, so the operator can see which approval currently extends a prescription's fill allowance.",
+      "behavior": "Pure read. Returns request versions ordered by renewal_request_id then descending renewal_request_version, each with every stored wire key plus is_current and a decisions array of every received decision version for that request version. Each decision item carries its full wire keys plus received_at, is_current_decision (highest decision_version for the request version) and applicable (true only when it is the current decision, the decision is APPROVED, its request version is the current OPEN request version, the cited prescription version is current and ACTIVE, and expires_on is on or after the local current date). Filters combine with AND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Return only this request identifier; omit for all.",
+          "nullable": true,
+          "name": "renewal_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return only requests citing this prescription; omit for all.",
+          "nullable": true,
+          "name": "prescription_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Return only OPEN or CANCELLED request versions; omit for all.",
+          "enum": [
+            "OPEN",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items returned; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items skipped; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "renewal_request_id": "RR-2026-000001",
+                "renewal_request_version": 1,
+                "supersedes_version": null,
+                "prescription_id": "RX-2026-004182",
+                "prescription_version": 1,
+                "patient_id": "PT-008431",
+                "pharmacy_id": "PHM-014",
+                "prescriber_id": "PRS-2207",
+                "reason": "CLARIFY_DIRECTIONS",
+                "requested_refills": 2,
+                "requested_at": "2026-08-03T13:05:00Z",
+                "status": "OPEN",
+                "notes": null,
+                "is_current": true,
+                "decisions": [
+                  {
+                    "renewal_request_id": "RR-2026-000001",
+                    "renewal_request_version": 1,
+                    "decision_version": 1,
+                    "supersedes_decision_version": null,
+                    "prescription_id": "RX-2026-004182",
+                    "prescription_version": 1,
+                    "patient_id": "PT-008431",
+                    "pharmacy_id": "PHM-014",
+                    "prescriber_id": "PRS-2207",
+                    "decision": "APPROVED",
+                    "authorized_refills": 2,
+                    "expires_on": "2027-02-03",
+                    "denial_reason": null,
+                    "decided_at": "2026-08-03T14:10:00Z",
+                    "received_at": "2026-08-03T14:10:02Z",
+                    "is_current_decision": true,
+                    "applicable": true
+                  }
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_receipt",
+      "goal": "Record pharmacy custody of a delivered package after the courier's current DELIVERED confirmation, or void an existing RECORDED receipt with a reason; neither action creates payment or edits the courier confirmation.",
+      "behavior": "Two modes. When receipt_id is supplied, it must exist and be RECORDED (INVALID_STATE); voided_reason is required and the delivery, request, confirmation and temperature parameters are ignored. Effects: status becomes VOIDED, voided_reason and voided_at equal to current_time are set; the courier confirmation is untouched and remains DELIVERED evidence; a later recording call may create a new receipt for the same confirmation version. When receipt_id is omitted, delivery_id, request_version and confirmation_version are required. The confirmation must exist (UNKNOWN_RECORD), be the current confirmation version for that request version (NOT_CURRENT) and have status DELIVERED (RECEIPT_NOT_DELIVERED for EXCEPTION or CANCELLED); delivered_at must not be later than current_time (DELIVERY_NOT_YET). A receipt with status RECORDED for the same confirmation version is refused with DUPLICATE_RECEIPT; a VOIDED receipt does not block. Effects: a receipt is appended with an assigned receipt_id, patient_id, prescription_id and prescription_version from the request, package_count from the confirmation, received_at equal to current_time, status RECORDED, temperature_at_receipt_c as supplied and null void fields. Returns the recorded or voided receipt.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery request identifier, from list_deliveries.",
+          "name": "delivery_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact request version delivered.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current DELIVERED confirmation version.",
+          "name": "confirmation_version",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal degrees Celsius measured on receipt; omit or null when no reading was taken.",
+          "nullable": true,
+          "name": "temperature_at_receipt_c",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_id": "RCP-2026-000001",
+            "delivery_id": "DEL-2026-00001",
+            "request_version": 1,
+            "confirmation_version": 1,
+            "patient_id": "PT-008431",
+            "prescription_id": "RX-2026-004182",
+            "prescription_version": 1,
+            "package_count": 1,
+            "received_at": "2026-08-03T22:20:00Z",
+            "temperature_at_receipt_c": 21.5,
+            "status": "RECORDED",
+            "voided_reason": null,
+            "voided_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_inventory_receipt",
+      "goal": "Record physical arrival of the one receivable current SHIPPED wholesaler shipment version, creating one inventory lot per positive-quantity line with the shipment's lot number, expiration date and order unit cost.",
+      "behavior": "The shipment_id plus shipment_version must exist (UNKNOWN_RECORD), be the current version for that shipment_id (NOT_CURRENT), have status SHIPPED (SHIPMENT_NOT_RECEIVABLE for BACKORDERED or CANCELLED) and have shipped_at not later than current_time (GOODS_IN_TRANSIT). The cited purchase_order_id plus order_version must again be the current version of that order with status SUBMITTED (ORDER_RETIRED). Receipt is terminal for a shipment_id: if this exact shipment version already has received_at set, refuse RECEIPT_ALREADY_RECORDED; if any other version of the same shipment_id has received_at set, refuse SHIPMENT_ALREADY_RECEIVED. No lots are created or adjusted in either case, so a later correction version of an already-received shipment_id can never duplicate stock. For each line with quantity_shipped greater than zero one distinct lot row is created with lot_number and expiration_date from the line, drug_ndc and quantity_unit from the line, drug_name and unit_cost from the matching order line, quantity_received and quantity_on_hand equal to quantity_shipped, received_at equal to current_time, source_type SHIPMENT_RECEIPT and the citing shipment and order identifiers; zero-quantity lines create no lot, and a shipment with no positive line is refused (NOTHING_TO_RECEIVE). The expected_delivery_date is an estimate and does not gate receipt. Returns the receipt summary with the created lots.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shipment to receive, from list_purchase_orders.",
+          "name": "shipment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current shipment version to receive.",
+          "name": "shipment_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shipment_id": "SHP-2026-00001",
+            "shipment_version": 1,
+            "received_at": "2026-08-03T13:45:00Z",
+            "lots": [
+              {
+                "lot_id": "LOT-0001",
+                "drug_ndc": "00093-7180-56",
+                "drug_name": "Metformin HCl 500 mg tablet",
+                "lot_number": "LOT-26H091",
+                "expiration_date": "2027-11-30",
+                "quantity_received": 300,
+                "quantity_on_hand": 300,
+                "quantity_unit": "tablet",
+                "unit_cost": 0.08,
+                "received_at": "2026-08-03T13:45:00Z",
+                "source_type": "SHIPMENT_RECEIPT",
+                "shipment_id": "SHP-2026-00001",
+                "shipment_version": 1,
+                "purchase_order_id": "PO-2026-00001",
+                "order_version": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SHIPMENT_ALREADY_RECEIVED",
+              "message": "Shipment SHP-2026-00001 has already been received under another version; a later correction cannot create stock.",
+              "field": "shipment_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_delivery_receipt",
+      "goal": "Void a mistaken local delivery receipt without retracting the courier's confirmation.",
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Receipt to void, from the record_delivery_receipt result.",
+          "name": "receipt_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reason recorded on the voided receipt.",
+          "name": "voided_reason",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "void_dispense_record",
+      "goal": "Void a mistaken local fill, restoring its lot quantity and fill slot, while no current delivery request or actual delivery has taken the package out of the pharmacy.",
+      "behavior": "The dispense must exist and be DISPENSED (INVALID_STATE). Refuses with DELIVERY_EXISTS while the current request version for any delivery_id whose local dispense_id equals this dispense has status REQUESTED, or while any delivery confirmation exists for any request version whose local dispense_id equals this dispense. A current CANCELLED request version, and any superseded request version, do not by themselves block voiding; a confirmation always blocks because physical delivery has occurred. Effects: status becomes VOIDED, voided_reason and voided_at (current_time) are set, and the consumed lot's quantity_on_hand increases by quantity_dispensed; the fill number is released for the next fill. The applied claim and its PAID decision are never edited or reversed and remain readable. Returns the updated record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dispense record to void, from the create_dispense_record result.",
+          "name": "dispense_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reason recorded on the voided dispense and later returned by list_dispenses.",
+          "name": "voided_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dispense_id": "DSP-2026-000001",
+            "status": "VOIDED",
+            "voided_reason": "Wrong lot selected",
+            "voided_at": "2026-08-03T13:35:00Z",
+            "lot_id": "LOT-OPEN-0626",
+            "quantity_dispensed": 60,
+            "claim_id": "CLM-2026-0803-0001",
+            "claim_version": 1,
+            "decision_version": 1
+          }
+        }
+      ]
+    }
+  ]
+}

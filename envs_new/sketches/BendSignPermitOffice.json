@@ -1,0 +1,1135 @@
+{
+  "name": "BendSignPermitOffice",
+  "description": "City of Bend sign-permit review desk for the 2026 Mill District build-out. The reviewer imports versioned sign-permit applications for SITE-MD-14, checks completeness, zoning and sign-district dimensions, and issues versioned approvals, denials, revision requests, expirations and withdrawal records without scheduling or inspecting installation.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PermitApplicationVersion",
+      "role": "Immutable peer-produced permit application version from Summit Sign Works; the authoritative evidence the permit office reviews and decides.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_permit_application. Every permit_application_id and version pair is immutable. Version 1 has supersedes_version null; each later version must increment and name the immediately prior version. The highest version is current. A WITHDRAWN version is terminal for that version and creates a source-derived withdrawal record. Read by list_permit_applications; consumed by preview_permit_application_review and export_permit_decision.",
+      "fields": [
+        {
+          "name": "permit_application_id",
+          "type": "string",
+          "description": "Business application ID preserved from the peer wire."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version; highest received version is current."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN. WITHDRAWN is terminal for this version and does not authorize work."
+        },
+        {
+          "name": "sign_order_id",
+          "type": "string",
+          "description": "Summit Sign Works sign-order business ID copied from the wire."
+        },
+        {
+          "name": "sign_order_version",
+          "type": "integer",
+          "description": "Sign-order version reviewed by this application version."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Must be SITE-MD-14 for this office."
+        },
+        {
+          "name": "sign_package_id",
+          "type": "string",
+          "description": "Must be PKG-MD14-STOREFRONT for this office."
+        },
+        {
+          "name": "sign_type",
+          "type": "string",
+          "description": "Uppercase sign type from the wire; checked against the local sign-district allowed list."
+        },
+        {
+          "name": "width_mm",
+          "type": "integer",
+          "description": "Sign width in integer millimeters; values <=0 are stored and fail completeness review."
+        },
+        {
+          "name": "height_mm",
+          "type": "integer",
+          "description": "Sign height in integer millimeters; values <=0 are stored and fail completeness review."
+        },
+        {
+          "name": "depth_mm",
+          "type": "integer",
+          "description": "Sign depth in integer millimeters; negative values are stored and fail completeness review."
+        },
+        {
+          "name": "electrical_load_watts",
+          "type": "integer",
+          "description": "Electrical load in integer watts; negative values are stored and fail completeness review."
+        },
+        {
+          "name": "mounting",
+          "type": "string",
+          "description": "Uppercase mounting code from the wire; empty values fail completeness review."
+        },
+        {
+          "name": "zoning_district",
+          "type": "string",
+          "description": "Peer zoning attribute preserved verbatim; it is not translated and is not used to resolve the Bend sign district."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC submission timestamp; future values are stored but fail SUBMITTED_AT_NOT_FUTURE until current_time passes."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior application version, or null for version 1."
+        }
+      ]
+    },
+    {
+      "name": "ApplicationWithdrawal",
+      "role": "Terminal record that a named application version is withdrawn, either by a received WITHDRAWN application version or by a locally recorded applicant notice.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_permit_application for a WITHDRAWN application version, or by record_application_withdrawal for an applicant notice. ACTIVE withdrawals block approval of that exact application version. A source-derived withdrawal is immutable. An APPLICANT_NOTICE withdrawal can be retired by void_application_withdrawal, which sets VOIDED and retains the original record. Read by list_application_withdrawals.",
+      "fields": [
+        {
+          "name": "withdrawal_id",
+          "type": "string",
+          "description": "Unique local withdrawal record ID generated by the office."
+        },
+        {
+          "name": "permit_application_id",
+          "type": "string",
+          "description": "Application business ID whose version is withdrawn."
+        },
+        {
+          "name": "permit_application_version",
+          "type": "integer",
+          "description": "Exact application version withdrawn; a withdrawal does not by itself withdraw later versions."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "ISO 8601 UTC effective time of the withdrawal notice."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "RECEIVED_APPLICATION_VERSION or APPLICANT_NOTICE."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "APPLICANT_WITHDRAWAL or PROJECT_CANCELLED."
+        },
+        {
+          "name": "evidence_ref",
+          "type": "string",
+          "description": "Applicant notice reference, or the application ID and version for received evidence."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC local recording time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or VOIDED. Only ACTIVE withdrawals block approval and affect decision authorization."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "ISO 8601 UTC time the local notice was voided; null while ACTIVE or for an immutable source-derived record."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "LOCAL_RECORD_CORRECTION or DUPLICATE_NOTICE; null unless VOIDED."
+        },
+        {
+          "name": "void_evidence_ref",
+          "type": "string",
+          "description": "Local correction evidence reference; null unless VOIDED."
+        }
+      ]
+    },
+    {
+      "name": "PermitDecisionVersion",
+      "role": "Locally issued Bend sign-permit decision bound to one exact application version; emitted to Summit Sign Works as the declared decision wire.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_permit_decision. Version 1 or the next integer for the same permit_decision_id; supersedes_version names the immediately prior decision version. The highest version is current. APPROVED, DENIED and REVISION_REQUIRED may be replaced by a later version; EXPIRED is terminal. Public readback is list_permit_decisions, which also derives is_current, application_version_current, withdrawal_recorded, lapsed and authorizes_work.",
+      "fields": [
+        {
+          "name": "permit_decision_id",
+          "type": "string",
+          "description": "Business decision ID for this application; one decision ID per permit_application_id."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version; highest version for the decision ID is current."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "APPROVED, DENIED, REVISION_REQUIRED or EXPIRED. EXPIRED is terminal and authorizes nothing."
+        },
+        {
+          "name": "permit_application_id",
+          "type": "string",
+          "description": "Application business ID this decision subject belongs to."
+        },
+        {
+          "name": "permit_application_version",
+          "type": "integer",
+          "description": "The exact application version this decision binds; a decision never authorizes another version."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Copied from the bound application version."
+        },
+        {
+          "name": "sign_package_id",
+          "type": "string",
+          "description": "Copied from the bound application version."
+        },
+        {
+          "name": "approved_width_mm",
+          "type": "integer",
+          "description": "Width copied from the bound application version; no caller override."
+        },
+        {
+          "name": "approved_height_mm",
+          "type": "integer",
+          "description": "Height copied from the bound application version; no caller override."
+        },
+        {
+          "name": "approved_electrical_load_watts",
+          "type": "integer",
+          "description": "Electrical load copied from the bound application version; no caller override."
+        },
+        {
+          "name": "conditions",
+          "type": "array",
+          "description": "Uppercase condition codes from the local catalog; empty unless APPROVED."
+        },
+        {
+          "name": "denial_reason",
+          "type": "string",
+          "description": "Local denial reason code for DENIED; null when there is no denial."
+        },
+        {
+          "name": "valid_through",
+          "type": "string",
+          "description": "YYYY-MM-DD inclusive validity end evaluated in America/Los_Angeles."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "ISO 8601 UTC decision event time; cannot be before the application submitted_at or after current_time."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior decision version, or null for version 1."
+        }
+      ]
+    },
+    {
+      "name": "SiteReviewReference",
+      "role": "Local site, jurisdiction and sign-district mapping used to review SITE-MD-14; the wire carries no sign district or facade allowance.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only reference. Read by get_site_review_reference and consumed by preview_permit_application_review and export_permit_decision. No tool writes it.",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "SITE-MD-14."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "850 NW Mill Street, Bend, OR 97701."
+        },
+        {
+          "name": "jurisdiction_id",
+          "type": "string",
+          "description": "JUR-BEND-SIGN."
+        },
+        {
+          "name": "zoning_district_on_application",
+          "type": "string",
+          "description": "MU-DT as received on the opening application; preserved but not translated into a Bend sign district."
+        },
+        {
+          "name": "sign_district",
+          "type": "string",
+          "description": "SD3; local simulator assignment for the mixed-use Mill District store."
+        },
+        {
+          "name": "sign_district_name",
+          "type": "string",
+          "description": "Downtown business district and mixed-use areas."
+        },
+        {
+          "name": "primary_facade_width_ft",
+          "type": "number",
+          "description": "60.0 lineal feet; simulator reference value."
+        },
+        {
+          "name": "sign_area_allowance_sqft",
+          "type": "number",
+          "description": "90.0 square feet; explicit simulator allowance so the 8400 by 900 mm package is feasible."
+        },
+        {
+          "name": "sign_area_method",
+          "type": "string",
+          "description": "SIMULATOR_BOUNDING_BOX_WIDTH_MM_X_HEIGHT_MM; 1 square foot equals 92903.04 square millimeters."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/Los_Angeles; used for valid_through date boundaries."
+        },
+        {
+          "name": "source_label",
+          "type": "string",
+          "description": "SIMULATOR_REFERENCE; not a verified Bend Table 2 value."
+        }
+      ]
+    },
+    {
+      "name": "SignDistrictStandard",
+      "role": "Local SD3 standards row checked by review; uses the proposed Bend Code 9.50 area-per-facade rule plus simulator-local numeric caps.",
+      "visibility": "direct",
+      "lifecycle": "Seeded read-only reference returned inside get_site_review_reference and consumed by preview_permit_application_review and export_permit_decision. No tool writes it.",
+      "fields": [
+        {
+          "name": "sign_district",
+          "type": "string",
+          "description": "SD3."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Downtown business district and mixed-use areas."
+        },
+        {
+          "name": "area_allowance_sqft_per_facade_ft",
+          "type": "number",
+          "description": "1.5 square feet of building-sign area per lineal foot of primary facade, from proposed BC 9.50.090."
+        },
+        {
+          "name": "individual_sign_max_sqft",
+          "type": "number",
+          "description": "85.0 square feet; simulator-local individual cap chosen to leave the opening 81.375 square foot package feasible."
+        },
+        {
+          "name": "illumination_permitted",
+          "type": "boolean",
+          "description": "true for SD3; internally illuminated signs are not prohibited at this site."
+        },
+        {
+          "name": "allowed_sign_types",
+          "type": "array",
+          "description": "ILLUMINATED_CHANNEL_LETTER, WALL, MONUMENT."
+        },
+        {
+          "name": "source_label",
+          "type": "string",
+          "description": "SIMULATOR_REFERENCE; 1.5 square feet per facade foot is from proposed BC 9.50.090, while the individual cap and site allowance are simulator-local."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_permit_decision",
+      "goal": "Issue a versioned Bend sign-permit decision for one exact received application version and emit the fixed flat decision wire to Summit Sign Works, including corrections and terminal EXPIRED versions.",
+      "behavior": "Requires the named application version. A new permit_decision_id is allowed only if no decision exists for that permit_application_id; later corrections and replacements must reuse the single decision ID for that application. For an existing ID, permit_application_id must match the prior version, version increments, supersedes_version is the prior decision version, and a prior current EXPIRED version refuses further versions. For APPROVED, DENIED or REVISION_REQUIRED the named application version must be current, have status SUBMITTED and have no ACTIVE withdrawal. APPROVED requires COMPLETENESS, SUBMITTED_AT_NOT_FUTURE, SIGN_TYPE_ALLOWED, ILLUMINATION_ALLOWED, DISTRICT_SIGN_AREA and INDIVIDUAL_SIGN_MAX to pass. DENIED requires COMPLETENESS and SUBMITTED_AT_NOT_FUTURE to pass and at least one standard check to fail; denial_reason must equal one failed reason. REVISION_REQUIRED requires COMPLETENESS or SUBMITTED_AT_NOT_FUTURE to fail. EXPIRED requires a current prior APPROVED version of the same decision ID, the named application version must be current and match that prior version, and either the America/Los_Angeles local date of current_time must be after the prior valid_through or an ACTIVE withdrawal must exist for that application version. For non-EXPIRED statuses valid_through must be on or after the America/Los_Angeles local date of decided_at. For EXPIRED, valid_through must equal the prior valid_through, conditions must be empty, denial_reason must be null, and decided_at must be at or after the prior decided_at and, for the withdrawal branch, at or after the withdrawal effective_at. Conditions may be non-empty only for APPROVED and must come from get_site_review_reference.condition_codes. denial_reason must be null except for DENIED and must come from get_site_review_reference.denial_reasons. approved_width_mm, approved_height_mm, approved_electrical_load_watts, site_id and sign_package_id are copied from the bound application version; there is no caller override. decided_at omitted defaults to current_time; a supplied decided_at must be at or after the application submitted_at and at or before current_time. Returns the stored decision wire object exactly; refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Decision business ID. New for the first decision on an application; the same ID is reused for every later version of it.",
+          "name": "permit_decision_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Application business ID from list_permit_applications.",
+          "name": "permit_application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact application version bound by this decision; must be the current version.",
+          "name": "permit_application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, DENIED, REVISION_REQUIRED or EXPIRED.",
+          "enum": [
+            "APPROVED",
+            "DENIED",
+            "REVISION_REQUIRED",
+            "EXPIRED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Condition codes from get_site_review_reference.condition_codes; must be empty unless status is APPROVED.",
+          "items": {
+            "type": "string"
+          },
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null except for DENIED, where it must match a failed standard check using the codes from get_site_review_reference.denial_reasons.",
+          "nullable": true,
+          "name": "denial_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD inclusive validity end in America/Los_Angeles.",
+          "name": "valid_through",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional ISO 8601 UTC decision time; defaults to current_time and may not precede the application submitted_at or exceed current_time.",
+          "nullable": true,
+          "name": "decided_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_decision_id": "PD-2026-0042",
+            "version": 1,
+            "status": "APPROVED",
+            "permit_application_id": "PA-2026-0042",
+            "permit_application_version": 1,
+            "site_id": "SITE-MD-14",
+            "sign_package_id": "PKG-MD14-STOREFRONT",
+            "approved_width_mm": 8400,
+            "approved_height_mm": 900,
+            "approved_electrical_load_watts": 420,
+            "conditions": [
+              "PROVIDE_ENGINEER_STAMP_BEFORE_INSTALL"
+            ],
+            "denial_reason": null,
+            "valid_through": "2026-09-30",
+            "decided_at": "2026-04-10T17:20:00Z",
+            "supersedes_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "APPROVAL_CHECKS_FAILED",
+              "message": "APPROVED requires all review checks to pass; use DENIED or REVISION_REQUIRED for the recorded evidence.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_site_review_reference",
+      "goal": "Read the local SITE-MD-14 sign-district mapping, facade allowance, SD3 standards, condition codes and denial reasons used by review.",
+      "behavior": "Pure read. Requires site_id SITE-MD-14; any other site is refused as out of scope. Returns the site reference, the assigned sign district, the explicit 90.0 square foot site allowance, the 85.0 square foot individual cap, the allowed sign types and the local condition and denial-reason catalogs. The peer zoning_district is shown as preserved but is not translated into the sign district. Wall height and projection are not assessed because the declared application wire carries no such measurement. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Site identifier; only SITE-MD-14 is in scope.",
+          "name": "site_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_id": "SITE-MD-14",
+            "address": "850 NW Mill Street, Bend, OR 97701",
+            "jurisdiction_id": "JUR-BEND-SIGN",
+            "zoning_district_on_application": "MU-DT",
+            "sign_district": "SD3",
+            "sign_district_name": "Downtown business district and mixed-use areas",
+            "primary_facade_width_ft": 60.0,
+            "sign_area_allowance_sqft": 90.0,
+            "sign_area_method": "SIMULATOR_BOUNDING_BOX_WIDTH_MM_X_HEIGHT_MM; 1 sq ft = 92903.04 mm2",
+            "time_zone": "America/Los_Angeles",
+            "source_label": "SIMULATOR_REFERENCE",
+            "standards": {
+              "sign_district": "SD3",
+              "area_allowance_sqft_per_facade_ft": 1.5,
+              "individual_sign_max_sqft": 85.0,
+              "illumination_permitted": true,
+              "allowed_sign_types": [
+                "ILLUMINATED_CHANNEL_LETTER",
+                "WALL",
+                "MONUMENT"
+              ],
+              "source_label": "SIMULATOR_REFERENCE; 1.5 sq ft per facade ft from proposed BC 9.50.090; individual cap and site allowance are simulator-local"
+            },
+            "condition_codes": [
+              "PROVIDE_ENGINEER_STAMP_BEFORE_INSTALL",
+              "PROVIDE_PROPERTY_LINE_SURVEY"
+            ],
+            "denial_reasons": [
+              "EXCEEDS_DISTRICT_SIGN_AREA",
+              "EXCEEDS_INDIVIDUAL_SIGN_MAX",
+              "PROHIBITED_ILLUMINATION_IN_SIGN_DISTRICT",
+              "SIGN_TYPE_NOT_ALLOWED_IN_SIGN_DISTRICT"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SITE_NOT_IN_SCOPE",
+              "message": "Only SITE-MD-14 is in scope for this permit office.",
+              "field": "site_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_permit_application",
+      "goal": "Receive one versioned sign-permit application from Summit Sign Works into the Bend Sign Permit Office record, preserving the exact wire values for review and public readback.",
+      "behavior": "Requires the flat wire keys exactly as supplied by Summit Sign Works. site_id must be SITE-MD-14 and sign_package_id must be PKG-MD14-STOREFRONT; out-of-scope records are refused without writes. status must be SUBMITTED or WITHDRAWN. Version 1 must have supersedes_version null; a later version must be exactly current_max+1 and supersedes_version must equal current_max, so gaps and missing predecessors are refused. An exact duplicate of the same permit_application_id and version with identical wire values returns DUPLICATE_IMPORT with no write; the same key with different values returns VERSION_CONFLICT with no write. The tool validates wire shape, scope, status enum and version chain, but deliberately stores business-invalid measurements, empty references and future submitted_at values so review can flag them. Every accepted version is immutable and the highest version becomes current. A WITHDRAWN version creates one ACTIVE ApplicationWithdrawal with source RECEIVED_APPLICATION_VERSION, reason_code APPLICANT_WITHDRAWAL, evidence_ref permit_application_id@vversion, effective_at submitted_at and recorded_at current_time; no second ACTIVE withdrawal is created for that version. A later SUBMITTED version after a WITHDRAWN version is a reviewable resubmission. Returns the stored application wire object exactly; refusal leaves all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Application business ID from the peer wire.",
+          "name": "permit_application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Application version; 1 for the first record, then current_max+1.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED, or WITHDRAWN for a terminal withdrawal version.",
+          "enum": [
+            "SUBMITTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Summit Sign Works sign-order ID copied from the wire.",
+          "name": "sign_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Sign-order version copied from the wire.",
+          "name": "sign_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be SITE-MD-14; any other site is refused.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be PKG-MD14-STOREFRONT; any other package is refused.",
+          "name": "sign_package_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Uppercase sign type; stored verbatim for the sign-district check.",
+          "name": "sign_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer millimeters; non-positive values are stored and fail review.",
+          "name": "width_mm",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer millimeters; non-positive values are stored and fail review.",
+          "name": "height_mm",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer millimeters; negative values are stored and fail review.",
+          "name": "depth_mm",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer watts; negative values are stored and fail review.",
+          "name": "electrical_load_watts",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Uppercase mounting code; empty values fail review.",
+          "name": "mounting",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer zoning attribute preserved verbatim, not translated.",
+          "name": "zoning_district",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC submission timestamp.",
+          "name": "submitted_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version, or null for version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_application_id": "PA-2026-0042",
+            "version": 1,
+            "status": "SUBMITTED",
+            "sign_order_id": "SO-2026-0017",
+            "sign_order_version": 1,
+            "site_id": "SITE-MD-14",
+            "sign_package_id": "PKG-MD14-STOREFRONT",
+            "sign_type": "ILLUMINATED_CHANNEL_LETTER",
+            "width_mm": 8400,
+            "height_mm": 900,
+            "depth_mm": 180,
+            "electrical_load_watts": 420,
+            "mounting": "WALL",
+            "zoning_district": "MU-DT",
+            "submitted_at": "2026-04-06T15:55:00Z",
+            "supersedes_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Permit application PA-2026-0042 version 1 already exists with identical values.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_application_withdrawals",
+      "goal": "List withdrawal records for received application versions so terminal reasons and their ACTIVE or VOIDED state remain readable.",
+      "behavior": "Pure read. Returns withdrawal records sorted by recorded_at ascending. Each item contains withdrawal_id, permit_application_id, permit_application_version, effective_at, source, reason_code, evidence_ref, recorded_at, status, voided_at, void_reason and void_evidence_ref. permit_application_id, permit_application_version and status filter the list; status accepts ACTIVE or VOIDED. limit defaults to 50 and is capped at 200; offset defaults to 0. Returns items, total, limit and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional application business ID filter.",
+          "nullable": true,
+          "name": "permit_application_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact application version filter.",
+          "nullable": true,
+          "name": "permit_application_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: ACTIVE or VOIDED.",
+          "enum": [
+            "ACTIVE",
+            "VOIDED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return; default 50, capped at 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [],
+            "total": 0,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_STATUS_FILTER",
+              "message": "status must be ACTIVE or VOIDED.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_permit_applications",
+      "goal": "List received application versions with every wire value and currentness, for discovery and public readback.",
+      "behavior": "Pure read. Returns application versions sorted by permit_application_id then version ascending. Each item contains every application wire field plus is_current, which is true only for the highest version of that application ID. permit_application_id filters to one application. version filters to one version and requires permit_application_id. current_only returns only current versions. limit defaults to 50 and is capped at 200; offset defaults to 0. Returns items, total, limit and offset. Invalid filter combinations are refused without writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional application business ID filter.",
+          "nullable": true,
+          "name": "permit_application_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter; requires permit_application_id.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per application ID.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return; default 50, capped at 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "permit_application_id": "PA-2026-0042",
+                "version": 1,
+                "status": "SUBMITTED",
+                "sign_order_id": "SO-2026-0017",
+                "sign_order_version": 1,
+                "site_id": "SITE-MD-14",
+                "sign_package_id": "PKG-MD14-STOREFRONT",
+                "sign_type": "ILLUMINATED_CHANNEL_LETTER",
+                "width_mm": 8400,
+                "height_mm": 900,
+                "depth_mm": 180,
+                "electrical_load_watts": 420,
+                "mounting": "WALL",
+                "zoning_district": "MU-DT",
+                "submitted_at": "2026-04-06T15:55:00Z",
+                "supersedes_version": null,
+                "is_current": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "FILTER_REQUIRES_ID",
+              "message": "version filter requires permit_application_id.",
+              "field": "permit_application_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_permit_decisions",
+      "goal": "List locally issued decision versions with all wire fields and derived authorization state, for discovery, correction and verification before work.",
+      "behavior": "Pure read. Returns decision versions sorted by permit_decision_id then version ascending. Each item contains every decision wire field plus is_current, application_version_current, withdrawal_recorded, lapsed and authorizes_work. is_current is true only for the highest version of the decision ID. application_version_current is true when the bound application version is the highest version of that application ID. withdrawal_recorded is true when the bound application version has status WITHDRAWN or an ACTIVE withdrawal exists for it. lapsed is true when the America/Los_Angeles local date of current_time is after valid_through. authorizes_work is true only when is_current, status APPROVED, application_version_current, no withdrawal_recorded and not lapsed. permit_decision_id, permit_application_id, status and current_only filter the list; limit defaults to 50 and is capped at 200; offset defaults to 0. Returns items, total, limit and offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional decision business ID filter.",
+          "nullable": true,
+          "name": "permit_decision_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional application business ID filter.",
+          "nullable": true,
+          "name": "permit_application_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter: APPROVED, DENIED, REVISION_REQUIRED or EXPIRED.",
+          "enum": [
+            "APPROVED",
+            "DENIED",
+            "REVISION_REQUIRED",
+            "EXPIRED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version per decision ID.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum items to return; default 50, capped at 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching items to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "permit_decision_id": "PD-2026-0042",
+                "version": 1,
+                "status": "APPROVED",
+                "permit_application_id": "PA-2026-0042",
+                "permit_application_version": 1,
+                "site_id": "SITE-MD-14",
+                "sign_package_id": "PKG-MD14-STOREFRONT",
+                "approved_width_mm": 8400,
+                "approved_height_mm": 900,
+                "approved_electrical_load_watts": 420,
+                "conditions": [
+                  "PROVIDE_ENGINEER_STAMP_BEFORE_INSTALL"
+                ],
+                "denial_reason": null,
+                "valid_through": "2026-09-30",
+                "decided_at": "2026-04-10T17:20:00Z",
+                "supersedes_version": null,
+                "is_current": true,
+                "application_version_current": true,
+                "withdrawal_recorded": false,
+                "lapsed": false,
+                "authorizes_work": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_STATUS_FILTER",
+              "message": "status must be APPROVED, DENIED, REVISION_REQUIRED or EXPIRED.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_permit_application_review",
+      "goal": "Run the same completeness, submitted-time, sign-type, illumination and area checks used by export_permit_decision without writing a decision, so the reviewer can choose APPROVED, DENIED or REVISION_REQUIRED.",
+      "behavior": "Requires the named application version to exist. Pure read; uses current_time and the local SITE-MD-14 reference. If the version is not current, its status is WITHDRAWN, or an ACTIVE withdrawal exists, returns reviewable=false and suggested_status=null. Otherwise runs checks: APPLICATION_VERSION_CURRENT, NOT_WITHDRAWN, COMPLETENESS, SUBMITTED_AT_NOT_FUTURE, SIGN_TYPE_ALLOWED, ILLUMINATION_ALLOWED, DISTRICT_SIGN_AREA and INDIVIDUAL_SIGN_MAX. COMPLETENESS passes when sign_order_id, sign_type, mounting and zoning_district are non-empty; sign_order_version>0; width_mm>0; height_mm>0; depth_mm>=0; electrical_load_watts>=0. SUBMITTED_AT_NOT_FUTURE passes when submitted_at<=current_time. SIGN_TYPE_ALLOWED passes when sign_type is in the SD3 allowed list. ILLUMINATION_ALLOWED passes when the sign is not illuminated or illumination_permitted is true. Area checks compare exact width_mm*height_mm against sign_area_allowance_sqft and individual_sign_max_sqft multiplied by 92903.04 mm2 per square foot. suggested_status is REVISION_REQUIRED if COMPLETENESS or SUBMITTED_AT_NOT_FUTURE fails, else DENIED if any standard check fails, else APPROVED. suggested_denial_reason is the first failed standard reason in SIGN_TYPE_ALLOWED, ILLUMINATION_ALLOWED, DISTRICT_SIGN_AREA, INDIVIDUAL_SIGN_MAX order, else null. sign_area_sqft is width_mm*height_mm/92903.04 shown to three decimals; eligibility uses the unrounded comparison.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Application business ID from list_permit_applications.",
+          "name": "permit_application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact application version to preview.",
+          "name": "version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "permit_application_id": "PA-2026-0042",
+            "version": 1,
+            "reviewed_at": "2026-04-06T16:00:00Z",
+            "reviewable": true,
+            "suggested_status": "APPROVED",
+            "suggested_denial_reason": null,
+            "sign_district": "SD3",
+            "sign_area_sqft": 81.375,
+            "district_allowance_sqft": 90.0,
+            "individual_sign_max_sqft": 85.0,
+            "checks": [
+              {
+                "code": "APPLICATION_VERSION_CURRENT",
+                "passed": true,
+                "detail": "version 1 is current"
+              },
+              {
+                "code": "NOT_WITHDRAWN",
+                "passed": true,
+                "detail": "no ACTIVE withdrawal recorded"
+              },
+              {
+                "code": "COMPLETENESS",
+                "passed": true,
+                "detail": "all required application values present"
+              },
+              {
+                "code": "SUBMITTED_AT_NOT_FUTURE",
+                "passed": true,
+                "detail": "2026-04-06T15:55:00Z is not after reviewed_at"
+              },
+              {
+                "code": "SIGN_TYPE_ALLOWED",
+                "passed": true,
+                "detail": "ILLUMINATED_CHANNEL_LETTER is allowed in SD3"
+              },
+              {
+                "code": "ILLUMINATION_ALLOWED",
+                "passed": true,
+                "detail": "illumination is permitted in SD3"
+              },
+              {
+                "code": "DISTRICT_SIGN_AREA",
+                "passed": true,
+                "detail": "81.375 square feet is within 90.0 square feet"
+              },
+              {
+                "code": "INDIVIDUAL_SIGN_MAX",
+                "passed": true,
+                "detail": "81.375 square feet is within 85.0 square feet"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "APPLICATION_VERSION_NOT_FOUND",
+              "message": "No received permit application PA-2026-0042 version 1 exists.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_application_withdrawal",
+      "goal": "Record an applicant withdrawal notice against one received application version when no WITHDRAWN version has arrived, so that version cannot be approved and decisions bound to it stop authorizing work.",
+      "behavior": "Requires the named application version to exist, obtained from list_permit_applications. Refuses if any ACTIVE withdrawal already exists for that exact version. effective_at must be at or after the application submitted_at and at or before current_time. reason_code must be APPLICANT_WITHDRAWAL or PROJECT_CANCELLED; evidence_ref must be non-empty. Creates a unique ACTIVE withdrawal with source APPLICANT_NOTICE and recorded_at current_time. Does not alter the application version or any decision, but list_permit_decisions immediately reports authorizes_work=false for decisions bound to that version while the withdrawal is ACTIVE. Returns the withdrawal record. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Application business ID from list_permit_applications.",
+          "name": "permit_application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact application version being withdrawn.",
+          "name": "permit_application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC notice time, at or after the application's submitted_at and at or before current_time.",
+          "name": "effective_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPLICANT_WITHDRAWAL or PROJECT_CANCELLED.",
+          "enum": [
+            "APPLICANT_WITHDRAWAL",
+            "PROJECT_CANCELLED"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Applicant notice reference retained for readback; non-empty.",
+          "name": "evidence_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "withdrawal_id": "AW-PA-2026-0042-V1-1",
+            "permit_application_id": "PA-2026-0042",
+            "permit_application_version": 1,
+            "effective_at": "2026-04-20T17:00:00Z",
+            "source": "APPLICANT_NOTICE",
+            "reason_code": "APPLICANT_WITHDRAWAL",
+            "evidence_ref": "SSW-WD-2026-04-20",
+            "recorded_at": "2026-04-20T17:05:00Z",
+            "status": "ACTIVE",
+            "voided_at": null,
+            "void_reason": null,
+            "void_evidence_ref": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "APPLICATION_VERSION_ALREADY_WITHDRAWN",
+              "message": "An ACTIVE withdrawal already exists for PA-2026-0042 version 1.",
+              "field": "permit_application_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_application_withdrawal",
+      "goal": "Retire an erroneous locally recorded applicant withdrawal without deleting its evidence, so the application version can be reviewed again if no other ACTIVE withdrawal remains.",
+      "behavior": "Requires an existing withdrawal_id from list_application_withdrawals. Only an ACTIVE withdrawal with source APPLICANT_NOTICE may be voided; a withdrawal derived from a received WITHDRAWN application version is immutable and is refused. Sets status VOIDED, voided_at current_time, void_reason and void_evidence_ref while retaining every original field. If no other ACTIVE withdrawal remains for that application version, the version is no longer withdrawal-blocked; an APPROVED decision can become authorizing again only if it is still the current decision version, its application version is current, it has not lapsed and no EXPIRED version has superseded it. Returns the updated withdrawal. Refusal leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Withdrawal record ID from list_application_withdrawals.",
+          "name": "withdrawal_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LOCAL_RECORD_CORRECTION or DUPLICATE_NOTICE.",
+          "enum": [
+            "LOCAL_RECORD_CORRECTION",
+            "DUPLICATE_NOTICE"
+          ],
+          "name": "void_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty local correction evidence reference.",
+          "name": "void_evidence_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "withdrawal_id": "AW-PA-2026-0042-V1-1",
+            "permit_application_id": "PA-2026-0042",
+            "permit_application_version": 1,
+            "effective_at": "2026-04-20T17:00:00Z",
+            "source": "APPLICANT_NOTICE",
+            "reason_code": "APPLICANT_WITHDRAWAL",
+            "evidence_ref": "SSW-WD-2026-04-20",
+            "recorded_at": "2026-04-20T17:05:00Z",
+            "status": "VOIDED",
+            "voided_at": "2026-04-21T16:00:00Z",
+            "void_reason": "LOCAL_RECORD_CORRECTION",
+            "void_evidence_ref": "BSP-CORR-0001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SOURCE_WITHDRAWAL_IMMUTABLE",
+              "message": "A withdrawal derived from a received WITHDRAWN application version cannot be voided locally.",
+              "field": "withdrawal_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

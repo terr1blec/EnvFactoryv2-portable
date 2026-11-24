@@ -1,0 +1,1845 @@
+{
+  "name": "MeridianAds",
+  "description": "MeridianAds is the ad-operations console for the CBL-0142 Close Faster campaign. The signed-in manager imports client audience-segment and agency media-order versions, activates qualifying orders, records delivery and leads, and exports versioned delivery reports and one-way lead records.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ServingAccount",
+      "role": "Static MeridianAds account, campaign and closed-catalog reference used by activation, reporting and lead validation.",
+      "visibility": "direct",
+      "lifecycle": "Read-only reference shipped with the environment and returned by get_serving_account; reference rows never qualify an activation by themselves.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Serving account identifier MADS-CBL-0142."
+        },
+        {
+          "name": "account_name",
+          "type": "string",
+          "description": "MeridianAds."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Client identifier CBL-0142."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Campaign reference CL-2026-Q4."
+        },
+        {
+          "name": "campaign_name",
+          "type": "string",
+          "description": "Close Faster Demand Campaign."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD; all money fields are two-decimal USD amounts."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York; all calendar dates and service dates use this zone."
+        },
+        {
+          "name": "flight_start",
+          "type": "string",
+          "description": "Campaign reference start date 2026-09-08; inclusive."
+        },
+        {
+          "name": "flight_end",
+          "type": "string",
+          "description": "Campaign reference end date 2026-11-20; inclusive."
+        },
+        {
+          "name": "channels",
+          "type": "array",
+          "description": "Closed channel catalog: PAID_SEARCH, PAID_SOCIAL."
+        },
+        {
+          "name": "asset_types",
+          "type": "array",
+          "description": "Closed asset-type catalog: PAID_SOCIAL_IMAGE, PAID_SEARCH_RESPONSIVE."
+        },
+        {
+          "name": "consent_bases",
+          "type": "array",
+          "description": "Closed consent-basis catalog: LEGITIMATE_INTEREST_B2B, CONSENT, CONTRACT."
+        },
+        {
+          "name": "regions",
+          "type": "array",
+          "description": "Closed region catalog: US-NE."
+        },
+        {
+          "name": "lead_sources",
+          "type": "array",
+          "description": "PAID_SOCIAL_LEAD_FORM and PAID_SEARCH_LEAD_FORM; the paid-search label is a simulator-local extension of the shared contract."
+        },
+        {
+          "name": "known_segment_id",
+          "type": "string",
+          "description": "Static lookup AUD-NE-MFG-01; display only, not a received segment."
+        },
+        {
+          "name": "known_creative_package_id",
+          "type": "string",
+          "description": "Static lookup CP-2026-0914; display only, not a clearance record."
+        },
+        {
+          "name": "known_media_order_id",
+          "type": "string",
+          "description": "Static lookup MO-2026-0902; display only, not a received order."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedAudienceSegmentVersion",
+      "role": "Immutable custody copy of a CobaltLedger audience-segment wire; the highest received version is current and gates activation and lead eligibility.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_audience_segment with every wire value verbatim; read by list_audience_segments; a higher version makes earlier versions non-current; never edited, activated or rewritten by MeridianAds.",
+      "fields": [
+        {
+          "name": "segment_id",
+          "type": "string",
+          "description": "Stable business identifier from the wire, e.g. AUD-NE-MFG-01."
+        },
+        {
+          "name": "segment_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version for the segment_id is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Prior version; null only at version 1."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Client identifier echoed from the wire; a value other than CBL-0142 is stored but never usable by this account."
+        },
+        {
+          "name": "segment_name",
+          "type": "string",
+          "description": "Audience name echoed from the wire."
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "description": "Region echoed from the wire."
+        },
+        {
+          "name": "included_account_count",
+          "type": "integer",
+          "description": "Non-negative included account count echoed from the wire."
+        },
+        {
+          "name": "consent_basis",
+          "type": "string",
+          "description": "LEGITIMATE_INTEREST_B2B, CONSENT or CONTRACT."
+        },
+        {
+          "name": "suppression_list_id",
+          "type": "string",
+          "description": "Suppression-list identifier echoed from the wire."
+        },
+        {
+          "name": "effective_start",
+          "type": "string",
+          "description": "Inclusive America/New_York start date YYYY-MM-DD."
+        },
+        {
+          "name": "effective_end",
+          "type": "string",
+          "description": "Inclusive America/New_York end date YYYY-MM-DD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, PAUSED, EXPIRED or WITHDRAWN as received."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant echoed from the wire; readback may normalize the offset spelling."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived readback flag true only for the highest segment_version of that segment_id."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedMediaOrderVersion",
+      "role": "Immutable custody copy of a LanternStudio media-order wire; supplies activation gates, flight, budgets, channels, asset manifest and report/lead attribution.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_media_order with every wire value verbatim; read by list_media_orders; a higher version becomes current and supersedes serving of older versions; never edited or auto-activated.",
+      "fields": [
+        {
+          "name": "media_order_id",
+          "type": "string",
+          "description": "Stable business identifier from the wire, e.g. MO-2026-0902."
+        },
+        {
+          "name": "media_order_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version for the media_order_id is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Prior version; null only at version 1."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Campaign identifier echoed from the wire; CL-2026-Q4 for this account."
+        },
+        {
+          "name": "plan_id",
+          "type": "string",
+          "description": "Plan identifier echoed from the wire."
+        },
+        {
+          "name": "plan_version",
+          "type": "integer",
+          "description": "Plan version echoed from the wire."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Client identifier echoed from the wire; CBL-0142 for activation."
+        },
+        {
+          "name": "segment_id",
+          "type": "string",
+          "description": "Exact audience-segment identifier the order authorizes against."
+        },
+        {
+          "name": "segment_version",
+          "type": "integer",
+          "description": "Exact audience-segment version the order authorizes against."
+        },
+        {
+          "name": "creative_package_id",
+          "type": "string",
+          "description": "Creative-package identifier echoed from the wire."
+        },
+        {
+          "name": "creative_package_version",
+          "type": "integer",
+          "description": "Creative-package version echoed from the wire."
+        },
+        {
+          "name": "flight_start",
+          "type": "string",
+          "description": "Inclusive America/New_York flight start date YYYY-MM-DD."
+        },
+        {
+          "name": "flight_end",
+          "type": "string",
+          "description": "Inclusive America/New_York flight end date YYYY-MM-DD."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD; all amounts are two-decimal USD values."
+        },
+        {
+          "name": "total_budget",
+          "type": "number",
+          "description": "Two-decimal USD total budget; must equal the sum of line budgets for activation."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Array of objects with channel, budget and daily_cap; channels are unique and from PAID_SEARCH/PAID_SOCIAL."
+        },
+        {
+          "name": "asset_manifest",
+          "type": "array",
+          "description": "Array of objects with asset_id, asset_type, file_name and asset_url; the only creative evidence MeridianAds may rely on."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, PAUSED, ENDED or WITHDRAWN as received; ENDED and WITHDRAWN are terminal for the order lineage."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant echoed from the wire."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived readback flag true only for the highest media_order_version of that media_order_id."
+        }
+      ]
+    },
+    {
+      "name": "ServingRecord",
+      "role": "Local activation and suspension state for one media-order version; separates received order status from computed serving state.",
+      "visibility": "direct",
+      "lifecycle": "Created by activate_media_order after the gate passes; updated by pause_serving and resume_serving; older-version serving records get superseded_at when import_media_order receives a higher version; serving_state and blocking_reasons are computed on read.",
+      "fields": [
+        {
+          "name": "media_order_id",
+          "type": "string",
+          "description": "Order identifier this serving record belongs to."
+        },
+        {
+          "name": "media_order_version",
+          "type": "integer",
+          "description": "Exact activated order version."
+        },
+        {
+          "name": "segment_id",
+          "type": "string",
+          "description": "Segment identifier named by the activated order version."
+        },
+        {
+          "name": "segment_version",
+          "type": "integer",
+          "description": "Segment version named by the activated order version."
+        },
+        {
+          "name": "activation_decision",
+          "type": "string",
+          "description": "ACTIVATED after a successful activation; no other value is written."
+        },
+        {
+          "name": "activated_at",
+          "type": "string",
+          "description": "Timezone-aware instant when activate_media_order succeeded."
+        },
+        {
+          "name": "local_suspension_reason",
+          "type": "string",
+          "description": "Reason supplied to pause_serving; null when not locally paused."
+        },
+        {
+          "name": "suspended_at",
+          "type": "string",
+          "description": "Instant of the current local suspension; null when not locally paused."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "Instant when a higher media-order version was received; null while not superseded."
+        },
+        {
+          "name": "serving_state",
+          "type": "string",
+          "description": "Computed on read: SCHEDULED, SERVING, PAUSED, BLOCKED, ENDED or SUPERSEDED; null when the version has no serving record."
+        },
+        {
+          "name": "blocking_reasons",
+          "type": "array",
+          "description": "Computed strings explaining a BLOCKED or non-serving state, such as ORDER_PAUSED, SEGMENT_CURRENT_NOT_ACTIVE, SEGMENT_CURRENT_WINDOW, BUDGET_EXHAUSTED or ORDER_WITHDRAWN."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryDayRecord",
+      "role": "Local per-day per-channel delivery evidence for an activated order version; basis for budget controls and delivery reports.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_delivery_day as revision 1; replaced by correct_delivery_day with a higher revision; read by list_delivery_days; export_delivery_report consumes only current revisions.",
+      "fields": [
+        {
+          "name": "media_order_id",
+          "type": "string",
+          "description": "Order identifier for the delivery day."
+        },
+        {
+          "name": "media_order_version",
+          "type": "integer",
+          "description": "Exact order version that served."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Inclusive America/New_York service date YYYY-MM-DD."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Positive local revision; starts at 1 and increases with corrections."
+        },
+        {
+          "name": "predecessor_revision",
+          "type": "integer",
+          "description": "Prior local revision; null at revision 1."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived readback flag true only for the highest revision of that order version and service date."
+        },
+        {
+          "name": "channels",
+          "type": "array",
+          "description": "Exactly one object per order line, with channel, impressions, clicks, spend and leads; counts are non-negative integers and spend is two-decimal USD."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryReportVersion",
+      "role": "Immutable exported delivery and spend report version consumed by Lantern Studio; the ecosystem confirmation that delivery and spend occurred.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_delivery_report as version 1 FINAL or as a later CORRECTED version of the same report_id; read by list_delivery_reports; sent versions are never edited or withdrawn.",
+      "fields": [
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Stable report-lineage identifier from the wire."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Positive integer version; highest version for report_id is current."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Prior report version; null only at version 1."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Campaign identifier derived from the received order."
+        },
+        {
+          "name": "media_order_id",
+          "type": "string",
+          "description": "Order identifier that served the period."
+        },
+        {
+          "name": "media_order_version",
+          "type": "integer",
+          "description": "Exact order version that served the period."
+        },
+        {
+          "name": "period_start",
+          "type": "string",
+          "description": "Inclusive America/New_York period start date YYYY-MM-DD."
+        },
+        {
+          "name": "period_end",
+          "type": "string",
+          "description": "Inclusive America/New_York period end date YYYY-MM-DD."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        },
+        {
+          "name": "impressions",
+          "type": "integer",
+          "description": "Non-negative integer total impressions."
+        },
+        {
+          "name": "clicks",
+          "type": "integer",
+          "description": "Non-negative integer total clicks; not greater than impressions."
+        },
+        {
+          "name": "spend",
+          "type": "number",
+          "description": "Two-decimal USD total spend; summed exactly and rounded half-up."
+        },
+        {
+          "name": "leads",
+          "type": "integer",
+          "description": "Non-negative integer total leads; must reconcile to delivery-day and local lead evidence."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL for version 1, CORRECTED for later versions."
+        },
+        {
+          "name": "generated_at",
+          "type": "string",
+          "description": "Timezone-aware instant when the version was exported."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived readback flag true for the highest report_version of report_id."
+        },
+        {
+          "name": "evidence_current",
+          "type": "boolean",
+          "description": "Derived readback flag true when recomputed current delivery-day and lead evidence still equals this version's impressions, clicks, spend and leads."
+        }
+      ]
+    },
+    {
+      "name": "LeadRecord",
+      "role": "Local simulated lead-form submission and one-way wire source for Cobalt CRM; MeridianAds never owns CRM disposition.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_lead as NEW and UNEXPORTED; corrected or voided before export; export_lead_record sends it once and makes it immutable; read by list_leads; no later lead version exists.",
+      "fields": [
+        {
+          "name": "lead_id",
+          "type": "string",
+          "description": "Platform form-submission identifier; active and exported records must be unique, while voided records do not block reuse."
+        },
+        {
+          "name": "campaign_id",
+          "type": "string",
+          "description": "Derived from the received media order version."
+        },
+        {
+          "name": "media_order_id",
+          "type": "string",
+          "description": "Order identifier that produced the lead."
+        },
+        {
+          "name": "media_order_version",
+          "type": "integer",
+          "description": "Exact order version that produced the lead."
+        },
+        {
+          "name": "segment_id",
+          "type": "string",
+          "description": "Segment identifier named by the media order version."
+        },
+        {
+          "name": "segment_version",
+          "type": "integer",
+          "description": "Segment version named by the media order version."
+        },
+        {
+          "name": "lead_source",
+          "type": "string",
+          "description": "PAID_SOCIAL_LEAD_FORM or PAID_SEARCH_LEAD_FORM; the paid-search label is simulator-local."
+        },
+        {
+          "name": "company_name",
+          "type": "string",
+          "description": "Submitted company name."
+        },
+        {
+          "name": "contact_name",
+          "type": "string",
+          "description": "Submitted contact name."
+        },
+        {
+          "name": "job_title",
+          "type": "string",
+          "description": "Submitted job title."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Submitted email address."
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "description": "Derived from the named received segment version."
+        },
+        {
+          "name": "consent_basis",
+          "type": "string",
+          "description": "Derived from the named received segment version; LEGITIMATE_INTEREST_B2B, CONSENT or CONTRACT."
+        },
+        {
+          "name": "captured_at",
+          "type": "string",
+          "description": "Timezone-aware instant of form submission; converted to America/New_York for service-date accounting."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "NEW at capture only; later CRM disposition is not stored here."
+        },
+        {
+          "name": "record_state",
+          "type": "string",
+          "description": "UNEXPORTED, EXPORTED or VOID."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Required reason when record_state is VOID; null otherwise."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "activate_media_order",
+      "goal": "Activate one current media-order version after the gate passes, creating the local serving record used by delivery and lead workflows.",
+      "behavior": "Runs the same gate as preflight_activation and refuses with the same reasons if any check fails, leaving state unchanged. On success creates exactly one ServingRecord for the exact media_order_id and media_order_version with activation_decision ACTIVATED and activated_at current_time; serving_state is SCHEDULED when current_time is before flight_start in America/New_York, otherwise SERVING. Activating an already activated or superseded version, a non-current version, or a version whose received status is not ACTIVE refuses without changing state. Does not alter the received order status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Media-order identifier to activate.",
+          "name": "media_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact received version to activate.",
+          "name": "media_order_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "media_order_id": "MO-2026-0902",
+            "media_order_version": 1,
+            "activation_decision": "ACTIVATED",
+            "activated_at": "2026-09-05T15:00:00Z",
+            "serving_state": "SCHEDULED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_delivery_day",
+      "goal": "Replace a current delivery-day record with a new revision so mistaken counts or spend can be corrected without losing prior evidence.",
+      "behavior": "Requires an existing current DeliveryDayRecord for the exact media_order_id, media_order_version and service_date. Creates revision equal to prior revision plus 1, sets predecessor_revision to the prior revision, marks the prior revision non-current, and retains both revisions. Revalidates the complete new record with the same date, channel, integer, daily-cap and lifetime-budget rules, excluding the old revision spend from the cumulative check. Allowed after a report has been exported; that report remains readable but its evidence_current becomes false until a CORRECTED report version is exported. Returns the new current delivery day.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Activated media-order identifier.",
+          "name": "media_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact activated version.",
+          "name": "media_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/New_York service date, YYYY-MM-DD.",
+          "format": "date",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Replacement objects, exactly one per order line, with channel, impressions, clicks, spend (two-decimal USD) and leads.",
+          "name": "channels",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "media_order_id": "MO-2026-0902",
+            "media_order_version": 1,
+            "service_date": "2026-09-08",
+            "revision": 2,
+            "predecessor_revision": 1,
+            "is_current": true,
+            "channels": [
+              {
+                "channel": "PAID_SEARCH",
+                "impressions": 4200,
+                "clicks": 180,
+                "spend": 650.0,
+                "leads": 6
+              },
+              {
+                "channel": "PAID_SOCIAL",
+                "impressions": 12800,
+                "clicks": 410,
+                "spend": 1280.0,
+                "leads": 14
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_lead_record",
+      "goal": "Repair an unexported, non-voided lead record before it is sent to Cobalt CRM, including a mistaken lead_id, order reference or captured_at.",
+      "behavior": "Looks up the current lead_id. Allowed only while record_state is UNEXPORTED; exported and voided records cannot be changed. At least one of new_lead_id, media_order_id, media_order_version, lead_source, company_name, contact_name, job_title, email or captured_at must be supplied; omitted fields retain their values. Revalidates the complete resulting record against the selected received order version and its named received segment version: captured_at must lie inside that order flight and that segment effective window and must not be after current_time. This transcription repair does not require the order or segment version to still be current, so it remains available after supersession or expiry. Derives campaign_id, segment_id, segment_version, region and consent_basis from the resulting order version. Refuses a new_lead_id that belongs to another active or exported record; a voided record does not block a new ID. A successful lead_id change frees the old ID. Returns the corrected local record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current lead_id of the unexported local record to correct.",
+          "name": "lead_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement platform identifier when the current one was mistyped.",
+          "nullable": true,
+          "name": "new_lead_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement received media-order identifier.",
+          "nullable": true,
+          "name": "media_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Replacement received version of that order lineage.",
+          "nullable": true,
+          "name": "media_order_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement PAID_SOCIAL_LEAD_FORM or PAID_SEARCH_LEAD_FORM.",
+          "enum": [
+            "PAID_SOCIAL_LEAD_FORM",
+            "PAID_SEARCH_LEAD_FORM"
+          ],
+          "nullable": true,
+          "name": "lead_source",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement submitted company name.",
+          "nullable": true,
+          "name": "company_name",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement submitted contact name.",
+          "nullable": true,
+          "name": "contact_name",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement submitted job title.",
+          "nullable": true,
+          "name": "job_title",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement submitted email address.",
+          "nullable": true,
+          "name": "email",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Replacement timezone-aware ISO 8601 submission instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "captured_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_id": "LEAD-2026-0912-0042",
+            "campaign_id": "CL-2026-Q4",
+            "media_order_id": "MO-2026-0902",
+            "media_order_version": 1,
+            "segment_id": "AUD-NE-MFG-01",
+            "segment_version": 1,
+            "lead_source": "PAID_SOCIAL_LEAD_FORM",
+            "company_name": "Kestrel Tool and Die",
+            "contact_name": "Morgan Ellery",
+            "job_title": "Finance Director",
+            "email": "m.ellery@kestreltool.example",
+            "region": "US-NE",
+            "consent_basis": "LEGITIMATE_INTEREST_B2B",
+            "captured_at": "2026-09-12T15:42:00Z",
+            "status": "NEW",
+            "record_state": "UNEXPORTED",
+            "void_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_delivery_report",
+      "goal": "Produce the immutable delivery and spend report version consumed by Lantern Studio, either an initial FINAL or a CORRECTED version of an existing report lineage.",
+      "behavior": "Flat handoff payload_path []; the successful return is exactly the shared delivery-report wire object with no extra fields. For a new report_id, predecessor_version must be null and the period must not overlap any existing report lineage for the same media_order_id and media_order_version; a report_id that already exists is never initialized again. For a correction, report_id must exist, predecessor_version must equal its current highest report_version, and media_order_id, media_order_version, period_start and period_end must exactly match that lineage. period_start must not be after period_end, the period must lie inside the order flight, and every inclusive calendar date in the period must have a current DeliveryDayRecord for the exact version. Computes totals from current delivery-day revisions: impressions and clicks are integer sums, spend is an exact USD sum rounded half-up to two decimals, and leads is the integer sum. Refuses when impressions is less than clicks, clicks is less than leads, summed delivery-day leads do not equal the local count, or the local count of non-voided LeadRecords whose captured_at converts to a service date in the period for the exact version differs. New report gets report_version 1, predecessor_version null and status FINAL; correction gets current highest plus 1, predecessor_version equal to the prior version and status CORRECTED. campaign_id and currency come from the received order; generated_at is current_time. Sent versions are immutable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable report-lineage identifier; a new value starts a new lineage.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Media-order identifier whose delivery days the report covers.",
+          "name": "media_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact version that actually served the period.",
+          "name": "media_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/New_York period start date, YYYY-MM-DD.",
+          "format": "date",
+          "name": "period_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/New_York period end date, YYYY-MM-DD.",
+          "format": "date",
+          "name": "period_end",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null for a new report lineage; for a correction, the current highest report_version of report_id.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_id": "DR-2026-09-12",
+            "report_version": 1,
+            "predecessor_version": null,
+            "campaign_id": "CL-2026-Q4",
+            "media_order_id": "MO-2026-0902",
+            "media_order_version": 1,
+            "period_start": "2026-09-08",
+            "period_end": "2026-09-12",
+            "currency": "USD",
+            "impressions": 184200,
+            "clicks": 3120,
+            "spend": 12450.0,
+            "leads": 86,
+            "status": "FINAL",
+            "generated_at": "2026-09-13T06:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_lead_record",
+      "goal": "Send one local lead record to Cobalt CRM exactly once as the shared one-way lead wire.",
+      "behavior": "Flat handoff payload_path []; the successful return is exactly the shared lead-record wire object with no extra fields. Looks up lead_id and requires a local record with record_state UNEXPORTED and status NEW. A recorded, unexported lead may be exported even if its media-order version is no longer current, so historical leads are not stranded. On success emits the exact wire object, marks the record record_state EXPORTED and makes it immutable. Re-export, export of a voided record, or export of an unknown lead_id refuses with no write. There is no lead version or post-export correction tool.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local lead_id to export; must be unexported and not voided.",
+          "name": "lead_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_id": "LEAD-2026-0912-0042",
+            "campaign_id": "CL-2026-Q4",
+            "media_order_id": "MO-2026-0902",
+            "media_order_version": 1,
+            "segment_id": "AUD-NE-MFG-01",
+            "segment_version": 1,
+            "lead_source": "PAID_SOCIAL_LEAD_FORM",
+            "company_name": "Kestrel Tool & Die",
+            "contact_name": "Morgan Ellery",
+            "job_title": "Finance Director",
+            "email": "m.ellery@kestreltool.example",
+            "region": "US-NE",
+            "consent_basis": "LEGITIMATE_INTEREST_B2B",
+            "captured_at": "2026-09-12T15:42:00Z",
+            "status": "NEW"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_serving_account",
+      "goal": "Read the static MeridianAds account and campaign reference plus the closed catalogs used by activation, reporting and lead validation.",
+      "behavior": "Pure read of the single account MADS-CBL-0142 for client CBL-0142 and campaign CL-2026-Q4. Returns currency USD, reporting time zone America/New_York, campaign flight dates, closed channels, asset types, consent bases, regions and lead sources, plus static lookup identifiers for the segment, creative package and media order. These reference rows are not received wires and never qualify an activation by themselves.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account_id": "MADS-CBL-0142",
+            "account_name": "MeridianAds",
+            "client_id": "CBL-0142",
+            "campaign_id": "CL-2026-Q4",
+            "campaign_name": "Close Faster Demand Campaign",
+            "currency": "USD",
+            "time_zone": "America/New_York",
+            "flight_start": "2026-09-08",
+            "flight_end": "2026-11-20",
+            "channels": [
+              "PAID_SEARCH",
+              "PAID_SOCIAL"
+            ],
+            "asset_types": [
+              "PAID_SOCIAL_IMAGE",
+              "PAID_SEARCH_RESPONSIVE"
+            ],
+            "consent_bases": [
+              "LEGITIMATE_INTEREST_B2B",
+              "CONSENT",
+              "CONTRACT"
+            ],
+            "regions": [
+              "US-NE"
+            ],
+            "lead_sources": [
+              "PAID_SOCIAL_LEAD_FORM",
+              "PAID_SEARCH_LEAD_FORM"
+            ],
+            "known_segment_id": "AUD-NE-MFG-01",
+            "known_creative_package_id": "CP-2026-0914",
+            "known_media_order_id": "MO-2026-0902"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_audience_segment",
+      "goal": "Receive a CobaltLedger audience-segment version as an immutable custody copy; the highest received version becomes current and gates activation and lead eligibility.",
+      "behavior": "Flat handoff payload_path []; the top-level parameters are exactly the shared wire keys and no payload object is used. Validates segment_version >= 1, predecessor_version null only at version 1, and predecessor_version equal to segment_version - 1 otherwise. Stores every wire value verbatim and accepts ACTIVE, PAUSED, EXPIRED or WITHDRAWN. An exact or conflicting duplicate segment_id plus segment_version returns a native error and writes nothing. A client_id other than CBL-0142 is stored and readable but never usable by this account. Import changes currentness only; it does not activate, pause or rewrite any media order. Returns a compact receipt.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable audience-segment identifier from the wire.",
+          "name": "segment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; the highest version is current.",
+          "name": "segment_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior version; null only for version 1, otherwise segment_version - 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client identifier echoed from the wire; CBL-0142 is required for use.",
+          "name": "client_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Audience name echoed from the wire.",
+          "name": "segment_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Region echoed from the wire; US-NE is the catalog value.",
+          "enum": [
+            "US-NE"
+          ],
+          "name": "region",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Non-negative included account count.",
+          "name": "included_account_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LEGITIMATE_INTEREST_B2B, CONSENT or CONTRACT.",
+          "enum": [
+            "LEGITIMATE_INTEREST_B2B",
+            "CONSENT",
+            "CONTRACT"
+          ],
+          "name": "consent_basis",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Suppression-list identifier echoed from the wire.",
+          "name": "suppression_list_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/New_York start date, YYYY-MM-DD.",
+          "format": "date",
+          "name": "effective_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/New_York end date, YYYY-MM-DD.",
+          "format": "date",
+          "name": "effective_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, PAUSED, EXPIRED or WITHDRAWN.",
+          "enum": [
+            "ACTIVE",
+            "PAUSED",
+            "EXPIRED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 export instant.",
+          "format": "date-time",
+          "name": "exported_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "segment_id": "AUD-NE-MFG-01",
+            "segment_version": 1,
+            "status": "ACTIVE",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "Audience segment version already received.",
+              "field": "segment_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_media_order",
+      "goal": "Receive a LanternStudio media-order version as immutable custody evidence; the highest version becomes current and a newer version immediately supersedes serving of older versions.",
+      "behavior": "Flat handoff payload_path []; the top-level parameters are exactly the shared wire keys and no payload object is used. Validates media_order_version >= 1, predecessor_version null only at version 1, and predecessor_version equal to media_order_version - 1 otherwise. Validates lines objects with channel, budget and daily_cap, and asset_manifest objects with asset_id, asset_type, file_name and asset_url; stores every value verbatim and accepts ACTIVE, PAUSED, ENDED or WITHDRAWN. Does not adjudicate ClearSign approval or activation readiness; an empty or incomplete manifest may be stored but cannot activate. An exact or conflicting duplicate media_order_id plus media_order_version returns a native error and writes nothing. If the highest received version is ENDED or WITHDRAWN, a later version is refused as terminal lineage and cannot reactivate the order. Receiving a higher version sets superseded_at on any ServingRecord for the same media_order_id and a lower version; it never auto-activates the new version. Returns a compact receipt.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable media-order identifier from the wire.",
+          "name": "media_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; the highest version is current.",
+          "name": "media_order_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Prior version; null only for version 1, otherwise media_order_version - 1.",
+          "nullable": true,
+          "name": "predecessor_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign identifier echoed from the wire (CL-2026-Q4 for this account).",
+          "name": "campaign_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plan identifier echoed from the wire.",
+          "name": "plan_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Plan version echoed from the wire.",
+          "name": "plan_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client identifier echoed from the wire (CBL-0142 for activation).",
+          "name": "client_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact audience-segment identifier the order authorizes against.",
+          "name": "segment_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact audience-segment version the order authorizes against.",
+          "name": "segment_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Creative-package identifier echoed from the wire.",
+          "name": "creative_package_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Creative-package version echoed from the wire.",
+          "name": "creative_package_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive flight start date, YYYY-MM-DD in America/New_York.",
+          "format": "date",
+          "name": "flight_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive flight end date, YYYY-MM-DD in America/New_York.",
+          "format": "date",
+          "name": "flight_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Currency echoed from the wire (USD).",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Two-decimal USD total budget.",
+          "name": "total_budget",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "List of objects with channel (PAID_SEARCH or PAID_SOCIAL), budget and daily_cap.",
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "List of objects with asset_id, asset_type (PAID_SOCIAL_IMAGE or PAID_SEARCH_RESPONSIVE), file_name and asset_url.",
+          "name": "asset_manifest",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, PAUSED, ENDED or WITHDRAWN.",
+          "enum": [
+            "ACTIVE",
+            "PAUSED",
+            "ENDED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 submission instant.",
+          "format": "date-time",
+          "name": "submitted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "media_order_id": "MO-2026-0902",
+            "media_order_version": 1,
+            "status": "ACTIVE",
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_audience_segments",
+      "goal": "Read received audience-segment versions with currentness; used to discover segment IDs and inspect the exact version that gates activation.",
+      "behavior": "Returns received versions matching the optional segment_id, newest version first. Each item reproduces every wire field and adds is_current true only for the highest received segment_version of that segment_id. Date-times preserve the instant and may read back with an equivalent offset. Does not mutate. Supports limit and offset; total is the matching record count.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact segment identifier filter; omit to include all segments.",
+          "nullable": true,
+          "name": "segment_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "segment_id": "AUD-NE-MFG-01",
+                "segment_version": 1,
+                "predecessor_version": null,
+                "client_id": "CBL-0142",
+                "segment_name": "New England Manufacturing Finance Directors",
+                "region": "US-NE",
+                "included_account_count": 1840,
+                "consent_basis": "LEGITIMATE_INTEREST_B2B",
+                "suppression_list_id": "SUP-2026-08",
+                "effective_start": "2026-09-08",
+                "effective_end": "2026-11-20",
+                "status": "ACTIVE",
+                "exported_at": "2026-08-27T15:00:00Z",
+                "is_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_days",
+      "goal": "Read delivery-day revisions for an activated media-order version, with currentness and per-channel metrics.",
+      "behavior": "Returns records matching optional media_order_id, media_order_version and service_date. By default only current revisions are returned; include_superseded true also returns earlier revisions with is_current false. Each item contains media_order_id, media_order_version, service_date, revision, predecessor_revision, is_current and channels objects with channel, impressions, clicks, spend and leads. Does not mutate. Supports limit and offset; total is the matching record count.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact media-order identifier filter.",
+          "nullable": true,
+          "name": "media_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "media_order_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact America/New_York service date filter, YYYY-MM-DD.",
+          "nullable": true,
+          "format": "date",
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include earlier revisions when true; default false.",
+          "name": "include_superseded",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "media_order_id": "MO-2026-0902",
+                "media_order_version": 1,
+                "service_date": "2026-09-08",
+                "revision": 1,
+                "predecessor_revision": null,
+                "is_current": true,
+                "channels": [
+                  {
+                    "channel": "PAID_SEARCH",
+                    "impressions": 4200,
+                    "clicks": 180,
+                    "spend": 640.0,
+                    "leads": 6
+                  },
+                  {
+                    "channel": "PAID_SOCIAL",
+                    "impressions": 12800,
+                    "clicks": 410,
+                    "spend": 1280.0,
+                    "leads": 14
+                  }
+                ]
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_reports",
+      "goal": "Read delivery-report versions with currentness and stale-evidence flag for Lantern Studio reconciliation.",
+      "behavior": "Returns report versions matching optional report_id and optional media_order_id, highest version first. Each item reproduces every wire field and adds is_current true only for the highest report_version of report_id, plus evidence_current true when recomputed current delivery-day and non-voided lead evidence still equals this version's impressions, clicks, spend and leads. Date-times preserve the instant and may read back with an equivalent offset. Does not mutate. Supports limit and offset; total is the matching record count.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact report-lineage identifier filter.",
+          "nullable": true,
+          "name": "report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact media-order identifier filter.",
+          "nullable": true,
+          "name": "media_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "report_id": "DR-2026-09-12",
+                "report_version": 1,
+                "predecessor_version": null,
+                "campaign_id": "CL-2026-Q4",
+                "media_order_id": "MO-2026-0902",
+                "media_order_version": 1,
+                "period_start": "2026-09-08",
+                "period_end": "2026-09-12",
+                "currency": "USD",
+                "impressions": 184200,
+                "clicks": 3120,
+                "spend": 12450.0,
+                "leads": 86,
+                "status": "FINAL",
+                "generated_at": "2026-09-13T06:00:00Z",
+                "is_current": true,
+                "evidence_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_leads",
+      "goal": "Read local lead records, including wire values and export or void state, for discovery and export control.",
+      "behavior": "Returns records matching optional lead_id, media_order_id and record_state. Each item reproduces every lead wire field plus record_state and void_reason. Voided records remain readable. Date-times preserve the instant and may read back with an equivalent offset. Does not mutate. Supports limit and offset; total is the matching record count.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact lead identifier filter.",
+          "nullable": true,
+          "name": "lead_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact media-order identifier filter.",
+          "nullable": true,
+          "name": "media_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional UNEXPORTED, EXPORTED or VOID filter.",
+          "enum": [
+            "UNEXPORTED",
+            "EXPORTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "record_state",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "lead_id": "LEAD-2026-0912-0042",
+                "campaign_id": "CL-2026-Q4",
+                "media_order_id": "MO-2026-0902",
+                "media_order_version": 1,
+                "segment_id": "AUD-NE-MFG-01",
+                "segment_version": 1,
+                "lead_source": "PAID_SOCIAL_LEAD_FORM",
+                "company_name": "Kestrel Tool & Die",
+                "contact_name": "Morgan Ellery",
+                "job_title": "Finance Director",
+                "email": "m.ellery@kestreltool.example",
+                "region": "US-NE",
+                "consent_basis": "LEGITIMATE_INTEREST_B2B",
+                "captured_at": "2026-09-12T15:42:00Z",
+                "status": "NEW",
+                "record_state": "UNEXPORTED",
+                "void_reason": null
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_media_orders",
+      "goal": "Read received media-order versions with currentness, received status and computed serving state; used to discover IDs and see blockers.",
+      "behavior": "Returns received versions matching optional media_order_id and optional media_order_version, newest first. Each item reproduces every wire field, including nested lines and asset_manifest, plus is_current. Joins any ServingRecord to return serving_state (SCHEDULED, SERVING, PAUSED, BLOCKED, ENDED, SUPERSEDED or null if never activated), blocking_reasons array and activated_at. The status field remains exactly the received order status, never the serving state. Date-times preserve the instant and may read back with an equivalent offset. Does not mutate. Supports limit and offset; total is the matching record count.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact media-order identifier filter.",
+          "nullable": true,
+          "name": "media_order_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter within the selected order.",
+          "nullable": true,
+          "name": "media_order_version",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "media_order_id": "MO-2026-0902",
+                "media_order_version": 1,
+                "predecessor_version": null,
+                "campaign_id": "CL-2026-Q4",
+                "plan_id": "CL-2026-Q4-PLAN",
+                "plan_version": 1,
+                "client_id": "CBL-0142",
+                "segment_id": "AUD-NE-MFG-01",
+                "segment_version": 1,
+                "creative_package_id": "CP-2026-0914",
+                "creative_package_version": 2,
+                "flight_start": "2026-09-08",
+                "flight_end": "2026-11-20",
+                "currency": "USD",
+                "total_budget": 85000.0,
+                "lines": [
+                  {
+                    "channel": "PAID_SEARCH",
+                    "budget": 30000.0,
+                    "daily_cap": 700.0
+                  },
+                  {
+                    "channel": "PAID_SOCIAL",
+                    "budget": 55000.0,
+                    "daily_cap": 1300.0
+                  }
+                ],
+                "asset_manifest": [
+                  {
+                    "asset_id": "AST-004",
+                    "asset_type": "PAID_SEARCH_RESPONSIVE",
+                    "file_name": "close-faster-responsive-01-v2.zip",
+                    "asset_url": "https://assets.northquill.example/cp-2026-0914/close-faster-responsive-01-v2.zip"
+                  }
+                ],
+                "status": "ACTIVE",
+                "submitted_at": "2026-09-05T14:00:00Z",
+                "is_current": true,
+                "serving_state": "SCHEDULED",
+                "blocking_reasons": [],
+                "activated_at": "2026-09-05T15:00:00Z"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "pause_serving",
+      "goal": "Suspend local delivery for an activated media-order version for an ad-ops reason without editing the received order.",
+      "behavior": "Requires a ServingRecord for the exact version that is not SUPERSEDED or ENDED and is not already locally paused. Refuses if the received order status is PAUSED, ENDED or WITHDRAWN, the current highest segment version is not ACTIVE or does not cover today in America/New_York, flight is over, or budget is exhausted. On success sets local_suspension_reason to the supplied reason and suspended_at to current_time; serving_state becomes PAUSED. It does not change the received order status, delivery days, reports or leads.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Activated media-order identifier.",
+          "name": "media_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact activated version.",
+          "name": "media_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Ad-ops reason for the local suspension; retained until resume_serving.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "media_order_id": "MO-2026-0902",
+            "media_order_version": 1,
+            "serving_state": "PAUSED",
+            "local_suspension_reason": "creative review hold",
+            "suspended_at": "2026-09-10T14:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "preflight_activation",
+      "goal": "Evaluate an activation gate read-only so the operator can see every blocker before mutating serving state.",
+      "behavior": "Looks up media_order_id and media_order_version. Returns eligible true only if all gate checks pass: the version is the highest received for its media_order_id and status ACTIVE; order client_id is CBL-0142 and campaign_id is CL-2026-Q4; the cited segment version is received and ACTIVE; the highest received segment version for that segment_id is ACTIVE and its effective window contains the first serving date, which is flight_start when current_time precedes flight_start and otherwise today in America/New_York; both segment copies have client_id CBL-0142; flight_start is not after flight_end and both dates lie inside the cited segment version effective window; current_time is not after flight_end; asset_manifest is non-empty, every element has asset_id, asset_type, file_name and asset_url, asset_type values are inside PAID_SOCIAL_IMAGE and PAID_SEARCH_RESPONSIVE, and each ordered channel has at least one matching asset type; lines have unique channels from PAID_SEARCH and PAID_SOCIAL, currency is USD, every daily_cap is greater than zero, and line budgets sum exactly to total_budget. Return reasons use ORDER_NOT_FOUND, ORDER_NOT_CURRENT, ORDER_NOT_ACTIVE, ORDER_TERMINAL, ORDER_CLIENT_MISMATCH, ORDER_CAMPAIGN_MISMATCH, SEGMENT_VERSION_NOT_RECEIVED, SEGMENT_VERSION_NOT_ACTIVE, SEGMENT_CURRENT_NOT_ACTIVE, SEGMENT_CURRENT_WINDOW, SEGMENT_CLIENT_MISMATCH, FLIGHT_INVALID, FLIGHT_OUTSIDE_SEGMENT, FLIGHT_ENDED, MANIFEST_EMPTY, MANIFEST_INVALID, CHANNEL_ASSET_MISSING, LINES_INVALID or LINES_BUDGET_MISMATCH. Never reserves or writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Media-order identifier to evaluate.",
+          "name": "media_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact received version to evaluate.",
+          "name": "media_order_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "media_order_id": "MO-2026-0902",
+            "media_order_version": 1,
+            "eligible": true,
+            "reasons": [],
+            "current_segment_version": 1,
+            "current_segment_status": "ACTIVE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_day",
+      "goal": "Record one America/New_York service date of delivery evidence for an activated media-order version, enforcing daily caps and lifetime budget.",
+      "behavior": "Requires a ServingRecord for the exact version. service_date must lie inside the order flight and inside the named segment version effective window, not before the activation date in America/New_York, not after the America/New_York calendar date of superseded_at when the version is superseded, and not after today in America/New_York. Refuses when a current record already exists for that version and service date; use correct_delivery_day instead. channels must contain exactly one entry for every order line; impressions, clicks and leads are non-negative integers with impressions not less than clicks and clicks not less than leads; spend is a non-negative two-decimal USD amount not greater than that channel daily_cap; cumulative spend across current delivery-day revisions plus this day must not exceed total_budget. Creates revision 1 and returns the current delivery day.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Activated media-order identifier.",
+          "name": "media_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact activated version.",
+          "name": "media_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive America/New_York service date, YYYY-MM-DD.",
+          "format": "date",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "List of objects with channel (PAID_SEARCH or PAID_SOCIAL), impressions, clicks, spend (two-decimal USD) and leads.",
+          "name": "channels",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "media_order_id": "MO-2026-0902",
+            "media_order_version": 1,
+            "service_date": "2026-09-08",
+            "revision": 1,
+            "predecessor_revision": null,
+            "is_current": true,
+            "channels": [
+              {
+                "channel": "PAID_SEARCH",
+                "impressions": 4200,
+                "clicks": 180,
+                "spend": 640.0,
+                "leads": 6
+              },
+              {
+                "channel": "PAID_SOCIAL",
+                "impressions": 12800,
+                "clicks": 410,
+                "spend": 1280.0,
+                "leads": 14
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_lead",
+      "goal": "Capture a simulated lead-form submission as a local NEW lead record for later one-way export to Cobalt CRM.",
+      "behavior": "Requires media_order_id and media_order_version to be the highest received version for that order with status ACTIVE. The named segment version in that order must be received and ACTIVE; the highest received segment version for the same segment_id must also be ACTIVE and its effective window must contain captured_at converted to America/New_York. captured_at must lie inside the order flight and must not be after current_time. lead_source is PAID_SOCIAL_LEAD_FORM or PAID_SEARCH_LEAD_FORM; the paid-search label is a simulator-local extension. campaign_id, segment_id, segment_version, region and consent_basis are derived from the received order and its named received segment version; status is NEW and record_state is UNEXPORTED. Refuses a lead_id that belongs to an active or exported local record; voided records do not block reuse. Returns the local NEW record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Platform form-submission identifier; must be unique among active and exported local records (a voided record does not block reuse).",
+          "name": "lead_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Order identifier that produced the lead.",
+          "name": "media_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact order version that produced the lead.",
+          "name": "media_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PAID_SOCIAL_LEAD_FORM or PAID_SEARCH_LEAD_FORM; the paid-search label is a simulator-local extension.",
+          "enum": [
+            "PAID_SOCIAL_LEAD_FORM",
+            "PAID_SEARCH_LEAD_FORM"
+          ],
+          "name": "lead_source",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Submitted company name.",
+          "name": "company_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Submitted contact name.",
+          "name": "contact_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Submitted job title.",
+          "name": "job_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Submitted email address.",
+          "name": "email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 form-submission instant.",
+          "format": "date-time",
+          "name": "captured_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_id": "LEAD-2026-0912-0042",
+            "campaign_id": "CL-2026-Q4",
+            "media_order_id": "MO-2026-0902",
+            "media_order_version": 1,
+            "segment_id": "AUD-NE-MFG-01",
+            "segment_version": 1,
+            "lead_source": "PAID_SOCIAL_LEAD_FORM",
+            "company_name": "Kestrel Tool & Die",
+            "contact_name": "Morgan Ellery",
+            "job_title": "Finance Director",
+            "email": "m.ellery@kestreltool.example",
+            "region": "US-NE",
+            "consent_basis": "LEGITIMATE_INTEREST_B2B",
+            "captured_at": "2026-09-12T15:42:00Z",
+            "status": "NEW",
+            "record_state": "UNEXPORTED",
+            "void_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "resume_serving",
+      "goal": "Clear a local serving suspension when the activation gate still passes.",
+      "behavior": "Requires a ServingRecord with a local_suspension_reason that is not SUPERSEDED or ENDED. Re-evaluates current gate evidence: the order version is the highest received and ACTIVE, the highest segment version is ACTIVE and covers the relevant date, flight has not ended, and budget is not exhausted. On success clears local_suspension_reason and suspended_at and returns SCHEDULED before flight_start or SERVING within flight. Refuses with blocking reasons and leaves state unchanged when the order is not current or ACTIVE, the segment is not current or ACTIVE, the flight ended, or budget is exhausted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Activated media-order identifier.",
+          "name": "media_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact locally paused version.",
+          "name": "media_order_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "media_order_id": "MO-2026-0902",
+            "media_order_version": 1,
+            "serving_state": "SERVING",
+            "blocking_reasons": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_lead_record",
+      "goal": "Void an unexported lead record so a mistaken submission is not sent and its lead_id can be reused.",
+      "behavior": "Requires an existing record_state of UNEXPORTED; refuses if already EXPORTED or VOID. Marks record_state VOID, stores the required void_reason and leaves the record readable with all original values. A voided lead_id no longer blocks a new record_lead with the same ID. No delivery day or report is rewritten; if a report already counted the lead, that report evidence_current becomes false until a CORRECTED report version is exported.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current lead_id of the unexported local record to void.",
+          "name": "lead_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required reason retained on the voided record.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_id": "LEAD-2026-0912-0042",
+            "record_state": "VOID",
+            "void_reason": "duplicate form submission",
+            "status": "NEW"
+          }
+        }
+      ]
+    }
+  ]
+}

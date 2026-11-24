@@ -1,0 +1,1520 @@
+{
+  "name": "MonthEndClose",
+  "description": "MonthEndClose is MapleAdvisory's controller console for the September 2026 close: it receives versioned AR aging, AP aging and bank-reconciliation snapshots, evaluates close readiness, records controller-local adjustments, locks the period and reopens it for correction without touching peer ledgers.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "ClosePeriod",
+      "role": "Tracks the status of each FY2026 accounting period so September 2026 can be locked only after all earlier periods are closed.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for 2026-01 through 2026-09; 2026-01 through 2026-08 are LOCKED and 2026-09 is OPEN at opening. list_close_periods reads it; lock_close_period changes 2026-09 OPEN to LOCKED; reopen_close_period changes 2026-09 LOCKED back to OPEN and appends reopen history. No automatic clock transition.",
+      "fields": [
+        {
+          "name": "period",
+          "type": "string",
+          "description": "YYYY-MM in America/New_York; 2026-09 is the only period this console can lock or reopen."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "First calendar day of the period in America/New_York, YYYY-MM-DD."
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "Last calendar day of the period in America/New_York, YYYY-MM-DD."
+        },
+        {
+          "name": "fiscal_year",
+          "type": "integer",
+          "description": "FY2026 for all seeded periods."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN or LOCKED. LOCKED prevents adjustment writes until reopen."
+        },
+        {
+          "name": "locked_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of the current lock; null while OPEN. Historical lock instants remain on PeriodCloseRecord."
+        },
+        {
+          "name": "reopen_history",
+          "type": "array",
+          "description": "Objects with reopened_at (date-time) and reason (string), appended by reopen_close_period; empty until a reopen."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedARAgingSnapshot",
+      "role": "Verbatim received AR aging versions used for September close readiness and the lock evidence set.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_ar_aging. Every received (aging_id, version) is retained; is_current is recomputed true for the highest received version for that aging_id. A SUPERSEDED row is retained but can never satisfy a close. list_ar_agings reads all versions. No edit or delete.",
+      "fields": [
+        {
+          "name": "aging_id",
+          "type": "string",
+          "description": "Exact AR aging business ID from ClientBilling."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version starting at 1; highest received version is current for its aging_id."
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "YYYY-MM period in America/New_York."
+        },
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "YYYY-MM-DD cutoff date for the aging."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Must be USD."
+        },
+        {
+          "name": "total_ar",
+          "type": "number",
+          "description": "Total AR in decimal USD, exact to cents."
+        },
+        {
+          "name": "current_amount",
+          "type": "number",
+          "description": "Current AR bucket in decimal USD; current_amount + days_30 + days_60 + days_90_plus must equal total_ar."
+        },
+        {
+          "name": "days_30",
+          "type": "number",
+          "description": "1-30 day past-due bucket in decimal USD."
+        },
+        {
+          "name": "days_60",
+          "type": "number",
+          "description": "31-60 day past-due bucket in decimal USD."
+        },
+        {
+          "name": "days_90_plus",
+          "type": "number",
+          "description": "61-plus day past-due bucket in decimal USD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL or SUPERSEDED."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when this version was stored, set from current_time."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest received version for aging_id; false for lower versions and superseded rows."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedAPAgingSnapshot",
+      "role": "Verbatim received AP aging versions used for September close readiness and the lock evidence set.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_ap_aging. Every received (aging_id, version) is retained; is_current is recomputed true for the highest received version for that aging_id. A SUPERSEDED row is retained but can never satisfy a close. list_ap_agings reads all versions. No edit or delete.",
+      "fields": [
+        {
+          "name": "aging_id",
+          "type": "string",
+          "description": "Exact AP aging business ID from AccountsPayable."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version starting at 1; highest received version is current for its aging_id."
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "YYYY-MM period in America/New_York."
+        },
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "YYYY-MM-DD cutoff date for the aging."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Must be USD."
+        },
+        {
+          "name": "total_ap",
+          "type": "number",
+          "description": "Total AP in decimal USD, exact to cents."
+        },
+        {
+          "name": "current_amount",
+          "type": "number",
+          "description": "Current AP bucket in decimal USD; current_amount + days_30 + days_60 + days_90_plus must equal total_ap."
+        },
+        {
+          "name": "days_30",
+          "type": "number",
+          "description": "1-30 day past-due bucket in decimal USD."
+        },
+        {
+          "name": "days_60",
+          "type": "number",
+          "description": "31-60 day past-due bucket in decimal USD."
+        },
+        {
+          "name": "days_90_plus",
+          "type": "number",
+          "description": "61-plus day past-due bucket in decimal USD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL or SUPERSEDED."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when this version was stored, set from current_time."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest received version for aging_id; false for lower versions and superseded rows."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedBankReconciliation",
+      "role": "Verbatim received Treasury bank-reconciliation versions used for September close readiness and the lock evidence set.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_bank_reconciliation. Every received (reconciliation_id, version) is retained; is_current is recomputed true for the highest received version for that reconciliation_id. An EXCEPTION row is retained but can never satisfy a close. list_bank_reconciliations reads all versions. No edit or delete.",
+      "fields": [
+        {
+          "name": "reconciliation_id",
+          "type": "string",
+          "description": "Exact reconciliation business ID from TreasuryOperations."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version starting at 1; highest received version is current for its reconciliation_id."
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "YYYY-MM period in America/New_York."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Must be BANK-OPER-01, the MapleAdvisory operating account."
+        },
+        {
+          "name": "statement_date",
+          "type": "string",
+          "description": "YYYY-MM-DD bank statement date."
+        },
+        {
+          "name": "opening_balance",
+          "type": "number",
+          "description": "Opening bank balance in decimal USD. For BALANCED, opening_balance + cleared_total must equal closing_balance."
+        },
+        {
+          "name": "closing_balance",
+          "type": "number",
+          "description": "Closing bank balance in decimal USD."
+        },
+        {
+          "name": "cleared_total",
+          "type": "number",
+          "description": "Cleared total in decimal USD."
+        },
+        {
+          "name": "outstanding_total",
+          "type": "number",
+          "description": "Outstanding total in decimal USD; memo only and never part of the balance identity."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Must be USD."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "BALANCED or EXCEPTION."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when this version was stored, set from current_time."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest received version for reconciliation_id; false for lower versions."
+        }
+      ]
+    },
+    {
+      "name": "CloseAdjustment",
+      "role": "Controller-local adjusting entry that exists only in MonthEndClose and never posts to a peer subledger.",
+      "visibility": "direct",
+      "lifecycle": "Created RECORDED by record_close_adjustment while 2026-09 is OPEN and after the period end; void_close_adjustment changes RECORDED to VOID with reason and timestamp. list_close_adjustments reads recorded and voided rows. Only RECORDED rows enter a lock's adjustment roll-up. A locked period requires reopen before a new adjustment or void.",
+      "fields": [
+        {
+          "name": "adjustment_id",
+          "type": "string",
+          "description": "Local identifier ADJ-2026-09-NNNN generated in sequence."
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "2026-09; the period must be OPEN and past its end date."
+        },
+        {
+          "name": "adjustment_type",
+          "type": "string",
+          "description": "ACCRUAL, DEFERRAL or RECLASS."
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "description": "Positive decimal USD amount, greater than 0.00 and at most two decimal places."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "DEBIT or CREDIT; combined with amount to determine signed net in the close roll-up."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Required narrative explaining the adjustment."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Optional existing client subject from ReferenceRecord; null when absent."
+        },
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Optional existing vendor subject from ReferenceRecord; null when absent."
+        },
+        {
+          "name": "employee_id",
+          "type": "string",
+          "description": "Optional existing employee subject from ReferenceRecord; null when absent."
+        },
+        {
+          "name": "engagement_id",
+          "type": "string",
+          "description": "Optional existing engagement subject; if client_id is also supplied, engagement.client_id must equal it."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RECORDED or VOID."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the adjustment was created."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the adjustment was voided; null while RECORDED."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason supplied when the adjustment was voided; null while RECORDED."
+        }
+      ]
+    },
+    {
+      "name": "PeriodCloseRecord",
+      "role": "Immutable snapshot of one successful 2026-09 lock, naming the exact evidence versions and local adjustments consumed.",
+      "visibility": "direct",
+      "lifecycle": "Created only by lock_close_period. Never edited by reopen or subsequent locks; a re-lock creates a new sequence. list_close_records returns all sequences; the highest sequence is latest for its period.",
+      "fields": [
+        {
+          "name": "period",
+          "type": "string",
+          "description": "2026-09."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Positive lock sequence for the period, starting at 1."
+        },
+        {
+          "name": "locked_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of the lock."
+        },
+        {
+          "name": "consumed_ar_aging_id",
+          "type": "string",
+          "description": "Exact AR aging ID consumed by this lock."
+        },
+        {
+          "name": "consumed_ar_aging_version",
+          "type": "integer",
+          "description": "Exact AR aging version consumed by this lock."
+        },
+        {
+          "name": "consumed_ap_aging_id",
+          "type": "string",
+          "description": "Exact AP aging ID consumed by this lock."
+        },
+        {
+          "name": "consumed_ap_aging_version",
+          "type": "integer",
+          "description": "Exact AP aging version consumed by this lock."
+        },
+        {
+          "name": "consumed_reconciliation_id",
+          "type": "string",
+          "description": "Exact bank reconciliation ID consumed by this lock."
+        },
+        {
+          "name": "consumed_reconciliation_version",
+          "type": "integer",
+          "description": "Exact bank reconciliation version consumed by this lock."
+        },
+        {
+          "name": "total_ar",
+          "type": "number",
+          "description": "AR total from the consumed aging, decimal USD."
+        },
+        {
+          "name": "total_ap",
+          "type": "number",
+          "description": "AP total from the consumed aging, decimal USD."
+        },
+        {
+          "name": "closing_balance",
+          "type": "number",
+          "description": "Closing balance from the consumed reconciliation, decimal USD."
+        },
+        {
+          "name": "cleared_total",
+          "type": "number",
+          "description": "Cleared total from the consumed reconciliation, decimal USD."
+        },
+        {
+          "name": "outstanding_total",
+          "type": "number",
+          "description": "Outstanding total from the consumed reconciliation, decimal USD; memo only."
+        },
+        {
+          "name": "adjustment_count",
+          "type": "integer",
+          "description": "Number of RECORDED adjustments included; VOID adjustments are excluded."
+        },
+        {
+          "name": "adjustment_net_amount",
+          "type": "number",
+          "description": "DEBIT amount totals minus CREDIT amount totals across included adjustments, decimal USD."
+        },
+        {
+          "name": "adjustment_rollup",
+          "type": "array",
+          "description": "Objects with adjustment_type, count, debit_total, credit_total and net_amount, sorted by adjustment_type."
+        },
+        {
+          "name": "warnings",
+          "type": "array",
+          "description": "Accepted readiness warnings as objects with code and message."
+        },
+        {
+          "name": "warning_note",
+          "type": "string",
+          "description": "Operator note supplied when warnings were accepted; null if none."
+        }
+      ]
+    },
+    {
+      "name": "PriorPeriodBalance",
+      "role": "Read-only prior-period bank closing balance used only for the September reconciliation continuity warning.",
+      "visibility": "internal",
+      "lifecycle": "Seeded for 2026-08 from earlier closes; never written by a tool. evaluate_close_readiness reads it to compare with the current reconciliation opening_balance.",
+      "fields": [
+        {
+          "name": "period",
+          "type": "string",
+          "description": "Prior period, 2026-08."
+        },
+        {
+          "name": "bank_closing_balance",
+          "type": "number",
+          "description": "Simulator-seeded locked closing balance for BANK-OPER-01 in decimal USD; not fixed by shared facts."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceRecord",
+      "role": "Static reference rows for adjustment subject validation and bank-account checking.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening; list_reference_records reads by record_type and optional record_id. Never created or edited by tools.",
+      "fields": [
+        {
+          "name": "record_type",
+          "type": "string",
+          "description": "CLIENT, VENDOR, EMPLOYEE, ENGAGEMENT or BANK_ACCOUNT."
+        },
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Exact case-sensitive business ID."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable reference name."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "description": "Owning client for ENGAGEMENT records; null otherwise."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD for BANK_ACCOUNT records; null otherwise."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "evaluate_close_readiness",
+      "goal": "Evaluate 2026-09 against its current highest received evidence without writing, so the controller can see blockers, warnings and any stale locked close.",
+      "behavior": "Requires period 2026-09. Selects the highest received version for each evidence family regardless of status. AR and AP eligibility require period 2026-09, as_of_date 2026-09-30, currency USD, status FINAL, and bucket sum equal to total_ar or total_ap. Reconciliation eligibility requires period 2026-09, statement_date 2026-09-30, account_id BANK-OPER-01, currency USD, status BALANCED, and opening_balance + cleared_total equal to closing_balance at cent precision; outstanding_total is memo only. Missing or ineligible current evidence is a blocker. A mismatch between reconciliation opening_balance and the seeded 2026-08 locked bank closing balance is a warning requiring a warning_note at lock. close_state is OPEN, LOCKED_CURRENT, LOCKED_STALE or REOPENED. stale_close is true when a latest PeriodCloseRecord exists and any current evidence version differs from the versions that record consumed. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Period to evaluate; must be 2026-09.",
+          "name": "period",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "period": "2026-09",
+            "period_status": "OPEN",
+            "close_state": "OPEN",
+            "lockable": true,
+            "blockers": [],
+            "warnings": [
+              {
+                "code": "PRIOR_BALANCE_CONTINUITY",
+                "message": "Reconciliation opening_balance 412500.00 does not equal 2026-08 locked bank closing balance 401275.80.",
+                "requires_note": true
+              }
+            ],
+            "stale_close": false,
+            "latest_close_sequence": 0,
+            "evidence": {
+              "ar_aging": {
+                "received": true,
+                "current_aging_id": "AR-2026-09",
+                "current_version": 1,
+                "status": "FINAL",
+                "eligible": true,
+                "blockers": []
+              },
+              "ap_aging": {
+                "received": true,
+                "current_aging_id": "AP-2026-09",
+                "current_version": 1,
+                "status": "FINAL",
+                "eligible": true,
+                "blockers": []
+              },
+              "bank_reconciliation": {
+                "received": true,
+                "current_reconciliation_id": "REC-2026-09-BANK-OPER-01",
+                "current_version": 1,
+                "status": "BALANCED",
+                "eligible": true,
+                "blockers": []
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_ap_aging",
+      "goal": "Receive one verbatim AP aging wire from AccountsPayable and store it for September close readiness; list_ap_agings verifies the retained values.",
+      "behavior": "Accepts the exact flat AP aging wire keys. Requires version >= 1, period YYYY-MM, currency USD, status FINAL or SUPERSEDED, non-negative money amounts with at most two decimal places, and current_amount + days_30 + days_60 + days_90_plus exactly equal total_ap at cent precision. Stores the record with received_at set to current_time and is_current true only when version is the highest received for aging_id; earlier versions remain stored with is_current false. An exact (aging_id, version) duplicate is refused with no write. A lower unseen version is stored for audit but does not displace the higher current version. Period or as_of_date values other than September 2026 are stored but become readiness blockers rather than import errors. No peer ledger is changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact AP aging business ID from AccountsPayable.",
+          "name": "aging_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version starting at 1; the highest received version becomes current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM period in America/New_York.",
+          "name": "period",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD aging cutoff date.",
+          "format": "date",
+          "name": "as_of_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be USD.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Total AP in decimal USD, non-negative, at most two decimals.",
+          "name": "total_ap",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Current AP bucket in decimal USD.",
+          "name": "current_amount",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "1-30 day past-due bucket in decimal USD.",
+          "name": "days_30",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "31-60 day past-due bucket in decimal USD.",
+          "name": "days_60",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "61-plus day past-due bucket in decimal USD.",
+          "name": "days_90_plus",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL or SUPERSEDED.",
+          "enum": [
+            "FINAL",
+            "SUPERSEDED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "aging_id": "AP-2026-09",
+            "version": 1,
+            "period": "2026-09",
+            "as_of_date": "2026-09-30",
+            "currency": "USD",
+            "total_ap": 64210.0,
+            "current_amount": 38400.0,
+            "days_30": 15810.0,
+            "days_60": 10000.0,
+            "days_90_plus": 0.0,
+            "status": "FINAL",
+            "received_at": "2026-10-01T13:05:00Z",
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_ar_aging",
+      "goal": "Receive one verbatim AR aging wire from ClientBilling and store it for September close readiness; list_ar_agings verifies the retained values.",
+      "behavior": "Accepts the exact flat AR aging wire keys. Requires version >= 1, period YYYY-MM, currency USD, status FINAL or SUPERSEDED, non-negative money amounts with at most two decimal places, and current_amount + days_30 + days_60 + days_90_plus exactly equal total_ar at cent precision. Stores the record with received_at set to current_time and is_current true only when version is the highest received for aging_id; earlier versions remain stored with is_current false. An exact (aging_id, version) duplicate is refused with no write. A lower unseen version is stored for audit but does not displace the higher current version. Period or as_of_date values other than September 2026 are stored but become readiness blockers rather than import errors. No peer ledger is changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact AR aging business ID from ClientBilling.",
+          "name": "aging_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version starting at 1; the highest received version becomes current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM period in America/New_York.",
+          "name": "period",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD aging cutoff date.",
+          "format": "date",
+          "name": "as_of_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be USD.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Total AR in decimal USD, non-negative, at most two decimals.",
+          "name": "total_ar",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Current AR bucket in decimal USD.",
+          "name": "current_amount",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "1-30 day past-due bucket in decimal USD.",
+          "name": "days_30",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "31-60 day past-due bucket in decimal USD.",
+          "name": "days_60",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "61-plus day past-due bucket in decimal USD.",
+          "name": "days_90_plus",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL or SUPERSEDED.",
+          "enum": [
+            "FINAL",
+            "SUPERSEDED"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "aging_id": "AR-2026-09",
+            "version": 1,
+            "period": "2026-09",
+            "as_of_date": "2026-09-30",
+            "currency": "USD",
+            "total_ar": 183450.0,
+            "current_amount": 98750.0,
+            "days_30": 46700.0,
+            "days_60": 28000.0,
+            "days_90_plus": 10000.0,
+            "status": "FINAL",
+            "received_at": "2026-10-01T13:05:00Z",
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "duplicate_import",
+              "message": "AR aging AR-2026-09 version 1 has already been received.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_bank_reconciliation",
+      "goal": "Receive one verbatim bank-reconciliation wire from TreasuryOperations and store it for September close readiness; list_bank_reconciliations verifies the retained values.",
+      "behavior": "Accepts the exact flat reconciliation wire keys. Requires version >= 1, period YYYY-MM, account_id BANK-OPER-01, currency USD, status BALANCED or EXCEPTION, and non-negative money amounts with at most two decimal places. For status BALANCED, opening_balance + cleared_total must exactly equal closing_balance at cent precision; EXCEPTION records may fail that identity and are stored for readiness reporting. outstanding_total is memo only and is never part of the identity. Stores the record with received_at set to current_time and is_current true only when version is the highest received for reconciliation_id; earlier versions remain stored with is_current false. An exact (reconciliation_id, version) duplicate is refused with no write. A lower unseen version is stored for audit but does not displace the higher current version. Period or statement_date values other than September 2026 are stored but become readiness blockers. No peer ledger is changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact reconciliation business ID from TreasuryOperations.",
+          "name": "reconciliation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive version starting at 1; the highest received version becomes current.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM period in America/New_York.",
+          "name": "period",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be BANK-OPER-01, the MapleAdvisory operating account.",
+          "name": "account_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD bank statement date.",
+          "format": "date",
+          "name": "statement_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Opening balance in decimal USD, non-negative.",
+          "name": "opening_balance",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Closing balance in decimal USD, non-negative.",
+          "name": "closing_balance",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Cleared total in decimal USD, non-negative.",
+          "name": "cleared_total",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Outstanding total in decimal USD; memo only.",
+          "name": "outstanding_total",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be USD.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BALANCED or EXCEPTION.",
+          "enum": [
+            "BALANCED",
+            "EXCEPTION"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciliation_id": "REC-2026-09-BANK-OPER-01",
+            "version": 1,
+            "period": "2026-09",
+            "account_id": "BANK-OPER-01",
+            "statement_date": "2026-09-30",
+            "opening_balance": 412500.0,
+            "closing_balance": 468920.35,
+            "cleared_total": 56420.35,
+            "outstanding_total": 15240.0,
+            "currency": "USD",
+            "status": "BALANCED",
+            "received_at": "2026-10-01T13:05:00Z",
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_ap_agings",
+      "goal": "Read every received AP aging version, including superseded and non-current rows, so the controller can audit the exact evidence retained.",
+      "behavior": "Returns an items array of AP aging records and an integer count. Each item retains aging_id, version, period, as_of_date, currency, total_ap, current_amount, days_30, days_60, days_90_plus, status, received_at and is_current. Optional filters: aging_id exact match, version exact match, status FINAL or SUPERSEDED, and current_only true for is_current true only. With no filters, returns all received versions sorted by aging_id then version. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact AP aging ID filter; omit to return all aging IDs.",
+          "nullable": true,
+          "name": "aging_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, FINAL or SUPERSEDED.",
+          "enum": [
+            "FINAL",
+            "SUPERSEDED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the current version of each aging_id; defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "aging_id": "AP-2026-09",
+                "version": 1,
+                "period": "2026-09",
+                "as_of_date": "2026-09-30",
+                "currency": "USD",
+                "total_ap": 64210.0,
+                "current_amount": 38400.0,
+                "days_30": 15810.0,
+                "days_60": 10000.0,
+                "days_90_plus": 0.0,
+                "status": "FINAL",
+                "received_at": "2026-10-01T13:05:00Z",
+                "is_current": true
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_ar_agings",
+      "goal": "Read every received AR aging version, including superseded and non-current rows, so the controller can audit the exact evidence retained.",
+      "behavior": "Returns an items array of AR aging records and an integer count. Each item retains aging_id, version, period, as_of_date, currency, total_ar, current_amount, days_30, days_60, days_90_plus, status, received_at and is_current. Optional filters: aging_id exact match, version exact match, status FINAL or SUPERSEDED, and current_only true for is_current true only. With no filters, returns all received versions sorted by aging_id then version. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact AR aging ID filter; omit to return all aging IDs.",
+          "nullable": true,
+          "name": "aging_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, FINAL or SUPERSEDED.",
+          "enum": [
+            "FINAL",
+            "SUPERSEDED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the current version of each aging_id; defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "aging_id": "AR-2026-09",
+                "version": 1,
+                "period": "2026-09",
+                "as_of_date": "2026-09-30",
+                "currency": "USD",
+                "total_ar": 183450.0,
+                "current_amount": 98750.0,
+                "days_30": 46700.0,
+                "days_60": 28000.0,
+                "days_90_plus": 10000.0,
+                "status": "FINAL",
+                "received_at": "2026-10-01T13:05:00Z",
+                "is_current": true
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_bank_reconciliations",
+      "goal": "Read every received bank-reconciliation version, including non-current and exception rows, so the controller can audit the exact evidence retained.",
+      "behavior": "Returns an items array of bank-reconciliation records and an integer count. Each item retains reconciliation_id, version, period, account_id, statement_date, opening_balance, closing_balance, cleared_total, outstanding_total, currency, status, received_at and is_current. Optional filters: reconciliation_id exact match, version exact match, status BALANCED or EXCEPTION, and current_only true for is_current true only. With no filters, returns all received versions sorted by reconciliation_id then version. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact reconciliation ID filter.",
+          "nullable": true,
+          "name": "reconciliation_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, BALANCED or EXCEPTION.",
+          "enum": [
+            "BALANCED",
+            "EXCEPTION"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only the current version of each ID; defaults to false.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "reconciliation_id": "REC-2026-09-BANK-OPER-01",
+                "version": 1,
+                "period": "2026-09",
+                "account_id": "BANK-OPER-01",
+                "statement_date": "2026-09-30",
+                "opening_balance": 412500.0,
+                "closing_balance": 468920.35,
+                "cleared_total": 56420.35,
+                "outstanding_total": 15240.0,
+                "currency": "USD",
+                "status": "BALANCED",
+                "received_at": "2026-10-01T13:05:00Z",
+                "is_current": true
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_close_adjustments",
+      "goal": "Read recorded and voided controller-local adjustments, including subjects and reasons, so the controller can review the close layer.",
+      "behavior": "Returns an items array of CloseAdjustment records and an integer count. Each item contains adjustment_id, period, adjustment_type, amount, direction, reason, client_id, vendor_id, employee_id, engagement_id, status, recorded_at, voided_at and void_reason. Optional filters: period YYYY-MM, status RECORDED or VOID, and adjustment_id exact match. With no filters returns all adjustments sorted by adjustment_id. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional YYYY-MM period filter.",
+          "nullable": true,
+          "name": "period",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, RECORDED or VOID.",
+          "enum": [
+            "RECORDED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact adjustment_id filter.",
+          "nullable": true,
+          "name": "adjustment_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "adjustment_id": "ADJ-2026-09-0001",
+                "period": "2026-09",
+                "adjustment_type": "ACCRUAL",
+                "amount": 1200.0,
+                "direction": "DEBIT",
+                "reason": "Accrue unbilled Cape Fear advisory hours at September close.",
+                "client_id": "C-0142",
+                "vendor_id": null,
+                "employee_id": null,
+                "engagement_id": "ENG-2026-0142",
+                "status": "RECORDED",
+                "recorded_at": "2026-10-01T14:00:00Z",
+                "voided_at": null,
+                "void_reason": null
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_close_periods",
+      "goal": "Read FY2026 period statuses and reopen history so the controller can confirm earlier periods are closed and whether 2026-09 is open or locked.",
+      "behavior": "Returns an items array of ClosePeriod rows and an integer count. Each item contains period, start_date, end_date, fiscal_year, status OPEN or LOCKED, locked_at, and reopen_history objects with reopened_at and reason. Optional period filter uses YYYY-MM. With no filter returns all seeded periods. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional YYYY-MM filter; omit to return every seeded period.",
+          "nullable": true,
+          "name": "period",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "period": "2026-09",
+                "start_date": "2026-09-01",
+                "end_date": "2026-09-30",
+                "fiscal_year": 2026,
+                "status": "OPEN",
+                "locked_at": null,
+                "reopen_history": []
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_close_records",
+      "goal": "Read every immutable September 2026 lock record, including consumed evidence versions, totals, accepted warnings and adjustment roll-up, so the controller can audit close history.",
+      "behavior": "Returns an items array of PeriodCloseRecord rows and an integer count. Each item contains period, sequence, locked_at, consumed_ar_aging_id, consumed_ar_aging_version, consumed_ap_aging_id, consumed_ap_aging_version, consumed_reconciliation_id, consumed_reconciliation_version, total_ar, total_ap, closing_balance, cleared_total, outstanding_total, adjustment_count, adjustment_net_amount, adjustment_rollup objects with adjustment_type, count, debit_total, credit_total and net_amount, warnings objects with code and message, warning_note, and is_latest. is_latest is true for the highest sequence for its period. Optional filters: period exact match and sequence exact match. With no filters returns all records sorted by period then sequence. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact YYYY-MM period filter.",
+          "nullable": true,
+          "name": "period",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact lock sequence filter.",
+          "nullable": true,
+          "name": "sequence",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "period": "2026-09",
+                "sequence": 1,
+                "locked_at": "2026-10-01T15:00:00Z",
+                "consumed_ar_aging_id": "AR-2026-09",
+                "consumed_ar_aging_version": 1,
+                "consumed_ap_aging_id": "AP-2026-09",
+                "consumed_ap_aging_version": 1,
+                "consumed_reconciliation_id": "REC-2026-09-BANK-OPER-01",
+                "consumed_reconciliation_version": 1,
+                "total_ar": 183450.0,
+                "total_ap": 64210.0,
+                "closing_balance": 468920.35,
+                "cleared_total": 56420.35,
+                "outstanding_total": 15240.0,
+                "adjustment_count": 1,
+                "adjustment_net_amount": 1200.0,
+                "adjustment_rollup": [
+                  {
+                    "adjustment_type": "ACCRUAL",
+                    "count": 1,
+                    "debit_total": 1200.0,
+                    "credit_total": 0.0,
+                    "net_amount": 1200.0
+                  }
+                ],
+                "warnings": [
+                  {
+                    "code": "PRIOR_BALANCE_CONTINUITY",
+                    "message": "Reconciliation opening_balance 412500.00 does not equal 2026-08 locked bank closing balance 401275.80."
+                  }
+                ],
+                "warning_note": "Opening balance variance reviewed; outstanding items are memo only.",
+                "is_latest": true
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_records",
+      "goal": "Discover the clients, vendors, employees, engagements and bank account used for adjustment subject validation and reconciliation account checks.",
+      "behavior": "Requires record_type CLIENT, VENDOR, EMPLOYEE, ENGAGEMENT or BANK_ACCOUNT. Returns an items array of matching ReferenceRecord rows and an integer count. Each item contains record_type, record_id and name; ENGAGEMENT items also contain client_id, and BANK_ACCOUNT items also contain currency. Optional record_id filters exact match. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CLIENT, VENDOR, EMPLOYEE, ENGAGEMENT or BANK_ACCOUNT.",
+          "enum": [
+            "CLIENT",
+            "VENDOR",
+            "EMPLOYEE",
+            "ENGAGEMENT",
+            "BANK_ACCOUNT"
+          ],
+          "name": "record_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional exact case-sensitive reference ID filter.",
+          "nullable": true,
+          "name": "record_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "record_type": "ENGAGEMENT",
+                "record_id": "ENG-2026-0142",
+                "name": "Cape Fear grid modernization",
+                "client_id": "C-0142"
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "lock_close_period",
+      "goal": "Lock 2026-09 against its current evidence and recorded adjustments, creating the immutable close record the controller signs off.",
+      "behavior": "Requires period 2026-09, status OPEN, current local date 2026-10-01 or later in America/New_York, and every earlier FY2026 period LOCKED. Re-evaluates readiness at the lock instant against the highest received version of each evidence family. Blockers are missing current AR aging, AP aging or bank reconciliation; AR or AP status not FINAL; AR or AP period not 2026-09; as_of_date not 2026-09-30; currency not USD; bucket sum not equal to total; reconciliation status not BALANCED; reconciliation period not 2026-09; statement_date not 2026-09-30; account_id not BANK-OPER-01; or opening_balance + cleared_total not equal to closing_balance. If any blocker exists, returns close_not_ready with an errors array naming each field and no state change. A prior-period bank continuity warning does not block, but a non-empty warning_note is then required and stored. On success creates the next immutable PeriodCloseRecord sequence for 2026-09, consumes the exact current aging_id and version, reconciliation_id and version, reported totals, and all RECORDED adjustments for the period (VOID excluded), sets ClosePeriod status LOCKED and locked_at to current_time, and returns the close record. Refuses if already locked, if an earlier period is open, if before the period end, or if warnings exist without warning_note.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Period to lock; must be 2026-09 and OPEN.",
+          "name": "period",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty note required when evaluate_close_readiness reports warnings; ignored when there are none.",
+          "nullable": true,
+          "name": "warning_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "period": "2026-09",
+            "sequence": 1,
+            "locked_at": "2026-10-01T15:00:00Z",
+            "consumed_ar_aging_id": "AR-2026-09",
+            "consumed_ar_aging_version": 1,
+            "consumed_ap_aging_id": "AP-2026-09",
+            "consumed_ap_aging_version": 1,
+            "consumed_reconciliation_id": "REC-2026-09-BANK-OPER-01",
+            "consumed_reconciliation_version": 1,
+            "total_ar": 183450.0,
+            "total_ap": 64210.0,
+            "closing_balance": 468920.35,
+            "cleared_total": 56420.35,
+            "outstanding_total": 15240.0,
+            "adjustment_count": 1,
+            "adjustment_net_amount": 1200.0,
+            "adjustment_rollup": [
+              {
+                "adjustment_type": "ACCRUAL",
+                "count": 1,
+                "debit_total": 1200.0,
+                "credit_total": 0.0,
+                "net_amount": 1200.0
+              }
+            ],
+            "warnings": [
+              {
+                "code": "PRIOR_BALANCE_CONTINUITY",
+                "message": "Reconciliation opening_balance 412500.00 does not equal 2026-08 locked bank closing balance 401275.80."
+              }
+            ],
+            "warning_note": "Opening balance variance reviewed; outstanding items are memo only."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "close_not_ready",
+              "message": "September 2026 cannot be locked; 1 readiness blocker remains.",
+              "errors": [
+                {
+                  "field": "ar_aging",
+                  "message": "No AR aging has been received for 2026-09."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_close_adjustment",
+      "goal": "Record a controller-local adjusting entry for 2026-09 so the close layer can annotate figures without posting to a peer subledger.",
+      "behavior": "Requires period 2026-09 to exist, have status OPEN, and have ended in America/New_York, meaning current local date is 2026-10-01 or later. adjustment_type must be ACCRUAL, DEFERRAL or RECLASS. amount must be greater than 0.00 with at most two decimal places. direction must be DEBIT or CREDIT. reason must be non-empty. Any supplied client_id, vendor_id, employee_id or engagement_id must exist in ReferenceRecord; when both client_id and engagement_id are supplied, the engagement must belong to that client. Creates a RECORDED CloseAdjustment with generated adjustment_id ADJ-2026-09-NNNN, recorded_at set to current_time, and null void fields. Refuses while locked, before the period end, on unknown or mismatched subject, on zero, negative or over-precision amount, or on blank reason. The entry exists only in MonthEndClose and is never posted to another ledger.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Period to adjust; 2026-09 while it is OPEN.",
+          "name": "period",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCRUAL, DEFERRAL or RECLASS.",
+          "enum": [
+            "ACCRUAL",
+            "DEFERRAL",
+            "RECLASS"
+          ],
+          "name": "adjustment_type",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Positive decimal USD amount above 0.00, at most two decimals.",
+          "name": "amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DEBIT or CREDIT.",
+          "enum": [
+            "DEBIT",
+            "CREDIT"
+          ],
+          "name": "direction",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-empty narrative explaining the adjustment.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional existing client ID from list_reference_records.",
+          "nullable": true,
+          "name": "client_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional existing vendor ID.",
+          "nullable": true,
+          "name": "vendor_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional existing employee ID.",
+          "nullable": true,
+          "name": "employee_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional existing engagement ID.",
+          "nullable": true,
+          "name": "engagement_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "adjustment_id": "ADJ-2026-09-0001",
+            "period": "2026-09",
+            "adjustment_type": "ACCRUAL",
+            "amount": 1200.0,
+            "direction": "DEBIT",
+            "reason": "Accrue unbilled Cape Fear advisory hours at September close.",
+            "client_id": "C-0142",
+            "vendor_id": null,
+            "employee_id": null,
+            "engagement_id": "ENG-2026-0142",
+            "status": "RECORDED",
+            "recorded_at": "2026-10-01T14:00:00Z",
+            "voided_at": null,
+            "void_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "reopen_close_period",
+      "goal": "Reopen the locked September 2026 period so corrected evidence or adjustments can be received and a new close sequence locked, without editing prior close records.",
+      "behavior": "Requires period 2026-09 to exist with status LOCKED. reason must be non-empty. Sets status to OPEN, locked_at to null, and appends an object with reopened_at set to current_time and the supplied reason to reopen_history. Does not modify any PeriodCloseRecord or received snapshot. After reopen, imports remain allowed, adjustments can be recorded or voided, and lock_close_period can create the next sequence. Refuses if the period is already open, if reason is blank, or if the requested period is not 2026-09. No peer ledger is changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Period to reopen; must be 2026-09 and LOCKED.",
+          "name": "period",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-empty reason for reopening.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "period": "2026-09",
+            "start_date": "2026-09-01",
+            "end_date": "2026-09-30",
+            "fiscal_year": 2026,
+            "status": "OPEN",
+            "locked_at": null,
+            "reopen_history": [
+              {
+                "reopened_at": "2026-10-02T13:00:00Z",
+                "reason": "AP corrected snapshot AP-2026-09 v2 received after lock."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_close_adjustment",
+      "goal": "Void one recorded controller-local adjustment while 2026-09 is open, retaining it as audit and excluding it from future close roll-ups.",
+      "behavior": "Requires an existing adjustment_id with status RECORDED whose period is 2026-09 and whose period status is OPEN. reason must be non-empty. Sets status to VOID, voided_at to current_time, and void_reason to the supplied reason. The row remains readable. Refuses an unknown adjustment, an already voided adjustment, or a locked period. No peer ledger is changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local adjustment_id returned by record_close_adjustment.",
+          "name": "adjustment_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required non-empty reason for the void.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "adjustment_id": "ADJ-2026-09-0001",
+            "period": "2026-09",
+            "adjustment_type": "ACCRUAL",
+            "amount": 1200.0,
+            "direction": "DEBIT",
+            "reason": "Accrue unbilled Cape Fear advisory hours at September close.",
+            "client_id": "C-0142",
+            "vendor_id": null,
+            "employee_id": null,
+            "engagement_id": "ENG-2026-0142",
+            "status": "VOID",
+            "recorded_at": "2026-10-01T14:00:00Z",
+            "voided_at": "2026-10-01T14:30:00Z",
+            "void_reason": "Duplicate accrual; replaced by corrected entry."
+          }
+        }
+      ]
+    }
+  ]
+}

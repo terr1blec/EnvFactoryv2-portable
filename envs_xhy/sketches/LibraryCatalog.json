@@ -1,0 +1,2805 @@
+{
+  "name": "LibraryCatalog",
+  "description": "Port Agnes Library's bibliographic catalogue of record for the local-history collection, worked by the reference librarian: searchable works, person-authority records and ISBN-bearing editions with stable work, author and edition identifiers. Supports citation resolution for attribution testing, append-only correction, name-variant and merge handling, and edition withdrawal, plus a public-safe catalogue read. Opens with a small already-catalogued local-history collection.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "AuthorPerson",
+      "role": "Personal-name authority record that resolves a name form printed on an object file or citation to exactly one stable person_id, with distinguishing dates, fuller form, variants and merge history.",
+      "visibility": "direct",
+      "lifecycle": "Created by establish_author as provisional or established; add_name_variant appends source-noted see-from forms; correct_author appends revisions and may promote provisional to established; merge_authors marks one record merged and points it at a root survivor while its identifiers and variants stay readable; establish_author with reinstates_person_id creates a new separate record citing the merge and sets the merged record's merge_reinstated_by_person_id. Read by get_author, search_catalogue, resolve_name and resolve_citation; get_public_entry shows an authorized heading only for established records.",
+      "fields": [
+        {
+          "name": "person_id",
+          "type": "string",
+          "description": "Stable local authority control number, never reused or re-minted on correction or merge; the author identifier handed to the curator."
+        },
+        {
+          "name": "surname",
+          "type": "string",
+          "description": "Surname component of the authorized access point, if applicable."
+        },
+        {
+          "name": "forenames",
+          "type": "string",
+          "description": "Forename component of the authorized access point, if applicable."
+        },
+        {
+          "name": "fuller_form_of_name",
+          "type": "string",
+          "description": "Fuller form of the person's name when used to distinguish the heading (MARC 100 $q)."
+        },
+        {
+          "name": "dates_of_birth",
+          "type": "string",
+          "description": "Birth date or date range as recorded in the authority record."
+        },
+        {
+          "name": "dates_of_death",
+          "type": "string",
+          "description": "Death date or date range as recorded in the authority record."
+        },
+        {
+          "name": "title_or_other_designation",
+          "type": "string",
+          "description": "Title or other designation used in the heading, such as Sir, Jr. or a religious title."
+        },
+        {
+          "name": "numeral",
+          "type": "string",
+          "description": "Numeral associated with the person's name, such as III or a dynastic number."
+        },
+        {
+          "name": "authorized_form",
+          "type": "string",
+          "description": "The single authorized heading used for this person; cannot be blank and is never overridden by a variant."
+        },
+        {
+          "name": "variant_access_points",
+          "type": "array",
+          "description": "See-from forms, each {variant_form, variant_type_code, source_note}; a variant requires a source note and never replaces the authorized form."
+        },
+        {
+          "name": "identifiers",
+          "type": "array",
+          "description": "External identifiers, each {scheme_code, value}; schemes are LCCN, ISBN13, ISBN10, ISNI, ORCID, VIAF or LCNAF_URI."
+        },
+        {
+          "name": "see_also_person_ids",
+          "type": "array",
+          "description": "Related person_id values for see-also links (MARC 500); never a merge link."
+        },
+        {
+          "name": "affiliation_note",
+          "type": "string",
+          "description": "Staff-readable note on the person's institutional affiliation."
+        },
+        {
+          "name": "biographical_note",
+          "type": "string",
+          "description": "Staff-readable biographical note used to distinguish same-named people."
+        },
+        {
+          "name": "record_status",
+          "type": "string",
+          "description": "provisional, established or merged; provisional records are staff-only, and merged records resolve to a root survivor."
+        },
+        {
+          "name": "merged_into_person_id",
+          "type": "string",
+          "description": "Survivor person_id when record_status is merged; null or omitted otherwise."
+        },
+        {
+          "name": "merged_from_person_ids",
+          "type": "array",
+          "description": "person_id values merged into this record as survivor, retained as merge history."
+        },
+        {
+          "name": "merge_reinstated_by_person_id",
+          "type": "string",
+          "description": "Set on a merged record when a separate authority was re-established citing this merge; that new record then answers for the person's name forms. Null or omitted otherwise."
+        },
+        {
+          "name": "reinstated_from_person_id",
+          "type": "string",
+          "description": "Merged person_id cited when this record was created to re-establish a separate authority; null or omitted otherwise."
+        },
+        {
+          "name": "revisions",
+          "type": "array",
+          "description": "Append-only revision chain, each {revision_number, changed_fields, prior_values, reason_code, note, recorded_at}; empty at creation, so prior values remain demonstrable after every correction."
+        },
+        {
+          "name": "established_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp when the authority record was first created."
+        },
+        {
+          "name": "last_updated_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of the latest revision; never backdated."
+        }
+      ]
+    },
+    {
+      "name": "Work",
+      "role": "Abstract bibliographic identity stable across editions, carrying the preferred title, form, original date and ordered authority-controlled creators that the curator cites as work_id.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_work; corrected append-only by correct_work; editions link by register_edition and may be relinked by correct_edition. status is derived, never caller-set: no_longer_used only when the work has at least one edition and every edition is withdrawn, otherwise active; registering or reinstating an edition therefore returns it to active. Read by get_work, search_catalogue, resolve_citation and get_public_entry.",
+      "fields": [
+        {
+          "name": "work_id",
+          "type": "string",
+          "description": "Stable work identifier, never changed by correction; the abstract-work key handed downstream."
+        },
+        {
+          "name": "preferred_title",
+          "type": "string",
+          "description": "Preferred title of the work, independent of any edition's title proper."
+        },
+        {
+          "name": "form_of_work_code",
+          "type": "string",
+          "description": "Closed form code: history, local_history, biography, catalogue, directory, atlas, guidebook, exhibition_catalogue or memoir."
+        },
+        {
+          "name": "date_of_work",
+          "type": "string",
+          "description": "Original date of the work, not a printing date; may be a year or an approximate display value."
+        },
+        {
+          "name": "original_language_code",
+          "type": "string",
+          "description": "ISO 639-2/B three-letter code for the work's original language, such as eng, ger, swe, nor, dan or fre."
+        },
+        {
+          "name": "creator_links",
+          "type": "array",
+          "description": "Ordered authority-controlled creators, each {order, person_id, relator_role_code, as_printed_name}; relator roles are author, editor, compiler, translator, illustrator, photographer or contributor. A merge never rewrites these links; reads resolve them to the survivor."
+        },
+        {
+          "name": "subject_terms",
+          "type": "array",
+          "description": "LCSH-style subject terms, optionally with geographic subdivisions such as Minnesota."
+        },
+        {
+          "name": "geographic_area_code",
+          "type": "string",
+          "description": "MARC 043-style geographic area code for the work's subject coverage."
+        },
+        {
+          "name": "catalogue_note",
+          "type": "string",
+          "description": "Staff-readable note about the work's identity or treatment."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or no_longer_used, derived from the linked editions as described in the lifecycle."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Current revision count, incremented on every append-only correction; 0 at registration."
+        },
+        {
+          "name": "revisions",
+          "type": "array",
+          "description": "Append-only revision chain, each {revision_number, changed_fields, prior_values, reason_code, note, recorded_at}."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp when the work was registered."
+        },
+        {
+          "name": "last_updated_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of the latest revision; never backdated."
+        }
+      ]
+    },
+    {
+      "name": "Edition",
+      "role": "Manifestation record matched against a held citation, carrying the printed ISBD facts, ISBNs, holdings and printed creator order that distinguish the printing actually checked.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_edition under an existing work; corrected append-only by correct_edition, which may also reinstate a withdrawn edition; withdrawn by withdraw_edition with a reason and optional replacement while its identifier and revision chain remain readable. Read by get_edition, search_catalogue, resolve_citation and get_public_entry; public entries omit withdrawal evidence and internal holdings.",
+      "fields": [
+        {
+          "name": "edition_id",
+          "type": "string",
+          "description": "Stable edition identifier, never changed by correction; the printing-specific key handed downstream."
+        },
+        {
+          "name": "work_id",
+          "type": "string",
+          "description": "Current link to the Work; relinkable by correct_edition when the edition was mis-linked."
+        },
+        {
+          "name": "title_proper",
+          "type": "string",
+          "description": "Title proper as printed (MARC 245 $a)."
+        },
+        {
+          "name": "statement_of_responsibility",
+          "type": "string",
+          "description": "Statement of responsibility as printed (MARC 245 $c)."
+        },
+        {
+          "name": "edition_statement",
+          "type": "string",
+          "description": "Edition statement as printed (MARC 250 $a), such as Revised edition."
+        },
+        {
+          "name": "place_of_publication",
+          "type": "string",
+          "description": "Place of publication as printed."
+        },
+        {
+          "name": "publisher",
+          "type": "string",
+          "description": "Publisher or issuing body as printed."
+        },
+        {
+          "name": "publication_date",
+          "type": "string",
+          "description": "Publication date as a display string, retained exactly as printed or supplied; never silently rounded."
+        },
+        {
+          "name": "publication_date_precision",
+          "type": "string",
+          "description": "year, month, season, circa or unknown; required whenever publication_date is supplied."
+        },
+        {
+          "name": "publication_date_inferred",
+          "type": "boolean",
+          "description": "True when the publication date is bracketed, supplied or otherwise inferred."
+        },
+        {
+          "name": "publication_status_code",
+          "type": "string",
+          "description": "single_known_date, multiple_dates, questionable, unknown or continuing (MARC 008/06)."
+        },
+        {
+          "name": "copyright_date",
+          "type": "string",
+          "description": "Copyright date as printed, distinct from the publication date."
+        },
+        {
+          "name": "impression_or_printing_note",
+          "type": "string",
+          "description": "Printing or impression statement distinguishing copies of the same edition."
+        },
+        {
+          "name": "isbns",
+          "type": "array",
+          "description": "ISBN entries, each {isbn, form (isbn13 or isbn10), status (valid or canceled_or_invalid), note}; canceled ISBNs are retained rather than deleted."
+        },
+        {
+          "name": "extent",
+          "type": "string",
+          "description": "Extent as printed (MARC 300 $a), such as xii, 214 pages."
+        },
+        {
+          "name": "dimensions",
+          "type": "string",
+          "description": "Dimensions as printed (MARC 300 $c), such as 23 cm."
+        },
+        {
+          "name": "series_statement",
+          "type": "string",
+          "description": "Series statement as printed (MARC 490/830)."
+        },
+        {
+          "name": "language_code",
+          "type": "string",
+          "description": "ISO 639-2/B three-letter language code for the edition, such as eng, ger, swe, nor, dan or fre."
+        },
+        {
+          "name": "general_notes",
+          "type": "array",
+          "description": "Staff-readable general notes (MARC 5xx)."
+        },
+        {
+          "name": "creators_as_printed",
+          "type": "array",
+          "description": "Ordered printed creator forms, each {order, name_as_printed, relator_term}; retained separately from authority links because printed order and form are evidence."
+        },
+        {
+          "name": "held_by_library",
+          "type": "boolean",
+          "description": "Whether Port Agnes Library holds this edition; false records a known but not-held edition."
+        },
+        {
+          "name": "holdings",
+          "type": "array",
+          "description": "Holdings copies, each {call_number, location_code, copy_number, copy_note, lending_terms}; location_code is local_history_room or main_stack and lending_terms is library_use_only or circulating."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or withdrawn; withdrawn editions remain resolvable by edition_id but are excluded from default candidate lists."
+        },
+        {
+          "name": "withdrawal",
+          "type": "object",
+          "description": "When withdrawn, {reason_code, note, withdrawn_at, replaced_by_edition_id}; reason_code is duplicate_record, recorded_in_error, not_held or superseded."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Current revision count, incremented on every append-only correction, withdrawal or reinstatement."
+        },
+        {
+          "name": "revisions",
+          "type": "array",
+          "description": "Append-only revision chain, each {revision_number, changed_fields, prior_values, reason_code, note, recorded_at}."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp when the edition was registered."
+        },
+        {
+          "name": "last_updated_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp of the latest revision; never backdated."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_name_variant",
+      "goal": "Adds a source-noted see-from form to an authority record so a name printed on an object file or title page resolves to that person_id without changing the authorized heading used on labels.",
+      "behavior": "Writes. person_id, variant_form, variant_type_code and source_note are required; a blank source_note is refused with missing_source_note and variant_type_code must come from the closed list. Refuses with unknown_person for an unknown id, and with merged_record for a record whose record_status is merged unless the merge has been reinstated, in which case the caller is directed to the reinstated person_id. Refuses with duplicate_variant when the same form already exists on this record. When the form is identical to another non-merged person's authorized_form or variant_form, the call is refused with variant_conflicts_with_person naming that person_id unless evidence_note is supplied, in which case the variant is recorded and the conflict is noted. Appends the variant and a revision entry with reason_code name_variant_added; the authorized_form is unchanged. Returns the updated authority record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Authority record receiving the see-from form.",
+          "name": "person_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The name form as printed or held.",
+          "name": "variant_form",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed variant type code from the reference data.",
+          "enum": [
+            "earlier_name",
+            "later_name",
+            "married_name",
+            "pseudonym",
+            "initials_form",
+            "transliteration",
+            "fuller_form",
+            "variant_spelling"
+          ],
+          "name": "variant_type_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Where the form was found; cannot be blank.",
+          "name": "source_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Documented evidence allowing a form that matches another person's heading.",
+          "nullable": true,
+          "name": "evidence_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "person_id": "pa-000013",
+            "authorized_form": "Sandberg, Ingrid M., 1948-",
+            "variant_access_points": [
+              {
+                "variant_form": "I. M. Sandberg",
+                "variant_type_code": "initials_form",
+                "source_note": "Form printed on the 1987 title page"
+              },
+              {
+                "variant_form": "Ingrid Sandberg",
+                "variant_type_code": "fuller_form",
+                "source_note": "Object file 1987.14 caption"
+              }
+            ],
+            "record_status": "established",
+            "last_updated_at": "2026-07-20T14:20:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "missing_source_note",
+              "message": "A variant access point requires a source note.",
+              "field": "source_note"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_author",
+      "goal": "Appends a correction to an authority record, including promoting a provisional heading to established, while preserving the prior values so an earlier citation can still be explained.",
+      "behavior": "Writes, append-only. person_id and reason_code are required; reason_code must be one of the closed correction codes (for example wrong_authorized_form, mis_keyed_date). Only supplied fields change; omitted fields keep their current values. Refuses with blank_authorized_form when authorized_form is supplied as an empty string, with duplicate_authorized_form when the new form matches another non-merged record, with duplicate_identifier for a repeated identifier value, and with merged_record when correcting a record whose record_status is merged. Supplying record_status establishes a provisional record. Each call increments revision_number, appends a revision with changed_fields, prior_values, reason_code, note and recorded_at, and sets last_updated_at to current_time (never backdated). Returns the updated authority record with the full revision chain.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Authority record to correct.",
+          "name": "person_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed correction reason code.",
+          "enum": [
+            "mis_keyed_date",
+            "mis_keyed_isbn",
+            "wrong_publisher",
+            "wrong_creator_order",
+            "wrong_work_link",
+            "wrong_authorized_form",
+            "duplicate_record",
+            "not_held",
+            "reinstated_in_error"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement surname component.",
+          "nullable": true,
+          "name": "surname",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement forename component.",
+          "nullable": true,
+          "name": "forenames",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement authorized heading; cannot be blank.",
+          "nullable": true,
+          "name": "authorized_form",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement fuller form.",
+          "nullable": true,
+          "name": "fuller_form_of_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement birth date or range.",
+          "nullable": true,
+          "name": "dates_of_birth",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement death date or range.",
+          "nullable": true,
+          "name": "dates_of_death",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement title or other designation.",
+          "nullable": true,
+          "name": "title_or_other_designation",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement numeral.",
+          "nullable": true,
+          "name": "numeral",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement identifier list, each {scheme_code, value}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "identifiers",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement see-also person_id list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "see_also_person_ids",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement affiliation note.",
+          "nullable": true,
+          "name": "affiliation_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement biographical note.",
+          "nullable": true,
+          "name": "biographical_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "provisional or established; merged is not settable here.",
+          "enum": [
+            "provisional",
+            "established",
+            null
+          ],
+          "nullable": true,
+          "name": "record_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text explanation stored in the revision.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "person_id": "pa-000013",
+            "authorized_form": "Sandberg, Ingrid M., 1948-",
+            "dates_of_birth": "1948",
+            "dates_of_death": "2019",
+            "record_status": "established",
+            "revision_number": 2,
+            "revisions": [
+              {
+                "revision_number": 2,
+                "changed_fields": [
+                  "dates_of_death"
+                ],
+                "prior_values": {
+                  "dates_of_death": ""
+                },
+                "reason_code": "mis_keyed_date",
+                "note": "Death year confirmed from obituary",
+                "recorded_at": "2026-07-20T14:26:00+00:00"
+              }
+            ],
+            "last_updated_at": "2026-07-20T14:26:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "blank_authorized_form",
+              "message": "An authorized form cannot be blank.",
+              "field": "authorized_form"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_edition",
+      "goal": "Appends a correction to an edition, including a relinked work, a corrected year, publisher or ISBN, or the reinstatement of an edition withdrawn in error, so the curator sees exactly what changed since the earlier check.",
+      "behavior": "Writes, append-only. edition_id and reason_code are required; reason_code must come from the closed correction list, and edition_id itself can never be changed (immutable_field). Only supplied fields change; omitted fields keep current values, so a partial amendment is validated against the complete resulting record. Refuses with edition_withdrawn when the edition is withdrawn and reinstate is not true; with reinstate true the withdrawal block is cleared, status returns to active, and the prior withdrawal facts remain in the revision. Refuses with isbn_check_digit_failed, duplicate_isbn_in_request and isbn_attached_to_other_edition on the same terms as register_edition, and with duplicate_isbn_on_active_edition when reinstating an edition whose valid ISBN is now carried by another active edition. A supplied work_id must exist (unknown_work) and the previously linked work's derived status is recomputed. publication_date supplied without publication_date_precision is refused. Each call increments revision_number, appends a revision with changed_fields, prior_values, reason_code, note and recorded_at, and sets last_updated_at to current_time. Returns the edition with the full revision chain.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Edition to correct; the identifier itself is immutable.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed correction reason code.",
+          "enum": [
+            "mis_keyed_date",
+            "mis_keyed_isbn",
+            "wrong_publisher",
+            "wrong_creator_order",
+            "wrong_work_link",
+            "wrong_authorized_form",
+            "duplicate_record",
+            "not_held",
+            "reinstated_in_error"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement work link for a mis-linked edition.",
+          "nullable": true,
+          "name": "work_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement title proper.",
+          "nullable": true,
+          "name": "title_proper",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement statement of responsibility.",
+          "nullable": true,
+          "name": "statement_of_responsibility",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement edition statement.",
+          "nullable": true,
+          "name": "edition_statement",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement place of publication.",
+          "nullable": true,
+          "name": "place_of_publication",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement publisher.",
+          "nullable": true,
+          "name": "publisher",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement publication date display string.",
+          "nullable": true,
+          "name": "publication_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Precision for the supplied publication_date.",
+          "enum": [
+            "year",
+            "month",
+            "season",
+            "circa",
+            "unknown",
+            null
+          ],
+          "nullable": true,
+          "name": "publication_date_precision",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Replacement inferred flag.",
+          "nullable": true,
+          "name": "publication_date_inferred",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement MARC 008/06 status code.",
+          "enum": [
+            "single_known_date",
+            "multiple_dates",
+            "questionable",
+            "unknown",
+            "continuing",
+            null
+          ],
+          "nullable": true,
+          "name": "publication_status_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement copyright date.",
+          "nullable": true,
+          "name": "copyright_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement printing note.",
+          "nullable": true,
+          "name": "impression_or_printing_note",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement ISBN list, each {isbn, form, status, note}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "isbns",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement extent.",
+          "nullable": true,
+          "name": "extent",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement dimensions.",
+          "nullable": true,
+          "name": "dimensions",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement series statement.",
+          "nullable": true,
+          "name": "series_statement",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement ISO 639-2/B language code.",
+          "nullable": true,
+          "name": "language_code",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement general notes.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "general_notes",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement printed creators, each {order, name_as_printed, relator_term}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "creators_as_printed",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Replacement held flag.",
+          "nullable": true,
+          "name": "held_by_library",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement holdings, each {call_number, location_code, copy_number, copy_note, lending_terms}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "holdings",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True to reinstate a withdrawn edition; defaults to false.",
+          "name": "reinstate",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text explanation stored in the revision.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "edition_id": "ed-000112",
+            "work_id": "wk-000041",
+            "publisher": "Port Agnes Historical Society",
+            "publication_date": "1987",
+            "publication_date_precision": "year",
+            "status": "active",
+            "withdrawal": null,
+            "revision_number": 2,
+            "revisions": [
+              {
+                "revision_number": 2,
+                "changed_fields": [
+                  "publisher",
+                  "publication_date"
+                ],
+                "prior_values": {
+                  "publisher": "Unnamed press",
+                  "publication_date": "1978"
+                },
+                "reason_code": "mis_keyed_date",
+                "note": "Year and imprint read from the title page",
+                "recorded_at": "2026-07-20T14:50:00+00:00"
+              }
+            ],
+            "last_updated_at": "2026-07-20T14:50:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "edition_withdrawn",
+              "message": "This edition is withdrawn; supply reinstate true to correct and reinstate it.",
+              "field": "edition_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_work",
+      "goal": "Appends a correction to a work record, including re-assigning an authority-controlled creator, while preserving the previous values for a citation that was already checked.",
+      "behavior": "Writes, append-only. work_id and reason_code are required; reason_code must be from the closed correction list. Only supplied fields change. creator_links replaces the ordered list and must reference existing person_ids with unique orders and legal relator codes; a merged person_id is stored as its root survivor. Refuses with blank_preferred_title when preferred_title is empty, with invalid_vocabulary_code for an unknown form or language code, and with immutable_field when work_id, status, revision_number or timestamps are supplied. Each call increments revision_number, appends a revision with changed_fields, prior_values, reason_code, note and recorded_at, and sets last_updated_at to current_time. The derived status is recomputed from linked editions and is never caller-set. Returns the work with its full revision chain.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Work to correct.",
+          "name": "work_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed correction reason code.",
+          "enum": [
+            "mis_keyed_date",
+            "mis_keyed_isbn",
+            "wrong_publisher",
+            "wrong_creator_order",
+            "wrong_work_link",
+            "wrong_authorized_form",
+            "duplicate_record",
+            "not_held",
+            "reinstated_in_error"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement preferred title; cannot be blank.",
+          "nullable": true,
+          "name": "preferred_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement form of work code.",
+          "enum": [
+            "history",
+            "local_history",
+            "biography",
+            "catalogue",
+            "directory",
+            "atlas",
+            "guidebook",
+            "exhibition_catalogue",
+            "memoir",
+            null
+          ],
+          "nullable": true,
+          "name": "form_of_work_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement original date of the work.",
+          "nullable": true,
+          "name": "date_of_work",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement ISO 639-2/B language code.",
+          "nullable": true,
+          "name": "original_language_code",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement ordered creators, each {order, person_id, relator_role_code, as_printed_name}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "creator_links",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement subject terms.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "subject_terms",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement geographic area code.",
+          "nullable": true,
+          "name": "geographic_area_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement staff note.",
+          "nullable": true,
+          "name": "catalogue_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text explanation stored in the revision.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_id": "wk-000041",
+            "preferred_title": "Working the waterfront",
+            "creator_links": [
+              {
+                "order": 1,
+                "person_id": "pa-000012",
+                "relator_role_code": "author",
+                "as_printed_name": "A. J. Sandberg"
+              }
+            ],
+            "status": "active",
+            "revision_number": 1,
+            "revisions": [
+              {
+                "revision_number": 1,
+                "changed_fields": [
+                  "creator_links"
+                ],
+                "prior_values": {
+                  "creator_links": [
+                    {
+                      "order": 1,
+                      "person_id": "pa-000013",
+                      "relator_role_code": "author",
+                      "as_printed_name": "I. M. Sandberg"
+                    }
+                  ]
+                },
+                "reason_code": "wrong_creator_order",
+                "note": "Title page names A. J. Sandberg as author",
+                "recorded_at": "2026-07-20T14:35:00+00:00"
+              }
+            ],
+            "last_updated_at": "2026-07-20T14:35:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "immutable_field",
+              "message": "work_id, status, revision_number and timestamps cannot be set by the caller.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "establish_author",
+      "goal": "Creates the person authority record for a maker or author so a printed name form resolves to exactly one person_id, optionally re-establishing a person who was wrongly merged away.",
+      "behavior": "Writes. Requires at least one of surname or forenames plus either authorized_form or the components to assemble it; authorized_form is stored trimmed and must not be blank. Refuses with duplicate_authorized_form naming the existing person_id when another non-merged record already has the same authorized_form (case- and punctuation-insensitive). identifiers entries must use scheme_code from the closed list; a duplicated identifier value is refused with duplicate_identifier. see_also_person_ids must be existing person_ids. record_status defaults to provisional and may be established directly when the evidence is complete; merging is not available here. When reinstates_person_id names an existing merged record, the new record is created with reinstated_from_person_id set, that merged record's merge_reinstated_by_person_id is set to the new person_id, and name resolution from then on answers with the new record while the merged record and its identifiers stay readable. Returns the created authority record in get_author shape with an empty revisions list.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Surname component of the heading.",
+          "nullable": true,
+          "name": "surname",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Forename component in direct order.",
+          "nullable": true,
+          "name": "forenames",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Complete authorized heading; assembled from components when omitted.",
+          "nullable": true,
+          "name": "authorized_form",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Fuller form used to distinguish the heading (MARC 100 $q).",
+          "nullable": true,
+          "name": "fuller_form_of_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Birth date or range as recorded.",
+          "nullable": true,
+          "name": "dates_of_birth",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Death date or range as recorded.",
+          "nullable": true,
+          "name": "dates_of_death",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Title or other designation in the heading.",
+          "nullable": true,
+          "name": "title_or_other_designation",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Numeral associated with the name, such as III.",
+          "nullable": true,
+          "name": "numeral",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Objects {scheme_code, value}; scheme_code must be a reference data code and a value may not repeat elsewhere in the catalogue.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "identifiers",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Existing person_id values for see-also links.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "see_also_person_ids",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Staff note on affiliation.",
+          "nullable": true,
+          "name": "affiliation_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Staff note distinguishing this person from namesakes.",
+          "nullable": true,
+          "name": "biographical_note",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "provisional or established; defaults to provisional.",
+          "enum": [
+            "provisional",
+            "established"
+          ],
+          "name": "record_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "person_id of an existing merged record this new authority re-establishes as a separate person.",
+          "nullable": true,
+          "name": "reinstates_person_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "person_id": "pa-000031",
+            "authorized_form": "Sandberg, A. J., 1891-1968",
+            "surname": "Sandberg",
+            "forenames": "A. J.",
+            "record_status": "established",
+            "variant_access_points": [],
+            "identifiers": [],
+            "reinstated_from_person_id": null,
+            "revisions": [],
+            "established_at": "2026-07-20T14:12:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_authorized_form",
+              "message": "An authority record with this authorized form already exists.",
+              "field": "authorized_form"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_author",
+      "goal": "Full staff read of one personal-name authority record so the librarian can show variants with their source notes, external identifiers, see-also links and the merge or reinstatement history behind a person_id.",
+      "behavior": "Pure read. person_id is required; unknown identifiers are refused with unknown_person. Returns the authorized access point components, authorized_form, every variant access point with variant_type_code and source_note, identifiers, see_also_person_ids resolved to their authorized forms, affiliation and biographical notes, record_status, merge fields (merged_into_person_id, resolved_person_id pointing at the root survivor, merged_from_person_ids, merge_reinstated_by_person_id, reinstated_from_person_id), the append-only revisions chain, established_at and last_updated_at. Merged and provisional records are returned normally with their status rather than refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Authority control number from search_catalogue, resolve_name, resolve_citation or a work creator link.",
+          "name": "person_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "person_id": "pa-000013",
+            "authorized_form": "Sandberg, Ingrid M., 1948-",
+            "surname": "Sandberg",
+            "forenames": "Ingrid M.",
+            "fuller_form_of_name": "Ingrid Marie",
+            "dates_of_birth": "1948",
+            "dates_of_death": "",
+            "title_or_other_designation": "",
+            "numeral": "",
+            "variant_access_points": [
+              {
+                "variant_form": "I. M. Sandberg",
+                "variant_type_code": "initials_form",
+                "source_note": "Form printed on the 1987 title page"
+              }
+            ],
+            "identifiers": [
+              {
+                "scheme_code": "LCCN",
+                "value": "n 2004056789"
+              }
+            ],
+            "see_also_person_ids": [],
+            "affiliation_note": "Port Agnes Historical Society",
+            "biographical_note": "Local historian of the harbor trades.",
+            "record_status": "established",
+            "merged_into_person_id": null,
+            "resolved_person_id": "pa-000013",
+            "merged_from_person_ids": [],
+            "merge_reinstated_by_person_id": null,
+            "reinstated_from_person_id": null,
+            "revisions": [],
+            "established_at": "2026-05-04T16:10:00+00:00",
+            "last_updated_at": "2026-06-02T18:45:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_person",
+              "message": "No authority record exists with that person_id.",
+              "field": "person_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_edition",
+      "goal": "Full staff read of one edition so a corrected year, publisher, ISBN, work link or withdrawal can be shown to the curator as changed since an earlier check, with the printed facts and holdings needed for the label.",
+      "behavior": "Pure read. edition_id is required; unknown identifiers are refused with unknown_edition. Returns the complete current field set: work link, all ISBD areas, publication date display string with its precision, inferred flag and status code, ISBNs with forms and statuses, extent, dimensions, series, language, notes, creators_as_printed, held_by_library, holdings with call_number, location_code, copy_number, copy_note and lending_terms, withdrawal facts (reason_code, note, withdrawn_at, replaced_by_edition_id) when withdrawn, and the append-only revisions chain whose prior_values demonstrate what the record said before each correction. Withdrawn editions are returned normally with status withdrawn rather than refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Edition identifier from search_catalogue, resolve_citation or get_work.",
+          "name": "edition_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "edition_id": "ed-000112",
+            "work_id": "wk-000041",
+            "title_proper": "Working the waterfront",
+            "statement_of_responsibility": "by I. M. Sandberg",
+            "edition_statement": "",
+            "place_of_publication": "Port Agnes, Minn.",
+            "publisher": "Port Agnes Historical Society",
+            "publication_date": "1987",
+            "publication_date_precision": "year",
+            "publication_date_inferred": false,
+            "publication_status_code": "single_known_date",
+            "copyright_date": "1987",
+            "impression_or_printing_note": "",
+            "isbns": [
+              {
+                "isbn": "9780961234504",
+                "form": "isbn13",
+                "status": "valid",
+                "note": ""
+              }
+            ],
+            "extent": "xii, 214 pages",
+            "dimensions": "23 cm",
+            "series_statement": "",
+            "language_code": "eng",
+            "general_notes": [
+              "Library use only"
+            ],
+            "creators_as_printed": [
+              {
+                "order": 1,
+                "name_as_printed": "I. M. Sandberg",
+                "relator_term": "author"
+              }
+            ],
+            "held_by_library": true,
+            "holdings": [
+              {
+                "call_number": "MN 977.6 Sandberg",
+                "location_code": "local_history_room",
+                "copy_number": 1,
+                "copy_note": "Reference copy",
+                "lending_terms": "library_use_only"
+              }
+            ],
+            "status": "active",
+            "withdrawal": null,
+            "revision_number": 1,
+            "revisions": [
+              {
+                "revision_number": 1,
+                "changed_fields": [
+                  "publication_date",
+                  "publisher"
+                ],
+                "prior_values": {
+                  "publication_date": "1978",
+                  "publisher": "Unnamed press"
+                },
+                "reason_code": "mis_keyed_date",
+                "note": "Year and imprint corrected from the title page",
+                "recorded_at": "2026-07-14T15:20:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_edition",
+              "message": "No edition exists with that edition_id.",
+              "field": "edition_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_public_entry",
+      "goal": "The public catalogue read: a patron-safe projection of one work or edition with authorized headings, imprint, ISBNs, call number and current availability, omitting staff notes, internal holdings and withdrawal evidence, so the curator can confirm what the public catalogue shows.",
+      "behavior": "Pure read. Exactly one of work_id or edition_id must be supplied; supplying both or neither is refused with exactly_one_identifier. An unknown identifier is refused with unknown_work or unknown_edition. For an edition: returns title_proper, statement_of_responsibility, edition_statement, imprint fields, publication date with precision, ISBNs whose status is valid (canceled ISBNs omitted), extent, series, language, authorized creator headings resolved to current survivors, the call number and location of the first local-history-room copy, availability_text derived from the local-history room's Monday-Saturday 10:00-17:00 local schedule measured against current_time, and lending_terms. A provisional authority heading is never shown; a merged heading is shown as its survivor's authorized form. For a work: returns preferred title, form, date of work, authorized creators, subjects and the list of active, non-provisional editions with edition_id, title_proper, edition_statement, publisher, publication_date and availability_text. A withdrawn edition is refused with edition_withdrawn so a public page cannot cite it; withdrawn editions remain readable through get_edition.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Work identifier for the work-level public entry.",
+          "nullable": true,
+          "name": "work_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Edition identifier for the edition-level public entry.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_type": "edition",
+            "edition_id": "ed-000112",
+            "work_id": "wk-000041",
+            "title_proper": "Working the waterfront",
+            "statement_of_responsibility": "by I. M. Sandberg",
+            "edition_statement": "",
+            "place_of_publication": "Port Agnes, Minn.",
+            "publisher": "Port Agnes Historical Society",
+            "publication_date": "1987",
+            "publication_date_precision": "year",
+            "isbns": [
+              "9780961234504"
+            ],
+            "extent": "xii, 214 pages",
+            "series_statement": "",
+            "language_code": "eng",
+            "authorized_creators": [
+              {
+                "person_id": "pa-000013",
+                "authorized_form": "Sandberg, Ingrid M., 1948-",
+                "relator_role_code": "author"
+              }
+            ],
+            "call_number": "MN 977.6 Sandberg",
+            "location_code": "local_history_room",
+            "lending_terms": "library_use_only",
+            "availability_text": "Local history room: opens today at 10:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "edition_withdrawn",
+              "message": "That edition is withdrawn from the catalogue and has no public entry.",
+              "field": "edition_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Returns every closed vocabulary the writing tools validate against plus the console clock and the local-history room's opening context, so the librarian can interpret a record or choose a legal code without guessing.",
+      "behavior": "Pure read with no parameters. Returns variant_type_codes, identifier_scheme_codes, relator_role_codes, form_of_work_codes, publication_date_precisions, publication_status_codes, language_codes (ISO 639-2/B subset held locally), location_codes, lending_terms, record_statuses, correction_reason_codes, withdrawal_reason_codes and match_bases as arrays of {code, label}. Also returns current_time as the environment clock in UTC with the local offset, local_time in America/Chicago, and opening_hours describing the local-history room as Monday-Saturday 10:00-17:00 local with the computed open_now flag.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "variant_type_codes": [
+              {
+                "code": "initials_form",
+                "label": "Initials form of name"
+              },
+              {
+                "code": "pseudonym",
+                "label": "Pseudonym"
+              }
+            ],
+            "identifier_scheme_codes": [
+              {
+                "code": "LCCN",
+                "label": "Library of Congress Control Number"
+              },
+              {
+                "code": "ISNI",
+                "label": "International Standard Name Identifier"
+              }
+            ],
+            "relator_role_codes": [
+              {
+                "code": "author",
+                "label": "Author"
+              }
+            ],
+            "form_of_work_codes": [
+              {
+                "code": "local_history",
+                "label": "Local history"
+              }
+            ],
+            "publication_date_precisions": [
+              {
+                "code": "year",
+                "label": "Year only"
+              },
+              {
+                "code": "circa",
+                "label": "Circa"
+              }
+            ],
+            "publication_status_codes": [
+              {
+                "code": "single_known_date",
+                "label": "Single known date"
+              }
+            ],
+            "language_codes": [
+              {
+                "code": "eng",
+                "label": "English"
+              }
+            ],
+            "location_codes": [
+              {
+                "code": "local_history_room",
+                "label": "Local history room"
+              }
+            ],
+            "lending_terms": [
+              {
+                "code": "library_use_only",
+                "label": "Library use only"
+              }
+            ],
+            "record_statuses": [
+              {
+                "code": "provisional",
+                "label": "Provisional, staff only"
+              }
+            ],
+            "correction_reason_codes": [
+              {
+                "code": "mis_keyed_date",
+                "label": "Mis-keyed date"
+              }
+            ],
+            "withdrawal_reason_codes": [
+              {
+                "code": "not_held",
+                "label": "Not held"
+              }
+            ],
+            "match_bases": [
+              {
+                "code": "isbn",
+                "label": "ISBN"
+              }
+            ],
+            "current_time": "2026-07-20T14:00:00+00:00",
+            "local_time": "2026-07-20T09:00:00-05:00",
+            "opening_hours": {
+              "timezone": "America/Chicago",
+              "days": "Monday-Saturday",
+              "opens": "10:00",
+              "closes": "17:00",
+              "open_now": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_work",
+      "goal": "Full staff read of one work so the librarian can show the curator the ordered authority-controlled creators, subject terms and the complete edition set, and let the curator name the printing actually checked.",
+      "behavior": "Pure read. work_id is required; an unknown identifier is refused with unknown_work and nothing changes. Returns the work with its ordered creator_links (each creator's person_id, current root survivor person_id, authorized_form, relator_role_code and as_printed_name), subject terms, derived status, revision_number and the full append-only revisions chain, plus an editions array of every edition under the work including withdrawn ones, each with edition_id, title_proper, edition_statement, publisher, publication_date, status and held_by_library. A work whose editions are all withdrawn is returned with status no_longer_used.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Work identifier from search_catalogue, resolve_citation or an edition record.",
+          "name": "work_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_id": "wk-000041",
+            "preferred_title": "Working the waterfront",
+            "form_of_work_code": "local_history",
+            "date_of_work": "1987",
+            "original_language_code": "eng",
+            "creator_links": [
+              {
+                "order": 1,
+                "person_id": "pa-000013",
+                "resolved_person_id": "pa-000013",
+                "authorized_form": "Sandberg, Ingrid M., 1948-",
+                "relator_role_code": "author",
+                "as_printed_name": "I. M. Sandberg"
+              }
+            ],
+            "subject_terms": [
+              "Harbors -- Minnesota -- Port Agnes -- History"
+            ],
+            "geographic_area_code": "n-us-mn",
+            "catalogue_note": "",
+            "status": "active",
+            "revision_number": 0,
+            "revisions": [],
+            "editions": [
+              {
+                "edition_id": "ed-000112",
+                "title_proper": "Working the waterfront",
+                "edition_statement": "",
+                "publisher": "Port Agnes Historical Society",
+                "publication_date": "1987",
+                "status": "active",
+                "held_by_library": true
+              },
+              {
+                "edition_id": "ed-000118",
+                "title_proper": "Working the waterfront",
+                "edition_statement": "Revised edition",
+                "publisher": "North Shore Press",
+                "publication_date": "2004",
+                "status": "active",
+                "held_by_library": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_work",
+              "message": "No work exists with that work_id.",
+              "field": "work_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "merge_authors",
+      "goal": "Merges two authority records for the same person so resolution answers with one survivor while the merged record's identifiers, variants and history stay readable for explaining an earlier citation.",
+      "behavior": "Writes. survivor_person_id, merged_person_id, reason_code and evidence_note are required; evidence_note cannot be blank. Refuses with self_merge when the ids are equal, with unknown_person for an unknown id, and with non_root_survivor when survivor_person_id is itself merged (the caller must name the root survivor, returned in root_survivor_person_id). Refuses with already_merged when merged_person_id is merged, and with conflicting_life_dates when both records carry life dates that cannot describe one person, unless resolution_note documents the resolution. On success the merged record gains record_status merged and merged_into_person_id set to the root survivor, its variant_access_points and identifiers are retained, the survivor gains the merged id in merged_from_person_ids, and both records receive an appended revision. From then on resolve_name, resolve_citation, get_work and get_public_entry answer with the survivor's authorized_form for the merged person's ids and name forms. The merge is reversible only by establish_author with reinstates_person_id. Returns both records.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Root, non-merged authority record that stays authoritative.",
+          "name": "survivor_person_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-merged record to mark as merged into the survivor.",
+          "name": "merged_person_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "duplicate_record or wrong_authorized_form.",
+          "enum": [
+            "duplicate_record",
+            "wrong_authorized_form"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Evidence that both records describe the same person; cannot be blank.",
+          "name": "evidence_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Documented resolution when the records carry apparently conflicting life dates.",
+          "nullable": true,
+          "name": "resolution_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "survivor": {
+              "person_id": "pa-000013",
+              "authorized_form": "Sandberg, Ingrid M., 1948-",
+              "record_status": "established",
+              "merged_from_person_ids": [
+                "pa-000017"
+              ],
+              "variant_access_points": [
+                {
+                  "variant_form": "I. M. Sandberg",
+                  "variant_type_code": "initials_form",
+                  "source_note": "Form printed on the 1987 title page"
+                }
+              ],
+              "revision_number": 1
+            },
+            "merged": {
+              "person_id": "pa-000017",
+              "authorized_form": "Sandberg, I. M.",
+              "record_status": "merged",
+              "merged_into_person_id": "pa-000013",
+              "resolved_person_id": "pa-000013",
+              "variant_access_points": [
+                {
+                  "variant_form": "Ingrid Sandberg",
+                  "variant_type_code": "fuller_form",
+                  "source_note": "Publisher correspondence"
+                }
+              ],
+              "identifiers": [
+                {
+                  "scheme_code": "VIAF",
+                  "value": "12345678"
+                }
+              ],
+              "revision_number": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "non_root_survivor",
+              "message": "That survivor is itself merged; name the root survivor.",
+              "field": "survivor_person_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_edition",
+      "goal": "Registers the printing actually held or cited under an existing work, minting the edition_id that distinguishes it from other printings and carrying the printed facts, ISBNs and holdings the curator's citation is matched against.",
+      "behavior": "Writes. work_id, title_proper, place_of_publication, publisher, publication_date and publication_date_precision are required; precision must come from the closed list, and a publication_date supplied without a precision is refused with missing_publication_date_precision. work_id must exist (unknown_work) and must not be no_longer_used for a new active edition only in the sense that registering an edition always recomputes the work's derived status back to active. Every isbns entry is check-digit verified with the ISO 2108 rules: a failing ISBN is refused with isbn_check_digit_failed; a valid ISBN already attached to a different edition is refused with isbn_attached_to_other_edition naming that edition_id, unless the entry is submitted with status canceled_or_invalid, which records it as a retained canceled ISBN of this edition without claiming the other edition's copy; a repeated ISBN within the request is refused with duplicate_isbn_in_request. language_code, location_code and lending_terms must come from the closed lists (invalid_vocabulary_code). creators_as_printed must have unique positive order values. An edition with an empty isbns list is a normal record. Caller-supplied status, withdrawal, revision_number or timestamps are refused with immutable_field. Mints a new edition_id, sets status active, revision_number 0, and returns the edition in get_edition shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing work under which the printing is registered.",
+          "name": "work_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Title proper as printed (MARC 245 $a).",
+          "name": "title_proper",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Place of publication as printed.",
+          "name": "place_of_publication",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Publisher or issuing body as printed.",
+          "name": "publisher",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Publication date display string, kept as printed.",
+          "name": "publication_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "year, month, season, circa or unknown.",
+          "enum": [
+            "year",
+            "month",
+            "season",
+            "circa",
+            "unknown"
+          ],
+          "name": "publication_date_precision",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Statement of responsibility as printed.",
+          "nullable": true,
+          "name": "statement_of_responsibility",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Edition statement as printed (MARC 250 $a).",
+          "nullable": true,
+          "name": "edition_statement",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True when the date is bracketed or supplied; defaults to false.",
+          "name": "publication_date_inferred",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "MARC 008/06 code; defaults to single_known_date.",
+          "enum": [
+            "single_known_date",
+            "multiple_dates",
+            "questionable",
+            "unknown",
+            "continuing"
+          ],
+          "name": "publication_status_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Copyright date as printed.",
+          "nullable": true,
+          "name": "copyright_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Printing or impression statement.",
+          "nullable": true,
+          "name": "impression_or_printing_note",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Objects {isbn, form, status, note}; form is isbn13 or isbn10 and status is valid or canceled_or_invalid.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "isbns",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Extent as printed (MARC 300 $a).",
+          "nullable": true,
+          "name": "extent",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Dimensions as printed (MARC 300 $c).",
+          "nullable": true,
+          "name": "dimensions",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Series statement as printed.",
+          "nullable": true,
+          "name": "series_statement",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 639-2/B code; defaults to eng.",
+          "name": "language_code",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Staff-readable general notes (MARC 5xx).",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "general_notes",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Objects {order, name_as_printed, relator_term}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "creators_as_printed",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the library holds this printing; defaults to true.",
+          "name": "held_by_library",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Objects {call_number, location_code, copy_number, copy_note, lending_terms}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "holdings",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "edition_id": "ed-000118",
+            "work_id": "wk-000041",
+            "title_proper": "Working the waterfront",
+            "statement_of_responsibility": "by Ingrid M. Sandberg",
+            "edition_statement": "Revised edition",
+            "place_of_publication": "Duluth, Minn.",
+            "publisher": "North Shore Press",
+            "publication_date": "2004",
+            "publication_date_precision": "year",
+            "publication_date_inferred": false,
+            "publication_status_code": "single_known_date",
+            "isbns": [
+              {
+                "isbn": "9781898765432",
+                "form": "isbn13",
+                "status": "valid",
+                "note": ""
+              }
+            ],
+            "extent": "xviii, 246 pages",
+            "language_code": "eng",
+            "held_by_library": true,
+            "holdings": [
+              {
+                "call_number": "MN 977.6 Sandberg 2004",
+                "location_code": "local_history_room",
+                "copy_number": 1,
+                "copy_note": "",
+                "lending_terms": "library_use_only"
+              }
+            ],
+            "status": "active",
+            "revision_number": 0,
+            "revisions": [],
+            "created_at": "2026-07-20T14:40:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "isbn_attached_to_other_edition",
+              "message": "That ISBN already belongs to another edition; record it as canceled_or_invalid if it is a superseded number.",
+              "field": "isbns"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_work",
+      "goal": "Registers the abstract bibliographic work behind a printed source so its editions share one stable work_id that the curator cites for the label.",
+      "behavior": "Writes. preferred_title and form_of_work_code are required; the form code must come from the closed list and language codes must be ISO 639-2/B values held locally, otherwise invalid_vocabulary_code names the field. Every creator_links entry must reference an existing non-merged person_id (a merged id is accepted and stored as its root survivor) with a relator_role_code from the closed list and a unique positive order, otherwise unknown_person or duplicate_creator_order is refused. date_of_work is the original date of the work, not a printing date. status is not a parameter: it is derived as active at creation. Mints a new work_id, sets revision_number 0 with an empty revisions list, and returns the work in get_work shape. Caller-supplied status, revision_number or timestamps are refused with immutable_field.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Preferred title of the work, independent of any printing.",
+          "name": "preferred_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed form of work code from the reference data.",
+          "enum": [
+            "history",
+            "local_history",
+            "biography",
+            "catalogue",
+            "directory",
+            "atlas",
+            "guidebook",
+            "exhibition_catalogue",
+            "memoir"
+          ],
+          "name": "form_of_work_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Original date of the work, not a printing date.",
+          "nullable": true,
+          "name": "date_of_work",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 639-2/B code of the original work; defaults to eng.",
+          "name": "original_language_code",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Objects {order, person_id, relator_role_code, as_printed_name}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "creator_links",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "LCSH-style subject terms, optionally with a geographic subdivision.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "subject_terms",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "MARC 043-style geographic area code.",
+          "nullable": true,
+          "name": "geographic_area_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Staff note about the work's identity.",
+          "nullable": true,
+          "name": "catalogue_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_id": "wk-000041",
+            "preferred_title": "Working the waterfront",
+            "form_of_work_code": "local_history",
+            "date_of_work": "1987",
+            "original_language_code": "eng",
+            "creator_links": [
+              {
+                "order": 1,
+                "person_id": "pa-000013",
+                "relator_role_code": "author",
+                "as_printed_name": "I. M. Sandberg"
+              }
+            ],
+            "subject_terms": [
+              "Harbors -- Minnesota -- Port Agnes -- History"
+            ],
+            "status": "active",
+            "revision_number": 0,
+            "revisions": [],
+            "created_at": "2026-07-20T14:30:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_person",
+              "message": "creator_links references a person_id that does not exist.",
+              "field": "creator_links"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_citation",
+      "goal": "The core handoff read: takes a citation as printed on an object file or typed by the curator and returns the candidate work_id, edition_id and person_id values with a field-by-field comparison, so the librarian can tell which printing was checked without guessing.",
+      "behavior": "Pure read; never creates or edits a record to make the citation true. title_as_held is required. Match strength order is local policy: ISBN (strongest), then author + title + year + publisher, then title + year, then title alone; each candidate states its match_basis. isbn_as_held is normalised and check-digit verified; a failing ISBN is reported in exceptions as isbn_check_digit_failed and is ignored for matching, while the remaining fields still resolve. Candidates are returned ranked strongest first, each with work_id, edition_id, resolved person_ids, edition date, publisher, edition statement, printed creator order and a field_comparison array comparing author, title, year, publisher, edition_statement and isbn as held against the record with agrees true or false. resolution_status is resolved (one candidate agrees on every consequential field), ambiguous (several candidates agree or the name matches more than one authority record), conflict (candidates disagree with the citation on year, publisher, edition statement or creator), no_match, or identifier_exception (an exception was raised and no other criterion matched). Withdrawn editions and merged person records are never candidates by default; a merged name resolves to its root survivor and authority_conflict names the competing person_ids. Returns an empty candidates list with no_match rather than refusing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Title as held; required.",
+          "name": "title_as_held",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Creator name exactly as printed, including initials forms.",
+          "nullable": true,
+          "name": "author_as_held",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Publication year or date as held.",
+          "nullable": true,
+          "name": "year_as_held",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Publisher as held, compared case-insensitively.",
+          "nullable": true,
+          "name": "publisher_as_held",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Edition or printing statement as held.",
+          "nullable": true,
+          "name": "edition_statement_as_held",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISBN as held; normalised and check-digit verified.",
+          "nullable": true,
+          "name": "isbn_as_held",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resolution_status": "conflict",
+            "match_basis": "title_year",
+            "exceptions": [],
+            "authority_conflict": null,
+            "candidates": [
+              {
+                "work_id": "wk-000041",
+                "edition_id": "ed-000112",
+                "person_ids": [
+                  "pa-000013"
+                ],
+                "authorized_creators": [
+                  {
+                    "order": 1,
+                    "person_id": "pa-000013",
+                    "authorized_form": "Sandberg, Ingrid M., 1948-",
+                    "relator_role_code": "author"
+                  }
+                ],
+                "printed_creator_order": [
+                  {
+                    "order": 1,
+                    "name_as_printed": "I. M. Sandberg",
+                    "relator_term": "author"
+                  }
+                ],
+                "publication_date": "1987",
+                "publisher": "Port Agnes Historical Society",
+                "edition_statement": "",
+                "match_basis": "title_year",
+                "field_comparison": [
+                  {
+                    "field": "author",
+                    "as_held": "A. J. Sandberg",
+                    "as_recorded": "Sandberg, Ingrid M., 1948-",
+                    "agrees": false
+                  },
+                  {
+                    "field": "title",
+                    "as_held": "Working the waterfront",
+                    "as_recorded": "Working the waterfront",
+                    "agrees": true
+                  },
+                  {
+                    "field": "year",
+                    "as_held": "1987",
+                    "as_recorded": "1987",
+                    "agrees": true
+                  },
+                  {
+                    "field": "publisher",
+                    "as_held": "Port Agnes Historical Society",
+                    "as_recorded": "Port Agnes Historical Society",
+                    "agrees": true
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "missing_title",
+              "message": "title_as_held is required to resolve a citation.",
+              "field": "title_as_held"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_name",
+      "goal": "Resolves a name form alone, before any title is known, to one person_id or to the explicit ambiguity between same-surname authority records, so a maker printed on an object file is not silently attributed to a namesake.",
+      "behavior": "Pure read. name_as_held is required and is matched against authorized_form and every variant_form, case- and punctuation-insensitively; dates_as_held, fuller_form_as_held and affiliation_as_held narrow the candidates when the citation supplies them. Provisional records are excluded unless include_provisional=true. Merged records are followed: resolution reports matched_record_person_id (the record whose form matched) and resolved_person_id (the root survivor, or the reinstated separate authority when that merge was later reinstated) plus merged_from_person_ids. resolution_status is resolved (exactly one candidate), ambiguous (two or more candidates that the supplied evidence does not separate) or no_match. Candidates carry the distinguishing components (surname, forenames, dates_of_birth, dates_of_death, fuller_form_of_name, title_or_other_designation, record_status, matched_on).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Name form as printed, in any order, initials or forenames.",
+          "name": "name_as_held",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Dates printed with the name; compared against birth and death dates.",
+          "nullable": true,
+          "name": "dates_as_held",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Fuller form as held.",
+          "nullable": true,
+          "name": "fuller_form_as_held",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Affiliation as held, compared against the affiliation note.",
+          "nullable": true,
+          "name": "affiliation_as_held",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include provisional staff-only records; defaults to false.",
+          "name": "include_provisional",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resolution_status": "ambiguous",
+            "resolved_person_id": null,
+            "candidates": [
+              {
+                "person_id": "pa-000012",
+                "authorized_form": "Sandberg, A. J.",
+                "surname": "Sandberg",
+                "forenames": "A. J.",
+                "dates_of_birth": "1891",
+                "dates_of_death": "1968",
+                "fuller_form_of_name": "Andrew John",
+                "title_or_other_designation": "",
+                "record_status": "established",
+                "matched_on": "authorized_form",
+                "matched_variant_form": null,
+                "merged_from_person_ids": []
+              },
+              {
+                "person_id": "pa-000013",
+                "authorized_form": "Sandberg, Ingrid M., 1948-",
+                "surname": "Sandberg",
+                "forenames": "Ingrid M.",
+                "dates_of_birth": "1948",
+                "dates_of_death": "",
+                "fuller_form_of_name": "Ingrid Marie",
+                "title_or_other_designation": "",
+                "record_status": "established",
+                "matched_on": "variant",
+                "matched_variant_form": "I. M. Sandberg",
+                "merged_from_person_ids": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "missing_name",
+              "message": "name_as_held is required.",
+              "field": "name_as_held"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_catalogue",
+      "goal": "Public-catalogue style discovery across works, editions and person authority records so the librarian and curator can move from a citation or a name to stable work_id, edition_id and person_id values for the full reads and for downstream selection.",
+      "behavior": "Pure read. At least one of query, title, author_name, isbn or year must be supplied, otherwise the call is refused with missing_search_criterion and nothing changes. query is matched case-insensitively against preferred_title, title_proper, authorized_form, variant_form, publisher and ISBN digits; title matches title_proper and preferred_title; author_name matches authorized and variant forms; isbn is normalised (hyphens/spaces stripped, ISBN-10 mapped to its 978-13 equivalent) before comparison; year matches publication_date and date_of_work as a substring. resource_kind is work, edition, author or all (default all). By default withdrawn editions and merged or provisional person records are excluded; include_withdrawn=true adds withdrawn editions (marked status withdrawn) and merged persons, include_provisional=true adds provisional persons. limit defaults to 20 (max 100), offset defaults to 0. Results are ordered by resource_kind then id, and total counts matches before paging. Each row is a brief record; full reads use get_work, get_edition or get_author.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text string matched against titles, name forms, publisher and ISBN digits.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Title string matched against edition title_proper and work preferred_title.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name as held, matched against authorized and variant forms.",
+          "nullable": true,
+          "name": "author_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISBN-10 or ISBN-13 as printed; normalised before matching.",
+          "nullable": true,
+          "name": "isbn",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Year or date fragment matched against publication_date and date_of_work.",
+          "nullable": true,
+          "name": "year",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "work, edition, author or all; defaults to all.",
+          "enum": [
+            "work",
+            "edition",
+            "author",
+            "all"
+          ],
+          "name": "resource_kind",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include withdrawn editions and merged person records; defaults to false.",
+          "name": "include_withdrawn",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include provisional staff-only authority records; defaults to false.",
+          "name": "include_provisional",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip for paging; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 20,
+            "offset": 0,
+            "results": [
+              {
+                "resource_kind": "edition",
+                "edition_id": "ed-000112",
+                "work_id": "wk-000041",
+                "title_proper": "Working the waterfront",
+                "edition_statement": "",
+                "publisher": "Port Agnes Historical Society",
+                "publication_date": "1987",
+                "isbn": [
+                  "9780961234504"
+                ],
+                "status": "active",
+                "authorized_creators": [
+                  {
+                    "person_id": "pa-000013",
+                    "authorized_form": "Sandberg, Ingrid M., 1948-"
+                  }
+                ]
+              },
+              {
+                "resource_kind": "author",
+                "person_id": "pa-000012",
+                "authorized_form": "Sandberg, A. J.",
+                "record_status": "established",
+                "dates_of_birth": "1891",
+                "dates_of_death": "1968"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "missing_search_criterion",
+              "message": "Supply at least one of query, title, author_name, isbn or year.",
+              "field": "query"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "validate_identifier",
+      "goal": "Checks a held ISBN before it is recorded or used to match a citation, so a mistyped or foreign ISBN is reported instead of being written into the catalogue.",
+      "behavior": "Pure read; never writes or creates an edition. identifier is required and is normalised by stripping hyphens and spaces. scheme is detected: 10 characters with a trailing digit or X is ISBN-10, 13 digits starting 978 or 979 is ISBN-13; anything else is reported with detected_scheme other and a message directing the operator to the scheme's own desk (LCCN, ISNI, ORCID, VIAF, LCNAF_URI are not validated here). ISBN-13 check digit is (10 - (alternating 1,3 weighted sum of the first 12 digits mod 10)) mod 10; ISBN-10 weights 10..1 with remainder 10 printed X; a failure returns valid false with check_digit_expected and check_digit_found. A valid ISBN-10 also returns isbn13_equivalent (978 prefix plus recomputed check digit) used for matching. duplicate_check reports matched_edition_id and duplicate true when the identifier (or its 13-equivalent) is already attached to an edition, distinguishing same_edition_other_isbn (the edition already carries a different ISBN) from duplicate_across_editions. Canceled ISBNs are reported with edition_status canceled_or_invalid and duplicate true.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ISBN-10 or ISBN-13 as printed, with or without hyphens.",
+          "name": "identifier",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "identifier_input": "0-9612345-0-5",
+            "normalized": "0961234505",
+            "detected_scheme": "isbn10",
+            "valid": true,
+            "check_digit_expected": "5",
+            "check_digit_found": "5",
+            "isbn13_equivalent": "9780961234504",
+            "duplicate_check": {
+              "duplicate": true,
+              "matched_edition_id": "ed-000112",
+              "matched_work_id": "wk-000041",
+              "edition_status": "active",
+              "isbn_status": "valid",
+              "relationship": "same_edition_other_isbn"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "missing_identifier",
+              "message": "identifier is required.",
+              "field": "identifier"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_edition",
+      "goal": "Withdraws an edition recorded in error, not held, duplicated or superseded, so it stops being offered as a citation candidate while its identifier, ISBNs and revision history stay readable for explaining an earlier citation.",
+      "behavior": "Writes. edition_id, reason_code and note are required; reason_code is duplicate_record, recorded_in_error, not_held or superseded, and a blank note is refused with missing_withdrawal_note. Refuses with unknown_edition and with already_withdrawn for an edition already withdrawn. replaced_by_edition_id, when supplied, must exist (unknown_edition), must be an edition of the same work (replacement_of_different_work) and must not itself be withdrawn (replacement_withdrawn). On success status becomes withdrawn, the withdrawal block records reason_code, note, withdrawn_at from current_time and replaced_by_edition_id, a revision is appended, and the edition is removed from resolve_citation candidates and refused by get_public_entry while remaining readable through get_edition and search_catalogue with include_withdrawn. The parent work's derived status becomes no_longer_used if no active edition remains. Returns the withdrawn edition.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Edition to withdraw.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "duplicate_record, recorded_in_error, not_held or superseded.",
+          "enum": [
+            "duplicate_record",
+            "recorded_in_error",
+            "not_held",
+            "superseded"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the edition is withdrawn; cannot be blank.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing non-withdrawn edition of the same work that supersedes this one.",
+          "nullable": true,
+          "name": "replaced_by_edition_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "edition_id": "ed-000121",
+            "work_id": "wk-000041",
+            "title_proper": "Working the waterfront",
+            "status": "withdrawn",
+            "withdrawal": {
+              "reason_code": "not_held",
+              "note": "Copy was returned to the donor; library holds the 2004 revised edition",
+              "withdrawn_at": "2026-07-20T14:55:00+00:00",
+              "replaced_by_edition_id": "ed-000118"
+            },
+            "revision_number": 1,
+            "revisions": [
+              {
+                "revision_number": 1,
+                "changed_fields": [
+                  "status",
+                  "withdrawal"
+                ],
+                "prior_values": {
+                  "status": "active",
+                  "withdrawal": null
+                },
+                "reason_code": "not_held",
+                "note": "Copy was returned to the donor",
+                "recorded_at": "2026-07-20T14:55:00+00:00"
+              }
+            ],
+            "last_updated_at": "2026-07-20T14:55:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "replacement_withdrawn",
+              "message": "replaced_by_edition_id must be an active edition.",
+              "field": "replaced_by_edition_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

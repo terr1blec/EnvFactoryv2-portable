@@ -1,0 +1,1306 @@
+{
+  "name": "CrosstownBuilders",
+  "description": "Concrete superintendent console for the general contractor on the Crosstown Arena foundation in Tulsa. It owns the pour plan, concrete orders, test orders and placement records, exports orders and placements to project peers, and receives ready-mix tickets, structural acceptance determinations and City of Tulsa inspection results.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PourSchedule",
+      "role": "Local plan for a planned foundation pour; supplies the project, permit, mix, location and planned volume used to create concrete orders and placement records.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening with the 2026-06-16 test-panel entry; read by list_pour_schedule and consumed by export_concrete_order NEW and export_placement_record NEW. No tool edits it.",
+      "fields": [
+        {
+          "name": "schedule_id",
+          "type": "string",
+          "description": "Local schedule identifier; opening record is PS-2026-0001."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "TUL-ARENA-2026, the Crosstown Arena foundation project."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "TUL-BP-2026-0451, the City of Tulsa foundation permit."
+        },
+        {
+          "name": "mix_id",
+          "type": "string",
+          "description": "MD-17-2500, the 4000 psi foundation mix."
+        },
+        {
+          "name": "pour_location",
+          "type": "string",
+          "description": "FOUNDATION-ZONE-B-TEST-PANEL, the arena foundation test panel B."
+        },
+        {
+          "name": "planned_pour_date",
+          "type": "string",
+          "description": "America/Chicago calendar date of the planned pour in YYYY-MM-DD format; opening record is 2026-06-16."
+        },
+        {
+          "name": "planned_volume",
+          "type": "number",
+          "description": "Planned concrete volume in cubic yards; opening record is 10.0."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Always yd3."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Order of the pour within the project; opening record is 1."
+        }
+      ]
+    },
+    {
+      "name": "ConcreteOrder",
+      "role": "Contractor-owned purchase authorization for ready-mix concrete, exported to RedForkReadyMix; locally it establishes the ordered mix, location, quantity and specified slump.",
+      "visibility": "direct",
+      "lifecycle": "Opening CO-2026-0042 v1 ACTIVE is already sent. export_concrete_order creates new ACTIVE v1 orders or higher ACTIVE/CANCELLED versions; CANCELLED is terminal. list_concrete_orders reads every version. Delivery-ticket import validates against the held order_id/order_version pair and derives order cancellation from the highest held version of that order_id. A wrong business object is cancelled and replaced under a new order_id.",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Business identifier; opening record is CO-2026-0042."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Controlled version; highest version is current; opening record is 1."
+        },
+        {
+          "name": "order_status",
+          "type": "string",
+          "description": "ACTIVE or CANCELLED; only a current ACTIVE version authorizes dispatch; CANCELLED is terminal."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "TUL-ARENA-2026."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "TUL-BP-2026-0451."
+        },
+        {
+          "name": "mix_id",
+          "type": "string",
+          "description": "MD-17-2500."
+        },
+        {
+          "name": "pour_location",
+          "type": "string",
+          "description": "FOUNDATION-ZONE-B-TEST-PANEL."
+        },
+        {
+          "name": "quantity",
+          "type": "number",
+          "description": "Ordered volume in cubic yards; greater than zero with at most one decimal; stored exactly without rounding."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Always yd3."
+        },
+        {
+          "name": "specified_slump_in",
+          "type": "number",
+          "description": "Ordered ASTM C143 slump in inches; opening record is 4.0."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "ISO 8601 UTC requested dispatch time; opening record is 2026-06-16T12:30:00Z; NEW must not be earlier than current_time, while a correction stores a supplied value unchanged."
+        },
+        {
+          "name": "schedule_id",
+          "type": "string",
+          "description": "Local link to the PourSchedule row used to create the order; not exported."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryTicket",
+      "role": "Received RedForkReadyMix record evidencing batch and discharge for an exact order version; supplies delivered quantity, slump and concrete temperature evidence.",
+      "visibility": "direct",
+      "lifecycle": "import_delivery_ticket stores each received version; list_delivery_tickets reads all versions. Current FINAL tickets are delivered evidence; current VOID retires a ticket and is terminal. A ticket is stored even when its cited order_version is superseded or the cited order_id's current version is CANCELLED, and readback derives order_cancelled from that current order version. A ticket against a superseded or cancelled order is surfaced as an exception.",
+      "fields": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "RedFork ticket identifier; stored verbatim."
+        },
+        {
+          "name": "ticket_version",
+          "type": "integer",
+          "description": "Controlled version; highest version is current."
+        },
+        {
+          "name": "ticket_status",
+          "type": "string",
+          "description": "FINAL or VOID; current FINAL is usable delivered evidence; current VOID is terminal."
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Exact order_id cited by the ticket."
+        },
+        {
+          "name": "order_version",
+          "type": "integer",
+          "description": "Exact order_version cited by the ticket; this pair must already be held locally."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Must match the cited order version."
+        },
+        {
+          "name": "mix_id",
+          "type": "string",
+          "description": "Must match the cited order version."
+        },
+        {
+          "name": "batch_time",
+          "type": "string",
+          "description": "ISO 8601 UTC batch time; not later than current_time at import."
+        },
+        {
+          "name": "quantity",
+          "type": "number",
+          "description": "Delivered volume in cubic yards; greater than zero; stored exactly without rounding."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Must be yd3."
+        },
+        {
+          "name": "slump_in",
+          "type": "number",
+          "description": "Delivered slump in inches; judged against the cited order version's specified slump."
+        },
+        {
+          "name": "concrete_temp_f",
+          "type": "number",
+          "description": "Delivered concrete temperature in degrees Fahrenheit; recorded evidence only, with no local acceptance limit."
+        },
+        {
+          "name": "truck_id",
+          "type": "string",
+          "description": "Supplier truck identifier."
+        }
+      ]
+    },
+    {
+      "name": "TestOrder",
+      "role": "Contractor instruction to SoonerMaterialsLab to sample and test a named delivered load.",
+      "visibility": "direct",
+      "lifecycle": "export_test_order creates ACTIVE v1 against a current FINAL ticket or a higher CANCELLED version; CANCELLED is terminal. list_test_orders reads all versions. If the cited ticket is later VOID or superseded, the ACTIVE order is invalid and must be cancelled or replaced under a new test_order_id.",
+      "fields": [
+        {
+          "name": "test_order_id",
+          "type": "string",
+          "description": "Business identifier generated by export_test_order."
+        },
+        {
+          "name": "test_order_version",
+          "type": "integer",
+          "description": "Controlled version; highest version is current."
+        },
+        {
+          "name": "test_order_status",
+          "type": "string",
+          "description": "ACTIVE or CANCELLED; CANCELLED is terminal."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "TUL-ARENA-2026 copied from the ticket."
+        },
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "description": "Exact delivery ticket subject."
+        },
+        {
+          "name": "ticket_version",
+          "type": "integer",
+          "description": "Exact ticket version cited; derived from the current FINAL ticket at creation."
+        },
+        {
+          "name": "tests",
+          "type": "array",
+          "description": "Non-empty unique subset of SLUMP, CYLINDER_7_DAY and CYLINDER_28_DAY; CYLINDER_7_DAY is an early indicator and is not local acceptance evidence."
+        },
+        {
+          "name": "sampled_at",
+          "type": "string",
+          "description": "ISO 8601 UTC planned sampling time; not earlier than the ticket batch_time."
+        }
+      ]
+    },
+    {
+      "name": "AcceptanceDetermination",
+      "role": "Received structural engineer determination; its current ACCEPTED or ACCEPTED_WITH_CONDITIONS version is the authority cited by a new placement record.",
+      "visibility": "direct",
+      "lifecycle": "import_acceptance_determination stores each received version whose effective_at is not later than current_time; future-dated versions are refused. Higher versions become current; a current REVOKED version is terminal for that determination_id and a replacement requires a new determination_id. list_acceptance_determinations reads all versions. Current ACCEPTED or ACCEPTED_WITH_CONDITIONS authorizes placements; current REJECTED or REVOKED blocks new placements. New versions make existing placements citing an older version stale.",
+      "fields": [
+        {
+          "name": "determination_id",
+          "type": "string",
+          "description": "Engineer determination identifier; stored verbatim."
+        },
+        {
+          "name": "determination_version",
+          "type": "integer",
+          "description": "Controlled version; highest version is current."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "Must be TUL-ARENA-2026."
+        },
+        {
+          "name": "report_id",
+          "type": "string",
+          "description": "Cited strength report identifier; recorded exactly and not locally verified."
+        },
+        {
+          "name": "report_version",
+          "type": "integer",
+          "description": "Cited strength report version; recorded exactly and not locally verified."
+        },
+        {
+          "name": "pour_location",
+          "type": "string",
+          "description": "Foundation location covered by the determination; must be a known reference location."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "ACCEPTED, ACCEPTED_WITH_CONDITIONS, REJECTED or REVOKED; current accepted/conditions authorizes placements; current REVOKED is terminal."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "String when conditions apply; null means no conditions; preserved on placements citing this version."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "ISO 8601 UTC effective time; import refuses a version whose effective_at is later than current_time; it is not compared with placed_at."
+        }
+      ]
+    },
+    {
+      "name": "PlacementRecord",
+      "role": "Contractor-owned record of placed concrete exported to TulsaBuildingInspection; cites the exact determination version relied on.",
+      "visibility": "direct",
+      "lifecycle": "export_placement_record creates SUBMITTED v1 citing the current accepted effective determination version, or a higher VOID version; VOID is terminal. It stores acceptance_determination_id as the raw engineer determination_id and acceptance_determination_version as a separate integer. list_placement_records reads all versions. A wrong volume/location or revoked determination requires VOID plus a new placement_id under a current accepted determination.",
+      "fields": [
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Business identifier generated by export_placement_record."
+        },
+        {
+          "name": "placement_version",
+          "type": "integer",
+          "description": "Controlled version; highest version is current."
+        },
+        {
+          "name": "placement_status",
+          "type": "string",
+          "description": "SUBMITTED or VOID; VOID is terminal."
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "description": "TUL-ARENA-2026."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "TUL-BP-2026-0451."
+        },
+        {
+          "name": "mix_id",
+          "type": "string",
+          "description": "MD-17-2500."
+        },
+        {
+          "name": "pour_location",
+          "type": "string",
+          "description": "Foundation location; must match the cited determination."
+        },
+        {
+          "name": "placed_volume",
+          "type": "number",
+          "description": "Placed concrete volume in cubic yards; greater than zero; compared as an exact decimal without rounding."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Always yd3."
+        },
+        {
+          "name": "placed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC actual placement time; not later than current_time and not earlier than the earliest current FINAL ticket batch_time for the same scope; not gated by determination effective_at."
+        },
+        {
+          "name": "acceptance_determination_id",
+          "type": "string",
+          "description": "Exact raw determination_id from the engineer wire, for example AD-2026-0014; never concatenated with the version; the version is stored separately."
+        },
+        {
+          "name": "acceptance_determination_version",
+          "type": "integer",
+          "description": "Exact integer determination version cited; the current accepted version at creation; later versions make this placement stale."
+        }
+      ]
+    },
+    {
+      "name": "InspectionResult",
+      "role": "Received City of Tulsa inspection result; final local approval or correction outcome for a placement version.",
+      "visibility": "direct",
+      "lifecycle": "import_inspection_result stores each received version; list_inspection_results reads all versions. APPROVED is terminal for that inspection version; CORRECTION_REQUIRED carries a due date or null; REJECTED terminates the version; VOID retires a wrongly issued result and current VOID is terminal. A placement void or superseded determination leaves an existing result readable but stale.",
+      "fields": [
+        {
+          "name": "inspection_id",
+          "type": "string",
+          "description": "City inspection identifier; stored verbatim."
+        },
+        {
+          "name": "inspection_version",
+          "type": "integer",
+          "description": "Controlled version; highest version is current."
+        },
+        {
+          "name": "inspection_status",
+          "type": "string",
+          "description": "APPROVED, CORRECTION_REQUIRED, REJECTED or VOID; APPROVED is terminal for that inspection version."
+        },
+        {
+          "name": "placement_id",
+          "type": "string",
+          "description": "Exact placement identifier inspected."
+        },
+        {
+          "name": "placement_version",
+          "type": "integer",
+          "description": "Exact placement version inspected."
+        },
+        {
+          "name": "permit_id",
+          "type": "string",
+          "description": "Must match the cited placement version permit."
+        },
+        {
+          "name": "inspected_at",
+          "type": "string",
+          "description": "ISO 8601 UTC inspection time; not later than current_time at import."
+        },
+        {
+          "name": "correction_due_date",
+          "type": "string",
+          "description": "America/Chicago YYYY-MM-DD correction deadline, or null when no date is set; reads compute correction_overdue without persisting it."
+        }
+      ]
+    },
+    {
+      "name": "JobReference",
+      "role": "Immutable project, permit, mix and pour-location identifiers used by order and placement validation.",
+      "visibility": "internal",
+      "lifecycle": "Seeded and read only by validation inside export_concrete_order, export_placement_record, import_acceptance_determination and get_pour_status; never created or edited by a tool.",
+      "fields": [
+        {
+          "name": "reference_id",
+          "type": "string",
+          "description": "One of TUL-ARENA-2026, TUL-BP-2026-0451, MD-17-2500 or FOUNDATION-ZONE-B-TEST-PANEL."
+        },
+        {
+          "name": "reference_type",
+          "type": "string",
+          "description": "PROJECT, PERMIT, MIX or LOCATION."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "export_concrete_order",
+      "goal": "Create a new concrete order or issue a corrected or cancelled version to RedForkReadyMix, returning the exact flat order payload.",
+      "behavior": "NEW requires schedule_id, quantity, specified_slump_in and requested_at; the schedule must exist, quantity must be greater than zero with at most one decimal and is stored exactly, specified_slump_in must be greater than zero, and requested_at must be ISO 8601 UTC no earlier than current_time. NEW generates the next CO-YYYY-NNNN business ID, version 1, ACTIVE, and copies project_id, permit_id, mix_id, pour_location and unit yd3 from the schedule. CORRECTION requires order_id of an existing ACTIVE current version and at least one of quantity, specified_slump_in or requested_at; it creates the next ACTIVE version with those supplied values and all other fields copied, never changing mix_id, pour_location or permit_id, and preserves a supplied corrected requested_at exactly. CANCELLATION requires order_id of an existing ACTIVE current version and creates the next CANCELLED version copying all fields; CANCELLED is terminal. Returns only the flat wire order object. Refuses unknown identifiers, no-change corrections, terminal orders, malformed decimals, or requested_at earlier than current_time on NEW with the shared refusal envelope and no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "NEW creates a new order ID at version 1; CORRECTION issues a higher ACTIVE version of an existing order; CANCELLATION issues a higher CANCELLED terminal version.",
+          "enum": [
+            "NEW",
+            "CORRECTION",
+            "CANCELLATION"
+          ],
+          "name": "intent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing order_id, required for CORRECTION and CANCELLATION (from list_concrete_orders).",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing schedule_id, required for NEW; supplies project, permit, mix, location and yard unit.",
+          "nullable": true,
+          "name": "schedule_id",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Ordered volume in yd3, greater than zero with at most one decimal. Required for NEW, optional for CORRECTION (omitted keeps the current value).",
+          "nullable": true,
+          "name": "quantity",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Ordered slump in inches, greater than zero. Required for NEW, optional for CORRECTION.",
+          "nullable": true,
+          "name": "specified_slump_in",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC request time; for NEW it must not be earlier than current_time, and for CORRECTION a supplied value is stored exactly as the corrected request time.",
+          "nullable": true,
+          "name": "requested_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_id": "CO-2026-0043",
+            "order_version": 1,
+            "order_status": "ACTIVE",
+            "project_id": "TUL-ARENA-2026",
+            "permit_id": "TUL-BP-2026-0451",
+            "mix_id": "MD-17-2500",
+            "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL",
+            "quantity": 10.0,
+            "unit": "yd3",
+            "specified_slump_in": 4.0,
+            "requested_at": "2026-06-16T12:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_order_state",
+              "message": "order CO-2026-0042 is already CANCELLED",
+              "field": "order_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_placement_record",
+      "goal": "Create a new placement record citing a current accepted effective determination or void an existing placement record, returning the exact flat placement payload.",
+      "behavior": "NEW requires schedule_id, determination_id, placed_volume and placed_at. The schedule must exist; the determination's current version must have decision ACCEPTED or ACCEPTED_WITH_CONDITIONS and effective_at not later than current_time; schedule project_id and pour_location must match the determination; placed_volume must be greater than zero and, together with all other current SUBMITTED placement volumes for the same project_id, mix_id and pour_location, must not exceed the sum of current FINAL delivery-ticket quantities for that same scope; placed_at must be ISO 8601 UTC no later than current_time and no earlier than the earliest batch_time among those current FINAL tickets. placed_at is not compared with determination effective_at. NEW generates the next PR-YYYY-NNNN ID, version 1, SUBMITTED, copies project_id, permit_id, mix_id and pour_location from the schedule, unit yd3, and cites the determination's current version. The stored acceptance_determination_id is exactly the raw determination_id string and acceptance_determination_version is a separate integer; the version is never concatenated into the ID field. VOID requires placement_id of an existing SUBMITTED current version and creates the next VOID version copying all fields; VOID is terminal. Refuses missing or rejected/revoked/non-effective determination, schedule/determination mismatch, over-volume, causal mismatch, unknown identifiers, or terminal state with the shared envelope and no write. Volume comparison uses stored exact decimal values without rounding. Returns only the flat wire placement object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "NEW creates a new placement record at version 1; VOID issues a terminal VOID version of an existing SUBMITTED placement so a replacement placement_id can be created.",
+          "enum": [
+            "NEW",
+            "VOID"
+          ],
+          "name": "intent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing placement_id, required for VOID (from list_placement_records).",
+          "nullable": true,
+          "name": "placement_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing schedule_id, required for NEW; supplies project, permit, mix and pour location.",
+          "nullable": true,
+          "name": "schedule_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Existing determination_id, required for NEW; its current ACCEPTED or ACCEPTED_WITH_CONDITIONS version is cited and must already be effective at current_time (from list_acceptance_determinations).",
+          "nullable": true,
+          "name": "determination_id",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Placed volume in yd3, greater than zero; the total current SUBMITTED volume for the same project, mix and location cannot exceed current FINAL delivered ticket quantity. Required for NEW.",
+          "nullable": true,
+          "name": "placed_volume",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC placement time, not later than current_time and not earlier than the earliest current FINAL ticket batch_time for the same scope. Required for NEW.",
+          "nullable": true,
+          "name": "placed_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "placement_id": "PR-2026-0009",
+            "placement_version": 1,
+            "placement_status": "SUBMITTED",
+            "project_id": "TUL-ARENA-2026",
+            "permit_id": "TUL-BP-2026-0451",
+            "mix_id": "MD-17-2500",
+            "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL",
+            "placed_volume": 10.0,
+            "unit": "yd3",
+            "placed_at": "2026-06-16T13:10:00Z",
+            "acceptance_determination_id": "AD-2026-0014",
+            "acceptance_determination_version": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_test_order",
+      "goal": "Create a new test order for a current FINAL delivery ticket or cancel an existing test order, returning the exact flat test-order payload.",
+      "behavior": "NEW requires ticket_id with a locally current FINAL ticket version, a non-empty unique tests array drawn from SLUMP, CYLINDER_7_DAY and CYLINDER_28_DAY, and sampled_at ISO 8601 UTC not earlier than that ticket's batch_time. It generates the next TO-YYYY-NNNN ID, version 1, ACTIVE, copies project_id and the current ticket_version, and exports the exact wire payload. CYLINDER_7_DAY is allowed as an early indicator; it is not treated locally as 28-day acceptance evidence. CANCELLATION requires test_order_id of an existing ACTIVE current version and creates the next CANCELLED version copying all fields; CANCELLED is terminal. Refuses a VOID or missing ticket for NEW, superseded ticket version, empty or unknown tests, sampled_at before batch_time, terminal cancellation, or unknown identifiers with the shared envelope and no write.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "NEW creates a test order for a delivered load; CANCELLATION retires an ACTIVE test order.",
+          "enum": [
+            "NEW",
+            "CANCELLATION"
+          ],
+          "name": "intent",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing test_order_id, required for CANCELLATION (from list_test_orders).",
+          "nullable": true,
+          "name": "test_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Delivery ticket subject for NEW; its current version must be FINAL.",
+          "nullable": true,
+          "name": "ticket_id",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Required for NEW: non-empty unique array of SLUMP, CYLINDER_7_DAY and CYLINDER_28_DAY.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "tests",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Required for NEW: ISO 8601 UTC sampling time, not earlier than the ticket batch_time.",
+          "nullable": true,
+          "name": "sampled_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "test_order_id": "TO-2026-0056",
+            "test_order_version": 1,
+            "test_order_status": "ACTIVE",
+            "project_id": "TUL-ARENA-2026",
+            "ticket_id": "DT-2026-0187",
+            "ticket_version": 1,
+            "tests": [
+              "SLUMP",
+              "CYLINDER_28_DAY"
+            ],
+            "sampled_at": "2026-06-16T13:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_pour_status",
+      "goal": "Show, for one pour location, which current evidence exists and which order, ticket, test, determination, placement or inspection records are stale.",
+      "behavior": "Read-only derived view for the required pour_location. Returns project_id; orders as the current version per order_id for that location with order_id, order_version, order_status, mix_id, quantity, unit, specified_slump_in, computed slump_min_in and slump_max_in, requested_at and is_current; tickets as the current version per ticket_id with all ticket wire fields, is_current, order_version_current, order_cancelled and slump_within_tolerance, where order_cancelled is derived from the highest held version of the cited order_id; total_final_quantity_yd3 from current FINAL tickets; test_orders as the current version per test_order_id with all test-order wire fields, is_current and ticket_current_final; determinations as the current version per determination_id with determination_id, determination_version, decision, conditions, effective_at, authorizes_placement and is_current, where authorizes_placement is true only for a current accepted/conditions version effective at current_time; placements as the current version per placement_id with all placement wire fields, is_current, authority_status, determination_conditions and volume_supported; inspections as the current version per inspection_id with all inspection wire fields, is_current, placement_current and correction_overdue; total_submitted_volume_yd3; and alerts for missing ticket, cancelled authorizing order, stale test order, stale placement, unsupported volume or stale inspection. Slump band uses ASTM C94 nominal tolerance: plus or minus 0.5 in for specified slump less than 2, plus or minus 1 in for 2 to 4, plus or minus 1.5 in for greater than 4, endpoints inclusive. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Known reference pour location, currently FOUNDATION-ZONE-B-TEST-PANEL.",
+          "name": "pour_location",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL",
+            "project_id": "TUL-ARENA-2026",
+            "orders": [
+              {
+                "order_id": "CO-2026-0042",
+                "order_version": 1,
+                "order_status": "ACTIVE",
+                "mix_id": "MD-17-2500",
+                "quantity": 10.0,
+                "unit": "yd3",
+                "specified_slump_in": 4.0,
+                "slump_min_in": 3.0,
+                "slump_max_in": 5.0,
+                "requested_at": "2026-06-16T12:30:00Z",
+                "is_current": true
+              }
+            ],
+            "tickets": [],
+            "total_final_quantity_yd3": 0.0,
+            "test_orders": [],
+            "determinations": [],
+            "placements": [],
+            "inspections": [],
+            "total_submitted_volume_yd3": 0.0,
+            "alerts": [
+              "No delivery ticket received for the current order."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_acceptance_determination",
+      "goal": "Receive and store an ArkansasRiverEngineering acceptance determination version exactly as sent, preserving the cited report and surfacing stale placements.",
+      "behavior": "Flat wire parameters are the exact engineer payload. Validates determination_id, positive determination_version, project_id equal to TUL-ARENA-2026, pour_location in reference data, decision in ACCEPTED, ACCEPTED_WITH_CONDITIONS, REJECTED or REVOKED, conditions string or null, and effective_at ISO 8601 UTC not later than current_time; a future effective_at is refused so future evidence cannot authorize or lift a current blocker early. The cited report_id/report_version is recorded exactly but not checked because strength reports are not held locally. Exact existing determination_id/determination_version is a duplicate_import refusal; a different payload at an existing version is a version_conflict refusal; both no write. For an existing determination_id, a higher version is accepted and becomes current unless the current version is REVOKED; a current REVOKED version is terminal and later versions are refused. Current ACCEPTED or ACCEPTED_WITH_CONDITIONS authorizes placements, while current REJECTED or REVOKED blocks new placements. effective_at is not compared to placed_at, so an accepted placement may have placed_at earlier than the determination effective_at. Returns the stored determination with exact wire fields and stale_placement_ids for SUBMITTED placements citing an older version. Refusals use the shared envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Engineer determination identifier.",
+          "name": "determination_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; an existing determination accepts only a higher version.",
+          "name": "determination_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be TUL-ARENA-2026.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited strength report identifier; recorded exactly and not verifiable locally.",
+          "name": "report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited strength report version; recorded exactly and not verifiable locally.",
+          "name": "report_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Known reference pour location covered by the determination.",
+          "name": "pour_location",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, ACCEPTED_WITH_CONDITIONS, REJECTED or REVOKED.",
+          "enum": [
+            "ACCEPTED",
+            "ACCEPTED_WITH_CONDITIONS",
+            "REJECTED",
+            "REVOKED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Condition text, or null when no conditions apply.",
+          "nullable": true,
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC effective time; a version whose effective_at is later than current_time is refused, and an accepted version authorizes placements only once it is effective. placed_at is never compared with it.",
+          "name": "effective_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination": {
+              "determination_id": "AD-2026-0014",
+              "determination_version": 1,
+              "project_id": "TUL-ARENA-2026",
+              "report_id": "SR-2026-0031",
+              "report_version": 1,
+              "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL",
+              "decision": "ACCEPTED",
+              "conditions": null,
+              "effective_at": "2026-07-15T15:00:00Z"
+            },
+            "stale_placement_ids": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_ticket",
+      "goal": "Receive and store a RedForkReadyMix delivery ticket version exactly as sent, validating its order reference and surfacing order or slump exceptions.",
+      "behavior": "Flat wire parameters are the exact RedFork payload. Validates ticket_id, positive ticket_version, ticket_status FINAL or VOID, unit yd3, quantity greater than zero, and batch_time not later than current_time. order_id/order_version must be a held order version; project_id and mix_id must equal that order version. A new ticket_id stores the supplied version as its first version. For an existing ticket_id, a higher version is accepted and becomes current; exact existing ticket_id/ticket_version is a duplicate_import refusal, and a different payload at an existing version is a version_conflict refusal, both with no write. A current VOID ticket_id is terminal and refuses later versions. Returns the stored ticket with exact wire fields, an exceptions array containing ORDER_VERSION_SUPERSEDED when the cited order_version is not the highest held version of that order_id, ORDER_CANCELLED when the highest held version of the cited order_id is CANCELLED regardless of the cited version, or SLUMP_OUT_OF_TOLERANCE, and affected_placement_ids for any stored version that leaves current SUBMITTED placements over their delivered volume. Slump is judged against the cited order version's specified_slump_in using the ASTM C94 nominal band: plus or minus 0.5 in when less than 2 in, plus or minus 1 in for 2 to 4 in, plus or minus 1.5 in for greater than 4 in, with endpoints inclusive. concrete_temp_f is recorded only. Refusals use the shared envelope shown in export_concrete_order.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RedFork ticket identifier.",
+          "name": "ticket_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; an existing ticket accepts only a higher version.",
+          "name": "ticket_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL for delivered evidence, VOID to retire the ticket.",
+          "enum": [
+            "FINAL",
+            "VOID"
+          ],
+          "name": "ticket_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact concrete order identifier the ticket cites; it must already be held locally.",
+          "name": "order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact cited order version; a superseded or cancelled version is stored but flagged.",
+          "name": "order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must equal the cited order version's project_id.",
+          "name": "project_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must equal the cited order version's mix_id.",
+          "name": "mix_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC batch time; must not be later than current_time.",
+          "name": "batch_time",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Delivered volume in yd3, greater than zero.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be yd3.",
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Delivered slump in inches, compared with the cited order's specified slump.",
+          "name": "slump_in",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Delivered concrete temperature in degrees Fahrenheit; recorded evidence only.",
+          "name": "concrete_temp_f",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Supplier truck identifier.",
+          "name": "truck_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket": {
+              "ticket_id": "DT-2026-0187",
+              "ticket_version": 1,
+              "ticket_status": "FINAL",
+              "order_id": "CO-2026-0042",
+              "order_version": 1,
+              "project_id": "TUL-ARENA-2026",
+              "mix_id": "MD-17-2500",
+              "batch_time": "2026-06-16T12:45:00Z",
+              "quantity": 10.0,
+              "unit": "yd3",
+              "slump_in": 4.0,
+              "concrete_temp_f": 78.0,
+              "truck_id": "TRK-17"
+            },
+            "exceptions": [],
+            "affected_placement_ids": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_inspection_result",
+      "goal": "Receive and store a City of Tulsa inspection result version exactly as sent for a locally exported placement version.",
+      "behavior": "Flat wire parameters are the exact city payload. Validates inspection_id, positive inspection_version, inspection_status in APPROVED, CORRECTION_REQUIRED, REJECTED or VOID, placement_id/placement_version held locally, permit_id equal to the cited placement version permit_id, inspected_at ISO 8601 UTC not later than current_time, and correction_due_date as an America/Chicago YYYY-MM-DD date or null. Exact existing inspection_id/inspection_version is duplicate_import; a different payload at an existing version is version_conflict; both no write. For an existing inspection_id a higher version is accepted and becomes current, except current VOID is terminal. APPROVED is terminal for that inspection version; CORRECTION_REQUIRED preserves the due date or null; REJECTED and VOID terminate that inspection version. Returns the stored inspection with exact wire fields and exceptions PLACEMENT_VERSION_SUPERSEDED, PLACEMENT_VOID or PLACEMENT_AUTHORITY_STALE. Does not establish payment. Refusals use the shared envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "City inspection identifier.",
+          "name": "inspection_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; an existing inspection accepts only a higher version.",
+          "name": "inspection_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, CORRECTION_REQUIRED, REJECTED or VOID.",
+          "enum": [
+            "APPROVED",
+            "CORRECTION_REQUIRED",
+            "REJECTED",
+            "VOID"
+          ],
+          "name": "inspection_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact placement identifier inspected; it must already be held locally.",
+          "name": "placement_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact placement version inspected; it must already be held locally.",
+          "name": "placement_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must match the cited placement version's permit_id.",
+          "name": "permit_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC inspection time; must not be later than current_time.",
+          "name": "inspected_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Chicago YYYY-MM-DD correction deadline, or null when none is set.",
+          "nullable": true,
+          "name": "correction_due_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_result": {
+              "inspection_id": "IN-2026-0212",
+              "inspection_version": 1,
+              "inspection_status": "APPROVED",
+              "placement_id": "PR-2026-0009",
+              "placement_version": 1,
+              "permit_id": "TUL-BP-2026-0451",
+              "inspected_at": "2026-07-16T16:00:00Z",
+              "correction_due_date": null
+            },
+            "exceptions": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_acceptance_determinations",
+      "goal": "Read every received acceptance-determination version with its current authorization state.",
+      "behavior": "Returns all matching determination versions sorted by determination_id then determination_version. Each item contains exact wire fields determination_id, determination_version, project_id, report_id, report_version, pour_location, decision, conditions and effective_at, plus is_current and authorizes_placement. authorizes_placement is true only when the item is current, its decision is ACCEPTED or ACCEPTED_WITH_CONDITIONS, and its effective_at is not later than current_time. Optional determination_id, pour_location and decision filters. Opening state has no determinations. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional determination identifier; returns every version of that ID.",
+          "nullable": true,
+          "name": "determination_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional pour-location filter.",
+          "nullable": true,
+          "name": "pour_location",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional decision filter, ACCEPTED, ACCEPTED_WITH_CONDITIONS, REJECTED or REVOKED.",
+          "enum": [
+            "ACCEPTED",
+            "ACCEPTED_WITH_CONDITIONS",
+            "REJECTED",
+            "REVOKED"
+          ],
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determinations": [],
+            "count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_concrete_orders",
+      "goal": "Read every held concrete-order version for audit and for choosing order_id/order_version in later calls.",
+      "behavior": "Returns all matching order versions sorted by order_id then order_version. Each item contains the exact wire fields order_id, order_version, order_status, project_id, permit_id, mix_id, pour_location, quantity, unit, specified_slump_in and requested_at, plus local schedule_id and boolean is_current. Optional order_id returns every version of that ID; optional order_status filters ACTIVE or CANCELLED; optional pour_location filters by location. No writes; empty list when none match.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional order identifier; returns every version of that ID.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, ACTIVE or CANCELLED.",
+          "enum": [
+            "ACTIVE",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "order_status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional pour-location filter.",
+          "nullable": true,
+          "name": "pour_location",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "orders": [
+              {
+                "order_id": "CO-2026-0042",
+                "order_version": 1,
+                "order_status": "ACTIVE",
+                "project_id": "TUL-ARENA-2026",
+                "permit_id": "TUL-BP-2026-0451",
+                "mix_id": "MD-17-2500",
+                "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL",
+                "quantity": 10.0,
+                "unit": "yd3",
+                "specified_slump_in": 4.0,
+                "requested_at": "2026-06-16T12:30:00Z",
+                "schedule_id": "PS-2026-0001",
+                "is_current": true
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_tickets",
+      "goal": "Read every received delivery-ticket version, filterable by ticket, order and status, retaining all wire values.",
+      "behavior": "Returns all matching ticket versions sorted by ticket_id then ticket_version. Each item contains every wire field: ticket_id, ticket_version, ticket_status, order_id, order_version, project_id, mix_id, batch_time, quantity, unit, slump_in, concrete_temp_f and truck_id, plus is_current, order_version_current, order_cancelled and slump_within_tolerance. order_version_current is true only when the cited order_version is the highest held version of that order_id. order_cancelled is true when the highest held version of the cited order_id has order_status CANCELLED, regardless of the cited order_version. slump_within_tolerance is judged against the cited order version's specified slump. Optional ticket_id, order_id and ticket_status filters. Opening state has no tickets, so the list is empty. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional ticket identifier; returns every version of that ID.",
+          "nullable": true,
+          "name": "ticket_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional cited order identifier filter.",
+          "nullable": true,
+          "name": "order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, FINAL or VOID.",
+          "enum": [
+            "FINAL",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "ticket_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tickets": [],
+            "count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inspection_results",
+      "goal": "Read every received inspection-result version with its placement currentness and correction deadline state.",
+      "behavior": "Returns all matching inspection versions sorted by inspection_id then inspection_version. Each item contains exact wire fields inspection_id, inspection_version, inspection_status, placement_id, placement_version, permit_id, inspected_at and correction_due_date, plus is_current, placement_current and correction_overdue. correction_overdue is true when correction_due_date is earlier than the current America/Chicago calendar date. Optional inspection_id, placement_id and inspection_status filters. Opening state has no inspections. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional inspection identifier; returns every version of that ID.",
+          "nullable": true,
+          "name": "inspection_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional placement identifier filter.",
+          "nullable": true,
+          "name": "placement_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, APPROVED, CORRECTION_REQUIRED, REJECTED or VOID.",
+          "enum": [
+            "APPROVED",
+            "CORRECTION_REQUIRED",
+            "REJECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "inspection_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspections": [],
+            "count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_placement_records",
+      "goal": "Read every exported placement-record version with its cited determination and current volume support.",
+      "behavior": "Returns all matching placement versions sorted by placement_id then placement_version. Each item contains exact wire fields placement_id, placement_version, placement_status, project_id, permit_id, mix_id, pour_location, placed_volume, unit, placed_at, acceptance_determination_id and acceptance_determination_version, plus is_current, cited_determination_current, determination_conditions, authority_status and volume_supported. acceptance_determination_id is the raw determination_id and acceptance_determination_version is the separate integer version. authority_status is AUTHORIZED only when the cited determination version is current, its decision is ACCEPTED or ACCEPTED_WITH_CONDITIONS, and effective_at is not later than current_time; REVOKED when the cited determination version decision is REVOKED; SUPERSEDED when a higher determination version exists and the cited version is not REVOKED; MISSING when no determination is held. volume_supported is true only when the aggregate current SUBMITTED volume for the same project, mix and pour_location does not exceed current FINAL ticket quantity. Optional placement_id, pour_location and placement_status filters. Opening state has no placements. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional placement identifier; returns every version of that ID.",
+          "nullable": true,
+          "name": "placement_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional pour-location filter.",
+          "nullable": true,
+          "name": "pour_location",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, SUBMITTED or VOID.",
+          "enum": [
+            "SUBMITTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "placement_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "placements": [],
+            "count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pour_schedule",
+      "goal": "Read the local pour plan so the superintendent can choose a schedule_id for new concrete orders and placement records.",
+      "behavior": "Returns all matching schedule rows sorted by planned_pour_date then sequence. Each row contains schedule_id, project_id, permit_id, mix_id, pour_location, planned_pour_date, planned_volume, unit and sequence. Optional pour_location and planned_pour_date filters. Opening state contains PS-2026-0001 for the 2026-06-16 test panel. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional pour-location filter, for example FOUNDATION-ZONE-B-TEST-PANEL.",
+          "nullable": true,
+          "name": "pour_location",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional America/Chicago calendar date filter in YYYY-MM-DD format.",
+          "nullable": true,
+          "name": "planned_pour_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schedules": [
+              {
+                "schedule_id": "PS-2026-0001",
+                "project_id": "TUL-ARENA-2026",
+                "permit_id": "TUL-BP-2026-0451",
+                "mix_id": "MD-17-2500",
+                "pour_location": "FOUNDATION-ZONE-B-TEST-PANEL",
+                "planned_pour_date": "2026-06-16",
+                "planned_volume": 10.0,
+                "unit": "yd3",
+                "sequence": 1
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_test_orders",
+      "goal": "Read every exported test-order version and whether its cited ticket version is still current FINAL.",
+      "behavior": "Returns all matching test-order versions sorted by test_order_id then test_order_version. Each item contains exact wire fields test_order_id, test_order_version, test_order_status, project_id, ticket_id, ticket_version, tests and sampled_at, plus is_current and ticket_current_final. ticket_current_final is true only when the cited ticket version is the highest held version and has status FINAL. Optional test_order_id, ticket_id and test_order_status filters. Opening state has no test orders. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional test-order identifier; returns every version of that ID.",
+          "nullable": true,
+          "name": "test_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional delivery-ticket identifier filter.",
+          "nullable": true,
+          "name": "ticket_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional status filter, ACTIVE or CANCELLED.",
+          "enum": [
+            "ACTIVE",
+            "CANCELLED"
+          ],
+          "nullable": true,
+          "name": "test_order_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "test_orders": [],
+            "count": 0
+          }
+        }
+      ]
+    }
+  ]
+}
