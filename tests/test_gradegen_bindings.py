@@ -348,7 +348,7 @@ def test_candidate_identity_depends_on_frozen_code_not_checkout_location(tmp_pat
         path.write_text("same frozen code")
     manager = SimpleNamespace(
         _servers={"Env": {"path": str(one), "source_path": str(one)}},
-        filter_tools=lambda _envs: [{"function": {"name": "env_get"}}],
+        filter_tools=lambda _envs, *, exporter_version=2: [{"function": {"name": "env_get"}}],
     )
     inputs = dict(opening={"Env": {}}, query="Pay Alice", spec={}, evidence={}, tool_calls=[],
                   history="", opening_time="2026-08-04", active_envs=["Env"])

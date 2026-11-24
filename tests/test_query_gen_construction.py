@@ -475,7 +475,7 @@ def review_verifier():
         backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
         forward_judge_agent=SimpleNamespace(name="ForwardJudgeAgent"),
         _active_envs=lambda _context: [],
-        tool_manager=SimpleNamespace(filter_tools=lambda _active: []),
+        tool_manager=SimpleNamespace(filter_tools=lambda _active, **kwargs: []),
         _run_agent=AsyncMock(),
         log=AsyncMock(side_effect=lambda **kwargs: parse_structured_output(kwargs["output"].final_output)),
     )
@@ -1758,7 +1758,7 @@ def test_grade_adapter_reuses_public_contrast_runner_and_persists_audit_evidence
     monkeypatch.setattr(evidence_stage, "input_identity", lambda *args: fixture.input_identity)
     runner = AsyncMock(return_value=deepcopy(fixture.audit_case_runner.return_value))
     monkeypatch.setattr(contrast_stage, "execute_contrast_case", runner)
-    tool_manager = SimpleNamespace(builtin_servers=[], filter_tools=lambda envs: [],
+    tool_manager = SimpleNamespace(builtin_servers=[], filter_tools=lambda envs, **kwargs: [],
                                    get_config_schema=lambda envs: "")
 
     async def generate(grade_context):

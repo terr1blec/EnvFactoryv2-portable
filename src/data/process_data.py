@@ -7,6 +7,7 @@ from pathlib import Path
 
 from src.data.task_bundle import LIFECYCLE, assessment_verdict
 from src.gen.evidence import current_time_note
+from src.tools.schema_version import task_schema_exporter_version
 from src.gen.grade_gen.evidence import candidate_input_identity, qualification_problem
 from src.gen.query_gen.query import Attempt, Task, Turn, render_turns
 from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT as INSTRUCTION
@@ -421,6 +422,7 @@ def _verified_export_turns(sample, training_turns, tool_manager, log):
                 opening_time=turn.get("start_time", ""),
                 active_envs=unlocked_envs(phases, turn, turn.get("init_state") or {}),
                 version=stored.get("version", 1),
+                exporter_version=task_schema_exporter_version(task),
             )
             if identity != stored:
                 if log is not None:
@@ -487,6 +489,7 @@ def _slime_rows(sample, tool_manager, log, training_turns):
                 "metadata": {
                     **{key: value for key, value in identity.items() if key != "id"},
                     "envs": env_paths,
+                    "schema_exporter_version": task_schema_exporter_version(task),
                     "initial_state": init_state,
                     "final_state": reference.get("final_state") or {},
                     "grade_fcn": task.get("grade_fcn") or "",
@@ -605,8 +608,10 @@ def convert_to_swift_format(
     for turn, phases, exportable in _training_turns(sample, require_trust=False, tool_manager=tool_manager):
         # Tools must match the toolset the turn's gold trace actually ran under
         unlocked = unlocked_envs(phases, turn, turn.get("init_state") or {})
-        tools = json.dumps(tool_manager.filter_tools(unlocked or sample["envs"]), ensure_ascii=False)
         for task, attempts in exportable:
+            tools = json.dumps(tool_manager.filter_tools(
+                unlocked or sample["envs"], exporter_version=task_schema_exporter_version(task),
+            ), ensure_ascii=False)
             # Each trainable attempt is a SFT sample
             for attempt in attempts:
                 if not _is_trainable(attempt):

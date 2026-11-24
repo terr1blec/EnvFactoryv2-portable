@@ -12,6 +12,9 @@ from src.gen.grade_gen import GradeGenContext
 from src.gen.evidence import normalize_trajectory, render_state_diff
 from src.gen.grade_gen.state import _resolve_edit, select_evidence_envs
 from src.tools.tool_manager import ToolManager
+from src.tools.schema_version import task_schema_exporter_version
+from src.tools.tool_schema import (LEGACY_SCHEMA_EXPORTER_VERSION, SCHEMA_EXPORTER_VERSION,
+                                   validate_schema_exporter_version)
 from src.tools.tool_template import render_tools
 from src.utils.hashing import sha256_json
 from src.gen.query_gen.query import Task, Attempt, render_ladder, render_turns
@@ -56,6 +59,10 @@ def qualification_evidence_digest(task: Task | dict) -> str:
 
 def qualification_problem(task: dict) -> str | None:
     """Verify a saved receipt against its persisted grader, contract and evidence."""
+    try:
+        task_schema_exporter_version(task)
+    except ValueError:
+        return "invalid_schema_exporter_version"
     construction = task.get("construction") or {}
     receipt = construction.get("qualification") or {}
     if receipt.get("status") != "qualified":
@@ -123,8 +130,10 @@ def candidate_input_identity(
     opening_time: str,
     active_envs: List[str],
     version: int = 2,
+    exporter_version: int = LEGACY_SCHEMA_EXPORTER_VERSION,
 ) -> dict:
     """Build the checked identity shared by generation and regrading."""
+    exporter_version = validate_schema_exporter_version(exporter_version)
     if version not in {1, 2}:
         raise ValueError("Unknown candidate input identity version")
     implementations = {}
@@ -147,8 +156,10 @@ def candidate_input_identity(
         "tool_calls": tool_calls,
         "history": history,
         "opening_time": opening_time,
-        "tools": tool_manager.filter_tools(active_envs),
+        "tools": tool_manager.filter_tools(active_envs, exporter_version=exporter_version),
         "implementations": implementations,
+        **({"schema_exporter_version": exporter_version}
+           if exporter_version != LEGACY_SCHEMA_EXPORTER_VERSION else {}),
     }
     return {
         **({"version": version} if version != 1 else {}),
@@ -175,6 +186,7 @@ def input_identity(gen, context: QueryGenContext, task: Task) -> dict:
         opening_time=context.current_time,
         active_envs=active,
         version=stored.get("version", 1) if stored else 2,
+        exporter_version=task_schema_exporter_version(task),
     )
 
 
@@ -223,10 +235,11 @@ def narrow_evidence(trials: List[dict], init_state: dict, envs: List[str]) -> di
     return initial_state
 
 
-def evidence_schema(tool_manager, envs: List[str]) -> str:
+def evidence_schema(tool_manager, envs: List[str], *, exporter_version=SCHEMA_EXPORTER_VERSION) -> str:
     """Tool and state schemas shown to the grading agents."""
     return (
-        "# Tools\n" + render_tools(tool_manager.filter_tools(envs), mode="md")
+        "# Tools\n" + render_tools(tool_manager.filter_tools(envs, exporter_version=exporter_version),
+                                  mode="md", exporter_version=exporter_version)
         + "\n\n# State Schema\n" + tool_manager.get_config_schema(envs)
     )
 
@@ -334,7 +347,8 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
             if task.covered else ""
         ),
         initial_state=initial_state,
-        evidence_schema=evidence_schema(gen.tool_manager, task_envs),
+        evidence_schema=evidence_schema(gen.tool_manager, task_envs,
+                                        exporter_version=task_schema_exporter_version(task)),
         trials=trials,
         noop_check_results=deepcopy(task.construction["noop_check_results"]),
         noop_evidence=task.construction.get("noop_evidence", ""),

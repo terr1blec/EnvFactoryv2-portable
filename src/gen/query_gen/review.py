@@ -231,6 +231,8 @@ def previous_findings(context, task: Task) -> list:
 @retry("review_agent", fresh_session=True)
 async def review(gen, context, task: Task, *, sub_id: str) -> dict:
     """Inspect the frozen task contract and route any defect to its owner."""
+    from src.tools.schema_version import task_schema_exporter_version
+    exporter_version = task_schema_exporter_version(task)
     active = gen._active_envs(context)
     from src.gen.grade_gen.bindings import resolved_binding_sources
     entries = task.construction["evidence"]
@@ -244,7 +246,8 @@ async def review(gen, context, task: Task, *, sub_id: str) -> dict:
         executed_calls=executed_calls(task, gen.config.max_evidence_item_chars),
         history=render_turns(context.turns),
         # Outcomes, state and phase scope belong to Backward; Review owns clause field coverage and asks.
-        tools=render_tools(gen.tool_manager.filter_tools(active), mode="md"),
+        tools=render_tools(gen.tool_manager.filter_tools(active, exporter_version=exporter_version),
+                           mode="md", exporter_version=exporter_version),
         previous=previous_findings(context, task),
         preserved_check_ids=task.construction.get("evolution", {}).get("preserved_check_ids", []),
     )

@@ -636,6 +636,9 @@ class EnvGen(EnvEvolution, Gen):
             return result
 
         evidence_retries = 0
+        format_corrections = 0
+        format_exhausted = False
+        needs_evidence = False
         prior_successful_tools = set()
         if context.verdict and context.verdict.items.get("L1", {}).get("decision") is True:
             prior_successful_tools.update(getattr(context.verdict, "successful_tool_names", set()))
@@ -664,7 +667,8 @@ class EnvGen(EnvEvolution, Gen):
         pre_verified_tools = pre_verified_reads | pre_verified_replayed
 
         def validate_output(output: Dict[str, Any], *, can_retry: bool = True) -> Verdict:
-            nonlocal evidence_retries
+            nonlocal evidence_retries, needs_evidence
+            needs_evidence = False
             # Reuse is an explicit source/diff review, never an inference from an omission.
             reused_ids = {
                 item.get("id") for item in output.get("results", [])
@@ -777,10 +781,12 @@ class EnvGen(EnvEvolution, Gen):
                 feedback = "\n".join(f"[{item['id']}] {item['feedback']}"
                                      for item in items.values() if item["decision"] is False)
             if decision and missing_evidence is not None:
+                needs_evidence = True
                 if can_retry:
                     evidence_retries += 1
                 raise missing_evidence
             if decision and missing:
+                needs_evidence = True
                 # This is missing audit evidence, not an implementation defect. Re-prompt
                 # in this world; exhaustion leaves an incomplete audit instead of a Code repair.
                 if can_retry:
@@ -924,7 +930,11 @@ class EnvGen(EnvEvolution, Gen):
                     try:
                         verdict = validate_output(output_json)
                     except ValueError as e:
-                        if evidence_retries > EVIDENCE_RETRIES:
+                        if not needs_evidence:
+                            format_exhausted = format_corrections >= EVIDENCE_RETRIES
+                            if not format_exhausted:
+                                format_corrections += 1
+                        if format_exhausted or evidence_retries > EVIDENCE_RETRIES:
                             error = e
                             break
                         prompt = (
@@ -936,7 +946,9 @@ class EnvGen(EnvEvolution, Gen):
                     return verdict
             except ContextOverflowError as exc:
                 overflow = exc
-            for _ in range(2): # The final answer gets one correction, or one move to the ledger digest
+            for final_attempt in range(EVIDENCE_RETRIES + 1):
+                if format_exhausted:
+                    break
                 if overflow is not None and final_session is session:
                     # The audit outgrew the context: finish on a fresh session from the evidence it gathered
                     self.logger.logger.warning("⚠️  %s overflowed after %d steps (%s); finalizing from its tool ledger", sub_id, step, overflow)
@@ -950,6 +962,7 @@ class EnvGen(EnvEvolution, Gen):
                         break
                     prompt = audit + JUDGE_OVERFLOW_NOTE.format(evidence=evidence)
                 try:
+                    needs_evidence = False
                     output_json = await self._finalize(
                         trajectory, agent, prompt,
                         session=final_session, context=context,
@@ -963,16 +976,29 @@ class EnvGen(EnvEvolution, Gen):
                     overflow = error = exc
                 except ValueError as exc:
                     error = exc
+                    if needs_evidence:
+                        if final_attempt >= 1:
+                            break
+                    elif format_corrections >= EVIDENCE_RETRIES:
+                        format_exhausted = True
+                        break
+                    elif final_attempt == EVIDENCE_RETRIES:
+                        break
+                    else:
+                        format_corrections += 1
                     prompt = f"Your audit is invalid: {exc}. Return the complete corrected <results> block; do not call tools."
                 else:
                     record_attempt(True, "")
                     return verdict
-            # Out of steps or context without a usable audit: that says nothing about the code
+            if format_exhausted:
+                error = ValueError(f"format-correction budget exhausted: {error}")
             record_attempt(False, f"incomplete audit: {error}")
             return Verdict(
                 feedback=(
-                    f"The Judge's audit was incomplete: it ran out of steps or context without a usable result ({error}). "
-                    "No item is charged to the implementation; keep what works."
+                    "The Judge's audit was incomplete: "
+                    + (f"{error}. " if format_exhausted else
+                       f"it ran out of steps or context without a usable result ({error}). ")
+                    + "No item is charged to the implementation; keep what works."
                 ),
                 trajectory=trajectory, tool_ledger=tool_ledger,
                 code_hash=code_hash, default_state_hash=default_state_hash, incomplete=True,
@@ -994,13 +1020,19 @@ class EnvGen(EnvEvolution, Gen):
         agent = self.research_agent.clone(tools=[read_sketch]) if context.offline_research else self.research_agent
 
         def build_prompt() -> str:
-            current_sketches = load_sketches_from_config(self.config.environment_config_path, self.config.sketch_folder)
-            available_domains = ", ".join(AVAILABLE_DOMAINS)
-            prompt = RESEARCH_AGENT_USER_PROMPT.format(
-                current_sketches=current_sketches,
-                available_domains=available_domains,
-                environment_guidance=context.config.environment_guidance or "None",
-            )
+            if name := getattr(context.config, "expected_name", None):
+                prompt = (f"# Assigned Ecosystem Member\n{name}\n"
+                          "Its responsibility and shared workflow are already chosen; skip catalog/gap discovery.\n\n"
+                          "# User-Provided Guidance (If Any)\n"
+                          + (context.config.environment_guidance or "None"))
+            else:
+                current_sketches = load_sketches_from_config(self.config.environment_config_path, self.config.sketch_folder)
+                available_domains = ", ".join(AVAILABLE_DOMAINS)
+                prompt = RESEARCH_AGENT_USER_PROMPT.format(
+                    current_sketches=current_sketches,
+                    available_domains=available_domains,
+                    environment_guidance=context.config.environment_guidance or "None",
+                )
             guidance = getattr(context.config, "research_guidance", None)
             if guidance:
                 prompt += "\n\nResearch guidance (source targets and questions):\n" + guidance
@@ -1353,7 +1385,7 @@ class EnvGen(EnvEvolution, Gen):
                 return self._short_initial_code_prompt(context)
             return self._with_guidance(CODE_AGENT_USER_PROMPT.format(
                 research_report=context.research_report,
-                sketch=json.dumps(context.sketch, ensure_ascii=False, indent=2),
+                sketch=json.dumps(context.sketch, ensure_ascii=False),
                 design_guidelines=context.draft_guidelines,
             ))
 
@@ -1966,7 +1998,7 @@ class EnvGen(EnvEvolution, Gen):
     def _short_initial_code_prompt(self, context, prompt=""):
         if not prompt:
             prompt = self._with_guidance(CODE_AGENT_USER_PROMPT.format(
-                research_report=context.research_report, sketch=json.dumps(context.sketch, ensure_ascii=False, indent=2),
+                research_report=context.research_report, sketch=json.dumps(context.sketch, ensure_ascii=False),
                 design_guidelines=context.draft_guidelines))
         start = ("A partial module is already on disk. Use read_code to locate an exact insertion point."
                  if context.code_path.is_file() else

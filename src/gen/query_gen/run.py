@@ -13,6 +13,7 @@ from uuid import uuid4
 from dotenv import load_dotenv
 from agents import Agent, set_tracing_disabled
 
+from src.tools.tool_schema import SCHEMA_EXPORTER_VERSION
 from src.gen import Gen, GenConfig, WorldBlocked, past_soft_deadline
 from src.gen.task_contract import TaskSpec
 from src.gen.grade_gen import GradeGen, GradeGenConfig
@@ -400,6 +401,7 @@ class QueryGen(Gen):
                     task = Task(
                         candidate_index=len(turn.tasks),
                         covered=[pending[0].id],
+                        construction={"schema_exporter_version": SCHEMA_EXPORTER_VERSION},
                     )
                     turn.tasks.append(task)
                     self._reject(task, "unverified", str(exc))
@@ -416,6 +418,7 @@ class QueryGen(Gen):
                     **({"preserved_check_ids": sorted(preserved_evidence)} if preserved_evidence else {}),
                 }} if fixed else {},
             )
+            task.construction["schema_exporter_version"] = SCHEMA_EXPORTER_VERSION
             if fixed and turn.best_task is not None:
                 task.construction["evolution"]["parent"] = turn.best_task.candidate_index
             turn.tasks.append(task)
@@ -597,6 +600,7 @@ class QueryGen(Gen):
                 query=task.query, candidate_index=len(turn.tasks), covered=list(task.covered),
                 spec=deepcopy(task.spec), reference=deepcopy(task.reference),
                 construction={
+                    "schema_exporter_version": SCHEMA_EXPORTER_VERSION,
                     "tool_calls": deepcopy(task.construction["tool_calls"]),
                     "reference_reply": task.construction["reference_reply"],
                     "contract_repair": {
@@ -687,6 +691,12 @@ class QueryGen(Gen):
 
     async def _qualify_grade(self, context: QueryGenContext, task: Task) -> None:
         """Build fresh Contrast evidence and qualify the judged reference."""
+        if task.construction.get("qualification", {}).get("status") == "qualified":
+            if evidence.input_identity(self, context, task) != task.construction.get("input_identity"):
+                raise ValueError("Existing qualified candidate input identity changed")
+            if problem := evidence.qualification_problem(asdict(task)):
+                raise ValueError(f"Existing qualification is invalid: {problem}")
+            return
         task.grade_status = "failed"
         task.grade_error = ""
         task.grade_trustworthy = False

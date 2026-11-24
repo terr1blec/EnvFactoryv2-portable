@@ -112,7 +112,9 @@ For each function call, output the function name and arguments within the follow
 <tool_call>{{function-name}}<arg_key>{{arg-key-1}}</arg_key><arg_value>{{arg-value-1}}</arg_value><arg_key>{{arg-key-2}}</arg_key><arg_value>{{arg-value-2}}</arg_value>...</tool_call>"""
 
 
-def render_tools(tools: List[Dict[str, Any]], mode: str = "json") -> str:
+def render_tools(tools: List[Dict[str, Any]], mode: str = "json", *, exporter_version: int = 2) -> str:
+    from .tool_schema import validate_schema_exporter_version
+    validate_schema_exporter_version(exporter_version)
     if mode == "json":
         return "\n".join(json.dumps(tool, ensure_ascii=False) for tool in tools)
     if mode == "compact":
@@ -158,6 +160,8 @@ def render_tools(tools: List[Dict[str, Any]], mode: str = "json") -> str:
                 lines.append(head)
             if not properties:
                 lines.append("- (no parameters)")
+            if exporter_version != 1 and properties:
+                lines.append("Parameters JSON Schema:\n```json\n" + json.dumps(schema, ensure_ascii=False) + "\n```")
             blocks.append("\n".join(line for line in lines if line))
         return "\n\n".join(blocks)
     raise NotImplementedError(

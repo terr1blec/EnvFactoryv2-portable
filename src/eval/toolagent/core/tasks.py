@@ -11,6 +11,8 @@ from ..runtime.prompts import SOLVER_INSTRUCTION
 from .storage import read, write
 from .config import ROOT
 from src.tools.tool_manager import ENVIRONMENT_NAME
+from src.tools.schema_version import task_schema_exporter_version
+from src.tools.tool_schema import validate_schema_exporter_version
 from src.utils.data_root import resolve_data_path
 from src.utils.query_sample import load_query_sample, load_environment_registry, query_sample_paths
 
@@ -70,6 +72,7 @@ def _load_rl_tasks(selection):
                 tasks.append({'source': {'format': format_name, 'rl_jsonl': str(Path(path).resolve()),
                                          'row': row_index, 'line': line_number, 'dataset_id': row.get('id')},
                               'query': query, 'messages': copy.deepcopy(messages),
+                               'schema_exporter_version': validate_schema_exporter_version(meta.get('schema_exporter_version', 1)),
                               'envs': list(envs), 'initial_state': copy.deepcopy(state),
                               'opening_time': meta.get('start_time'), 'registry_source': registry,
                               'private': {'label': row.get('label'), 'reward_model': row.get('reward_model'),
@@ -148,7 +151,8 @@ def _load_query_tasks(selections):
                                 raise ValueError(f'Missing environment registry: {source}')
                             difficulty = (task.get('construction') or {}).get('difficulty') or None
                             tasks.append({'id': f'task-{len(tasks):04d}', 'source': source,
-                                'query': task['query'], 'messages': public_messages(SOLVER_INSTRUCTION, history, task['query']),
+                                'schema_exporter_version': task_schema_exporter_version(task),
+                                 'query': task['query'], 'messages': public_messages(SOLVER_INSTRUCTION, history, task['query']),
                                 'envs': envs, 'initial_state': copy.deepcopy(state),
                                 'opening_time': turn.get('start_time'), 'registry_source': registry,
                                 'private': {**{k: task[k] for k in ('spec', 'design_note', 'reference', 'witness',
@@ -208,7 +212,8 @@ def freeze_tasks(tasks, run_dir):
         task['registry'] = frozen
         manager = make_manager(task, run_dir)
         try:
-            task['tools'] = manager.filter_tools(task['envs'])
+            task['schema_exporter_version'] = validate_schema_exporter_version(task.get('schema_exporter_version', 1))
+            task['tools'] = manager.filter_tools(task['envs'], exporter_version=task['schema_exporter_version'])
             for env in task['envs']:
                 result = manager.validate_config(env, task['initial_state'][env])
                 if not result.startswith('Successfully'):
