@@ -183,7 +183,7 @@
         {
           "name": "depreciation_factor",
           "type": "number",
-          "description": "Nullable decimal 0-1; required for BASIC replacement or total loss, null for FULL_VALUE and repair or no-damage."
+          "description": "Nullable remaining-value fraction 0-1, not depreciation rate. 0 means zero retained value, 1 means full retained value, and 0.3 means 30% retained value. Required for BASIC replacement or total loss, null for FULL_VALUE and repair or no-damage."
         },
         {
           "name": "current_actual_value_usd",
@@ -428,7 +428,7 @@
         {
           "name": "valuation_basis",
           "type": "string",
-          "description": "FULL_VALUE repairs to prior condition or replaces with like kind and quality with no depreciation; BASIC uses replacement cost less the recorded depreciation factor."
+          "description": "FULL_VALUE repairs to prior condition or replaces with like kind and quality with no depreciation; BASIC replacement or total loss uses floor(replacement_cost_usd * depreciation_factor), where the local factor is the remaining-value fraction, not depreciation rate. BASIC repair uses repair cost."
         },
         {
           "name": "deductible_usd",
@@ -531,7 +531,7 @@
         },
         {
           "type": "number",
-          "description": "Decimal 0-1; required for BASIC replacement or total loss and null under FULL_VALUE, repair or no damage.",
+          "description": "Remaining-value fraction 0-1, not depreciation rate. 0 means zero retained value, 1 means full retained value, and 0.3 means 30% retained value. BASIC replacement or total loss uses floor(replacement_cost_usd * depreciation_factor). Required for BASIC replacement or total loss and null under FULL_VALUE, repair or no damage.",
           "nullable": true,
           "name": "depreciation_factor",
           "required": false
@@ -757,7 +757,7 @@
               {
                 "client_id": "MER-0142",
                 "valuation_coverage": "BASIC",
-                "valuation_basis": "Replacement cost less recorded depreciation factor; 60 cents per pound per article cap documented but not enforced because the claim wire carries no weight.",
+                "valuation_basis": "BASIC replacement or total loss uses floor(replacement_cost_usd * depreciation_factor). The local depreciation_factor is the remaining-value fraction, not the depreciation rate: 0 means zero retained value, 1 means full retained value, and 0.3 means 30% retained value. Repair uses repair cost. The 60 cents per pound per article cap is documented but not enforced because the claim wire carries no weight.",
                 "deductible_usd": 250,
                 "per_pound_caps_enforced": false
               }
@@ -1000,7 +1000,7 @@
     {
       "name": "preview_claim_settlement",
       "goal": "Compute, without writing, the settlement the current active evidence supports for an exact claim version, including coverage, per-line allowed amounts, deductible, method, status, arbitration context and blocker codes.",
-      "behavior": "Pure read. Requires an existing claim_id plus claim_version. Returns coverage, coverage basis, program deductible, per-line claimed and assessed and allowed amounts, gross allowed, applied deductible, proposed approved amount, variance, proposed settlement status and method, blockers, can_settle, disposition and acknowledgment clock fields, and arbitration threshold context. Blockers include CLAIM_VERSION_NOT_CURRENT, CLAIM_WITHDRAWN, SETTLEMENT_EXISTS, NO_LINE_ITEMS and MISSING_ASSESSMENT. The rule: each claimed item needs one ACTIVE assessment for that exact claim version; allowed per line is min(line claimed_amount_usd, current_actual_value_usd); gross_allowed_usd is their sum; BASIC applies min(program deductible, gross_allowed, claimed_amount_usd) once, FULL_VALUE applies 0; approved_amount_usd is max(0, min(gross_allowed, claimed_amount_usd) - deductible); status is DENIED when approved is 0, PARTIAL when approved is positive and at least one claimed line is allowed 0, otherwise APPROVED; method is null on DENIED, the common positive line method when all agree, and CASH for mixed methods. BASIC replacement or total-loss current_actual_value is floor(replacement_cost_usd * depreciation_factor); no other rounding. When can_settle is false, settlement_status, settlement_method, approved_amount_usd and variance_usd are null and blockers lists every cause as an object with code, message and nullable item_id; line detail still shows missing or zero-allowed items. No state changes.",
+      "behavior": "Pure read. Requires an existing claim_id plus claim_version. Returns coverage, coverage basis, program deductible, per-line claimed and assessed and allowed amounts, gross allowed, applied deductible, proposed approved amount, variance, proposed settlement status and method, blockers, can_settle, disposition and acknowledgment clock fields, and arbitration threshold context. Blockers include CLAIM_VERSION_NOT_CURRENT, CLAIM_WITHDRAWN, SETTLEMENT_EXISTS, NO_LINE_ITEMS and MISSING_ASSESSMENT. The rule: each claimed item needs one ACTIVE assessment for that exact claim version; allowed per line is min(line claimed_amount_usd, current_actual_value_usd); gross_allowed_usd is their sum; BASIC applies min(program deductible, gross_allowed, claimed_amount_usd) once, FULL_VALUE applies 0; approved_amount_usd is max(0, min(gross_allowed, claimed_amount_usd) - deductible); status is DENIED when approved is 0, PARTIAL when approved is positive and at least one claimed line is allowed 0, otherwise APPROVED; method is null on DENIED, the common positive line method when all agree, and CASH for mixed methods. BASIC replacement or total-loss current_actual_value is floor(replacement_cost_usd * depreciation_factor), using the local remaining-value fraction rather than a depreciation rate; no other rounding. When can_settle is false, settlement_status, settlement_method, approved_amount_usd and variance_usd are null and blockers lists every cause as an object with code, message and nullable item_id; line detail still shows missing or zero-allowed items. No state changes.",
       "writes": false,
       "parameters": [
         {
@@ -1174,7 +1174,7 @@
     {
       "name": "record_item_assessment",
       "goal": "Record the adjuster's repair, replacement, total-loss or no-damage evidence for one claimed item of a current claim version so preview and export can compute a disposition.",
-      "behavior": "Preconditions: the claim version exists and is current; its status is not WITHDRAWN; it has no settlement; item_id is one of that claim version's line items; no ACTIVE assessment exists for that claim_id plus claim_version plus item_id; assessment_type is REPAIR_ESTIMATE, REPLACEMENT_QUOTE, TOTAL_LOSS or NO_DAMAGE; REPAIR_ESTIMATE requires repair_cost_usd; REPLACEMENT_QUOTE and TOTAL_LOSS require replacement_cost_usd; BASIC replacement or total loss requires depreciation_factor 0-1; FULL_VALUE and repair or no-damage require depreciation_factor null; evidence_reference is non-empty except NO_DAMAGE may use an empty string; item_description is non-empty; assessed_at is a timezone-aware instant at or after the claim version's received_at and at or before current_time. On success, create an ACTIVE ItemAssessment, derive current_actual_value_usd, append its ID to the ClaimFile and return it. Invalid or ineligible input is refused without writes.",
+      "behavior": "Preconditions: the claim version exists and is current; its status is not WITHDRAWN; it has no settlement; item_id is one of that claim version's line items; no ACTIVE assessment exists for that claim_id plus claim_version plus item_id; assessment_type is REPAIR_ESTIMATE, REPLACEMENT_QUOTE, TOTAL_LOSS or NO_DAMAGE; REPAIR_ESTIMATE requires repair_cost_usd; REPLACEMENT_QUOTE and TOTAL_LOSS require replacement_cost_usd; BASIC replacement or total loss requires depreciation_factor as a remaining-value fraction 0-1, not depreciation rate, with 0 meaning zero retained value, 1 full retained value and 0.3 30% retained value; FULL_VALUE and repair or no-damage require depreciation_factor null; evidence_reference is non-empty except NO_DAMAGE may use an empty string; item_description is non-empty; assessed_at is a timezone-aware instant at or after the claim version's received_at and at or before current_time. On success, create an ACTIVE ItemAssessment, derive current_actual_value_usd, append its ID to the ClaimFile and return it. Invalid or ineligible input is refused without writes.",
       "writes": true,
       "parameters": [
         {
@@ -1242,7 +1242,7 @@
         },
         {
           "type": "number",
-          "description": "Decimal 0-1; required for BASIC replacement or total loss and null under FULL_VALUE, repair or no damage.",
+          "description": "Remaining-value fraction 0-1, not depreciation rate. 0 means zero retained value, 1 means full retained value, and 0.3 means 30% retained value. BASIC replacement or total loss uses floor(replacement_cost_usd * depreciation_factor). Required for BASIC replacement or total loss and null under FULL_VALUE, repair or no damage.",
           "nullable": true,
           "name": "depreciation_factor",
           "required": false
