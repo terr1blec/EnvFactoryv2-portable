@@ -14,6 +14,8 @@ import re
 import sys
 import unicodedata
 
+from src.analysis.query_writing import METHOD as WRITING_METHOD, WRITING_DIMENSIONS, WRITING_LABELS, writing_features
+
 
 REQUIRED_INPUTS = [
     "tasks/ (or task/): run.json, status.json, plan.json, lifecycle.json and all phase artifacts",
@@ -97,6 +99,8 @@ class PhaseObservation:
     assessment: dict = field(default_factory=lambda: unknown("No assessment review persisted"))
     skip_reason: dict = field(default_factory=lambda: unknown("No skipped-phase reason persisted"))
     repair_count: dict = field(default_factory=lambda: unknown("No exhaustive repair counter; lineage markers cover binding repair only"))
+    writing_style: dict = field(default_factory=lambda: {key: unknown("No writing quota label persisted") for key in WRITING_DIMENSIONS})
+    writing_features: dict = field(default_factory=lambda: unknown("No committed query text"))
     goal_kind: dict = field(default_factory=lambda: unknown("No goal kind persisted"))
     goal_dependencies: dict = field(default_factory=lambda: unknown("No goal dependencies persisted"))
     goal_dependencies_used: dict = field(default_factory=lambda: unknown("Need declared goal dependencies and a saved executed-reference check"))
@@ -206,6 +210,16 @@ def judge_observations(construction):
         result["evidence"] = record.get("evidence") or record.get("feedback") or record.get("findings") or []
         results[name] = result
     return results
+
+
+def read_writing_metadata(phase, record, construction=None):
+    labels = record.get("writing_style") if "writing_style" in record else obj(construction).get("writing_style")
+    for key in WRITING_DIMENSIONS:
+        value = obj(labels).get(key)
+        if isinstance(value, str) and value in WRITING_LABELS[key]:
+            phase.writing_style[key] = known(value, "Assigned quota label, not independently classified writing")
+        elif key in obj(labels):
+            phase.writing_style[key] = unknown("Unsupported writing quota label")
 
 
 def read_goal_metadata(phase, record, dependency_use=None):
@@ -319,6 +333,9 @@ def normalize_phase(reader, folder, lifecycle_id, phase_id, plan_phase, turn=Non
     if isinstance(plan_phase.get("skip_reason"), str) and plan_phase["skip_reason"]:
         phase.skip_reason = known(plan_phase["skip_reason"])
     read_goal_metadata(phase, plan_phase, construction.get("goal_dependency_use"))
+    read_writing_metadata(phase, plan_phase, construction)
+    if text["status"] == "known":
+        phase.writing_features = known(writing_features(text["value"]), "Deterministic lexical observations of saved query text")
     return phase
 
 
@@ -389,6 +406,7 @@ def normalize_lifecycle(reader, path, data, plan, run, *, bundle):
                     unknown("No committed reference"), judge_observations({}), unknown("No committed grader"), "", unknown("No committed request"),
                     skip_reason=known(record["skip_reason"]) if isinstance(record.get("skip_reason"), str) and record["skip_reason"] else unknown("No skipped-phase reason persisted")))
                 read_goal_metadata(phases[-1], record)
+                read_writing_metadata(phases[-1], record)
     outcome = data.get("outcome")
     return LifecycleObservation(str(path), identity, "task_bundle" if bundle else "legacy_nested_json",
         known(outcome) if isinstance(outcome, str) else unknown("No lifecycle outcome"), ecosystem_observation(data, run),
@@ -406,6 +424,33 @@ def distribution(values, *, unknown_count=0):
 def observation_distribution(observations):
     return distribution([x["value"] for x in observations if x["status"] == "known"],
                         unknown_count=sum(x["status"] != "known" for x in observations))
+
+
+def query_writing_report(phases, committed):
+    labels = {
+        cohort: {key: observation_distribution([p.writing_style[key] for p in rows]) for key in WRITING_DIMENSIONS}
+        for cohort, rows in (("planned", phases), ("committed", committed))
+    }
+    values = [p.writing_features["value"] for p in committed if p.writing_features["status"] == "known"]
+    flattened = [{key + "." + term: count for key in ("negation_terms", "protection_terms") for term, count in value[key].items()} |
+                 {key: item for key, item in value.items() if key not in {"negation_terms", "protection_terms"}} for value in values]
+    template = writing_features("")
+    keys = sorted([key for key in template if not isinstance(template[key], dict)] +
+                  [key + "." + term for key in ("negation_terms", "protection_terms") for term in template[key]])
+    features = {}
+    for key in keys:
+        observed = [row[key] for row in flattened]
+        metric = distribution(observed, unknown_count=len(committed) - len(values))
+        if observed and all(numeric(value) for value in observed):
+            ordered = sorted(observed)
+            middle = len(ordered) // 2
+            metric["numeric_summary"] = {
+                "min": ordered[0], "median": (ordered[middle] + ordered[(len(ordered) - 1) // 2]) / 2,
+                "p90": ordered[math.ceil(0.9 * len(ordered)) - 1], "max": ordered[-1], "sum": sum(ordered),
+            }
+        features[key] = metric
+    return {"method": WRITING_METHOD, "labels": labels, "features_committed": features,
+            "committed_queries_observed": len(values), "committed_queries_unknown": len(committed) - len(values)}
 
 
 def boolean_counts(observations):
@@ -987,6 +1032,7 @@ def build_report(task_roots=(), *, export_paths=(), log_roots=(), environment_co
                     "discarded_candidates_without_rejection_reason": sum(p.discarded_candidates for p in committed) + sum(x["candidates"] for x in rejected) - len(candidate_rejections),
                     "observed_binding_repair_candidates": sum(len(p.repair_lineage) for p in committed) + sum(len(x["repair_lineage"]) for x in rejected),
                     "repairs": unknown("Binding repair lineage is counted separately. Propose output, transport and Design repair counts are not exhaustively persisted")},
+        "query_writing": query_writing_report(phases, committed),
         "tool_coverage": coverage, "cost_and_speed": usage, "exports": exports,
         "batches": batch_rows, "lifecycles": [asdict(x) for x in lifecycles],
         "input_issues": sorted(reader.issues, key=lambda x: (x["path"], x["reason"]))}
@@ -1035,6 +1081,16 @@ def render_markdown(report):
     for lifecycle in report["lifecycles"]:
         for phase in lifecycle["phases"]:
             lines.append("| " + " | ".join(escape(x) for x in [lifecycle["lifecycle_id"] or lifecycle["source"], phase["phase_id"] + " / " + str(phase["folder_phase"]), display(phase["planned_systems"]), display(phase["actual_systems"]), display(phase["reference_calls"]) + " / " + display(phase["reference_steps"]), display(phase["valid_task"]), display(phase["qualified_grader"])]) + " |")
+    writing = report["query_writing"]
+    lines += ["", "## Query writing", "", "Assigned quota labels are not observed writing styles. Missing historical labels remain unknown. Features use committed query text only.", "", "### Assigned writing quotas", "", "| Cohort | Dimension | Counts | Unknown |", "|---|---|---|---:|"]
+    for cohort, dimensions in writing["labels"].items():
+        for key, metric in dimensions.items():
+            lines.append(f"| {cohort} | {key} | {escape(canonical(metric['counts']))} | {metric['unknown']} |")
+    lines += ["", "### Committed query features", "", "Numeric summaries use nearest-rank p90 and the ordinary median. Full frequency distributions and per-query features are retained in JSON.", "", "| Feature | Counts or numeric summary | Unknown |", "|---|---|---:|"]
+    for key, metric in writing["features_committed"].items():
+        lines.append(f"| {escape(key)} | {escape(canonical(metric.get('numeric_summary', metric['counts'])))} | {metric['unknown']} |")
+    lines += ["", "### Feature method", ""]
+    lines += [f"- {key}: {escape(value)}" for key, value in writing["method"].items()]
     lines += ["", "## Goal dependency use", "", "Planner labels and recorded reference coverage do not prove semantic necessity.", "", "| Goal kind | Used | Missing | Unknown |", "|---|---:|---:|---:|"]
     for kind, counts in report["quality"]["goal_dependencies_used_by_kind"].items():
         lines.append(f"| {escape(kind)} | {counts['yes']} | {counts['no']} | {counts['unknown']} |")
