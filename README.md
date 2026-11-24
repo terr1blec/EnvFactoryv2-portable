@@ -151,7 +151,17 @@ offline requalification, not retagging. Pass `--source_exclusions_path` with a s
 quarantine report to exclude its `sources[].grade_fcn_sha256` without modifying saved tasks.
 The row's metadata retains qualification/input/source identities and its curation decision.
 Rows expose `metadata.grade_trustworthy: true`. `manifest.json` records excluded
-phases and their reasons. Overlapping roots, lifecycle files, phase folders, and
+phases with their stable `reason` strings and structured `diagnostic` objects.
+New qualifications declare `construction.evidence_protocol_version: 1`; this
+version describes the evidence digest, independently of the tool schema exporter
+and qualification policy versions. RL metadata retains the declared version next
+to its qualification receipt. An absent marker retains legacy receipt checks.
+A legacy evidence mismatch has category `legacy_evidence_mismatch` and unknown
+cause because its original digest protocol is undeclared. A mismatch under a
+supported explicit protocol has category `evidence_content_drift`. Unknown protocol
+versions and incompatible receipt encodings are rejected separately. Missing frozen
+files fail the export with a `missing_file` diagnostic; no rows are silently admitted
+or receipts repaired. Overlapping roots, lifecycle files, phase folders, and
 their file/symlink aliases do not duplicate rows. A standalone phase exports only
 its own row while retaining earlier committed references as frozen history; a
 whole-lifecycle input supersedes overlapping phase inputs. An explicit held-out
