@@ -754,3 +754,34 @@ reference's replay. So were new business rules: they change outcomes of old traj
   the critique sees the newest three on the same baseline source (`earlier_rejections`), and the
   revise agent sees those of the same action and overlapping tools/bindings first. The same reader
   counts the decomposition failure cap.
+
+## Refresh documentation evidence without models
+
+Use `scripts/gen/refresh_documentation.py` only for documentation changes to a
+published environment. Select the Git revision whose assets, registry, and manifest
+match the current publication evidence. Specify the environment's behavior test file.
+The command runs those tests with the active Python interpreter before any write.
+
+```bash
+python scripts/gen/refresh_documentation.py BadgerClaims \
+  --baseline <published-revision> --tests tests/test_badgerclaims.py
+# Apply the same checks and write metadata only after they pass:
+python scripts/gen/refresh_documentation.py BadgerClaims \
+  --baseline <published-revision> --tests tests/test_badgerclaims.py --write
+```
+
+The default is a dry run. Executable Python AST must match after removal of actual
+docstrings and comments. String constants, annotations, field metadata, and arbitrary
+string expressions remain executable AST and cannot change. Sketch edits are limited
+to existing environment descriptions, entity field descriptions, tool goals and
+behavior prose, and parameter descriptions. Identifiers, types, defaults, and output
+examples cannot change. Research code examples must remain unchanged.
+
+A successful write updates the registry source hash and manifest asset hashes through
+the existing recoverable library transaction. It appends a `documentation-revision`
+receipt under the environment's `documentation_revisions` in the manifest. The
+receipt records the baseline revision, old and new asset hashes, changed paths,
+normalized AST hashes, actual test command and output, and UTC timestamps. It is
+not a new admission or Judge approval. The original Judge bytes remain unchanged
+and are labelled as historical evidence. Failed checks, stale metadata, and
+concurrent asset edits refuse the refresh without updating publication metadata.

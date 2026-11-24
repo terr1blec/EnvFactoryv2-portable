@@ -151,12 +151,7 @@ class ItemAssessment(BaseModel):
     ]
     repair_cost_usd: Optional[int] = Field(default=None, ge=0)
     replacement_cost_usd: Optional[int] = Field(default=None, ge=0)
-    depreciation_factor: Optional[float] = Field(
-        default=None, ge=0, le=1,
-        description="Remaining-value fraction, not depreciation rate: 0 means zero retained value, "
-        "1 means full retained value, and 0.3 means 30% retained value. Required for BASIC "
-        "replacement or total loss; null for FULL_VALUE, repair or no damage.",
-    )
+    depreciation_factor: Optional[float] = Field(default=None, ge=0, le=1)
     current_actual_value_usd: int = Field(ge=0)
     evidence_reference: str
     assessed_at: str
