@@ -11,7 +11,9 @@ from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import json_error_context, loads_lenient, parse_structured_output
 from src.gen.query_gen.query import Attempt, Task, render_ladder, render_turns
 from src.gen.lifecycle.runtime import render_materialized_boundary
-from src.gen.query_gen.prompts import PROPOSE_CONTEXT_USER_PROMPT, PROPOSE_START_PLAN, PROPOSE_USER_PROMPT
+from src.gen.query_gen.prompts import (
+    PROPOSE_CONTEXT_USER_PROMPT, PROPOSE_RETRY_CONTEXT, PROPOSE_START_PLAN, PROPOSE_USER_PROMPT,
+)
 
 from .execute import run_public_tool_loop
 
@@ -41,6 +43,7 @@ async def propose(
     *,
     sub_id: str,
     feedback: str = "",
+    blocked_routes: str = "",
     start_plan: str = "",
     preserved_evidence: dict | None = None,
 ) -> dict:
@@ -58,6 +61,8 @@ async def propose(
         ),
         max_plan_calls=gen.config.max_plan_calls,
     )
+    if blocked_routes:
+        prompt += PROPOSE_RETRY_CONTEXT.format(blocked_routes=blocked_routes)
     reset_note = (
         "The disposable world was reset to the opening state for this retry: earlier writes "
         "no longer exist. Previously observed opening-state facts remain usable. Recheck only "
