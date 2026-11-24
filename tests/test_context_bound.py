@@ -97,6 +97,17 @@ def test_a_prompt_with_room_left_still_shrinks_the_completion(monkeypatch, kind,
 
 
 @both_stream_modes
+def test_a_dedicated_overflow_cannot_retry_with_a_larger_budget(monkeypatch, stream):
+    error = _overflow(100000, litellm.ContextWindowExceededError)
+    budgets = _serve(monkeypatch, error, 99)
+    with pytest.raises(ContextOverflowError) as caught:
+        _request(ModelSettings(max_tokens=4096), stream)
+    assert caught.value.__cause__ is error
+    assert provider_failure_kind(caught.value) == ""
+    assert budgets == [4096]
+
+
+@both_stream_modes
 def test_the_shrunk_completion_is_retried_only_once(monkeypatch, stream):
     budgets = _serve(monkeypatch, _overflow(100000), 99)
     with pytest.raises(ContextOverflowError) as caught:
