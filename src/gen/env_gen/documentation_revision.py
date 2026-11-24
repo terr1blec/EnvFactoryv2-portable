@@ -1,8 +1,9 @@
 """Offline documentation refresh. No Judge is run or rewritten.
 
-Only Python docstrings/comments, curated sketch prose, and research prose may
-change. Run this file through scripts/gen/refresh_documentation.py to avoid
-importing the model-backed generation package.
+Python docstrings/comments, curated sketch prose, and research prose may change.
+The fixed BadgerClaims BASIC_BASIS reference-copy exception is recorded separately.
+Run this file through scripts/gen/refresh_documentation.py to avoid importing the
+model-backed generation package.
 """
 from __future__ import annotations
 
@@ -44,7 +45,10 @@ def inside(root: Path, relative: str) -> Path:
 
 
 def normalized_ast(source: bytes) -> bytes:
-    tree = ast.parse(source)
+    return _normalized_tree(ast.parse(source))
+
+
+def _normalized_tree(tree: ast.Module) -> bytes:
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             if (node.body and isinstance(node.body[0], ast.Expr)
@@ -60,6 +64,36 @@ def normalized_ast(source: bytes) -> bytes:
         return [type(value).__name__, repr(value)]
 
     return encoded(structural(tree))
+
+
+def _basic_reference_ast(source: bytes) -> tuple[str, bytes]:
+    tree = ast.parse(source)
+    assignments = [node for node in tree.body if isinstance(node, ast.Assign)
+                   and any(isinstance(target, ast.Name) and target.id == "BASIC_BASIS"
+                           for target in node.targets)]
+    if (len(assignments) != 1 or len(assignments[0].targets) != 1
+            or not isinstance(assignments[0].value, ast.Constant)
+            or type(assignments[0].value.value) is not str):
+        raise ValueError("Executable source AST changed outside BASIC_BASIS string literal")
+    literal = assignments[0].value.value
+    assignments[0].value = ast.Constant(value="<BadgerClaims BASIC_BASIS reference copy>")
+    return literal, _normalized_tree(tree)
+
+
+def _basic_reference_sketch(sketch: dict, literal: str) -> dict:
+    result = deepcopy(sketch)
+    tools = [tool for tool in result.get("tools", []) if tool.get("name") == "get_reference_data"]
+    if len(tools) != 1:
+        raise ValueError("Sketch contract requires one get_reference_data example")
+    outputs = [output for output in tools[0].get("outputs", []) if output.get("label") == "success"]
+    if len(outputs) != 1:
+        raise ValueError("Sketch contract requires one successful reference example")
+    rows = [row for row in outputs[0].get("return", {}).get("coverage_tiers", [])
+            if row.get("valuation_coverage") == "BASIC"]
+    if len(rows) != 1 or rows[0].get("valuation_basis") != literal:
+        raise ValueError("Sketch contract BASIC example must match its BASIC_BASIS literal")
+    rows[0]["valuation_basis"] = "<BadgerClaims BASIC_BASIS reference copy>"
+    return result
 
 
 def sketch_contract(sketch: dict) -> bytes:
@@ -156,9 +190,28 @@ def refresh_documentation(repo: Path, name: str, baseline: str, *,
     if current["judges"] != old["judges"]:
         raise ValueError("Judge bytes changed; documentation refresh refused")
     old_ast, new_ast = normalized_ast(old["tools"]), normalized_ast(current["tools"])
+    reference_copy_changes = []
+    masked_ast = None
+    old_sketch, new_sketch = json.loads(old["sketches"]), json.loads(current["sketches"])
     if old_ast != new_ast:
-        raise ValueError("Executable source AST changed; documentation refresh refused")
-    if sketch_contract(json.loads(old["sketches"])) != sketch_contract(json.loads(current["sketches"])):
+        if (name != "BadgerClaims" or asset_paths["tools"] != "envs_new/tools/BadgerClaims.py"
+                or asset_paths["sketches"] != "envs_new/sketches/BadgerClaims.json"):
+            raise ValueError("Executable source AST changed; documentation refresh refused")
+        old_literal, old_masked = _basic_reference_ast(old["tools"])
+        new_literal, new_masked = _basic_reference_ast(current["tools"])
+        if old_literal == new_literal or old_masked != new_masked:
+            raise ValueError("Executable source AST changed outside BASIC_BASIS string literal")
+        reference_copy_changes.append({
+            "label": "参考文案变更（会出现在工具返回中）", "type": "reference-copy",
+            "path": asset_paths["tools"], "constant": "BASIC_BASIS",
+            "old": old_literal, "new": new_literal,
+            "returned_by": ["badgerclaims_get_reference_data", "badgerclaims_preview_claim_settlement"],
+        })
+        masked_ast = {"algorithm": "typed-python-ast-without-actual-docstrings-mask-BadgerClaims-BASIC_BASIS-v1",
+                      "old_sha256": digest(old_masked), "new_sha256": digest(new_masked), "equal": True}
+        old_sketch = _basic_reference_sketch(old_sketch, old_literal)
+        new_sketch = _basic_reference_sketch(new_sketch, new_literal)
+    if sketch_contract(old_sketch) != sketch_contract(new_sketch):
         raise ValueError("Sketch contract changed outside curated descriptive fields")
     if research_contract(old["research"]) != research_contract(current["research"]):
         raise ValueError("Research executable examples changed")
@@ -183,17 +236,26 @@ def refresh_documentation(repo: Path, name: str, baseline: str, *,
                 "test_file": test_relative, "test_sha256": digest(test_bytes)}
     if result.returncode:
         raise ValueError("Behavior tests failed; nothing written\n" + behavior["output"])
-    receipt = {"kind": "documentation-revision", "timestamp": datetime.now(timezone.utc).isoformat(),
+    receipt = {"kind": "documentation-and-reference-copy-revision" if reference_copy_changes else "documentation-revision",
+               "timestamp": datetime.now(timezone.utc).isoformat(),
                "baseline_revision": revision, "changed_files": changed,
                "old_hashes": {asset_paths[kind]: digest(old[kind]) for kind in ASSETS},
                "new_hashes": {asset_paths[kind]: digest(current[kind]) for kind in ASSETS},
                "baseline_registry_sha256": digest(old_registry_bytes),
                "baseline_manifest_sha256": digest(old_manifest_bytes),
                "normalized_ast": {"algorithm": "typed-python-ast-without-actual-docstrings-v1",
-                                  "old_sha256": digest(old_ast), "new_sha256": digest(new_ast), "equal": True},
+                                  "old_sha256": digest(old_ast), "new_sha256": digest(new_ast), "equal": old_ast == new_ast},
+               "reference_copy_changes": reference_copy_changes,
                "behavior_tests": behavior,
+               "historical_execution_evidence": {
+                   "counts": {key: publication[key] for key in ("native_scenarios", "replayed_public_calls")
+                              if key in publication},
+                   "replayed": False,
+                   "note": "Existing manifest execution counts are historical, not fresh current-source native replay evidence."},
                "judge": {"rejudged": False, "preserved_sha256": digest(old["judges"]),
                          "note": "Original Judge bytes retained as historical evidence; this revision was not rejudged."}}
+    if masked_ast is not None:
+        receipt["masked_normalized_ast"] = masked_ast
     publication.setdefault("documentation_revisions", []).append(receipt)
     publication["source_sha256"] = digest(current["tools"])
     for kind in ASSETS:

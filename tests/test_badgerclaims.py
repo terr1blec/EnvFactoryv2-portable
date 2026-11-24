@@ -53,6 +53,17 @@ def import_claim(claims, coverage):
     )
 
 
+def test_remaining_value_basis_is_exposed_by_reference_and_preview(claims):
+    reference = claims("get_reference_data")
+    basis = next(row["valuation_basis"] for row in reference["coverage_tiers"]
+                 if row["valuation_coverage"] == "BASIC")
+    assert "remaining-value fraction" in basis
+    assert "not the depreciation rate" in basis
+    import_claim(claims, "BASIC")
+    preview = claims("preview_claim_settlement", claim_id="CLM-2026-0142", claim_version=1)
+    assert preview["coverage_basis"] == basis
+
+
 @pytest.mark.parametrize("assessment_type,method", [
     ("REPLACEMENT_QUOTE", "REPLACE"),
     ("TOTAL_LOSS", "CASH"),

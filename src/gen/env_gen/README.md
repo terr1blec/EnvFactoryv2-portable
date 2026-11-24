@@ -757,8 +757,8 @@ reference's replay. So were new business rules: they change outcomes of old traj
 
 ## Refresh documentation evidence without models
 
-Use `scripts/gen/refresh_documentation.py` only for documentation changes to a
-published environment. Select the Git revision whose assets, registry, and manifest
+Use `scripts/gen/refresh_documentation.py` for documentation changes to a
+published environment, with one explicit returned-reference-text exception below. Select the Git revision whose assets, registry, and manifest
 match the current publication evidence. Specify the environment's behavior test file.
 The command runs those tests with the active Python interpreter before any write.
 
@@ -777,11 +777,28 @@ to existing environment descriptions, entity field descriptions, tool goals and
 behavior prose, and parameter descriptions. Identifiers, types, defaults, and output
 examples cannot change. Research code examples must remain unchanged.
 
+The only executable exception is the single string literal assigned to
+`BASIC_BASIS` in `envs_new/tools/BadgerClaims.py`. Its matching BASIC
+`get_reference_data` output example may change to the same new text. All other
+executable AST and example values must match. Before using this exception, search
+graders, frozen task fixtures, tests, and saved Judge evidence for comparisons that
+depend on the previous text. Stop if a dependency exists.
+
+This exception emits a `documentation-and-reference-copy-revision` receipt rather
+than a documentation-only receipt. Its `reference_copy_changes` item is labelled
+`参考文案变更（会出现在工具返回中）` and records the old and new values and the
+returning tools. Raw normalized AST hashes remain distinct. Separate masked AST
+hashes prove equivalence after excluding only that literal. No other constant or
+field metadata is exempted.
+
 A successful write updates the registry source hash and manifest asset hashes through
-the existing recoverable library transaction. It appends a `documentation-revision`
-receipt under the environment's `documentation_revisions` in the manifest. The
+the existing recoverable library transaction. It appends a revision receipt under
+the environment's `documentation_revisions` in the manifest. Pure documentation
+changes use `documentation-revision`. The
 receipt records the baseline revision, old and new asset hashes, changed paths,
 normalized AST hashes, actual test command and output, and UTC timestamps. It is
 not a new admission or Judge approval. The original Judge bytes remain unchanged
-and are labelled as historical evidence. Failed checks, stale metadata, and
+and are labelled as historical evidence. Existing native-scenario and public-call
+counts are explicitly retained as historical, not newly replayed evidence.
+Failed checks, stale metadata, and
 concurrent asset edits refuse the refresh without updating publication metadata.

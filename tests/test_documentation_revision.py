@@ -233,3 +233,215 @@ def test_transaction_rolls_back_both_metadata_files(published, monkeypatch):
 def test_actual_docstrings_only_and_typed_ast_constants():
     assert revision.normalized_ast(b'"""old"""\nclass C:\n "old"\n async def f(self):\n  "old"\n  return 1\n') == revision.normalized_ast(b'"""new"""\nclass C:\n "new"\n async def f(self):\n  "new"\n  return 1\n')
     assert revision.normalized_ast(b'x = 1') != revision.normalized_ast(b'x = True')
+
+
+@pytest.fixture
+def badger_published(published):
+    root, _, paths, put = published
+    manifest = json.loads((root / "envs_new/publication_manifest.json").read_bytes())
+    registry = json.loads((root / "configs/environment_config.json").read_bytes())
+    publication = manifest["environments"].pop("Demo")
+    publication["replayed_public_calls"] = 124
+    entry = registry.pop("Demo")
+    for kind, extension in (("tools", "py"), ("sketches", "json")):
+        paths[kind] = f"envs_new/{kind}/BadgerClaims.{extension}"
+        data = subprocess.run(["git", "-C", str(ROOT), "show", f"HEAD:{paths[kind]}"],
+                              check=True, capture_output=True).stdout
+        put(paths[kind], data)
+        publication["assets"][kind] = {"path": paths[kind], "sha256": revision.digest(data)}
+    publication["source_sha256"] = publication["assets"]["tools"]["sha256"]
+    entry.update(path=paths["tools"], code_sha256=publication["source_sha256"])
+    manifest["environments"]["BadgerClaims"] = publication
+    registry["BadgerClaims"] = entry
+    put("envs_new/publication_manifest.json", manifest)
+    put("configs/environment_config.json", registry)
+    subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c",
+                    "user.email=fixture@example.invalid", "commit", "-qm", "real BadgerClaims baseline"],
+                   check=True, capture_output=True)
+    return root, "HEAD", paths, put
+
+
+def badger_refresh(published, **kwargs):
+    root, baseline, _, _ = published
+    return revision.refresh_documentation(root, "BadgerClaims", baseline,
+                                          tests="tests/test_behavior.py", **kwargs)
+
+
+def reference_edit(published):
+    root, _, paths, put = published
+    source = (root / paths["tools"]).read_bytes()
+    old_literal, _ = revision._basic_reference_ast(source)
+    new_literal = old_literal + " Remaining value is not depreciation rate."
+    import ast
+    tree = ast.parse(source)
+    node = next(node for node in tree.body if isinstance(node, ast.Assign)
+                and any(isinstance(target, ast.Name) and target.id == "BASIC_BASIS" for target in node.targets))
+    lines = source.decode().splitlines(keepends=True)
+    lines[node.lineno - 1:node.end_lineno] = ["BASIC_BASIS = " + repr(new_literal) + "\n"]
+    put(paths["tools"], "".join(lines).encode())
+    sketch = json.loads((root / paths["sketches"]).read_bytes())
+    tool = next(tool for tool in sketch["tools"] if tool["name"] == "get_reference_data")
+    row = next(row for row in tool["outputs"][0]["return"]["coverage_tiers"] if row["valuation_coverage"] == "BASIC")
+    assert row["valuation_basis"] == old_literal
+    row["valuation_basis"] = new_literal
+    put(paths["sketches"], sketch)
+    return old_literal, new_literal
+
+
+def test_badger_reference_copy_complete_receipt(badger_published):
+    root, _, paths, _ = badger_published
+    old_source = (root / paths["tools"]).read_bytes()
+    judge = (root / paths["judges"]).read_bytes()
+    old, new = reference_edit(badger_published)
+    result = badger_refresh(badger_published, write=True)
+    receipt = result["receipt"]
+    assert receipt["kind"] == "documentation-and-reference-copy-revision"
+    assert receipt["reference_copy_changes"] == [{
+        "label": "参考文案变更（会出现在工具返回中）", "type": "reference-copy",
+        "path": paths["tools"], "constant": "BASIC_BASIS", "old": old, "new": new,
+        "returned_by": ["badgerclaims_get_reference_data", "badgerclaims_preview_claim_settlement"]}]
+    raw = receipt["normalized_ast"]
+    assert raw["equal"] is False
+    assert raw["old_sha256"] == revision.digest(revision.normalized_ast(old_source))
+    assert raw["new_sha256"] == revision.digest(revision.normalized_ast((root / paths["tools"]).read_bytes()))
+    assert raw["old_sha256"] != raw["new_sha256"]
+    masked = receipt["masked_normalized_ast"]
+    assert masked["equal"] is True
+    assert masked["old_sha256"] == masked["new_sha256"] == revision.digest(revision._basic_reference_ast(old_source)[1])
+    assert masked["old_sha256"] != raw["old_sha256"]
+    assert receipt["behavior_tests"]["returncode"] == 0
+    assert "1 passed" in receipt["behavior_tests"]["output"]
+    assert receipt["judge"]["rejudged"] is False
+    assert receipt["judge"]["preserved_sha256"] == revision.digest(judge)
+    assert (root / paths["judges"]).read_bytes() == judge
+    saved = json.loads((root / "envs_new/publication_manifest.json").read_bytes())
+    assert saved["environments"]["BadgerClaims"]["documentation_revisions"][-1] == receipt
+    assert list(saved) == ["canonical_environment_registry", "other", "environments"]
+    history = receipt["historical_execution_evidence"]
+    assert history["counts"] == {"native_scenarios": 1, "replayed_public_calls": 124}
+    assert history["replayed"] is False
+    assert "not fresh current-source native replay evidence" in history["note"]
+    assert saved["environments"]["BadgerClaims"]["native_scenarios"] == 1
+    assert saved["environments"]["BadgerClaims"]["replayed_public_calls"] == 124
+
+
+@pytest.mark.parametrize("change", ["other_constant", "same_name_elsewhere", "expression", "fstring",
+                                    "field_metadata", "duplicate", "annotated", "multiple_targets"])
+def test_badger_executable_refusals(badger_published, change):
+    root, _, paths, put = badger_published
+    _, new = reference_edit(badger_published)
+    source = (root / paths["tools"]).read_text()
+    if change == "other_constant":
+        source = source.replace('OPENING_TIME = "2026-06-15T13:00:00+00:00"', 'OPENING_TIME = "changed"')
+    elif change == "same_name_elsewhere":
+        source += '\ndef unrelated():\n    BASIC_BASIS = "changed"\n'
+    elif change == "expression":
+        source = source.replace("BASIC_BASIS = " + repr(new), "BASIC_BASIS = " + repr(new) + ' + ""')
+    elif change == "fstring":
+        source = source.replace("BASIC_BASIS = " + repr(new), "BASIC_BASIS = f" + repr(new))
+    elif change == "field_metadata":
+        assert 'description="' in source
+        source = source.replace('description="', 'description="changed ', 1)
+    elif change == "duplicate":
+        source += '\nBASIC_BASIS = "duplicate"\n'
+    elif change == "annotated":
+        source = source.replace("BASIC_BASIS = " + repr(new), "BASIC_BASIS: str = " + repr(new))
+    else:
+        source = source.replace("BASIC_BASIS = " + repr(new), "BASIC_BASIS = OTHER = " + repr(new))
+    put(paths["tools"], source.encode())
+    with pytest.raises(ValueError, match="Executable source AST"):
+        badger_refresh(badger_published, write=True)
+
+
+@pytest.mark.parametrize("change", ["mismatch", "other_row", "other_value", "shape", "other_tool", "duplicate_basic"])
+def test_badger_sketch_refusals(badger_published, change):
+    root, _, paths, put = badger_published
+    old, _ = reference_edit(badger_published)
+    sketch = json.loads((root / paths["sketches"]).read_bytes())
+    tool = next(tool for tool in sketch["tools"] if tool["name"] == "get_reference_data")
+    output = tool["outputs"][0]["return"]
+    row = output["coverage_tiers"][1]
+    if change == "mismatch":
+        row["valuation_basis"] = old
+    elif change == "other_row":
+        output["coverage_tiers"][0]["valuation_basis"] = "unrelated"
+    elif change == "other_value":
+        row["deductible_usd"] = 0
+    elif change == "shape":
+        row["extra"] = "not permitted"
+    elif change == "other_tool":
+        sketch["tools"][0]["outputs"][0]["return"]["extra"] = "not permitted"
+    else:
+        output["coverage_tiers"].append(dict(row))
+    put(paths["sketches"], sketch)
+    with pytest.raises(ValueError, match="Sketch contract"):
+        badger_refresh(badger_published, write=True)
+
+
+@pytest.mark.parametrize("change", ["environment", "source_path", "sketch_path"])
+def test_badger_wrong_identity_refused(badger_published, change):
+    root, _, paths, put = badger_published
+    manifest = json.loads((root / "envs_new/publication_manifest.json").read_bytes())
+    registry = json.loads((root / "configs/environment_config.json").read_bytes())
+    name = "BadgerClaims"
+    if change == "environment":
+        name = "Other"
+        manifest["environments"][name] = manifest["environments"].pop("BadgerClaims")
+        registry[name] = registry.pop("BadgerClaims")
+    else:
+        kind = "tools" if change == "source_path" else "sketches"
+        data = (root / paths[kind]).read_bytes()
+        paths[kind] = paths[kind].replace("BadgerClaims", "Other")
+        put(paths[kind], data)
+        manifest["environments"][name]["assets"][kind]["path"] = paths[kind]
+        if kind == "tools":
+            registry[name]["path"] = paths[kind]
+    put("envs_new/publication_manifest.json", manifest)
+    put("configs/environment_config.json", registry)
+    subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c",
+                    "user.email=fixture@example.invalid", "commit", "-qm", "wrong identity baseline"],
+                   check=True, capture_output=True)
+    reference_edit(badger_published)
+    with pytest.raises(ValueError, match="Executable source AST"):
+        revision.refresh_documentation(root, name, "HEAD", tests="tests/test_behavior.py", write=True)
+
+
+def test_badger_pure_documentation_stays_documentation(badger_published):
+    root, _, paths, put = badger_published
+    put(paths["tools"], (root / paths["tools"]).read_bytes() + b"\n# Reference explanation.\n")
+    receipt = badger_refresh(badger_published)["receipt"]
+    assert receipt["kind"] == "documentation-revision"
+    assert receipt["reference_copy_changes"] == []
+    assert receipt["normalized_ast"]["equal"] is True
+    assert "masked_normalized_ast" not in receipt
+
+
+
+def test_badger_mirrored_output_requires_literal_exception(badger_published):
+    root, _, paths, put = badger_published
+    original = (root / paths["tools"]).read_bytes()
+    reference_edit(badger_published)
+    put(paths["tools"], original)
+    with pytest.raises(ValueError, match="Sketch contract"):
+        badger_refresh(badger_published, write=True)
+
+
+def test_badger_old_example_must_match_old_literal(badger_published):
+    root, _, paths, put = badger_published
+    original = (root / paths["tools"]).read_bytes()
+    reference_edit(badger_published)
+    revised = (root / paths["tools"]).read_bytes()
+    put(paths["tools"], original)
+    manifest = json.loads((root / "envs_new/publication_manifest.json").read_bytes())
+    manifest["environments"]["BadgerClaims"]["assets"]["sketches"]["sha256"] = revision.digest(
+        (root / paths["sketches"]).read_bytes())
+    put("envs_new/publication_manifest.json", manifest)
+    subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c",
+                    "user.email=fixture@example.invalid", "commit", "-qm", "mismatched old example"],
+                   check=True, capture_output=True)
+    put(paths["tools"], revised)
+    with pytest.raises(ValueError, match="Sketch contract BASIC example must match"):
+        badger_refresh(badger_published, write=True)
