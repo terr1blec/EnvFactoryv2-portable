@@ -26,10 +26,10 @@ from src.gen.env_gen import (
     _without_tool_docstrings,
 )
 from src.gen.env_gen.checks import STATE_ROUND_TRIP_PREFIX
-from src.gen.env_gen.state import Verdict, validate_judge_output
+from src.gen.env_gen.state import Verdict, validate_judge_output, verdict_artifact
 import src.gen.env_gen as module
 
-from tests.test_envgen_checks import GOOD_BODY, _manager
+from tests.test_envgen_checks import BAD_BODY, GOOD_BODY, _manager
 from tests.test_envgen_default_state import _FakeContextManager, _FakeToolManager, _env_with
 
 
@@ -194,6 +194,205 @@ def test_code_replay_failure_is_unassessed_or_cancelled(tmp_path, monkeypatch, f
 
 
 
+def test_repeated_deterministic_findings_block_blanket_judge_pass(tmp_path, monkeypatch):
+    env = _generator(tmp_path)
+    env.tool_manager = _manager(tmp_path, BAD_BODY)
+    try:
+        findings = module.run_checks(env.tool_manager, "ClaimsDesk")
+        assert any(not finding.startswith(STATE_ROUND_TRIP_PREFIX) for finding in findings)
+        context = EnvGenContext(config=env.config, id="repeated-checks", env_name="ClaimsDesk", sketch={})
+        context.code_path.write_text((tmp_path / "ClaimsDesk.py").read_text())
+        env._run_stage = AsyncMock(return_value={})
+        assert asyncio.run(env._check_written_code(context)) == EnvGenState.Coding
+        assert context.check_findings == findings
+        assert asyncio.run(env._check_written_code(context)) == EnvGenState.Judging
+        assert context.check_findings == findings
+
+        env.template = SimpleNamespace(build_system=lambda *_: "audit")
+        env.judge_agent = SimpleNamespace(name="JudgeAgent")
+        env._judge_one = AsyncMock(return_value=Verdict(decision=True))
+        monkeypatch.setattr(module, "probe_judge_calls", lambda *_: [])
+        assert asyncio.run(env.judge(context)) == EnvGenState.Coding
+        assert context.verdict.decision is False
+        assert context.verdict.check_findings == findings
+    finally:
+        env.tool_manager.shutdown()
+
+
+@pytest.mark.parametrize("limit", [1, 3])
+def test_unresolved_checks_exhaust_existing_judge_budget_without_admission(tmp_path, monkeypatch, limit):
+    env = _generator(tmp_path)
+    env.tool_manager = _manager(tmp_path, BAD_BODY)
+    env.config.max_iterations = 50
+    env.config.max_judge_rounds = limit
+    env.template = SimpleNamespace(build_system=lambda *_: "audit")
+    env.judge_agent = SimpleNamespace(name="JudgeAgent")
+    env.code = env._check_written_code
+    env._judge_one = AsyncMock(side_effect=lambda *_a, **_k: Verdict(decision=True))
+    monkeypatch.setattr(module, "probe_judge_calls", lambda *_: [])
+    context = EnvGenContext(config=env.config, id="bounded", env_name="ClaimsDesk", sketch={},
+                            state=EnvGenState.Coding)
+    context.code_path.write_text((tmp_path / "ClaimsDesk.py").read_text())
+    try:
+        asyncio.run(env._drive(context))
+        assert context.judge_round == limit == env._judge_one.await_count
+        assert context.state != EnvGenState.Terminated
+        assert context.verdict.check_findings and not context.verdict.decision
+        assert all(item["status"] == "unresolved" for item in context.verdict.check_resolutions.values())
+    finally:
+        env.tool_manager.shutdown()
+
+
+@pytest.mark.parametrize("waived", [False, True])
+def test_deterministic_findings_are_fixed_by_rerun_or_explicitly_waived(tmp_path, monkeypatch, waived):
+    env = _generator(tmp_path)
+    env.tool_manager = _manager(tmp_path, BAD_BODY)
+    try:
+        context = EnvGenContext(config=env.config, id="resolution", env_name="ClaimsDesk", sketch={})
+        context.code_path.write_text((tmp_path / "ClaimsDesk.py").read_text())
+        assert asyncio.run(env._check_written_code(context)) == EnvGenState.Coding
+        findings = list(context.check_findings)
+        assert findings
+        if waived:
+            waivers = {finding: "Source review disproves this probe's assumed business precondition."
+                       for finding in findings}
+        else:
+            env.tool_manager.shutdown()
+            env.tool_manager = _manager(tmp_path, GOOD_BODY)
+            context.code_path.write_text((tmp_path / "ClaimsDesk.py").read_text())
+            assert asyncio.run(env._check_written_code(context)) == EnvGenState.Judging
+            assert context.check_findings == []
+            waivers = {}
+        env.template = SimpleNamespace(build_system=lambda *_: "audit")
+        env.judge_agent = SimpleNamespace(name="JudgeAgent")
+        env._judge_one = AsyncMock(return_value=Verdict(decision=True, check_waivers=waivers))
+        monkeypatch.setattr(module, "probe_judge_calls", lambda *_: [])
+        assert asyncio.run(env.judge(context)) == EnvGenState.Terminated
+        verdict = context.verdict
+        assert verdict.check_findings == []
+        assert verdict.check_resolutions == {
+            finding: ({"status": "waived", "reason": waivers[finding]} if waived else {"status": "fixed"})
+            for finding in findings
+        }
+        artifact = verdict_artifact(verdict)
+        assert set(artifact) == {"decision", "feedback", "checklist_items", "tool_ledger", "trajectory",
+                                 "code_hash", "default_state_hash", "check_findings"}
+        if waived:
+            assert all(finding in artifact["feedback"] and reason in artifact["feedback"]
+                       for finding, reason in waivers.items())
+            context.code_path.write_text(context.code + "\n# changed candidate\n")
+            asyncio.run(env._check_written_code(context))
+            env._judge_one = AsyncMock(return_value=Verdict(decision=True))
+            assert asyncio.run(env.judge(context)) == EnvGenState.Coding
+            assert context.verdict.check_findings == findings
+            assert all(item == {"status": "unresolved"}
+                       for item in context.verdict.check_resolutions.values())
+    finally:
+        env.tool_manager.shutdown()
+
+
+@pytest.mark.parametrize("incomplete", [False, True])
+def test_partial_waivers_never_clear_other_findings_or_new_replays(monkeypatch, incomplete):
+    env = _env_with(_FakeToolManager({"value": 1.0}))
+    env.template = SimpleNamespace(build_system=lambda *_: "audit")
+    env.judge_agent = SimpleNamespace(name="JudgeAgent")
+    env.context_manager = _FakeContextManager()
+    env._route_code_revision = lambda *_a, **_k: EnvGenState.Coding
+    env.logger = SimpleNamespace(logger=SimpleNamespace(warning=lambda *_a, **_k: None))
+    env._judge_one = AsyncMock(return_value=Verdict(
+        decision=True, check_waivers={"first": "Exact probe is a false positive because of its precondition."},
+        incomplete=incomplete,
+    ))
+    monkeypatch.setattr(module, "probe_judge_calls", lambda *_: ["new replay", "second"])
+    context = SimpleNamespace(id="partial", env_name="Office", code="candidate", sketch={},
+                              judge_round=0, guidelines=[], verdict=None, check_findings=["first", "second"])
+    assert asyncio.run(env.judge(context)) == EnvGenState.Coding
+    resolutions = context.check_resolutions
+    assert resolutions["second"] == resolutions["new replay"] == {"status": "unresolved"}
+    assert resolutions["first"]["status"] == ("unresolved" if incomplete else "waived")
+    if not incomplete:
+        assert context.verdict.check_findings == ["second", "new replay"]
+
+
+@pytest.mark.parametrize("mutates", [False, True])
+def test_producer_replay_checks_no_transfer_with_fresh_state_hashes(tmp_path, mutates):
+    body = (GOOD_BODY.replace("return self.config.claims[claim_id].model_dump()", 'return {"empty": True}')
+            if mutates else 'return {"empty": True}')
+    manager = _manager(tmp_path, body)
+    contract = {"producer": "ClaimsDesk", "produce_tool": "locate_claim", "payload_path": [],
+                "payload": {"claim_id": "clm_1"}, "no_transfer": {"empty": True}}
+    ledger = [{"tool_name": "claimsdesk_locate_claim", "arguments": {"acres": 1, "filed_on": "2025-06-01"},
+               "outcome": "success", "result": '{"empty": true}',
+               "before_state_hash": "old", "after_state_hash": "old"}]
+    try:
+        findings = module.probe_judge_calls(manager, "ClaimsDesk", manager.default_world("ClaimsDesk"),
+                                             ledger, {}, (contract,))
+        assert any("no_transfer result requires unchanged producer state" in finding
+                   for finding in findings) is mutates
+    finally:
+        manager.shutdown()
+
+
+@pytest.mark.parametrize("repair", ["unchanged", "fixed", "obsolete"])
+def test_producer_wire_finding_requires_its_actual_payload_check_on_replay(tmp_path, repair):
+    env = _generator(tmp_path)
+    env.tool_manager = _manager(tmp_path, GOOD_BODY)
+    contract = {"producer": "ClaimsDesk", "recipient": "Peer", "produce_tool": "locate_claim",
+                "payload_path": [], "payload": {"claim_id": "clm_1"}}
+    env.config.handoff_contracts = (contract,)
+    args = {"acres": 1, "filed_on": "2025-06-01"}
+    env.tool_manager.get_or_create_client("ClaimsDesk-wire-proof", {})
+    result = env.tool_manager.call_tool("ClaimsDesk-wire-proof", "claimsdesk_locate_claim", args)
+    env.tool_manager.close_client("ClaimsDesk-wire-proof")
+    ledger = [{"tool_name": "claimsdesk_locate_claim", "arguments": args,
+               "outcome": "success", "result": result}]
+    finding, = module.check_producer_output("ClaimsDesk", (contract,), ledger[0], 0)
+    context = EnvGenContext(config=env.config, id="wire-replay", env_name="ClaimsDesk", sketch={},
+                            check_replay_ledgers=[ledger],
+                            check_resolutions={finding: {"status": "unresolved"}})
+    source = (tmp_path / "ClaimsDesk.py").read_text()
+    if repair == "fixed":
+        source = source.replace("return self.config.claims[claim_id].model_dump()",
+                                'return {"claim_id": claim_id}', 1)
+    elif repair == "obsolete":
+        source = source.replace("def locate_claim(", "def file_claim(")
+    context.code_path.write_text(source)
+    try:
+        state = asyncio.run(env._check_written_code(context))
+        if repair == "fixed":
+            assert state == EnvGenState.Judging
+            assert context.check_findings == []
+            assert context.check_resolutions[finding] == {"status": "fixed"}
+        else:
+            assert state == EnvGenState.Coding
+            assert finding in context.check_findings
+            assert context.check_resolutions[finding] == {"status": "unresolved"}
+    finally:
+        env.tool_manager.shutdown()
+
+
+def test_replay_witness_survives_draft_reset_until_code_rerun_proves_fixed(tmp_path, monkeypatch):
+    env, context = _code_with_reached_state_replay(tmp_path, broken=True)
+    ledger = deepcopy(context.verdict.tool_ledger)
+    context.check_replay_ledgers = [ledger]
+    context.verdict = None
+    context.check_findings = []
+    context.check_resolutions = {"prior replay": {"status": "unresolved"}}
+    try:
+        assert asyncio.run(env._check_written_code(context)) == EnvGenState.Coding
+        replay_findings = list(context.check_findings)
+        assert any("finalize_claim" in finding for finding in replay_findings)
+        assert context.check_replay_ledgers == [ledger]
+        source = context.code_path.read_text().replace("return {\"filed_on\": row.received_at}",
+                                                       "return {\"filed_on\": row.filed_on}")
+        context.code_path.write_text(source)
+        assert asyncio.run(env._check_written_code(context)) == EnvGenState.Judging
+        assert context.check_findings == []
+        assert all(context.check_resolutions[finding] == {"status": "fixed"} for finding in replay_findings)
+    finally:
+        env.tool_manager.shutdown()
+
+
 def test_judge_cannot_clear_current_schema_findings_by_avoiding_the_boundary(monkeypatch):
     env = _env_with(_FakeToolManager({"value": 1.0}))
     env.template = SimpleNamespace(build_system=lambda *_: "audit")
@@ -213,6 +412,7 @@ def test_judge_cannot_clear_current_schema_findings_by_avoiding_the_boundary(mon
     assert context.verdict.decision is False and finding in context.verdict.check_findings
     # Code recomputes findings after a repair; resolved defects must not poison the next audit.
     context.check_findings = []
+    context.check_resolutions = {finding: {"status": "fixed"}}
     assert asyncio.run(env.judge(context)) == EnvGenState.Terminated
 
 
@@ -784,6 +984,8 @@ async def test_a_valid_draft_revision_refreshes_code_and_audit_without_new_budge
     context.code, context.code_prev = "current candidate", "previous candidate"
     context.draft_feedback, context.verdict = feedback, Verdict(feedback=feedback)
     context.check_findings, context.check_bounces = ["old finding"], 2
+    context.check_resolutions = {"old finding": {"status": "unresolved"}}
+    context.check_replay_ledgers = [[{"tool_name": "portal_read", "arguments": {}}]]
     context.iterations, context.judge_round = 5, 2
     env.context_manager.set_prompt(context.id, env.code_agent.name, "stale Code prompt")
     draft_prompts = []
@@ -804,6 +1006,8 @@ async def test_a_valid_draft_revision_refreshes_code_and_audit_without_new_budge
     assert context.sketch == revised and context.guidelines == guidelines
     assert context.verdict is None and context.code_prev == "" and context.check_findings == []
     assert context.draft_feedback == "" and context.check_bounces == 0
+    assert context.check_resolutions == {"old finding": {"status": "unresolved"}}
+    assert context.check_replay_ledgers == [[{"tool_name": "portal_read", "arguments": {}}]]
     assert context.iterations == 5 and context.judge_round == 2
     history = context.draft_revisions
     assert history[0]["original"] == {"sketch": original, "guidelines": ["Original rule."]}

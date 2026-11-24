@@ -25,7 +25,8 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticSerializationError
 
-from src.gen.evidence import wire_type_conflict
+from src.gen.evidence import handoff_payload, wire_type_conflict
+from src.utils.hashing import sha256_json
 from src.gen.env_gen.state import ADVANCE_TIME
 from src.tools.world_author import _same_json_value, changes, collection_errors
 from src.utils.parser import json_object, truncate
@@ -619,17 +620,39 @@ def default_world_coverage(manager, env: str, effects: Mapping[str, bool] | froz
     return covered
 
 
+def check_producer_output(env: str, contracts, entry: dict, index: int) -> List[str]:
+    """Validate a fresh successful producer call against its wire contract."""
+    findings = []
+    if entry.get("outcome") != "success":
+        return findings
+    for contract in contracts:
+        if contract["producer"] != env or entry["tool_name"] != f"{env.lower()}_{contract['produce_tool']}":
+            continue
+        try:
+            handoff_payload(contract, entry["result"], event=entry)
+        except (TypeError, ValueError) as exc:
+            findings.append(
+                f"Shared producer {entry['tool_name']} tool_ledger[{index}]: {exc} "
+                f"Expected payload_path {contract['payload_path']} and exactly wire keys "
+                f"{sorted(contract['payload'])}. Keep local audit detail outside the wire."
+            )
+    return findings
+
+
 def probe_judge_calls(
     manager, env: str, default_state: dict, ledger: List[Dict[str, Any]], effects: Mapping[str, bool] | frozenset = frozenset(),
+    contracts=(),
 ) -> List[str]:
     """Check every replayed write; probe a few distinct reached states per tool."""
     client_id = f"{env}-replay"
     cases, probed, refused, final = [], defaultdict(set), [], None
     invalid_states: Dict[str, str] = {}
+    producer_findings = {index: check_producer_output(env, contracts, entry, index)
+                         for index, entry in enumerate(ledger)}
     try:
         manager.close_client(client_id)
         manager.get_or_create_client(client_id, copy.deepcopy(default_state))
-        for entry in ledger:
+        for index, entry in enumerate(ledger):
             tool, args = entry.get("tool_name"), entry.get("arguments")
             args = json_object(args)
             if not isinstance(args, dict):
@@ -638,6 +661,11 @@ def probe_judge_calls(
             result = (advance_clock(manager, client_id, env, args) if tool == ADVANCE_TIME
                       else manager.call_tool(client_id, tool, args))
             after = manager.get_config(client_id)
+            if contracts and not is_tool_error(result):
+                replayed = {**entry, "result": result, "outcome": "success",
+                            "before_state_hash": sha256_json(before, strict=True),
+                            "after_state_hash": sha256_json(after, strict=True)}
+                producer_findings[index] = check_producer_output(env, contracts, replayed, index)
             changed = next(changes(before, after), None) is not None
             problem = _state_round_trip_problem(manager, env, after) if changed else None
             short = tool if tool == ADVANCE_TIME else tool.split("_", 1)[-1]
@@ -663,7 +691,8 @@ def probe_judge_calls(
                 final = snapshot
     finally:
         manager.close_client(client_id)
-    findings = _state_findings(invalid_states) + _probe(manager, env, cases, effects)
+    findings = [finding for group in producer_findings.values() for finding in group]
+    findings += _state_findings(invalid_states) + _probe(manager, env, cases, effects)
     findings += _lazy_reads(manager, env, final, ledger, effects) if final else []
     if refused:
         findings.append(
