@@ -3107,3 +3107,54 @@ def test_binding_only_proposal_checks_choices_without_reexecuting_its_reference(
     assert task.reference is reference and asdict(reference) == frozen
     choices.assert_called_once_with(result["evidence"], opening, reference.final_state, reference.trajectory)
     execute.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_declared_goal_dependency_uses_executed_reference_in_existing_repair(monkeypatch):
+    phase = Phase(id="phase", goal_kind="audit_correct",
+                  goal_dependencies={"Env": "Record evidence", "Policy": "Authoritative handling rule"})
+    context = QueryGenContext(config=None, id="goal-repair", scenarios=[Scenario(
+        start_time="2026-01-01T00:00:00", state={"Env": {}}, phases=[phase],
+    )], assistant_tools=[{"function": {"name": "Env_mark"}}])
+    context.start_turn()
+    packet = _bound_proposal()
+    gen = SimpleNamespace(propose_agent=SimpleNamespace(name="Propose"),
+        config=SimpleNamespace(max_plan_calls=3), context_manager=GenContextManager(),
+        tool_manager=SimpleNamespace(_servers={
+            "Env": {"tool_names": ["Env_mark"]}, "Policy": {"tool_names": ["read"]},
+        }))
+    prompts = []
+
+    async def loop(gen, context, agent, prompt, *, sub_id, **kwargs):
+        gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
+        prompts.append(gen.context_manager.get_prompt(context.id, sub_id))
+        return [{"role": "assistant", "tools": [{"name": "Env_mark"}, {"name": "policy_read"}]},
+                {"role": "assistant", "content": json.dumps(packet)}], {}, "assistant_final", {}
+
+    def reference(*names):
+        trajectory = []
+        for name in names:
+            trajectory.extend([{"role": "assistant", "tools": [{"name": name}]},
+                               {"role": "tool", "tools": [{"name": name, "result": "{}"}]}])
+        return Attempt(termination_reason="assistant_final", trajectory=trajectory)
+
+    choices = Mock(side_effect=[reference("Env_mark"), reference("Env_mark", "policy_read")])
+    monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
+    monkeypatch.setattr(propose_stage, "_require_disposed_choices", choices)
+    task = Task(spec=_design())
+    assert await propose_stage.propose.__wrapped__(gen, context, task, sub_id="repair") == packet
+    assert choices.call_count == len(prompts) == 2
+    assert "Policy" in prompts[1] and "declared goal dependencies" in prompts[1]
+    assert task.construction["_binding_retries_used"] == 1
+    assert task.construction["goal_dependency_use"] == {
+        "declared": ["Env", "Policy"], "used": ["Env", "Policy"], "missing": [],
+    }
+
+    choices.side_effect = None
+    choices.return_value = reference("Env_mark")
+    prompts.clear()
+    task = Task(spec=_design())
+    with pytest.raises(ModelOutputValidationError, match="Policy"):
+        await propose_stage.propose.__wrapped__(gen, context, task, sub_id="bounded")
+    assert len(prompts) == 3
+    assert task.construction["_binding_retries_used"] == 2

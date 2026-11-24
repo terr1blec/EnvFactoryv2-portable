@@ -27,6 +27,7 @@ from src.gen.env_gen.evidence import tool_refusals
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
 from src.gen.scen_gen import ScenGen, ScenGenConfig
+from src.gen.scen_gen.goals import allocate_goals, validate_goal_weights
 from src.gen.eco_gen import EcoGen, EcoGenConfig, HandoffValidationError
 from src.gen.eco_gen.registry import handoff_fingerprint, load_ecosystems
 from src.utils.provenance import config_models, recorded, run_id, run_record, terminate
@@ -66,6 +67,15 @@ def _seconds(value):
     return seconds
 
 
+def _goal_weights(value):
+    try:
+        weights = json.loads(value)
+        validate_goal_weights(weights)
+        return weights
+    except (ValueError, TypeError) as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
     result.add_argument("--num-batches", type=_positive_count, default=1)
@@ -81,6 +91,10 @@ def parser():
     result.add_argument("--environment-config", dest="environment_config_path", type=Path)
     result.add_argument("--ecosystem-config", dest="ecosystem_config_path", type=Path)
     result.add_argument("--seed", type=int)
+    result.add_argument("--goal-diversity", dest="goal_diversity_enabled", action=argparse.BooleanOptionalAction,
+                        default=None, help="Enable seeded goal quotas for opening phases; --no-goal-diversity restores unconstrained planning.")
+    result.add_argument("--goal-weights", type=_goal_weights,
+                        help="JSON object with all five goal kinds and integer weights, each 0..100, sum 1..100. Default equal 20 percent.")
     result.add_argument("--max-phases", type=int, choices=range(1, 5))
     result.add_argument("--save-folder", type=Path, default=Path("tasks"))
     result.add_argument("--evolve", action=argparse.BooleanOptionalAction, default=None,
@@ -142,6 +156,8 @@ def _scen_overrides(evo_config: EnvGenConfig, args) -> dict:
             **{field: value for field, value in (
                 ("seed", args.seed), ("max_phases", args.max_phases),
                 ("ecosystem_name", args.ecosystem_name),
+                ("goal_diversity_enabled", getattr(args, "goal_diversity_enabled", None)),
+                ("goal_weights", getattr(args, "goal_weights", None)),
             ) if value is not None}}
 
 
@@ -185,6 +201,8 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 **_scen_overrides(evo_config, args), log_folder=folder / "logs" / "ScenGen")
             if scen_config.seed is not None:
                 scen_config = replace(scen_config, seed=scen_config.seed + index)
+            if schedules := getattr(args, "_goal_schedules", None):
+                scen_config = replace(scen_config, goal_schedule=schedules[index])
             query_config = Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml",
                 environment_config_path=evo_config.environment_config_path,
                 save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen")
@@ -360,6 +378,13 @@ async def run_scengen(args) -> None:
     if probability and Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml",
                                       **_scen_overrides(evo_config, args)).ecosystem_name:
         raise ValueError("--ecosystem-probability cannot be combined with a fixed ecosystem_name.")
+    goal_config = Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml",
+                                  **_scen_overrides(evo_config, args))
+    goal_seed = goal_config.seed if goal_config.seed is not None else random.SystemRandom().randrange(2**63)
+    goals = allocate_goals(batches, goal_config.goal_weights, goal_seed, enabled=goal_config.goal_diversity_enabled)
+    args._goal_schedules = [{"enabled": goal_config.goal_diversity_enabled, "goal_kind": kind,
+        "seed": goal_seed, "index": index, "count": batches, "weights": dict(goal_config.goal_weights),
+        "policy": "opening_phase"} for index, kind in enumerate(goals)]
     # A previous process may have stopped mid-publication; restore before any library load.
     recover_pending_publication(evo_config.environment_config_path, tool_folder=evo_config.tool_folder)
     _check_registry_paths(evo_config.environment_config_path)

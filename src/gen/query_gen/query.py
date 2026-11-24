@@ -28,6 +28,8 @@ class Phase:
     skip_reason: str = ""
 
     envs: List[str] = field(default_factory=list)
+    goal_kind: Optional[Literal["audit_correct", "retrieve_explain", "conditional_decision", "plan_schedule", "create_build"]] = None
+    goal_dependencies: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -181,7 +183,7 @@ def _checkpoint_values(data: dict, model, *, nested: set[str] = frozenset()) -> 
 
 def load_phase(data: dict) -> Phase:
     """Load a Phase from a trusted checkpoint."""
-    values = _checkpoint_values(data, Phase, nested={"event"})
+    values = _checkpoint_values({"goal_kind": None, "goal_dependencies": {}, **data}, Phase, nested={"event"})
     phase = Phase(**values)
     phase.event = load_event(data["event"])
     return phase
@@ -431,4 +433,8 @@ def render_ladder(scenario: Scenario) -> str:
             now_marked = True
         else:
             lines.append(f"[future]  {item.id} | {event}")
+        if item.goal_kind is not None:
+            lines.append(f"  Supported goal kind: {item.goal_kind}. Work opportunity, not a prescribed task or answer.")
+        for env, reason in item.goal_dependencies.items():
+            lines.append(f"  Goal depends on {env}: {reason}")
     return "\n".join(lines) if lines else "No phases."

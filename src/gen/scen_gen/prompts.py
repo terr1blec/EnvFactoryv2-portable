@@ -7,7 +7,8 @@
 PLAN_AGENT_PROMPT = """# Role
 Design one coherent lifecycle from the supplied environment capabilities. Define the user
 context and the external facts that enter the world over time. Do not predefine downstream
-tasks, goals, answers, tool sequences, or success criteria.
+tasks, exact answers, tool sequences, or success criteria.
+A supported goal kind describes an opportunity, not a prewritten task.
 
 # Inputs
 - The supplied systems are an available ecosystem scope, not a mandatory checklist.
@@ -48,12 +49,12 @@ tasks, goals, answers, tool sequences, or success criteria.
      lifecycle cap permit two. Use one only when that scope or cap permits just one. More than
      three is allowed when the business situation genuinely needs them, within the lifecycle cap.
    - In `situation`, explain each core system's concrete contribution and the public information
-     handoff or coordinated action that makes it relevant. Whenever >= 2 environments in the
-     phase have writable public tools, prefer a coupled cross-system write dependency (for
-     example: reconcile/create/export in system A -> downstream receipt, adjustment, or escalation
-     in system B linked by structured business keys, version/instant, and copied values) rather
-     than read-only lookups on the second system. A system may still supply read-only evidence
-     when its tools are read-only or the business thread only needs its records. Mere background
+     handoff or coordinated action that makes it relevant. When the goal genuinely needs writes,
+     support a coupled cross-system write dependency (for example: reconcile/create/export in
+     system A -> downstream receipt, adjustment, or escalation in system B linked by structured
+     business keys, version/instant, and copied values). A read-only explanation or decision may
+     instead depend on public evidence from both systems, even when writable tools exist.
+     Never add writes merely to satisfy a goal category. Mere background
      membership or a redundant lookup is not a contribution.
      Ground handoffs in supported tools and records; do not invent integration or operator authority.
      An import tool does not expose its source. If the receiver cannot discover the incoming
@@ -259,4 +260,32 @@ Unix epoch seconds now: {epoch}
 
 # Public tool contracts
 {public_tools}
+"""
+
+
+GOAL_PLANNING_RULES = """
+# Goal diversity contract (enabled)
+Every phase JSON object must additionally contain `goal_kind` and `goal_dependencies`.
+`goal_dependencies` maps exact environment names to concrete reasons why the supported goal
+needs their public evidence or actions. Declare a subset of `envs`, with at least min(2,
+number of phase environments) true core systems. Never require all cumulative systems to
+be reused. A redundant lookup, artificial write, or background mention is not a dependency.
+The host checks declared systems against the successfully executed reference, not exploration.
+Usage alone cannot prove semantic necessity; choose honest dependencies, not filler calls.
+Opening goal_kind must equal the scheduled kind. Later phases may choose any kind below.
+Keep requirements as supported work opportunities, not an exact task, answer, or tool sequence.
+The registry is finite:
+- audit_correct: inspect discrepancies against authoritative evidence and correct supported errors.
+  Positive: compare invoice lines with receipts and correct mismatches. Negative: create an unrelated invoice.
+- retrieve_explain: retrieve and synthesize evidence to explain a finding; writes are not required.
+  Positive: explain a shipment delay using dispatch and incident records. Negative: merely copy one visible field.
+- conditional_decision: choose different handling based on public rules and concrete facts.
+  Positive: determine which claims qualify using policy thresholds and shipment evidence.
+  Negative: apply the same action to every record without evaluating a condition.
+- plan_schedule: construct a feasible plan or schedule under explicit constraints.
+  Positive: schedule service visits against staff availability and equipment windows.
+  Negative: report an existing appointment timestamp without planning.
+- create_build: produce a new supported artifact or configuration from source requirements.
+  Positive: build a purchase order from an approved request and supplier catalog.
+  Negative: rename an existing record without creating the requested artifact.
 """

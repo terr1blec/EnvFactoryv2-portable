@@ -119,6 +119,12 @@ async def propose(
                     reference = _require_disposed_choices(gen, context, proposal, sub_id, reference=task.reference)
                 else:
                     reference = _require_disposed_choices(gen, context, proposal, sub_id)
+                phases = context.current_scenario.pending_phases[:1]
+                if reference is not None and any(phase.goal_dependencies for phase in phases):
+                    from .goal_dependencies import require_goal_dependencies
+                    task.construction["goal_dependency_use"] = require_goal_dependencies(
+                        gen.tool_manager, phases, reference,
+                    )
         except ModelOutputValidationError as exc:
             # Up to two lightweight 1-step in-session repairs per candidate once tools were explored (never multiplied by @retry)
             used = int(task.construction.get("_binding_retries_used") or 0)

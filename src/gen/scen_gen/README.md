@@ -34,6 +34,70 @@ saved-task loading and resume keep their original phase scopes. The 2–3-system
 meaningful cross-system contributions are planning instructions, not proof of actual tool use.
 Measure that from the generated reference traces; this change has not yet been sampled with a model.
 
+## Goal diversity
+
+Goal diversity is enabled by default. The five kinds are `audit_correct`,
+`retrieve_explain`, `conditional_decision`, `plan_schedule`, and `create_build`.
+[Planner prompts](<prompts.py>) define each kind with positive and negative examples.
+They describe supported work opportunities, not an exact task, answer, or tool sequence.
+
+Each kind has a default weight of 20. Equal weights are a conservative neutral correction
+because there is no evidence that one kind deserves preference. They are target shares of
+scheduled opening phases, not a claim about successful tasks or later-phase distributions.
+The runner resolves the entire sequence before concurrent batches start. Largest-remainder
+integer allocation assigns exactly `num_batches` slots. A seeded shuffle breaks remainder
+ties and orders the slots. Zero-weight kinds receive no slots. Small runs need not contain
+every kind. Failed batches do not cause quota retries or replacement attempts.
+
+The scheduler accepts these options:
+
+```bash
+python scripts/gen/run_gen.py --num-batches 25 --seed 30
+python scripts/gen/run_gen.py --no-goal-diversity
+python scripts/gen/run_gen.py --goal-weights '{"audit_correct":10,"retrieve_explain":30,"conditional_decision":20,"plan_schedule":20,"create_build":20}'
+```
+
+`ScenGenConfig.goal_diversity_enabled` and `goal_weights` provide the same settings for
+programmatic callers. Weights must name all five kinds, be nonnegative integers bounded
+by 100, and sum to 1 through 100. Direct ScenGen calls use the same allocator for one slot.
+Without a seed, the scheduler samples one seed once and persists it for replay.
+
+The batch run metadata and accepted plan contain `goal_schedule` with `enabled`,
+`goal_kind`, `seed`, zero-based `index`, `count`, `weights`, and `policy`.
+The policy is `opening_phase`. The opening phase must support the assigned kind.
+Later phases may choose any registry kind so a lifecycle can change operational focus.
+No quota adds generation attempts or changes admission, grading, or call budgets.
+
+Every fresh enabled phase declares `goal_kind` and `goal_dependencies`, a mapping of
+exact environment names to concrete reasons why the goal needs their public evidence or
+actions. Dependencies must be within that phase's cumulative `envs`, with at least
+`min(2, len(envs))` true core systems. They need not include all cumulative systems.
+For example, `{"Dispatch": "departure evidence", "Incidents": "cause and impact evidence"}`
+can support a read-only explanation without an artificial write.
+The shared ladder renderer exposes these fields to task authors. Lifecycle persistence
+retains them. Old checkpoints load with `goal_kind=null` and `goal_dependencies={}`.
+Legacy schema-only planner fixtures without an assigned schedule remain supported.
+
+[Dependency validation](<../query_gen/goal_dependencies.py>) checks only the executed
+reference after existing proposal choice validation succeeds. It requires matching,
+non-error public call results from a successfully executed reference. Exploration,
+proposed-only calls, failed executions, and unused cumulative systems do not satisfy a
+declaration. Missing dependencies enter the existing lightweight proposal repair path,
+with its existing retry and call limits. Successful validation saves the exact-name
+`goal_dependency_use` receipt with `declared`, `used`, and `missing` lists.
+Tool usage does not prove semantic necessity. Authors still must avoid redundant reads,
+artificial writes, and unnecessary `$from` edges.
+
+The quality report reads saved metadata and usage receipts. It does not infer or
+reclassify goals. Absent metadata, including old and pending phases, stays unknown.
+No telemetry definitions change.
+
+Run the offline suite from the repository root with Python 3.12:
+
+```bash
+python3.12 -m pytest tests/
+```
+
 ## Ecosystem preparation
 
 Use `run_ecogen.py` to design an ecosystem and build missing members, or `bind_eco_env.py`
