@@ -143,6 +143,13 @@ def _normalize_usage(usage):
         normalized['model'], normalized['prompt_tokens'],
         usage.get('cache_hit_tokens'), normalized['completion_tokens'],
     )
+    # Telemetry-priced logs record the configured price currency; logs from before
+    # that field were priced by the built-in USD table. A cost whose currency is
+    # unknown cannot be displayed or summed, so it counts as unpriced.
+    currency = usage['currency'] if 'currency' in usage else 'USD'
+    if normalized['cost'] is None or not isinstance(currency, str) or not currency.strip():
+        normalized['cost'], currency = None, None
+    normalized['currency'] = currency.strip() if currency else None
     return normalized
 
 
@@ -287,16 +294,24 @@ _USAGE_FIELDS = (
 def _sum_usage(items):
     """Sum the token usage fields across a list of entries."""
     usage = {field: sum(item['usage'].get(field, 0) for item in items) for field in _USAGE_FIELDS}
-    costs = [item['usage'].get('cost') for item in items]
-    usage['cost'] = _sum_costs(costs)
-    usage['cost_unpriced'] = sum(1 for cost in costs if cost is None)
+    usage['costs'] = {}
+    usage['cost_unpriced'] = 0
+    for item in items:
+        cost, currency = item['usage'].get('cost'), item['usage'].get('currency')
+        if cost is None or not currency:
+            usage['cost_unpriced'] += 1
+        else:
+            usage['costs'][currency] = usage['costs'].get(currency, 0) + cost
     return usage
 
 
-def _sum_costs(costs):
-    """Sum known per-entry costs; None only when NO entry is priced."""
-    known = [c for c in costs if c is not None]
-    return sum(known) if known else None
+def _merge_costs(usages):
+    """Per-currency cost totals across already-summed usages; currencies never add together."""
+    merged = {}
+    for usage in usages:
+        for currency, amount in usage['costs'].items():
+            merged[currency] = merged.get(currency, 0) + amount
+    return merged
 
 
 def _cache_hit_rate(usage):
@@ -332,12 +347,21 @@ def build_run_outline(run_data, selected_sub_id, selected_agent, subq=''):
 
 def _with_hit_rate(usage):
     usage['cache_hit_rate'] = _cache_hit_rate(usage)
+    # A total is a single amount only within one currency; mixed currencies have none.
+    costs = usage['costs']
+    usage['currency'], usage['cost'] = next(iter(costs.items())) if len(costs) == 1 else (None, None)
     # An unpriced entry (unknown model) contributes nothing, so mark the total as a floor
     unpriced = usage.get('cost_unpriced', 0)
-    usage['cost_str'] = (
-        "N/A" if usage.get('cost') is None
-        else f"${usage['cost']:.4f}" + (f" (+{unpriced} unpriced)" if unpriced else "")
-    )
+    if not costs:
+        usage['cost_str'] = "N/A"
+        return usage
+    if len(costs) > 1:
+        amount = f"N/A (mixed {'/'.join(sorted(costs))})"
+    elif usage['currency'] == 'USD':
+        amount = f"${usage['cost']:.4f}"
+    else:
+        amount = f"{usage['cost']:.4f} {usage['currency']}"
+    usage['cost_str'] = amount + (f" (+{unpriced} unpriced)" if unpriced else "")
     return usage
 
 def build_usage_summary(run_data, selected_sub_id, selected_agent, subq=''):
@@ -364,7 +388,7 @@ def build_usage_summary(run_data, selected_sub_id, selected_agent, subq=''):
             'subs': {sub_id: _with_hit_rate(_sum_usage(items)) for sub_id, items in subs.items()},
         }
     overall = {field: sum(g['total'][field] for g in groups.values()) for field in _USAGE_FIELDS}
-    overall['cost'] = _sum_costs(g['total']['cost'] for g in groups.values())
+    overall['costs'] = _merge_costs(g['total'] for g in groups.values())
     overall['cost_unpriced'] = sum(g['total']['cost_unpriced'] for g in groups.values())
     return groups, _with_hit_rate(overall)
 
