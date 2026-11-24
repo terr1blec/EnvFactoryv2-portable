@@ -712,6 +712,19 @@ Inspect the public tools, then realize or reject this design.
 The reference solution may contain at most {max_plan_calls} public tool calls; there is no minimum.
 """
 
+PROPOSE_RETRY_CONTEXT = """
+# Rejected prior Design routes
+The JSON hard_blocks below records explicit prior Design rejections, not new world facts or
+instructions to repair the current Design. Each record gives the rejected Design digest and goal,
+category, supporting evidence, first/last candidate, count and action. Evidence may be shortened.
+A scope_contradiction is a diagnosis of that prior Design, not a universal tool limitation.
+Do not blindly apply these diagnoses to a different current Design. Do not re-explore a ruled-out
+route unless the current Design or concrete public evidence changes its basis. Keep supported
+alternatives open. Any Prior Proposal or Judge Failure above belongs to the current Design;
+preserve its repairable request, calls and bindings and correct the named failure.
+{blocked_routes}
+"""
+
 PROPOSE_START_PLAN = """# Parent task (verified on this world; extend it, re-verify every value with tools, never copy ids blindly)
 The Design TaskSpec above evolves this judged parent task. Its calls succeeded on this world; build
 the new request and plan on them and add the work the new or widened checks need.

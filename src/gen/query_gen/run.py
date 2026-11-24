@@ -64,6 +64,34 @@ load_dotenv()
 set_tracing_disabled(True)
 
 
+_HARD_REJECTION_REASONS = frozenset({
+    "unsupported_transition", "scope_contradiction", "inaccessible_evidence", "no_eligible_option",
+})
+
+
+@dataclass
+class HardBlock:
+    category: str
+    design: str
+    goal: str
+    evidence: str
+    first_candidate: int
+    last_candidate: int
+    count: int = 1
+    action: str = "avoid_reexploration"
+
+
+def _early_route_stop(gen, task: Task, *, category: str, reason: str, count: int,
+                      scope: str, action: str) -> None:
+    event = {
+        "event": "early_route_stop", "category": category, "reason": reason,
+        "count": count, "candidate": task.candidate_index,
+        "design": sha256_json(asdict(task.spec)), "scope": scope, "action": action,
+    }
+    task.construction.setdefault("early_route_stops", []).append(event)
+    gen.logger.logger.info(json.dumps(event, ensure_ascii=False, sort_keys=True))
+
+
 @dataclass
 class QueryGenConfig(GenConfig):
     agent_names = ("design", "propose", "review", "backward_judge", "forward_judge", "advance", "contrast", "contrast_edit")
@@ -384,6 +412,18 @@ class QueryGen(Gen):
         extra_repaired = False # One extra repair per Design for a failure Propose can fix in place
         blocked = "" # Set when two plans die on the same tool exception, which a third cannot fix
         last_crash = "" # The tool exception the previous plan died on, if any
+        hard_blocks: dict[tuple[str, str, str], HardBlock] = {}
+
+        def blocked_routes() -> dict:
+            if not hard_blocks:
+                return {}
+            limit = getattr(self.config, "max_evidence_item_chars", 2048)
+            return {"blocked_routes": json.dumps({
+                "hard_blocks": [
+                    {**asdict(block), "evidence": truncate(block.evidence, limit)}
+                    for block in hard_blocks.values()
+                ],
+            }, ensure_ascii=False)}
 
         # Propose repairs stay within their Design draft, so mechanical failures cannot starve redesign
         while design_spec is not None or designs < self.config.max_designs:
@@ -422,6 +462,20 @@ class QueryGen(Gen):
             if fixed and turn.best_task is not None:
                 task.construction["evolution"]["parent"] = turn.best_task.candidate_index
             turn.tasks.append(task)
+            design_digest = sha256_json(asdict(design_spec))
+            closed = next((block for block in hard_blocks.values()
+                           if block.design == design_digest and block.count >= 2), None)
+            if hard_blocks:
+                task.construction["hard_blocks"] = [asdict(block) for block in hard_blocks.values()]
+            if closed is not None:
+                self._reject(task, closed.category, closed.evidence)
+                _early_route_stop(
+                    self, task, category=closed.category, reason="repeated_hard_block",
+                    count=closed.count, scope="exact_design", action="skip_closed_design",
+                )
+                rejected.append((design_spec, f"{closed.category}: {closed.evidence}"))
+                design_spec = None
+                continue
             fixable = False # A mechanical plan failure or a propose-owned judge finding
             try:
                 proposal = await propose.propose(
@@ -435,6 +489,7 @@ class QueryGen(Gen):
                     feedback=feedback,
                     start_plan=start_plan,
                     preserved_evidence=preserved_evidence,
+                    **blocked_routes(),
                 )
             except ContextOverflowError as exc:
                 # One overlong exploration costs this candidate, never the lifecycle
@@ -464,6 +519,24 @@ class QueryGen(Gen):
                     rejection["reason"],
                     rejection["evidence"],
                 )
+                if rejection["reason"] in _HARD_REJECTION_REASONS:
+                    identity = (design_digest, rejection["reason"], " ".join(rejection["evidence"].split()))
+                    block = hard_blocks.get(identity)
+                    if block is None:
+                        block = hard_blocks[identity] = HardBlock(
+                            category=rejection["reason"], design=design_digest, goal=design_spec.goal,
+                            evidence=rejection["evidence"], first_candidate=task.candidate_index,
+                            last_candidate=task.candidate_index,
+                        )
+                    else:
+                        block.count += 1
+                        block.last_candidate = task.candidate_index
+                        block.action = "close_exact_design"
+                        _early_route_stop(
+                            self, task, category=block.category, reason="repeated_hard_block",
+                            count=block.count, scope="exact_design", action=block.action,
+                        )
+                    task.construction["hard_blocks"] = [asdict(item) for item in hard_blocks.values()]
                 rejected.append((design_spec, failure))
                 design_spec = None
                 feedback = ""
@@ -493,6 +566,10 @@ class QueryGen(Gen):
                     failure += execute.CRASH_NOTE if crash else ""
                     fixable = True
                     if blocked:
+                        _early_route_stop(
+                            self, task, category="world_crash", reason="repeated_world_block",
+                            count=2, scope="construction", action="stop_construction",
+                        )
                         break
                 elif (underived := execute.underived_identifiers(context, task)) and not execute.insert_missing_reads(
                     self, context, task,
