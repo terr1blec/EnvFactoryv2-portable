@@ -33,8 +33,7 @@ def _overflow(prompt_tokens: int, kind=litellm.BadRequestError):
     return kind(_OVERFLOW_TEXT.format(total=prompt_tokens + 65536, prompt=prompt_tokens), model="m", llm_provider="openai")
 
 
-def _serve(monkeypatch, error, rejections):
-    """Fake the transport: the first `rejections` requests raise `error`, later ones stream nothing; returns each request's max_tokens."""
+def _reject_first(monkeypatch, error, rejections):
     budgets = []
 
     async def fetch(self, system, input, settings, *args, stream=False, **kwargs):
@@ -68,7 +67,7 @@ both_stream_modes = pytest.mark.parametrize("stream", [False, True])
     (_overflow(130618, litellm.ContextWindowExceededError), 130618),
 ])
 def test_context_overflow_formats_are_not_provider_failures(monkeypatch, error, tokens, stream):
-    budgets = _serve(monkeypatch, error, 99)
+    budgets = _reject_first(monkeypatch, error, 99)
     with pytest.raises(ContextOverflowError, match=f"{tokens} tokens of a 131072-token context") as caught:
         _request(ModelSettings(max_tokens=65536), stream)
     assert provider_failure_kind(caught.value) == ""
@@ -78,7 +77,7 @@ def test_context_overflow_formats_are_not_provider_failures(monkeypatch, error, 
 @both_stream_modes
 def test_a_dedicated_overflow_without_token_counts_is_still_a_context_overflow(monkeypatch, stream):
     error = litellm.ContextWindowExceededError("Prompt is too long for this model", model="m", llm_provider="openai")
-    budgets = _serve(monkeypatch, error, 99)
+    budgets = _reject_first(monkeypatch, error, 99)
     with pytest.raises(ContextOverflowError, match="Context limit reached") as caught:
         _request(ModelSettings(max_tokens=65536), stream)
     assert provider_failure_kind(caught.value) == ""
@@ -89,7 +88,7 @@ def test_a_dedicated_overflow_without_token_counts_is_still_a_context_overflow(m
 @both_stream_modes
 @pytest.mark.parametrize("kind", [litellm.BadRequestError, litellm.ContextWindowExceededError])
 def test_a_prompt_with_room_left_still_shrinks_the_completion(monkeypatch, kind, stream):
-    budgets = _serve(monkeypatch, _overflow(100000, kind), 1)
+    budgets = _reject_first(monkeypatch, _overflow(100000, kind), 1)
     settings = ModelSettings(max_tokens=65536)
     _request(settings, stream)
     assert budgets == [65536, 131072 - 100000 - 512]
@@ -99,7 +98,7 @@ def test_a_prompt_with_room_left_still_shrinks_the_completion(monkeypatch, kind,
 @both_stream_modes
 def test_a_dedicated_overflow_cannot_retry_with_a_larger_budget(monkeypatch, stream):
     error = _overflow(100000, litellm.ContextWindowExceededError)
-    budgets = _serve(monkeypatch, error, 99)
+    budgets = _reject_first(monkeypatch, error, 99)
     with pytest.raises(ContextOverflowError) as caught:
         _request(ModelSettings(max_tokens=4096), stream)
     assert caught.value.__cause__ is error
@@ -109,7 +108,7 @@ def test_a_dedicated_overflow_cannot_retry_with_a_larger_budget(monkeypatch, str
 
 @both_stream_modes
 def test_the_shrunk_completion_is_retried_only_once(monkeypatch, stream):
-    budgets = _serve(monkeypatch, _overflow(100000), 99)
+    budgets = _reject_first(monkeypatch, _overflow(100000), 99)
     with pytest.raises(ContextOverflowError) as caught:
         _request(ModelSettings(max_tokens=65536), stream)
     assert provider_failure_kind(caught.value) == ""
@@ -126,7 +125,7 @@ def test_the_shrunk_completion_is_retried_only_once(monkeypatch, stream):
                              model="m", llm_provider="openai"), "provider"),
 ])
 def test_other_rejections_are_never_context_overflows(monkeypatch, error, kind, stream):
-    budgets = _serve(monkeypatch, error, 99)
+    budgets = _reject_first(monkeypatch, error, 99)
     with pytest.raises(type(error)) as caught:
         _request(ModelSettings(max_tokens=65536), stream)
     assert caught.value is error
