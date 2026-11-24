@@ -59,8 +59,10 @@ verification. Stage behavior is documented beside the implementation:
 
 A valid task can have a failed grader; a completed lifecycle can have no qualified
 grader. Read those outcomes separately. A qualified grader advances the lifecycle; no
-solver runs during generation. Graders read tool use and
-final state only, never the final reply.
+solver runs during generation. Generated graders read tool use and
+final state only, never the final reply. When a request explicitly asks to be told facts, the
+host alone checks those frozen facts in the final reply; see
+[requested answer facts](src/gen/grade_gen/README.md#requested-answer-facts).
 
 ## Environment visualization
 
@@ -206,7 +208,8 @@ Keep training entrypoints limited to `scripts/process_data.sh`,
 `scripts/slime/common.sh` contains their shared setup. HF export uses Slime's
 existing `tools/convert_torch_dist_to_hf.py`, not dated experiment-specific wrappers.
 
-Task rewards grade only host-recorded executed calls and final state. Environment
+Task rewards grade host-recorded executed calls and final state, plus the closing
+reply's explicitly requested facts when the frozen task has an answer-fact contract. Environment
 or grader infrastructure failures are excluded from prompt-group baselines and
 token losses. Malformed calls receive negative advantages only on their original
 sampled assistant tokens; reasoning, observations, EOS, and critic targets retain

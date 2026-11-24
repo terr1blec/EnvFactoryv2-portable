@@ -115,7 +115,8 @@ history levers cannot leak. Otherwise leak is empty.
 List every numbered sentence in order. kind is obligation (outcome), prohibition (action/record
 protection), or context (no new deliverable). Dependent context still constrains its outcome.
 Courtesy, tone/channel and future acceptance conditions alone are not current deliverables;
-an action/report/count actually requested now must be observable because replies are not graded.
+an action/report/count actually requested now must be observable. Graders never read prose; the
+host checks only binding.answer_facts in the final reply.
 - assertions maps owning check IDs to {frozen_assertion_id: [actual_compared_field, ...]}.
   Include derived event/join fields; for unchanged cite protected persisted fields, not ignored
   fields. Context may share the mapping without adding a deliverable.
@@ -123,6 +124,15 @@ an action/report/count actually requested now must be observable because replies
   to [check_id, assertion_id, compared_field], or [] for a gap. Do not list only fields already
   bound. A mandatory path cannot be unbound in ANY check. A derived field needs its independent
   public derivation in why; it cannot merely rename missing evidence as success.
+- answer_fields maps owning check IDs to {frozen_row_assertion_id: [field, ...]} for every
+  identifier, status, amount or instant the sentence explicitly asks the user to be told now
+  (a list, table, worksheet, figure or time to hand over); {} when it asks to be told nothing.
+  Inventory what the request asks, not what answer_facts already holds: the host blocks a listed
+  field that no answer_facts item delivers and any authored answer fact absent from this inventory.
+  An action alone does not ask for its stored fields to be repeated. A requested fact no row
+  assertion freezes is a problem. Do not omit other explicitly requested results from coverage:
+  if their type or ambiguity cannot be represented by answer_facts, mark design rather than
+  accepting a task whose reply could omit them.
 - why concisely explains the WHOLE compound clause through these fields, scope and public
   sources: identity and values, dependent context, authority/reason, order, receipt/preservation,
   children/exclusions and permitted alternatives. Cite rather than copy source state.
@@ -140,6 +150,7 @@ Inside <review>...</review>, return this JSON object with actual values, not typ
  "clauses": [{"sentence": int, "kind": "obligation" | "prohibition" | "context",
    "assertions": {"check_id": {"frozen_assertion_id": ["compared_field"]}},
    "mandatory_fields": {"Env.collection.field": ["check_id", "frozen_assertion_id", "compared_field"]},
+   "answer_fields": {"check_id": {"frozen_row_assertion_id": ["requested_field"]}},
    "why": str, "problem": str, "violation": str}]}
 List every check, lever and numbered request sentence exactly once, in order.
 """ + EVIDENCE_RULES
@@ -305,6 +316,17 @@ For an essential unobservable outcome reject the Design as inaccessible_evidence
 A preservation check's assertions must hold on the unchanged opening state. Protect records and
 fields outside authorized changes, including protected fields on active subjects; put required
 new effects in state checks instead.
+Requested answer facts: when the request explicitly asks to be told identifiers, statuses, money
+amounts or instants (a list, table, worksheet or stated time), first bind the read or state that
+establishes them as a rows_equal/rows_include assertion with literal expected rows, then add to
+that binding "answer_facts": [{"assertion": "that assertion id", "quote": "exact request words
+asking to be told", "key": "identifier field naming each row, or null for a single row",
+"fields": {"field": "id" | "status" | "instant" | "amount:USD"}}]. The host, not the grader,
+checks every frozen row's listed values in the final reply, associated with that row's key; an
+instant needs an explicit zone and an amount its ISO currency code. Do not use answer_facts for
+facts the user did not ask to be told, for prose or for dynamic expected=[] rows. reference_reply
+must state every answer_facts value and associate each value with its requested subject. Wording,
+row order and supported table, list or prose presentation are not grading requirements.
 """ + EVIDENCE_RULES
 
 def _render_levers() -> str:
@@ -380,7 +402,8 @@ handled the same way is breadth, not difficulty.
   preservation checks <= min(""" + str(MAX_PRESERVATION_CHECKS) + """, state_checks - 1) so a single-write
   task does not hide behind preservation checks. At least one check is state and at most """ + str(MAX_PRESERVATION_CHECKS) + """ are preservation: a prohibition earns its
   place only when the request tempts a solver to break it. Preservation must hold on the
-  unchanged opening; required new work belongs in state checks. The final reply is never graded.
+  unchanged opening; required new work belongs in state checks. These checks never grade the
+  final reply; Propose may bind separately host-graded answer_facts only when explicitly requested.
 - Every check is decided by structured values: ids, links, statuses, enums, flags, numbers,
   amounts and dates in initial/final state or recorded tool arguments/results. Link action
   arguments to actual outcomes under public tool contracts; call success alone does not
@@ -567,9 +590,11 @@ Design fields are immutable. If they are infeasible, reject with concrete eviden
   are not reference pins. Reject essential unobservable meaning with the precise missing evidence.
 - Completion evidence is business state and recorded tool events (arguments and results).
   Link claimed actions to actual outcomes under public tool contracts; arguments or call
-  success alone do not prove the business effect. The final reply is not graded. Request no
-  report, rundown or counts. Where a precise output record is needed, state its fields
-  naturally in the query; never introduce a hidden formatting constraint.
+  success alone do not prove the business effect. The final reply is graded only through
+  binding.answer_facts: request no report, rundown or counts unless the user genuinely needs
+  those facts handed over, and then freeze each requested value in answer_facts. Where a
+  precise output record is needed, state its fields naturally in the query; never introduce a
+  hidden formatting constraint.
 - Tool call IDs are unique snake_case. Use only public tools. When an argument or a nested
   value comes from an earlier result, use the placeholder
   {"$from": {"call": "call_id", "path": ["result_key"]}}. Use an empty path for the
@@ -617,7 +642,7 @@ Return one <proposal> containing exactly one of these shapes:
 
 1. Complete proposal:
 {"task": {"request": "natural user request",
-          "reference_reply": "brief final assistant reply after successful calls (not graded)"},
+          "reference_reply": "brief final reply after successful calls; states every answer_facts value"},
  "tool_calls": [{"id": "call_id", "tool": "available_public_tool", "arguments": {}}],
  "evidence": {"design_check_id": {
    "task_description": "verbatim phrase from task.request",

@@ -10,8 +10,10 @@ from src.utils.decorator import ModelOutputValidationError
 
 OUTCOME_CONTRACT = """# Shared Outcome Contract
 The user request authorizes the work; Design goal IDs organize its verification.
-- Grade requested outcomes and explicit prohibitions. State and the executed tool calls prove
-  completion; the final reply is never graded, and no particular workflow is required.
+- Grade requested outcomes and explicit prohibitions. State and executed tool calls determine
+  Design check labels; no particular workflow is required. Separately, the host checks frozen
+  answer_facts for facts the user explicitly asks to be told in the final reply. Prose alone
+  cannot prove an action or state outcome.
 - Incidental reads are not deliverables. An explicit source requirement or exclusion is an
   evidence obligation: establish substantive current source facts before the requested decision,
   through any supported public route or prior current public evidence, not a preferred getter.

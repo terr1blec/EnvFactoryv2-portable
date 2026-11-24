@@ -14,7 +14,7 @@ from src.gen.grade_gen.grade import (
     implementation_digest,
 )
 from src.gen.grade_gen.prompts import AUDIT_TAG
-from src.gen.evidence import FINAL_REPLY, last_payload, normalize_trajectory
+from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normalize_trajectory
 from src.utils.parser import json_error_context, strip_code_fences
 from src.gen.task_contract import parse_task_spec, parse_tool_calls, quotes_request, validate_evidence
 
@@ -29,7 +29,7 @@ BLOCKING_KINDS = {"evaluation_error", "reproducibility_mismatch", "check_mismatc
 CONTRAST_PROVENANCE = {"reference", "near_miss", "alternative"}
 MAX_AUDIT_CASES = 3 # Base Audit budget per task; each check without a near-miss adds one
 QUALIFICATION_POLICY_VERSION = 5 # Realized negatives, resolved vectors, admitted final-source Audit, CPU probes
-BOUND_POLICY_VERSION = 12 # Exact/keyed comparisons, full-request checks, bounded CPU reproducibility + bulk-claim probe
+BOUND_POLICY_VERSION = 13
 
 
 def development_trials(context: "GradeGenContext") -> list[dict]:
@@ -424,7 +424,7 @@ def render_outcomes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
             value = result_value(report, section, check_id)
             cell = "T" if value else ("F" if value is False else "?")
             outcomes.append(cell)
-        cells = [str(row_id), f"{report.reward:.2f}", "T" if report.success else "F", *outcomes]
+        cells = [str(row_id), f"{report.reward:.2f}", "T" if report.state_success else "F", *outcomes]
         lines.append("| " + " | ".join(cells) + " |")
 
     return "\n".join(lines)
@@ -597,7 +597,7 @@ def bulk_claim_findings(
     if reference is None:
         return []
     ref_report = context.grade_reports.get(reference["id"])
-    if ref_report is None or not ref_report.success or ref_report.collateral.get("passed") is False:
+    if ref_report is None or not ref_report.state_success or ref_report.collateral.get("passed") is False:
         return []
 
     ref_final = reference.get("final_state") or {}
@@ -629,7 +629,7 @@ def bulk_claim_findings(
         if mutated_final is None or collection not in (_gg_added(context.initial_state, mutated_final).get(env) or {}):
             continue
         report = grade_fcn.evaluate(ref_traj, context.initial_state, mutated_final)
-        if (not report.error and report.success and report.collateral.get("passed", True)
+        if (not report.error and report.state_success and report.collateral.get("passed", True)
                 and not _rows_include_absorbed(ref_report, report, evidence)):
             findings.append({
                 "kind": "bulk_claim_defect",
@@ -688,7 +688,7 @@ def diagnostic_probes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
     if reference is None:
         return "None"
     ref_report = context.grade_reports.get(reference["id"])
-    if ref_report is None or ref_report.error or not ref_report.success:
+    if ref_report is None or ref_report.error or not ref_report.state_success:
         return "None"
 
     ref_final = reference.get("final_state") or {}
@@ -738,7 +738,7 @@ def diagnostic_probes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
             mutated_final = {**ref_final, env: {**payload, collection: mutated_coll}}
             probes_run += 1
             report = grade_fcn.evaluate(ref_traj, context.initial_state, mutated_final)
-            if not report.error and report.success:
+            if not report.error and report.state_success:
                 insensitive.append(f"{env}.{collection}[{rec_id}].{field}")
 
     lines = []
@@ -767,7 +767,7 @@ def diagnostic_probes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
     final_events = [e for e in norm_traj if e.get("name") == FINAL_REPLY]
     if has_order_signal and len(tool_events) >= 2:
         rev_report = grade_fcn.evaluate([*reversed(tool_events), *final_events], context.initial_state, ref_final)
-        if not rev_report.error and rev_report.success:
+        if not rev_report.error and rev_report.state_success:
             lines.append(
                 "- Order sensitivity: reversing the reference tool-call order with identical final_state "
                 "still passed all checks (no call-order sensitivity detected). If the request imposes "
@@ -915,7 +915,7 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
         report = context.grade_reports[trial_key(trial, index)]
         if report.error:
             continue
-        judge, success = trial["judge_decision"], report.success
+        judge, success = trial["judge_decision"], report.state_success
         if judge != success:
             findings.append(
                 {
@@ -944,7 +944,7 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
                 ),
             })
         # Every check passes, the Judge says the request does not, and no host check catches it
-        if judge and trial.get("request_satisfied") is False and report.success:
+        if judge and trial.get("request_satisfied") is False and report.state_success:
             gap = trial.get("request_gap") or {}
             findings.append({
                 "kind": "contract_gap", "trial_id": trial_key(trial, index),
@@ -1113,6 +1113,15 @@ def validate_context(context: "GradeGenContext") -> None:
     for check in context.spec.checks:
         if not any(trial.get("check_results", {}).get(check.id) is True for trial in references):
             raise ValueError(f"Reference must pass {check.id}.")
+    from src.rewards.answer_delivery import contract_from_bindings, evaluate_delivery
+    contract = contract_from_bindings({check_id: entry["binding"] for check_id, entry in context.evidence.items()
+                                       if "binding" in entry})
+    if contract:
+        for trial in references:
+            delivery = evaluate_delivery(contract, final_reply_text(trial["trajectory"], None))
+            if not delivery["passed"]:
+                raise ValueError("The reference final reply omits requested answer facts: "
+                                 + render_json(delivery["evidence"]["missing"]))
     check_ids = {check.id for check in context.spec.checks}
     if set(context.noop_check_results) != check_ids:
         raise ValueError("Contrast qualification requires one no-op label for every design check.")

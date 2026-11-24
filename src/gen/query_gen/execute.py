@@ -1026,6 +1026,26 @@ def _raise_unless_unverified(result) -> None:
         raise result
 
 
+def require_reference_delivery(evidence: dict, trajectory: list) -> None:
+    """Raise when an executed reference reply omits answer facts its bindings froze."""
+    from src.rewards.answer_delivery import contract_from_bindings, evaluate_delivery
+
+    contract = contract_from_bindings({
+        check_id: entry["binding"] for check_id, entry in evidence.items() if "binding" in entry
+    })
+    if not contract:
+        return
+    delivery = evaluate_delivery(contract, final_reply_text(normalize_trajectory(trajectory), None))
+    if not delivery["passed"]:
+        raise ModelOutputValidationError(
+            "reference_reply does not state the requested answer facts the host grades: "
+            + json.dumps(delivery["evidence"]["missing"], ensure_ascii=False)
+            + ". State every frozen answer_facts value for its requested subject in reference_reply "
+              "(amounts with their currency; instants with date, time and zone), or correct answer_facts "
+              "when it does not reflect what the request asks to be told."
+        )
+
+
 async def judge_candidate(
     gen,
     context: QueryGenContext,
@@ -1044,6 +1064,7 @@ async def judge_candidate(
         entries = task.construction.get("evidence", {})
         if any("binding" in entry for entry in entries.values()):
             validate_binding_paths(entries, context.current_turn.init_state)
+        require_reference_delivery(entries, task.reference.trajectory)
     except ModelOutputValidationError as exc:
         result = {"accepted": False, "route": "propose", "reason": "defect",
                   "feedback": [{"owner": "propose", "check_id": "binding", "evidence": str(exc)}]}

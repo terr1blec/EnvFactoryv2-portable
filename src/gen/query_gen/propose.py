@@ -194,7 +194,7 @@ def _require_disposed_choices(
 ) -> Attempt | None:
     """Validate choices on the replay-verified reference; binding-only repairs reuse that exact execution."""
     from src.gen.grade_gen.bindings import format_undisposed_choices, undisposed_choices
-    from .execute import execute_calls
+    from .execute import execute_calls, require_reference_delivery
     attempt = reference
     if attempt is None:
         attempt, error = execute_calls(
@@ -215,6 +215,7 @@ def _require_disposed_choices(
             '"unbound_fields": {"Env.collection.field": "why any value is acceptable"}. A value the request '
             "or a public rule determines (a destination, time, amount, status, party or link) must be compared."
         )
+    require_reference_delivery(proposal["evidence"], attempt.trajectory)
     return attempt
 
 

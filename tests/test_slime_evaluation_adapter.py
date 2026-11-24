@@ -165,6 +165,7 @@ def test_snapshot_mapping_loads_once_and_rollout_preserves_state_and_action_mask
     from src.utils.trajectory import normalize_trajectory
     assert normalize_trajectory(result.metadata["executed_trajectory"]) == [
         {"call_id": 0, "name": "test_add", "arguments": {"amount": 1}, "result": "added", "ok": True},
+        {"call_id": 2, "name": "final_reply", "arguments": None, "result": "done", "ok": True},
     ]
     assert sum(result.loss_mask) == len("adddone")
     assert 0 in result.loss_mask  # Tool observations are excluded from the training loss.
@@ -1007,7 +1008,8 @@ def test_repeated_failed_calls_have_local_spans_without_changing_scalar_reward(a
     assert all(all(sample.loss_mask[start:end]) for start, end in spans)
     key = "num_repetition_single_calls" if batch_size == 1 else "num_repetition_cycle_calls"
     assert sample.metadata["rollout_stats"][key] == batch_size
-    assert len(sample.metadata["executed_trajectory"]) == 6
+    assert len(sample.metadata["executed_trajectory"]) == 7
+    assert sample.metadata["executed_trajectory"][-1] == {"role": "assistant", "content": "done"}
     assert not manager.clients
 
     spec = importlib.util.spec_from_file_location("repetition_reward_under_test", ROOT / "src/rollout/slime/reward.py")
@@ -1074,3 +1076,54 @@ def test_eval_with_repetition_enabled_does_not_snapshot_or_label_tools(adapter, 
     sample = asyncio.run(adapter.generate(settings, Sample({"envs": ["Test"]}), {}, evaluation=True))
     assert sample.status == Sample.Status.COMPLETED
     assert sample.train_metadata["repetition_tool_call_spans"] == []
+
+
+@pytest.mark.parametrize("closing,recorded", [
+    ("<think>scratch: ORD-1 $9</think>\n\nORD-1 costs $10.", "ORD-1 costs $10."),
+    ("<think>only reasoning</think>\n", None),
+    ("<think>ORD-1 costs $10 without a visible answer", None),
+    ("ORD-1 costs $10.<think>unclosed private reasoning", "ORD-1 costs $10."),
+    ("ORD-1 costs $10.", "ORD-1 costs $10."),
+])
+def test_completed_rollout_records_the_visible_closing_reply_for_host_grading(adapter, monkeypatch, closing, recorded):
+    from src.utils.trajectory import final_reply_text, normalize_trajectory
+
+    manager = Manager()
+    outputs = iter(["add", closing])
+
+    async def post(*unused, **kwargs):
+        text = next(outputs)
+        return {"text": text, "meta_info": {"finish_reason": {"type": "stop"},
+                "output_token_logprobs": [(-0.1, ord(c), None) for c in text]}}
+
+    parser = Parser(tool_call_end_token="add", tool_response_start_token="<tool_response>",
+                    is_tool_call_attempt=lambda text: False,
+                    extract_tool_calls=lambda text, tools: [SimpleNamespace(name="test_add", arguments='{"amount":1}')] if text == "add" else [])
+    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: manager)
+    monkeypatch.setattr(adapter, "post", post)
+    monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
+    result = asyncio.run(adapter.generate(args(False), Sample(row()), {}))
+    assert result.status == Sample.Status.COMPLETED
+    events = normalize_trajectory(result.metadata["executed_trajectory"])
+    assert [event["name"] for event in events][0] == "test_add"
+    assert final_reply_text(events, None) == recorded
+
+
+def test_malformed_closing_text_is_not_recorded_as_a_reply(adapter, monkeypatch):
+    manager = Manager()
+
+    async def post(*unused, **kwargs):
+        text = "<tool_call>broken"
+        return {"text": text, "meta_info": {"finish_reason": {"type": "stop"},
+                "output_token_logprobs": [(-0.1, ord(c), None) for c in text]}}
+
+    parser = Parser(tool_call_end_token="</tool_call>", tool_response_start_token="<tool_response>",
+                    is_tool_call_attempt=lambda text: True, extract_tool_calls=lambda text, tools: [])
+    monkeypatch.setattr(adapter, "get_snapshot_tool_manager", lambda envs: manager)
+    monkeypatch.setattr(adapter, "post", post)
+    monkeypatch.setattr(adapter, "get_tool_parser", lambda name: parser)
+    settings = args(False)
+    settings.stop_on_malformed_tool_calls = True
+    result = asyncio.run(adapter.generate(settings, Sample(row()), {}))
+    assert result.status == Sample.Status.COMPLETED
+    assert result.metadata["executed_trajectory"] == []

@@ -400,9 +400,11 @@ QueryGen can commit a valid task whose grader failed, and a completed lifecycle
 can have no qualified grader. A qualified grader passed its available evidence
 gates; this does not prove full reward fidelity. The selected valid reference advances
 the lifecycle regardless of grader qualification; no solver runs during generation.
-Graders read tool use and final state only, never the final reply.
-New bound graders use GradeGen policy 11: exact identity/value comparisons, assertion-linked
-Review coverage and a verified whole-request verdict for check-passing evidence. Audit can reuse
+Generated graders read tool use and final state only, never the final reply. The host checks
+[requested answer facts](grade_gen/README.md#requested-answer-facts) in the reply separately.
+New bound graders use GradeGen policy 13: exact identity/value comparisons, assertion-linked
+Review coverage, requested answer-fact delivery, and a verified whole-request verdict for
+check-passing evidence. Earlier qualification receipts keep their recorded policy and identity. Audit can reuse
 the existing public plan executor for direct edits; independent labels and actual final-source
 qualification remain required. See [GradeGen's reliability boundaries](grade_gen/README.md#reliability-boundaries).
 

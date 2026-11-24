@@ -34,8 +34,9 @@ def _fields(value, label, *, empty=False):
 def validate_binding(value, request: str, *, tools: set[str] | None = None) -> dict:
     """Validate authored parameters; Review still owns authority and semantic completeness."""
     _require(isinstance(value, dict) and {"assertions", "allowed_variation"} <= set(value)
-             <= {"assertions", "allowed_variation", "unbound_fields"},
-             "binding needs exactly assertions and allowed_variation, and optionally unbound_fields.")
+             <= {"assertions", "allowed_variation", "unbound_fields", "answer_facts"},
+             "binding needs exactly assertions and allowed_variation, and optionally unbound_fields "
+             "and answer_facts.")
     unbound = value.get("unbound_fields", {})
     _require(isinstance(unbound, dict) and all(
         isinstance(key, str) and len(key.split(".")) >= 3 and all(key.split("."))
@@ -116,6 +117,8 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
                      f"{aid}.expected must be rows; inclusion cannot be vacuous.")
             _require(all(isinstance(row, dict) and set(row) == set(item["fields"]) for row in rows),
                      f"{aid}.expected rows must contain exactly the frozen fields.")
+    if "answer_facts" in value:
+        _validate_answer_facts(value["answer_facts"], {item["id"]: item for item in assertions}, request)
     # No Python objects, NaN/Infinity, or non-string mapping keys in authored facts.
     import json
     def json_value(value):
@@ -130,6 +133,51 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
     except (TypeError, ValueError, RecursionError) as exc:
         raise ModelOutputValidationError(f"binding must contain finite JSON values: {exc}") from exc
     return deepcopy(value)
+
+
+def _validate_answer_facts(facts, assertions: dict, request: str) -> None:
+    from src.rewards.answer_delivery import (contract_from_bindings, contract_problems, expected_value_problem,
+                                             field_type)
+
+    _require(isinstance(facts, list) and bool(facts),
+             "binding.answer_facts must be a nonempty list; omit it when the request asks to be told nothing.")
+    used = set()
+    for fact in facts:
+        _require(isinstance(fact, dict) and set(fact) == {"assertion", "quote", "key", "fields"},
+                 "Each answer_facts item needs exactly assertion, quote, key and fields.")
+        target = assertions.get(fact["assertion"]) if isinstance(fact["assertion"], str) else None
+        label = f"answer_facts[{fact['assertion']!r}]"
+        _require(target is not None and target["op"] in ("rows_equal", "rows_include") and bool(target["expected"]),
+                 f"{label} must name a rows_equal or rows_include assertion of this binding with literal "
+                 "expected rows; dynamic expected=[] facts cannot be delivered.")
+        _require(fact["assertion"] not in used, f"{label} appears twice.")
+        used.add(fact["assertion"])
+        _require(isinstance(fact["quote"], str) and quotes_request(fact["quote"], request),
+                 f"{label}.quote must quote the request words that ask to be told these facts.")
+        fields = fact["fields"]
+        _require(isinstance(fields, dict) and bool(fields) and set(fields) <= set(target["fields"]),
+                 f"{label}.fields must map some of {target['fields']} to answer fact types.")
+        for name, kind in fields.items():
+            try:
+                kind, _ = field_type(kind)
+            except ValueError as exc:
+                raise ModelOutputValidationError(f"{label}.fields.{name}: {exc}") from exc
+            for row in target["expected"]:
+                problem = expected_value_problem(kind, row[name])
+                _require(problem is None, f"{label}.fields.{name}: {problem}, not {row[name]!r}.")
+        key = fact["key"]
+        if key is None:
+            _require(len(target["expected"]) == 1 and "id" not in fields.values(),
+                     f"{label}.key may be null only for a one-row summary without id fields; name the row's "
+                     "identifier field as key.")
+        else:
+            _require(isinstance(key, str) and fields.get(key) == "id",
+                     f"{label}.key must be one of its fields typed id.")
+            keys = [str(row[key]).casefold() for row in target["expected"]]
+            _require(len(keys) == len(set(keys)), f"{label}.key must identify each expected row uniquely.")
+    problems = contract_problems(contract_from_bindings(
+        {"binding": {"assertions": list(assertions.values()), "answer_facts": facts}}))
+    _require(not problems, "\n".join(problems))
 
 
 def clause_binding_problems(assertions: dict, mandatory_fields: dict, evidence: dict) -> list[str]:
@@ -239,9 +287,44 @@ def clause_binding_problems(assertions: dict, mandatory_fields: dict, evidence: 
     return problems
 
 
+def answer_field_problems(answer_fields: dict, evidence: dict) -> list[str]:
+    """Review's inventory of facts a sentence asks to be told, against the frozen answer_facts.
+
+    Each listed field names a frozen row assertion; an inventory entry no answer_facts item
+    delivers is a contract gap. Citation mistakes are Review's own ("Review ..." problems).
+    """
+    _require(isinstance(answer_fields, dict), "Review.answer_fields must map checks to assertions.")
+    problems = []
+    for check_id, linked in answer_fields.items():
+        _require(isinstance(linked, dict) and all(
+            isinstance(fields, list) and fields and all(isinstance(field, str) and field for field in fields)
+            for fields in linked.values()),
+            f"Review.answer_fields.{check_id} must map frozen assertion ids to requested field names.")
+        binding = (evidence.get(check_id) or {}).get("binding") or {}
+        assertions = {item["id"]: item for item in binding.get("assertions", [])}
+        facts = {fact["assertion"]: fact["fields"] for fact in binding.get("answer_facts") or ()}
+        for assertion_id, fields in linked.items():
+            assertion = assertions.get(assertion_id)
+            if assertion is None or assertion["op"] == "unchanged" or not set(fields) <= set(assertion["fields"]):
+                problems.append(
+                    f"Review.answer_fields.{check_id}/{assertion_id} must cite a frozen row assertion and its "
+                    f"compared fields (available: { {key: item.get('fields') for key, item in assertions.items()} })."
+                )
+                continue
+            undelivered = [field for field in fields if field not in facts.get(assertion_id, {})]
+            if undelivered:
+                problems.append(
+                    f"The request asks to be told {check_id}/{assertion_id} fields {undelivered}, but no "
+                    "binding.answer_facts item freezes them for the final reply."
+                )
+    return problems
+
+
 def validate_binding_paths(evidence: dict, initial: dict) -> None:
     """Resolve all opening paths and report the complete packet's defects before paid review."""
-    errors = []
+    from src.rewards.answer_delivery import contract_from_bindings, contract_problems
+    errors = contract_problems(contract_from_bindings(
+        {check_id: entry["binding"] for check_id, entry in evidence.items() if "binding" in entry}))
     for check_id, entry in evidence.items():
         for assertion in entry.get("binding", {}).get("assertions", []):
             references = [source for source in assertion["sources"] if source["kind"] == "initial"]
@@ -272,7 +355,7 @@ def validate_binding_paths(evidence: dict, initial: dict) -> None:
                         errors.append(error)
     if errors:
         raise ModelOutputValidationError(
-            "Invalid opening bindings; correct every listed source or preservation scope:\n"
+            "Invalid opening bindings; correct every listed source, preservation scope or answer fact:\n"
             + "\n".join(errors)
         )
 

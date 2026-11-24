@@ -1,6 +1,7 @@
 """Generated grader compilation and execution without agent-generation dependencies."""
 from __future__ import annotations
 
+import ast
 import inspect
 import json
 import signal
@@ -11,8 +12,9 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterator, List, cast
 
+from src.rewards.answer_delivery import evaluate_delivery
 from src.utils.code import get_namespace
-from src.utils.trajectory import FINAL_REPLY, normalize_trajectory
+from src.utils.trajectory import FINAL_REPLY, final_reply_text, normalize_trajectory
 
 
 GRADE_FILENAME = "<grade>" # Traceback frames in this file are the grade module's own lines
@@ -65,6 +67,14 @@ class GradeReport:
     timed_out: bool = False
     # Host collateral check: {"passed", "evidence"}; empty when the grader has no collateral policy
     collateral: dict = field(default_factory=dict)
+    delivery: dict = field(default_factory=dict)
+
+    @property
+    def state_success(self) -> bool:
+        """Success on tool use and state alone, the outcome Judge labels describe."""
+        return (not self.error and bool(self.subgoals)
+                and all(item["passed"] for item in [*self.constraints, *self.subgoals])
+                and self.collateral.get("passed", True))
 
     @property
     def failed_constraint_ids(self) -> List[str]:
@@ -82,6 +92,7 @@ class GradeReport:
             "success": self.success,
             "error": self.error,
             **({"collateral": self.collateral} if self.collateral else {}),
+            **({"delivery": self.delivery} if self.delivery else {}),
         }
 
 
@@ -133,6 +144,22 @@ def validate_grade_fcn(
 
 
 _HOST_END = "# --- End of host-provided definitions ---"
+DELIVERY_NAME = "_gg_delivery"
+
+
+def delivery_contract(code: str) -> list | None:
+    """The host-injected delivery literal, read from source rather than from executed module state."""
+    if DELIVERY_NAME not in code or _HOST_END not in code:
+        return None
+    host = code.partition(_HOST_END)[0]
+    for node in ast.parse(host).body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name) and node.targets[0].id == DELIVERY_NAME):
+            contract = ast.literal_eval(node.value)
+            if not isinstance(contract, list) or not contract:
+                raise ValueError(f"{DELIVERY_NAME} must be a nonempty list")
+            return contract
+    return None
 
 
 def _normalize_results(
@@ -193,6 +220,7 @@ class GradeFCN:
     evaluate_fn: Callable
     execution_timeout: float | None = None
     source: str = ""
+    delivery: list | None = None
 
     def evaluate(
         self, trajectory: list[dict], initial_state: dict, final_state: dict | None = None,
@@ -211,7 +239,8 @@ class GradeFCN:
             # Generation grades tool use only. Independent evaluation can retain the
             # actual closing reply for saved tasks whose grader checks that deliverable.
             normalized = normalize_trajectory(trajectory)
-            if not include_final_reply:
+            reply = final_reply_text(normalized, None)
+            if not include_final_reply or self.delivery is not None:
                 normalized = [event for event in normalized if event["name"] != FINAL_REPLY]
             with _execution_deadline(self.execution_timeout):
                 raw = self.evaluate_fn(normalized, initial_state, final_state)
@@ -234,14 +263,21 @@ class GradeFCN:
             constraints_ok = all(item["passed"] for item in constraints) and collateral.get("passed", True)
 
             passed = sum(item["passed"] for item in subgoals)
-            reward = (passed / len(subgoals)) if constraints_ok and subgoals else 0.0
-            success = constraints_ok and bool(subgoals) and passed == len(subgoals)
+            units = len(subgoals)
+            with _execution_deadline(self.execution_timeout):
+                delivery = evaluate_delivery(self.delivery, reply) if self.delivery is not None else {}
+            if delivery:
+                passed += delivery["passed"]
+                units += 1
+            reward = (passed / units) if constraints_ok and subgoals else 0.0
+            success = constraints_ok and bool(subgoals) and passed == units
             return GradeReport(
                 constraints=constraints,
                 subgoals=subgoals,
                 reward=reward,
                 success=success,
                 collateral=json.loads(json.dumps(collateral, default=str)) if collateral else {},
+                delivery=delivery,
             )
         except _GradeExecutionTimeout:
             return GradeReport(
@@ -287,4 +323,5 @@ def compile_grade_fcn(
         evaluate_fn=evaluate_fn,
         execution_timeout=execution_timeout,
         source=code,
+        delivery=delivery_contract(code),
     )
