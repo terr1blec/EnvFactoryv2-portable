@@ -42,7 +42,7 @@ Completions and sends `internal/deepseek-v4.1-flash` to the relay.
 The `Native` configuration's 131,072-token request cap passed a short tool round trip.
 
 ```bash
-GEN_MODEL=deepseek-hpc4 .venv/bin/python scripts/gen/run_gen.py --ecosystem SocialPlatformOperationsCompany
+GEN_MODEL=deepseek-hpc4 .venv/bin/python scripts/gen/run_gen.py --ecosystem AirCapitalMRO
 ```
 
 For the internal gateway, set `model: internal` in `gen.yaml` and `INTERNAL_MODEL_ID`
@@ -105,7 +105,7 @@ publication guarantees remain unchanged. No extra model agent or evidence mode i
 ## Generate tasks
 
 ```bash
-.venv/bin/python scripts/gen/run_gen.py --ecosystem SocialPlatformOperationsCompany
+.venv/bin/python scripts/gen/run_gen.py --ecosystem AirCapitalMRO
 
 # Create a new ecosystem for approximately 15% of batches (the default).
 .venv/bin/python scripts/gen/run_gen.py --num-batches 20 --concurrency 3 --enable-envs-extension
@@ -128,9 +128,10 @@ The maintained library uses `configs/environment_config.json` and
 creating versioned or per-run config copies. Saved task folders own their frozen
 environment bindings, so library updates do not change previous tasks. An ecosystem
 is a shared setting with independent operator roles; a lifecycle need not use every member.
-The canonical profiles select the verified `envs_new` library (257 environments in
-22 ecosystems). Source paths and provenance are retained; `_new` and versioned
-launch configs and previous registry snapshots are removed. EcoGen uses the live
+The canonical profiles select the verified `envs_new` library: 257 registered
+environments, with 109 unique members across 22 ecosystems and 148 standalone
+environments outside those ecosystems. Source paths and provenance are retained;
+`_new` and versioned launch configs and previous registry snapshots are removed. EcoGen uses the live
 canonical ecosystem registry as catalog context.
 
 Plan normally builds each phase's core work around 2–3 complementary systems. A new Plan
@@ -217,8 +218,8 @@ implementation defect. See [execution evidence helpers](evidence.py).
 
 ```bash
 python scripts/gen/run_ecogen.py --ecosystem-guidance "A university and its regular partners"
-python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity
-python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --no-enable-envs-extension --max-env-retries 1
+python scripts/gen/run_ecogen.py --ecosystem AirCapitalMRO
+python scripts/gen/run_ecogen.py --ecosystem AirCapitalMRO --no-enable-envs-extension --max-env-retries 1
 python scripts/gen/run_envgen.py --environment-guidance "A payroll office" --num-envs 1
 python scripts/gen/bind_eco_env.py
 ```
@@ -339,11 +340,19 @@ the existing public plan executor for direct edits; independent labels and actua
 qualification remain required. See [GradeGen's reliability boundaries](grade_gen/README.md#reliability-boundaries).
 
 
-Focused offline regression checks:
+Focused CPU-only offline checks (after installing the repository's test dependencies):
 
 ```bash
-python -m pytest -q tests/test_query_gen_construction.py tests/test_ecosystem_binding.py
+# Recount both registries and load/select AirCapitalMRO (canonical) and CarShare (xhy).
+.venv/bin/python scripts/check_readme_registries.py
+.venv/bin/python -m pytest -q tests/test_query_gen_construction.py tests/test_ecosystem_binding.py
 ```
+
+The [registry check](../../scripts/check_readme_registries.py) uses the production
+registry loader and ecosystem selector on each example's members. It needs no GPU,
+model credentials, downloads or live model calls; it does not replay native proofs
+or establish that every registered environment loads. Generation commands above
+still require a configured model endpoint.
 
 These checks cover construction and qualification safeguards. Assess live agent
 performance from the actual traces and report the scope of any reproduced defect.
@@ -364,7 +373,10 @@ python -m pytest -q tests
 ## Published environment library
 
 The canonical registries `configs/environment_config.json` and
-`configs/ecosystem_config.json` contain 257 environments and 22 ecosystems.
+`configs/ecosystem_config.json` contain 257 registered environments: 109 unique
+members across 22 ecosystems and 148 standalone environments. The xhy registries
+contain 81 registered environments, all members of 13 ecosystems (no standalone
+environments). Counts describe registry membership, not successful runtime admission.
 Every retained environment ships its source, sketch, research and source-bound
 Judge record. Every retained ecosystem ships a current-protocol native replay
 receipt under `envs_new/verification/ecosystems/`, referenced by its registry entry.

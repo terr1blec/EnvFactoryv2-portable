@@ -19,8 +19,8 @@ are registered through `configs/environment_config.json`.
 Python 3.12 is recommended.
 
 ```bash
-git clone --recurse-submodules https://github.com/RolandXMR/ToolAgent.git
-cd ToolAgent
+git clone --recurse-submodules https://github.com/terr1blec/EnvFactoryv2.git
+cd EnvFactoryv2
 
 conda create -n toolagent python=3.12
 conda activate toolagent
@@ -35,7 +35,7 @@ Configure model credentials in `.env`, then select models and output paths in
 Generate tasks using an existing ecosystem:
 
 ```bash
-python scripts/gen/run_gen.py --ecosystem SocialPlatformOperationsCompany
+python scripts/gen/run_gen.py --ecosystem AirCapitalMRO
 ```
 
 This runs ScenGen, QueryGen, GradeGen, and phase advancement. Environment development
@@ -248,8 +248,8 @@ EVAL_PYTHON_BIN=python3.13 bash scripts/eval/setup_automationbench.sh
 
 The default checkout is `../AutomationBench`, with its runtime in `.venv/`. Both
 paths must be available on every Ray node. Evaluation uses one rollout per task,
-sampled at temperature 0.6, top-p 0.95 and top-k 20, with up to 50 interaction rounds,
-and retains full tool responses. Reward is computed from the executed final world without an LLM judge.
+sampled at temperature 0.6, top-p 0.95 and top-k 20. The default Slime YAML caps
+episodes at 40 interaction rounds and retains full tool responses. Reward is computed from the executed final world without an LLM judge.
 The adapter removes credentials and blocks network access in the tool worker;
 optional upstream LLM helper tools therefore use their offline simulated responses.
 These public tasks provide development feedback, separate from AutomationBench's
@@ -266,16 +266,41 @@ bash scripts/sft/run_swift.sh
 
 ## Tests
 
-Run the complete first-party suite from the repository root:
+Use Python 3.12 for the CPU offline suite. From the repository root, create a
+clean environment and install the runtime and test dependencies:
 
 ```bash
-python -m pytest -q tests
+python3.12 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -r requirements.txt -r requirements-dev.txt
+git submodule update --init slime
 ```
 
-Install `pytest` and `pytest-asyncio` in the project environment. Tests cover
-state transitions, frozen task/source boundaries, grading, native tool protocols,
-and error/rollback paths. Optional upstream benchmark and saved-dataset checks
-skip when their local runtime or data is absent; skips are not integration proof.
+On Linux, install CPU-only Torch before the dependency command to avoid downloading
+CUDA packages. Run `python3 -m pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu`.
+No GPU, model credentials, or model service is needed. Run the full first-party suite
+with one command:
+
+```bash
+python3 -m pytest tests/
+```
+
+The repository configures imports and requires `pytest-asyncio`, so a missing async
+plugin is an error rather than a skipped async suite. The pinned Slime submodule
+supplies source for CPU tensor checks; it does not need its cluster dependencies.
+The pinned Torch 2.5.1 has no Python 3.13 wheels, and its Dynamo does not support
+Python 3.13. Use Python 3.12 for this dependency set rather than skipping tensor tests.
+Optional upstream benchmark and saved-dataset tests can skip when their local inputs
+are absent. A run with no collection errors is not necessarily all green. Inspect
+failed tests and skip reasons with `python3 -m pytest tests/ -ra`.
+
+Known failure on the current library: `WillowBendFarm`'s `HouseCountInput` and
+`HouseSplitInput` tool schemas are rejected by the installed agent SDK. This fails
+the shared `active_library` fixture for all 257 parametrized library-opening tests.
+These are setup errors, not collection errors, and are not skipped by this configuration.
+
+Tests cover state transitions, frozen task/source boundaries, grading, native tool
+protocols, and error/rollback paths. Optional-input skips are not integration proof.
 Keep prompt wording, incidental defaults, mock forwarding, and one-off experiment
 checks out of the permanent suite. The retired tool-equivalence and tool-framing
 experiment launchers were removed because their implementation no longer exists.
