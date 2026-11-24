@@ -30,7 +30,7 @@ from src.gen.scen_gen import ScenGen, ScenGenConfig
 from src.gen.scen_gen.goals import allocate_goals, validate_goal_weights
 from src.gen.eco_gen import EcoGen, EcoGenConfig, HandoffValidationError
 from src.gen.eco_gen.registry import handoff_fingerprint, load_ecosystems
-from src.utils.provenance import config_models, recorded, run_id, run_record, terminate
+from src.utils.provenance import config_models, generation_startup, recorded, run_id, run_record, terminate
 from src.utils.query_sample import load_query_sample
 
 logger = logging.getLogger(__name__)
@@ -568,6 +568,7 @@ async def run_querygen(args) -> None:
 async def main(args):
     # Concurrent run records restore this handler, so SIGTERM always exits through their finally.
     signal.signal(signal.SIGTERM, terminate)
+    generation_startup("querygen" if args.resume else "scengen")
     if args.resume:
         await run_querygen(args)
     else:

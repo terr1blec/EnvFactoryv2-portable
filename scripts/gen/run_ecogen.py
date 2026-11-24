@@ -16,7 +16,7 @@ from src.gen import Gen
 from src.gen.eco_gen import EcoGen, EcoGenConfig
 from src.gen.eco_gen.registry import load_ecosystems
 from src.gen.env_gen.grade import latest_grades
-from src.utils.provenance import recorded, terminate
+from src.utils.provenance import generation_startup, recorded, terminate
 
 
 def _positive_count(value):
@@ -158,4 +158,5 @@ if __name__ == "__main__":
     args = parser().parse_args()
     os.chdir(ROOT)
     signal.signal(signal.SIGTERM, terminate)
+    generation_startup("ecogen")
     asyncio.run(main(args))

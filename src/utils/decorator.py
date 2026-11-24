@@ -117,6 +117,9 @@ def retry(agent_name: str, *, max_retries: int | None = None, fresh_session: boo
                                 raise
                             raise ModelOutputError(f"Max output retries reached for {agent.name}: {exc}") from exc
                         logger.warning("🔁 %s output rejected (retry %d/%d): %s", agent.name, attempt + 1, limit, exc)
+                        if record_retry := getattr(getattr(self, "logger", None), "record_retry", None):
+                            record_retry(run_id, agent.name, "context_overflow" if overflow else
+                                         "max_turns" if isinstance(exc, MaxTurnsExceeded) else "output_format")
                         if fresh_session or overflow: # An overflowed session cannot take another turn
                             manager.reset_session(run_id, sub_id)
                         manager.set_prompt(run_id, sub_id, _retry_prompt(

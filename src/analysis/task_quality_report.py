@@ -22,8 +22,10 @@ REQUIRED_INPUTS = [
     "configs/environment_config.json and configs/ecosystem_config.json (or explicit alternate registries)",
     "Frozen task envs/*.py, and matching sketches with explicit writes metadata for read/write coverage",
     "envs_new/logs/ and operation reports when library construction cost is part of the requested cohort",
-    "Future structured retry and agent wall-time telemetry; current logs do not record these reliably",
+    "Stage logs/<stage>/ and logs/<stage>/in_progress/ _telemetry rows for per-agent wall time, retries and request cost; older logs lack them",
 ]
+TELEMETRY_BUCKET = "_telemetry"
+TOKEN_FIELDS = ("prompt_tokens", "completion_tokens", "cache_hit_tokens", "reasoning_tokens")
 BUILTINS = {"author", "clock"}
 
 
@@ -550,27 +552,127 @@ def tool_coverage(reader, batches, lifecycles, registry, registry_root):
     return [rows[key] for key in sorted(rows)]
 
 
-def log_usage(reader, roots):
-    paths = set()
+def log_files(roots):
+    """Finalized logs, and in_progress snapshots that are read only for telemetry rows."""
+    finals, snapshots = set(), set()
     for root in roots:
         root = Path(root).resolve()
-        if "in_progress" in root.parts:
-            continue
         if root.is_file():
-            paths.add(root)
+            (snapshots if "in_progress" in root.parts else finals).add(root)
         elif root.is_dir():
-            paths.update(p.resolve() for p in root.rglob("*.json") if "in_progress" not in p.parts and inside(p, root))
+            for path in root.rglob("*.json"):
+                if inside(path, root):
+                    (snapshots if "in_progress" in path.parts else finals).add(path.resolve())
+    return sorted(finals), sorted(snapshots - finals)
+
+
+class Ledger:
+    """Telemetry rows unioned by identity, so snapshots, finals and copies count once."""
+
+    def __init__(self, reader):
+        self.reader = reader
+        self.runs, self.requests, self.retries = {}, {}, {}
+
+    def _keep(self, table, key, row, path):
+        if not isinstance(key, str) or not key:
+            self.reader.issue(path, "telemetry row without identity")
+        elif key not in table:
+            table[key] = row
+        elif canonical(table[key]) != canonical(row):
+            self.reader.issue(path, f"conflicting telemetry row {key}; first copy kept")
+
+    def add(self, path, rows):
+        for row in seq(rows):
+            row = obj(row)
+            if row.get("kind") == "agent_run":
+                if not isinstance(row.get("run_id"), str) or not row["run_id"]:
+                    self.reader.issue(path, "telemetry row without identity")
+                    continue
+                requests = [obj(x) for x in seq(row.get("requests"))]
+                self._keep(self.runs, row.get("run_id"), {**row, "requests": [x.get("request_id") for x in requests]}, path)
+                for request in requests:
+                    self._keep(self.requests, request.get("request_id"), {**request, "run_id": row.get("run_id")}, path)
+            elif row.get("kind") == "retry":
+                self._keep(self.retries, row.get("event_id"), row, path)
+            else:
+                self.reader.issue(path, "unsupported telemetry row")
+
+    def summarize(self):
+        groups = defaultdict(lambda: {"runs": [], "requests": [], "retry_events": []})
+        for run in self.runs.values():
+            groups[(str(run.get("stage")), str(run.get("agent")))]["runs"].append(run)
+        for request in self.requests.values():
+            run = self.runs[request["run_id"]]
+            groups[(str(run.get("stage")), str(run.get("agent")))]["requests"].append(request)
+        for event in self.retries.values():
+            groups[(str(event.get("stage")), str(event.get("agent")))]["retry_events"].append(event)
+        rows = [{"stage": stage, "agent": agent, **telemetry_summary(**group)} for (stage, agent), group in sorted(groups.items())]
+        return rows, telemetry_summary(list(self.runs.values()), list(self.requests.values()), list(self.retries.values()))
+
+
+def telemetry_summary(runs, requests, retry_events):
+    retries = Counter()
+    for run in runs:
+        for category, count in obj(run.get("retries")).items():
+            if numeric(count):
+                retries[category] += count
+    retries.update(str(x.get("category")) for x in retry_events)
+    durations = [x["duration_seconds"] for x in runs if numeric(x.get("duration_seconds"))]
+    measured = [obj(x.get("usage")) for x in requests if isinstance(x.get("usage"), dict)]
+    missing = [x for x in requests if not all(numeric(obj(x.get("usage")).get(name)) for name in ("prompt_tokens", "completion_tokens"))]
+    reason = f"{len(missing)} request(s) have missing, incomplete or uncaptured usage" if missing else "No request telemetry" if not runs and not requests else ""
+    tokens = {}
+    for name in (*TOKEN_FIELDS, "total_tokens"):
+        values = [(x["prompt_tokens"] + x["completion_tokens"] if all(numeric(x.get(key)) for key in ("prompt_tokens", "completion_tokens")) else None)
+                  if name == "total_tokens" else x.get(name) for x in measured]
+        observed = [v for v in values if numeric(v)]
+        gap = reason or (f"{len(values) - len(observed)} request(s) lack {name}" if len(observed) < len(values) else "")
+        tokens[name] = {"observed_sum": sum(observed), "known_requests": len(observed),
+                        "total": unknown(gap) if gap else known(sum(observed))}
+    by_currency, unpriced = defaultdict(float), 0
+    for request in requests:
+        if isinstance(request.get("usage"), dict) and numeric(request.get("cost")) and isinstance(request.get("currency"), str):
+            by_currency[request["currency"]] += request["cost"]
+        elif isinstance(request.get("usage"), dict):
+            unpriced += 1
+    cost_gap = reason or (f"{unpriced} request(s) have no configured price" if unpriced else "")
+    return {
+        "agent_runs": len(runs), "outcomes": dict(sorted(Counter(str(x.get("outcome")) for x in runs).items())),
+        "wall_seconds": known(sum(durations), "Sum of elapsed agent-run durations including gate waiting, backoff and tool time; concurrent runs overlap") if len(durations) == len(runs) and runs else unknown("No complete agent-run durations"),
+        "retries": dict(sorted(retries.items())), "requests": len(requests),
+        "requests_failed": sum(x.get("outcome") != "ok" for x in requests),
+        "requests_missing_usage": len(missing),
+        "requests_missing_usage_ok": sum(x.get("outcome") == "ok" and x.get("usage_status") != "unsupported_transport" for x in missing),
+        "requests_usage_unsupported": sum(x.get("usage_status") == "unsupported_transport" for x in requests),
+        "tokens": tokens,
+        "cost": {"observed_by_currency": dict(sorted(by_currency.items())), "unpriced_requests": unpriced,
+                 "total": unknown(cost_gap) if cost_gap else known(dict(sorted(by_currency.items())), "Configured prices snapshotted per request")},
+    }
+
+
+def log_usage(reader, roots):
+    finals, snapshots = log_files(roots)
     groups = defaultdict(list)
-    for path in sorted(paths):
+    ledger = Ledger(reader)
+    ledger_backed = 0
+    for path in [*finals, *snapshots]:
         data = reader.json(path)
         if data is None:
             continue
+        ledger.add(path, data.get(TELEMETRY_BUCKET))
+        if path in snapshots:
+            continue
         for bucket, records in data.items():
+            if bucket == TELEMETRY_BUCKET:
+                continue
             for entry in seq(records):
                 if not isinstance(entry, dict):
                     reader.issue(path, "unparseable agent log entry")
                     entry = {}
                 usage = obj(entry.get("usage"))
+                if "telemetry_schema" in usage:
+                    ledger_backed += 1 # Its requests are ledger rows; adding the summary would count them twice
+                    continue
                 agent = entry.get("agent") if isinstance(entry.get("agent"), str) else "unknown"
                 groups[(path.parent.name, agent)].append(usage)
     fields = ("requests", "prompt_tokens", "completion_tokens", "reasoning_tokens", "total_tokens", "cache_hit_tokens", "cache_miss_tokens", "cost")
@@ -582,10 +684,56 @@ def log_usage(reader, roots):
                             "total": known(sum(observed)) if records and len(observed) == len(records) else unknown("Missing/non-numeric usage in one or more records" if records else "No finalized usage records")}
         return result
     all_records = [record for records in groups.values() for record in records]
+    by_agent, telemetry = ledger.summarize()
+    legacy = bool(all_records)
+    if not ledger.runs:
+        wall = unknown("No agent-run telemetry; legacy logs do not record wall duration and phase clocks are simulated time")
+        retries = unknown("No agent-run telemetry; legacy requests, log entries and candidate counts do not identify retries")
+    elif legacy:
+        wall = retries = unknown("Mixed cohort: legacy usage records have no wall time or retry telemetry; see telemetry for the instrumented part")
+    else:
+        wall, retries = telemetry["wall_seconds"], known(telemetry["retries"])
     return {"totals": summarize(all_records), "by_stage_agent": [{"stage": stage, "agent": agent, **summarize(records)} for (stage, agent), records in sorted(groups.items())],
-            "agent_wall_seconds": unknown("Current agent logs do not record wall duration; phase clocks are simulated time"),
-            "retries": unknown("Requests, log entries and candidate counts do not identify output/transport/degenerate retries"),
-            "scope": "Observed finalized logs only. _discarded included; its exact attribution is batch-wide, not phase-specific. Unreturned timeout usage is unmeasurable. in_progress snapshots excluded."}
+            "agent_wall_seconds": wall, "retries": retries,
+            "telemetry": {"totals": telemetry, "by_stage_agent": by_agent, "ledger_backed_summaries_excluded": ledger_backed},
+            "scope": "Legacy totals: finalized logs without telemetry, _discarded included and attributed batch-wide; unreturned timeout usage is unmeasurable; in_progress snapshots excluded. "
+                     "Telemetry: _telemetry rows from finalized logs and in_progress snapshots, unioned by run, request and retry identity; summaries backed by those rows are excluded from legacy totals."}
+
+
+def combined_total(usage, name):
+    """Legacy summaries plus the telemetry ledger; neither covers the other's requests."""
+    legacy, ledger = usage["totals"], usage["telemetry"]["totals"]
+    if name == "total_tokens":
+        parts = [legacy[name]["total"] if legacy["usage_records"] else known(0), ledger["tokens"][name]["total"] if ledger["requests"] else known(0)]
+        missing = [x["reason"] for x in parts if x["status"] != "known"]
+        return unknown("; ".join(missing)) if missing else known(sum(x["value"] for x in parts))
+    if not ledger["requests"]:
+        return legacy[name]["total"]
+    if legacy["usage_records"]:
+        return unknown("Mixed cohort: legacy built-in USD estimates are not combined with configured ledger prices")
+    total = ledger["cost"]["total"]
+    if total["status"] != "known" or len(total["value"]) != 1:
+        return unknown(total["reason"] or "Ledger cost spans several currencies")
+    return known(next(iter(total["value"].values())), "Configured " + next(iter(total["value"])) + " prices")
+
+
+def source_observation(run):
+    metadata = obj(run.get("source_provenance"))
+    complete = metadata.get("status") == "known" and metadata.get("scheme") == "git-worktree-v1"
+    reason = metadata.get("reason") or "Legacy provenance omits untracked source and explicit worktree cleanliness"
+    commit = run.get("commit")
+    digest = run.get("diff_sha256")
+    paths = run.get("dirty_files")
+    return {
+        "commit": known(commit) if isinstance(commit, str) and re.fullmatch(r"[0-9a-fA-F]{40,64}", commit) else unknown("Git commit unavailable"),
+        "worktree_clean": known(run["worktree_clean"]) if complete and type(run.get("worktree_clean")) is bool else unknown(reason),
+        "diff_sha256": known(digest) if complete and isinstance(digest, str) and (digest == "" or re.fullmatch(r"[0-9a-f]{64}", digest)) else unknown(reason),
+        "dirty_files": known(paths) if complete and isinstance(paths, list) and all(isinstance(x, str) for x in paths) else unknown(reason),
+        "scheme": known(metadata["scheme"]) if complete else unknown(reason),
+        "require_clean": known(metadata["require_clean"]) if type(metadata.get("require_clean")) is bool else unknown("No clean-worktree switch recorded"),
+        "excluded": seq(metadata.get("excluded")),
+        "startup": known(metadata["startup"], "Source state checked at CLI entry") if isinstance(metadata.get("startup"), dict) else unknown("No CLI startup snapshot persisted"),
+    }
 
 
 def batch_wall_time(run):
@@ -678,6 +826,8 @@ def build_report(task_roots=(), *, export_paths=(), log_roots=(), environment_co
             run_ids.add(plan["run_id"])
         batch_rows.append({"source": str(folder), "outcome": known(run["generation_outcome"]) if isinstance(run.get("generation_outcome"), str) else unknown("No generation_outcome"),
             "status": status, "wall_seconds": batch_wall_time(run),
+            "source_provenance": source_observation(run),
+            "source_attempts": [source_observation(obj(attempt)) for attempt in seq(run.get("attempts"))],
             "accounting": {key: known(run[key], "Recorded final summary, not live progress") if key in run and run.get("finished_at") else unknown("No finalized batch accounting") for key in ("lifecycles_completed", "valid_tasks", "qualified_graders")}})
         implicit_logs.append(folder / "logs")
         data = reader.json(folder / "lifecycle.json")
@@ -742,7 +892,7 @@ def build_report(task_roots=(), *, export_paths=(), log_roots=(), environment_co
     exports_complete = exports["unique_cohort_phases"]["status"] == "known"
     usage["per_exported_valid_task"] = {}
     for name in ("total_tokens", "cost"):
-        total = usage["totals"][name]["total"]
+        total = combined_total(usage, name)
         usage["per_exported_valid_task"][name] = known(total["value"] / exported_valid, "Observed cohort log spend divided by unique exported valid phases; not incremental export cost") if total["status"] == "known" and exports_complete and exported_valid else unknown("Need complete observed usage and readable, completely attributable exports with a valid phase")
     coverage = tool_coverage(reader, batches, lifecycles, environments, env_path.parent.parent if env_path else None)
     judges = {}
@@ -807,7 +957,7 @@ def build_report(task_roots=(), *, export_paths=(), log_roots=(), environment_co
                 "absence_interpretation": "Not observed in supplied cohort, not proof of never used globally. Missing traces and ecosystem provenance make absence inconclusive."}
     report = {"required_inputs": REQUIRED_INPUTS, "schema_version": 1,
         "scope": {"task_roots": sorted(set(str(Path(p).resolve()) for p in task_roots)), "export_paths": sorted(set(str(Path(p).resolve()) for p in export_paths)), "read_only": True,
-                  "limitations": ["Recorded qualification is not independent reward fidelity or trusted export eligibility; no reward or environment is executed.", "No ecosystem inferred from environment membership; overlapping memberships are not attribution.", "Lexical duplicates are a screening signal; exact comparison is quadratic in observed task texts.", "No structured per-agent wall-time or retry telemetry exists in current finalized logs."]},
+                  "limitations": ["Recorded qualification is not independent reward fidelity or trusted export eligibility; no reward or environment is executed.", "No ecosystem inferred from environment membership; overlapping memberships are not attribution.", "Lexical duplicates are a screening signal; exact comparison is quadratic in observed task texts.", "Per-agent wall time, retries and request cost exist only for logs with _telemetry rows; an agent run interrupted by a hard kill leaves no row."]},
         "funnel": {"batch_folders": len(batches), "parsed_lifecycles": sum(x.format != "plan_only" for x in lifecycles), "plan_only_batches": sum(x.format == "plan_only" for x in lifecycles),
                    "planned_phases_observed": len(phases), "committed_phases": len(committed), "review_pass": sum(p.judges["review"]["value"] == "pass" for p in committed),
                    "valid_tasks": valid_count, "valid_task_unknown": sum(p.valid_task["status"] != "known" for p in committed),
@@ -862,7 +1012,15 @@ def render_markdown(report):
     lines += ["- " + value for value in report["required_inputs"]]
     lines += ["", "# Generated task quality report", "", "Read-only offline observations. Qualification labels are recorded evidence, not an independent fidelity audit.", "", "## Funnel", "", "| Gate | Observed |", "|---|---:|"]
     lines += [f"| {key} | {escape(display(value))} |" for key, value in report["funnel"].items()]
-    lines += ["", "## Registry and unobserved library", ""]
+    lines += ["", "## Code source provenance", "", "Source-only worktree snapshots include staged, unstaged and untracked files. Legacy snapshots lack this completeness guarantee.", "", "| Batch / invocation | Commit | Source worktree clean | Diff SHA256 | Changed source files | Require clean |", "|---|---|---|---|---|---|"]
+    startup_notes = []
+    for batch in report["batches"]:
+        snapshots = [("current", batch["source_provenance"]), *[(f"attempt {index + 1}", row) for index, row in enumerate(batch["source_attempts"])]]
+        for label, row in snapshots:
+            lines.append("| " + " | ".join(escape(x) for x in [batch["source"] + " / " + label, *[display(row[key]) for key in ("commit", "worktree_clean", "diff_sha256", "dirty_files", "require_clean")]]) + " |")
+            if row["startup"]["status"] == "known":
+                startup_notes.append(f"- CLI entry snapshot ({escape(batch['source'])} / {escape(label)}): {escape(canonical(row['startup']['value']))}.")
+    lines += ["", *startup_notes, "", "## Registry and unobserved library", ""]
     for key in ("environments", "ecosystems", "unique_members", "standalone"):
         lines.append(f"- {key}: {display(report['registry'][key])}.")
     for key in ("environments_not_observed_in_references", "standalone_not_observed_in_references", "ecosystems_not_observed_in_provenance"):
@@ -904,6 +1062,14 @@ def render_markdown(report):
     lines += [f"| Total | {totals['usage_records']} | {escape(display(totals['total_tokens']['total']))} | {escape(display(totals['cost']['total']))} |", ""]
     for name in ("agent_wall_seconds", "retries"):
         lines.append(f"- {name}: {display(report['cost_and_speed'][name])}.")
+    telemetry = report["cost_and_speed"]["telemetry"]
+    lines += ["", "### Agent-run telemetry", "", "| Stage / agent | Runs (outcomes) | Wall seconds | Retries | Requests / failed / unknown usage / unsupported capture | Total tokens | Cost |", "|---|---|---|---|---|---|---|"]
+    for row in [*telemetry["by_stage_agent"], {"stage": "Total", "agent": "", **telemetry["totals"]}]:
+        label = row["stage"] + (" / " + row["agent"] if row["agent"] else "")
+        lines.append("| " + " | ".join(escape(x) for x in [label, f"{row['agent_runs']} {canonical(row['outcomes'])}", display(row["wall_seconds"]), canonical(row["retries"]),
+                                                          f"{row['requests']} / {row['requests_failed']} / {row['requests_missing_usage']} / {row['requests_usage_unsupported']}", display(row["tokens"]["total_tokens"]["total"]),
+                                                          display(row["cost"]["total"]) if row["cost"]["total"]["status"] != "known" else canonical(row["cost"]["total"]["value"])]) + " |")
+    lines.append(f"- Usage summaries backed by telemetry rows, excluded from legacy totals: {telemetry['ledger_backed_summaries_excluded']}.")
     lines.append("- Per exported valid task: " + canonical(report["cost_and_speed"]["per_exported_valid_task"]) + ".")
     lines += ["", "## Actual exports", "", f"Unique attributed phases: {display(report['exports']['unique_cohort_phases'])}.", report["exports"]["note"], "", "## Input issues and limitations", ""]
     lines += [f"- {escape(x['path'])}: {escape(x['reason'])}." for x in report["input_issues"]]

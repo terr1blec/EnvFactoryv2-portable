@@ -64,6 +64,73 @@ the plain JSON transport and avoids gateway gzip-decoder failures; model selecti
 budgets are unchanged.
 
 
+## Cost and retry telemetry
+
+Every `_run_agent` call writes one `agent_run` row to the `_telemetry` bucket of its
+stage log. The row has a random `run_id`, UTC start and end times, a monotonic
+duration, the outcome and retry counts by category. The duration is the elapsed
+wall time of the whole Runner invocation. It includes waiting at the concurrency
+gate, retry backoff and tool execution, so it is not provider latency; each request
+row keeps its own duration. Concurrent runs overlap, so summed durations exceed the
+stage's wall time. Failed and cancelled runs are
+written and snapshotted to `in_progress/` too. Each network attempt is a request row
+with a random `request_id`, including context-shrink, reasoning-replay and degenerate
+resends. Its `usage` comes only from the provider. A stream without provider usage
+records `usage: null`, even when LiteLLM estimates tokens. Output-contract, turn-limit,
+context-overflow and missing-tag retries are separate `retry` rows. Rows hold no
+prompts, keys or URLs. Raw usage capture supports OpenAI-compatible Chat Completions
+(including DeepSeek and hosted vLLM) and Responses. Other native provider formats
+record `usage_status: unsupported_transport` and unknown usage and cost, not a
+claim that the provider omitted usage. The report counts these separately.
+
+Costs come only from the optional `prices` table in `gen.yaml`. Keys are exact
+transport model ids as logged in `usage.model`. Prices are per million tokens:
+
+```yaml
+prices:
+  openai/deepseek-v4-flash: {currency: USD, input: 0.15, cached_input: 0.003, output: 0.6}
+```
+
+These numbers illustrate the format only. Verify current provider prices before
+you use them. The table is empty by default, so new costs are unknown rather than
+zero. `cached_input` defaults to `input`. A different cache rate leaves a request
+unpriced when the provider omits cache tokens. Each request row keeps the price it
+used. The built-in table in `src/utils/pricing.py` remains only for viewing old logs.
+
+Each run record (`run.json` or `log_v5/runs/<run_id>.<stage>.json`) captures the
+source state when its `recorded` stage starts in `run_gen`, `run_envgen` or `run_ecogen`:
+
+| Field | Value |
+| --- | --- |
+| `commit` | `HEAD`, or `null` when unknown |
+| `worktree_clean` | `true`, `false`, or `null` when Git state is unknown |
+| `dirty_files` | Sorted changed source paths, or `null` when unknown |
+| `diff_sha256` | `""` when clean, a sha256 when dirty, `null` when unknown |
+| `source_provenance` | `status` (`known` or `unknown`), `scheme`, `require_clean`, `excluded`, then `changes` (path to `M`, `A`, `D`, `T`, `U` or `?` for untracked) or the `reason`, and `startup` after a passing entry check |
+
+Changed source paths are staged and unstaged changes against `HEAD`, deletions
+included, plus untracked files Git does not ignore. Renames appear as a deletion and
+an addition. Scheme `git-worktree-v1` hashes each path's index entry and worktree
+bytes, so it covers staged-only changes and untracked contents. Submodule source
+includes its commit and recursively fingerprinted dirty contents. Unreadable or
+unverifiable source has an unknown fingerprint, never a hash of an error message.
+No diff text is stored. Gitignored files, the data folders `data/`, `data_v*/`, `tasks/`, `task/`,
+`tasks_recovered/`, `outputs/`, `log/`, `log_*/`, `tmp/` and `temp/`, a
+`TOOLAGENT_ROOT` inside the checkout, and untracked `.env*`,
+`*.pem` and `*.key` files are excluded. Environment libraries and registries under
+`envs_*/` and `configs/` are source. Records written before this scheme hashed the
+`git diff HEAD` text, which omitted untracked files.
+
+A dirty tree is recorded and the run continues. With `GEN_REQUIRE_CLEAN_WORKTREE=1`,
+`run_gen`, `run_envgen` and `run_ecogen` check the source once at entry, before any
+batch folder, generator or model request. A dirty tree writes
+`log_v5/runs/<run_id>.<stage>.json` with `outcome: "rejected"` and
+`error_type: "DirtyWorktreeError"`, then exits. Unknown Git state never rejects a run.
+After a passing entry check, environments that the run publishes into `envs_*/` or
+`configs/` appear in later stage records but do not reject them. Those records keep
+the entry snapshot in `source_provenance.startup` (`commit`, `worktree_clean`,
+`diff_sha256`). Other callers of `recorded` apply the same check at each stage.
+
 `output_max_retries` limits output-contract retries; `max_sdk_turns` limits turns
 within one SDK run. `max_interaction_steps` limits host interaction rounds, while
 `max_plan_calls` limits public calls in the final reference plan. QueryGen may allow

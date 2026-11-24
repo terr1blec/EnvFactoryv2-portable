@@ -3,12 +3,16 @@ import json
 import logging
 import re
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Optional, Tuple
 
 import litellm
 from agents.extensions.models.litellm_model import LitellmModel
 from agents.models.openai_responses import OpenAIResponsesModel
+from litellm.llms.openai.chat.gpt_transformation import OpenAIChatCompletionStreamingHandler
+from openai import AsyncStream
 
+from src.utils import telemetry
 from src.utils.decorator import ContextOverflowError
 
 # Server-reported model names carry no provider prefix, so litellm's usage lookup prints a banner on every stream
@@ -157,6 +161,7 @@ class _DegenGuard:
             if not _fix_degenerate_items(response.output, apply=False):
                 break
             if attempt < _DEGEN_MAX_RETRIES:
+                telemetry.count_retry("degenerate")
                 logging.getLogger(__name__).warning(
                     "🌀 Degenerate repetition detected on %s; resampling (%d/%d)", self.model, attempt + 1, _DEGEN_MAX_RETRIES,
                 )
@@ -224,14 +229,90 @@ def _is_reasoning_content_rejection(exc: BaseException) -> bool:
     return "unauthorized_access_rejected" in message and "reasoning_content" in message
 
 
+class _UsageTap:
+    """An openai AsyncStream passed through unchanged, noting each chunk's usage as the SDK parsed it."""
+
+    def __init__(self, stream, seen: SimpleNamespace):
+        self._stream, self._seen = stream, seen
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        chunk = await self._stream.__anext__()
+        if (usage := getattr(chunk, "usage", None)) is not None:
+            self._seen.usage = usage
+        return chunk
+
+
+async def _sse_usage(lines, seen: SimpleNamespace):
+    """SSE lines passed through unchanged, noting each usage block as raw JSON."""
+    async for line in lines:
+        text = line.decode("utf-8", "replace") if isinstance(line, bytes) else line
+        if isinstance(text, str) and '"usage"' in text:
+            payload = OpenAIChatCompletionStreamingHandler.string_to_dict_parser(text)
+            if isinstance(payload, dict) and payload.get("usage") is not None:
+                seen.usage = payload["usage"]
+        yield line
+
+
+def _tap_raw_usage(stream) -> SimpleNamespace:
+    """Note the provider's last usage block before LiteLLM's `Usage` turns an omitted count into 0.
+
+    Only OpenAI chat-completions boundaries are readable: the openai SDK stream, or LiteLLM's
+    SSE handler (deepseek, hosted_vllm, ...). Any other provider's usage stays None (unknown).
+    """
+    seen = SimpleNamespace(usage=None, supported=False)
+    raw = getattr(stream, "completion_stream", None)
+    if isinstance(raw, AsyncStream):
+        seen.supported = True
+        stream.completion_stream = _UsageTap(raw, seen)
+    elif isinstance(raw, OpenAIChatCompletionStreamingHandler):
+        seen.supported = True
+        raw.streaming_response = _sse_usage(raw.streaming_response, seen)
+    return seen
+
+
+def _field(raw, name):
+    """One field of a provider usage block, parsed by the openai SDK or straight from JSON."""
+    return raw.get(name) if isinstance(raw, dict) else getattr(raw, name, None)
+
+
+def _reported_usage(raw) -> Optional[dict]:
+    """Chat-completions usage exactly as the provider sent it, or None when it sent none."""
+    cached = _field(_field(raw, "prompt_tokens_details"), "cached_tokens")
+    if cached is None:
+        cached = _field(raw, "prompt_cache_hit_tokens")
+    return telemetry.usage(_field(raw, "prompt_tokens"), _field(raw, "completion_tokens"), cached,
+                           _field(_field(raw, "completion_tokens_details"), "reasoning_tokens"))
+
+
 class DegenGuardLitellmModel(_DegenGuard, LitellmModel):
     hpc4_sse = False
+
+    async def _open(self, system_instructions, input, settings, args, kwargs, *, traced: bool):
+        """Open one streamed request; a traced one is a telemetry request row until its stream ends."""
+        request = telemetry.Request(self.model) if traced else None
+        try:
+            response, chunks = await super()._fetch_response(
+                system_instructions, input, settings, *args, stream=True, **kwargs,
+            )
+        except BaseException as exc:
+            if request is not None:
+                request.finish(error=exc)
+            raise
+        return request, response, chunks
 
     async def _fetch_response(self, system_instructions, input, model_settings, *args, stream=False, **kwargs):
         # Stream internally: gateways drop long non-streamed generations (malformed body after ~6 min)
         settings = model_settings if stream else replace(model_settings, include_usage=True)
         try:
-            response, chunks = await super()._fetch_response(system_instructions, input, settings, *args, stream=True, **kwargs)
+            request, response, chunks = await self._open(
+                system_instructions, input, settings, args, kwargs, traced=not stream,
+            )
         except litellm.BadRequestError as exc:
             # A bounded-context server rejects prompt plus max_tokens; shrink the completion to the room left
             usage = _context_usage(str(exc))
@@ -252,9 +333,10 @@ class DegenGuardLitellmModel(_DegenGuard, LitellmModel):
                     f"{limit}-token context, leaving no room to answer."
                 ) from exc
             logging.getLogger(__name__).warning("Context nearly full; completion limited to %d tokens", room)
+            telemetry.count_retry("context_shrink")
             try:
-                response, chunks = await super()._fetch_response(
-                    system_instructions, input, replace(settings, max_tokens=room), *args, stream=True, **kwargs,
+                request, response, chunks = await self._open(
+                    system_instructions, input, replace(settings, max_tokens=room), args, kwargs, traced=not stream,
                 )
             except litellm.BadRequestError as retry_exc:
                 if isinstance(retry_exc, litellm.ContextWindowExceededError) or _context_usage(str(retry_exc)):
@@ -272,42 +354,56 @@ class DegenGuardLitellmModel(_DegenGuard, LitellmModel):
                 "Gateway rejected replayed reasoning_content on %s; retrying once without prior reasoning",
                 self.model,
             )
-            response, chunks = await super()._fetch_response(
-                system_instructions, stripped, settings, *args, stream=True, **kwargs,
+            telemetry.count_retry("reasoning_replay")
+            request, response, chunks = await self._open(
+                system_instructions, stripped, settings, args, kwargs, traced=not stream,
             )
         if stream:
             return response, _hpc4_deltas(chunks) if self.hpc4_sse else chunks
+        raw_usage = _tap_raw_usage(chunks)
         collected = []
-        iterator = chunks.__aiter__()
         try:
-            while True:
-                try:
-                    collected.append(await self._next_chunk(iterator))
-                except StopAsyncIteration:
-                    break
-        finally:
-            # A cancelled or stalled request must release its HTTP connection
-            if close := getattr(chunks, "aclose", None):
-                try:
-                    await close()
-                except Exception:
-                    pass
-        response = litellm.stream_chunk_builder(collected)
-        if response is None:
-            raise litellm.InternalServerError("Stream ended without chunks", "litellm", self.model)
+            iterator = chunks.__aiter__()
+            try:
+                while True:
+                    try:
+                        collected.append(await self._next_chunk(iterator))
+                    except StopAsyncIteration:
+                        break
+            finally:
+                # A cancelled or stalled request must release its HTTP connection
+                if close := getattr(chunks, "aclose", None):
+                    try:
+                        await close()
+                    except Exception:
+                        pass
+            response = litellm.stream_chunk_builder(collected)
+            if response is None:
+                raise litellm.InternalServerError("Stream ended without chunks", "litellm", self.model)
+        except BaseException as exc:
+            request.finish(error=exc)
+            raise
+        usage = _reported_usage(raw_usage.usage)
+        request.finish(usage=usage, usage_status=None if raw_usage.supported else "unsupported_transport")
         if self.hpc4_sse:
             for choice in response.choices:
                 _decode_hpc4_message(choice.message)
-        if not getattr(getattr(response, "usage", None), "prompt_tokens", 0):
-            logging.getLogger(__name__).warning("Stream from %s reported no usage; spend is undercounted", self.model)
+        if usage is None or usage["prompt_tokens"] is None or usage["completion_tokens"] is None:
+            logging.getLogger(__name__).warning(
+                "Stream from %s reported no complete usage; spend is undercounted", self.model)
         return response
 
 
 class DegenGuardResponsesModel(_DegenGuard, OpenAIResponsesModel):
     async def _fetch_response(self, *args, stream=False, **kwargs):
-        events = await super()._fetch_response(*args, stream=True, **kwargs)
         if stream:
-            return events
+            return await super()._fetch_response(*args, stream=True, **kwargs)
+        request = telemetry.Request(self.model)
+        try:
+            events = await super()._fetch_response(*args, stream=True, **kwargs)
+        except BaseException as exc:
+            request.finish(error=exc)
+            raise
         # A streamed request survives proxy read timeouts (e.g. Cloudflare's 120 s) on long generations
         try:
             iterator = events.__aiter__()
@@ -317,10 +413,19 @@ class DegenGuardResponsesModel(_DegenGuard, OpenAIResponsesModel):
                 except StopAsyncIteration:
                     break
                 if event.type in {"response.completed", "response.incomplete"}:
+                    raw = getattr(event.response, "usage", None)
+                    request.finish(usage=telemetry.usage(
+                        _field(raw, "input_tokens"), _field(raw, "output_tokens"),
+                        _field(_field(raw, "input_tokens_details"), "cached_tokens"),
+                        _field(_field(raw, "output_tokens_details"), "reasoning_tokens"),
+                    ))
                     return event.response
                 if event.type in {"response.failed", "error"}:
                     raise litellm.InternalServerError(f"Streamed response failed: {event}", "openai", self.model)
             raise litellm.InternalServerError("Stream ended without a completed response", "openai", self.model)
+        except BaseException as exc:
+            request.finish(error=exc)
+            raise
         finally:
             # Terminal events do not exhaust the SDK iterator or close its HTTP context.
             close = getattr(events, "aclose", None) or getattr(events, "close", None)

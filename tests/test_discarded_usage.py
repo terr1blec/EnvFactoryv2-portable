@@ -10,9 +10,14 @@ import pytest
 
 from src.app.log_viewer import build_usage_summary, parse_log_data
 from src.gen import GenLogger
-from src.utils.pricing import estimate_cost
+from src.utils import telemetry
 
 MODEL = "deepseek/deepseek-v4-flash"
+PRICES = {MODEL: {"currency": "USD", "input": 0.15, "cached_input": 0.003, "output": 0.6}}
+
+
+def _cost(prompt, cached, completion):
+    return telemetry.cost(telemetry.parse_prices(PRICES)[MODEL], prompt, cached, completion)
 
 
 async def _noop_sleep(_seconds):
@@ -79,7 +84,7 @@ async def _keep(logger, model, usage, id="run1"):
 
 @pytest.mark.asyncio
 async def test_discarded_responses_are_logged_and_priced(tmp_path):
-    logger = GenLogger(tmp_path)
+    logger = GenLogger(tmp_path, prices=PRICES)
     model = _FakeModel()
     logger.track_model(model)
 
@@ -98,10 +103,24 @@ async def test_discarded_responses_are_logged_and_priced(tmp_path):
     assert usage["cache_hit_tokens"] == 800 + 3 * 1500
     assert usage["completion_tokens"] == 5000 + 3 * 300
     assert usage["cache_miss_tokens"] == usage["prompt_tokens"] - usage["cache_hit_tokens"]
-    assert usage["cost"] == estimate_cost(
-        MODEL, usage["prompt_tokens"], usage["cache_hit_tokens"], usage["completion_tokens"]
-    )
+    assert usage["cost"] == _cost(usage["prompt_tokens"], usage["cache_hit_tokens"], usage["completion_tokens"])
+    assert usage["currency"] == "USD"
     assert logger.aborted_requests() == 1
+
+
+@pytest.mark.asyncio
+async def test_generation_without_configured_prices_leaves_cost_unknown(tmp_path):
+    """The built-in estimate table never prices new generation implicitly."""
+    logger = GenLogger(tmp_path)
+    model = _FakeModel()
+    logger.track_model(model)
+    await _keep(logger, model, _usage(1000, 800, 200, 150))
+    model.bill(_usage(2000, 1500, 300, 200))
+    await logger.dump_log("run1", "run1.json")
+    saved = json.loads((tmp_path / "run1.json").read_text())
+    assert saved["sub"][0]["usage"]["cost"] is None
+    assert saved["_discarded"][0]["usage"]["cost"] is None
+    assert saved["_discarded"][0]["usage"]["currency"] is None
 
 
 @pytest.mark.asyncio
@@ -197,7 +216,7 @@ async def test_dump_detaches_payload_before_async_write(monkeypatch, tmp_path):
 
 @pytest.mark.asyncio
 async def test_viewer_total_includes_discarded_and_flags_unpriced(tmp_path):
-    logger = GenLogger(tmp_path)
+    logger = GenLogger(tmp_path, prices=PRICES)
     model = _FakeModel()
     logger.track_model(model)
 
@@ -209,7 +228,7 @@ async def test_viewer_total_includes_discarded_and_flags_unpriced(tmp_path):
     _, overall = build_usage_summary(parsed, "All", "All")
     assert overall["prompt_tokens"] == 3000
     assert overall["cost"] == pytest.approx(
-        estimate_cost(MODEL, 1000, 800, 200) + estimate_cost(MODEL, 2000, 1500, 300)
+        _cost(1000, 800, 200) + _cost(2000, 1500, 300)
     )
     assert "unpriced" not in overall["cost_str"]
 

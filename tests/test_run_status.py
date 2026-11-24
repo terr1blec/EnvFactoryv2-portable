@@ -209,6 +209,7 @@ def test_resume_keeps_original_provenance_and_clears_stale_outcome(tmp_path, mon
     from src.utils import provenance
     monkeypatch.setattr(provenance, "_RECORDS", {})
     monkeypatch.setattr(provenance, "run_record", lambda: {"run_id": "first", "started_at": "T0", "commit": "abc"})
+    monkeypatch.setattr(provenance, "source_state", lambda: {"commit": "abc", "worktree_clean": None, "source_provenance": {"status": "unknown"}})
     monkeypatch.setattr(provenance, "utc_now", lambda: "T1")
     path = tmp_path / "run.json"
     with pytest.raises(RuntimeError):
@@ -217,6 +218,7 @@ def test_resume_keeps_original_provenance_and_clears_stale_outcome(tmp_path, mon
     merge_run_metadata(tmp_path, evolution={"outcome": "unchanged"})
     monkeypatch.setattr(provenance, "_RECORDS", {})
     monkeypatch.setattr(provenance, "run_record", lambda: {"run_id": "second", "started_at": "T0", "commit": "def"})
+    monkeypatch.setattr(provenance, "source_state", lambda: {"commit": "def", "worktree_clean": None, "source_provenance": {"status": "unknown"}})
     monkeypatch.setattr(provenance, "utc_now", lambda: "T2")
     # A record starts when it is first saved, not when its process started
     with provenance.recorded("querygen", record_path=path):
