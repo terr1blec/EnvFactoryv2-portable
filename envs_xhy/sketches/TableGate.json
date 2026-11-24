@@ -1,0 +1,1700 @@
+{
+  "name": "TableGate",
+  "description": "Authorized-table console for the Ridgeway Model Lab data platform administrator: registers the predictions table with its ordered schema, grants and revokes table-level SELECT for a named analyst, loads numbered table content versions, executes run-filtered queries, and returns immutable checksummed result sets with their own query IDs.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "AuthorizedTable",
+      "role": "The single registered cloud table TableGate administers: its identity, ordered schema and current table-level policy state; every grant, content version and query in the desk refers to it.",
+      "visibility": "direct",
+      "lifecycle": "An ACTIVE record for ridgeway-lab.predictions.eval_rows exists at open (09:00 CDT) with content version 1 and an empty row set. register_table creates a new record (and its version 1) and refuses a duplicate ACTIVE table_reference; retire_table moves a record to RETIRED and keeps it, so a mis-registered table or schema is corrected by retiring and re-registering the same table_reference as a new ACTIVE record. policy_version/policy_etag rotate on every successful grant or revoke write; content_etag rotates on every recorded content version.",
+      "fields": [
+        {
+          "name": "table_reference",
+          "type": "string",
+          "description": "Fully-qualified name project.dataset.table (ridgeway-lab.predictions.eval_rows); the identity cited by every grant, content-version and query call."
+        },
+        {
+          "name": "friendly_name",
+          "type": "string",
+          "description": "Human label shown by list_tables and get_table; fixed at registration."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Purpose of the table, set at registration and returned by get_table."
+        },
+        {
+          "name": "schema_fields",
+          "type": "array",
+          "description": "Ordered column definitions, each {name, type (STRING|INT64|FLOAT64|BOOL|TIMESTAMP), mode (REQUIRED|NULLABLE|REPEATED), description}; must contain run_request_reference as STRING REQUIRED; fixed at registration."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "ACTIVE or RETIRED; RETIRED tables refuse new grants and content versions and make new queries fail with reason notFound."
+        },
+        {
+          "name": "registered_at",
+          "type": "string",
+          "description": "UTC instant the registration was recorded."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "UTC instant retire_table retired this record, else null."
+        },
+        {
+          "name": "policy_version",
+          "type": "integer",
+          "description": "Table-level policy version, 1 at registration, incremented by every successful grant or revoke write."
+        },
+        {
+          "name": "policy_etag",
+          "type": "string",
+          "description": "Opaque policy token of the form tgpolicy-v<n>-<hex> that must be echoed on the next grant or revoke write; rotates with policy_version."
+        },
+        {
+          "name": "content_etag",
+          "type": "string",
+          "description": "Opaque content token of the form tgcontent-v<n>-<hex> derived from the current content version number and returned as the Table resource etag."
+        }
+      ]
+    },
+    {
+      "name": "TableContentVersion",
+      "role": "Numbered snapshot of the table rows that a query executes against, so every result set can be tied to the content that produced it and later marked stale.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 exists at open with zero rows; record_table_content_version appends the supplied rows to the newest snapshot, marks the prior snapshot SUPERSEDED with a pointer, and makes the new one CURRENT. Superseded snapshots keep their rows so earlier result sets stay explainable; new queries always run against the CURRENT version.",
+      "fields": [
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Sequential snapshot number starting at 1."
+        },
+        {
+          "name": "table_reference",
+          "type": "string",
+          "description": "The table this snapshot belongs to."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Number of distinct (run_request_reference, example_id) rows held by this snapshot."
+        },
+        {
+          "name": "byte_size",
+          "type": "integer",
+          "description": "UTF-8 bytes of the snapshot canonical NDJSON; used as the query total_bytes_processed estimate."
+        },
+        {
+          "name": "loaded_at",
+          "type": "string",
+          "description": "UTC instant the version was recorded, taken from the clock rather than supplied by the caller."
+        },
+        {
+          "name": "source_run_references",
+          "type": "array",
+          "description": "Run request references whose predictions were loaded into this version; every loaded row must cite one of them."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Version that replaced this snapshot, else null."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "UTC instant the replacement version was recorded, else null."
+        },
+        {
+          "name": "rows",
+          "type": "array",
+          "description": "Internal snapshot storage: full row objects keyed by schema column name, served only through run_table_query and read_query_result and never listed directly."
+        }
+      ]
+    },
+    {
+      "name": "TableGrant",
+      "role": "One table-level read authorization for a named principal, the local record of a BigQuery IAM binding; queries are authorized against it at execution time.",
+      "visibility": "direct",
+      "lifecycle": "No grant exists at open. grant_table_read_access creates an ACTIVE SELECT grant for the table (never for a run, result set or time window); revoke_table_read_access sets it REVOKED and it is never edited in place, so a wrong principal is fixed by revoke plus a new grant with a new grant_reference. Revoked grants stay readable through list_table_grants and get_table_access.",
+      "fields": [
+        {
+          "name": "grant_reference",
+          "type": "string",
+          "description": "grant_0001-style identifier cited by query records and by revocation."
+        },
+        {
+          "name": "table_reference",
+          "type": "string",
+          "description": "The table the grant covers; a grant never scopes to a run or a result set."
+        },
+        {
+          "name": "principal",
+          "type": "string",
+          "description": "Analyst identity as the administrator states it, e.g. user:analyst@ridgewaylab.example."
+        },
+        {
+          "name": "privilege",
+          "type": "string",
+          "description": "Always SELECT, the only supported privilege."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "roles/bigquery.dataViewer, the documented role carrying bigquery.tables.get and bigquery.tables.getData."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "ACTIVE or REVOKED."
+        },
+        {
+          "name": "granted_at",
+          "type": "string",
+          "description": "UTC instant the grant was created."
+        },
+        {
+          "name": "granted_by",
+          "type": "string",
+          "description": "Operator identity that created the grant (data-platform-admin@ridgewaylab.example)."
+        },
+        {
+          "name": "revoked_at",
+          "type": "string",
+          "description": "UTC instant of revocation, else null."
+        },
+        {
+          "name": "revocation_reason_code",
+          "type": "string",
+          "description": "Closed code explaining the revocation (access_no_longer_needed, principal_changed, campaign_ended, granted_in_error), else null."
+        },
+        {
+          "name": "policy_version",
+          "type": "integer",
+          "description": "Policy version produced by the write that created or revoked this grant."
+        }
+      ]
+    },
+    {
+      "name": "QueryExecution",
+      "role": "Immutable record of one submitted query and its result metadata: the query ID, row count and checksum the analyst cites beside a comparison, plus the failure reason when the desk refused to execute.",
+      "visibility": "direct",
+      "lifecycle": "Created only by run_table_query, always terminal (SUCCEEDED or FAILED) because execution is synchronous; never edited. A request-shape violation is refused before any record exists, but every query that reaches validation is stored as SUCCEEDED or FAILED so the refusal is inspectable with get_query. void_result_set adds void fields while rows, row_count and checksum stay readable; a correction is a new query with a new query_reference.",
+      "fields": [
+        {
+          "name": "query_reference",
+          "type": "string",
+          "description": "qry_0001-style identifier allocated by the desk, cited by the analyst and by read_query_result, verify_result_checksum and void_result_set."
+        },
+        {
+          "name": "table_reference",
+          "type": "string",
+          "description": "The table the query was submitted against, echoed verbatim."
+        },
+        {
+          "name": "table_content_version",
+          "type": "integer",
+          "description": "Content version the query executed against, or null when the table was unknown or retired."
+        },
+        {
+          "name": "principal",
+          "type": "string",
+          "description": "Analyst identity whose table-level grant authorized the query."
+        },
+        {
+          "name": "query_spec",
+          "type": "object",
+          "description": "The executed specification: run_request_reference, select_columns, filter_split, order_by, max_rows, page_size; kept verbatim for readback."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "SUCCEEDED or FAILED."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "UTC instant the query was accepted and recorded."
+        },
+        {
+          "name": "started_at",
+          "type": "string",
+          "description": "UTC instant validation and execution began."
+        },
+        {
+          "name": "ended_at",
+          "type": "string",
+          "description": "UTC instant the result or failure was recorded."
+        },
+        {
+          "name": "rows_matched",
+          "type": "integer",
+          "description": "Rows matching the filters before the max_rows cap, else null on failure; greater than row_count means the result was truncated."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Rows in the stored result set after the cap, 0 for an empty match, null on failure."
+        },
+        {
+          "name": "total_bytes_processed",
+          "type": "integer",
+          "description": "Byte estimate in bytes: the byte_size of the content version scanned, null on failure."
+        },
+        {
+          "name": "schema",
+          "type": "object",
+          "description": "Executed schema echoed as {fields: [{name, type, mode}]} in declared column order restricted to the selected columns, null on failure."
+        },
+        {
+          "name": "checksum_algorithm",
+          "type": "string",
+          "description": "Always SHA-256."
+        },
+        {
+          "name": "checksum_value",
+          "type": "string",
+          "description": "SHA-256 hex digest over the stored rows in result order, null on failure."
+        },
+        {
+          "name": "page_count",
+          "type": "integer",
+          "description": "Number of result pages, null on failure."
+        },
+        {
+          "name": "page_size",
+          "type": "integer",
+          "description": "Rows per page used for this query, as requested."
+        },
+        {
+          "name": "grant_reference_used",
+          "type": "string",
+          "description": "The ACTIVE grant that authorized execution, null when access was denied or the table was unknown."
+        },
+        {
+          "name": "cache_hit",
+          "type": "boolean",
+          "description": "Source field kept for shape; always false because the desk has no query cache."
+        },
+        {
+          "name": "error",
+          "type": "object",
+          "description": "Null on success, else {reason (accessDenied|notFound|invalidQuery|invalid), message, location}."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant void_result_set retired this record, else null."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "Closed void code (wrong_table, wrong_filter_value, wrong_limit, superseded_table_content, recorded_in_error, retracted_by_analyst), else null."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Free-text explanation supplied at void time and returned by get_query, else null."
+        }
+      ]
+    },
+    {
+      "name": "QueryResultRow",
+      "role": "Stored rows of a succeeded result set, addressed by page and row index so a large result pages back without truncation and can be re-checksummed.",
+      "visibility": "indirect",
+      "lifecycle": "Written once by run_table_query in the documented result order; read only through read_query_result; never updated or deleted, including after void_result_set, because the checksum must remain verifiable.",
+      "fields": [
+        {
+          "name": "query_reference",
+          "type": "string",
+          "description": "The result set these rows belong to."
+        },
+        {
+          "name": "page_index",
+          "type": "integer",
+          "description": "Zero-based page this row falls on, computed from the query page_size."
+        },
+        {
+          "name": "row_index",
+          "type": "integer",
+          "description": "Zero-based position of the row in the full ordered result."
+        },
+        {
+          "name": "values",
+          "type": "object",
+          "description": "Column values keyed by executed schema column name, typed per column (STRING string, INT64 integer, FLOAT64 number, BOOL boolean, TIMESTAMP RFC 3339 UTC string)."
+        }
+      ]
+    },
+    {
+      "fields": [
+        {
+          "description": "event_0001-style sequential identifier.",
+          "name": "event_reference",
+          "type": "string"
+        },
+        {
+          "description": "append-only event type: TABLE_REGISTERED, TABLE_RETIRED, CONTENT_VERSION_RECORDED, GRANT_CREATED, GRANT_REVOKED, GRANT_REFUSED, QUERY_SUBMITTED, QUERY_REFUSED, QUERY_SUCCEEDED, CHECKSUM_VERIFIED, RESULT_VOIDED.",
+          "name": "event_type",
+          "type": "string"
+        },
+        {
+          "description": "UTC instant the event was appended.",
+          "name": "occurred_at",
+          "type": "string"
+        },
+        {
+          "description": "The table the event concerns, when applicable.",
+          "name": "table_reference",
+          "type": "string"
+        },
+        {
+          "description": "The query the event concerns, when applicable.",
+          "name": "query_reference",
+          "type": "string"
+        },
+        {
+          "description": "The grant the event concerns, when applicable.",
+          "name": "grant_reference",
+          "type": "string"
+        },
+        {
+          "description": "Short human summary including the governing reason code (e.g. refusal reason, void reason, checksum match).",
+          "name": "detail",
+          "type": "string"
+        }
+      ],
+      "lifecycle": "Appended by every mutating tool (and by verify_result_checksum for its CHECKSUM_VERIFIED entry); never edited or deleted; read through list_query_events so the administrator can audit grants, refusals, results and voids.",
+      "name": "QueryEvent",
+      "role": "Append-only audit trail of table, grant, content-version, query, checksum and void activity in the desk.",
+      "visibility": "indirect"
+    }
+  ],
+  "tools": [
+    {
+      "behavior": "Pure read. Returns the full QueryExecution: query_reference, table_reference, table_content_version, content_version_state (CURRENT|SUPERSEDED), content_is_superseded (boolean), principal, query_spec (filter_run_request_reference, filter_split, select_columns, order_by, max_rows, page_size), state, submitted_at, started_at, ended_at, rows_matched, row_count, total_bytes_processed, schema, checksum_algorithm, checksum_value, page_count, page_size, grant_reference_used, cache_hit, error {reason, message, location} or null, and voided_at / void_reason_code / void_note or null. content_is_superseded is true when the table has since recorded a newer content version, so the analyst knows to re-query before citing it. Unknown reference is refused with notFound/404.",
+      "goal": "Read back one result set's metadata, checksum, governing grant and supersession state so the analyst can cite it in a comparison.",
+      "name": "get_query",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": "9f2a0d7c5b41e8f6a3c2b1d09e7f4a6c8b5d3e2f1a0c9b8d7e6f5a4b3c2d1e0f",
+            "content_is_superseded": false,
+            "content_version_state": "CURRENT",
+            "error": null,
+            "grant_reference_used": "grant_0001",
+            "page_count": 1,
+            "principal": "user:analyst@ridgewaylab.example",
+            "query_reference": "qry_0001",
+            "query_spec": {
+              "filter_run_request_reference": "RUN-2026-0714-001",
+              "filter_split": null,
+              "max_rows": 10000,
+              "order_by": null,
+              "page_size": 100,
+              "select_columns": [
+                "run_request_reference",
+                "example_id",
+                "predicted_label",
+                "score"
+              ]
+            },
+            "row_count": 2,
+            "state": "SUCCEEDED",
+            "table_content_version": 2,
+            "table_reference": "ridgeway-lab.predictions.eval_rows",
+            "total_bytes_processed": 412,
+            "void_reason_code": null,
+            "voided_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "errors": [
+                {
+                  "domain": "global",
+                  "location": "query_reference",
+                  "message": "Query not found: qry_0099",
+                  "reason": "notFound"
+                }
+              ],
+              "message": "Query not found: qry_0099"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Query identifier from run_table_query or list_queries. Returns the full query record: state, query_spec, table_content_version, content_is_superseded, row_count, rows_matched, total_bytes_processed, schema, checksum_value, page_count, grant_reference_used, error or void fields.",
+          "name": "query_reference",
+          "required": true
+        }
+      ],
+      "writes": false
+    },
+    {
+      "behavior": "Pure read, no state change. Returns the closed catalogues every other tool validates against: column_types (STRING, INT64, FLOAT64, BOOL, TIMESTAMP), schema_modes (REQUIRED, NULLABLE, REPEATED), privileges_and_roles ({privilege: SELECT, role: roles/bigquery.dataViewer, permissions: [bigquery.tables.get, bigquery.tables.getData]}), grant_states, grant_revocation_reason_codes, table_retirement_reason_codes, query_states, query_error_reasons (accessDenied, notFound, invalidQuery, invalid, required, stalePolicy), void_reason_codes, bounds (max_rows_per_query 10000, page_size_min 1, page_size_max 1000, default_page_size 100, max_rows_per_load 5000), checksum_spec ({algorithm: SHA-256, canonicalisation: UTF-8 NDJSON per row in result order, columns in executed schema order, newline terminated, empty result -> digest of empty input}), and retention_note (result sets are kept readable and re-verifiable indefinitely; this is a TableGate divergence from BigQuery job-result retention). Takes no parameters.",
+      "goal": "Give the administrator the closed vocabularies (column types, roles, error and void reason codes, paging bounds, checksum spec) before any write, so no code has to be guessed.",
+      "name": "get_reference_data",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "bounds": {
+              "default_page_size": 100,
+              "max_rows_per_load": 5000,
+              "max_rows_per_query": 10000,
+              "page_size_max": 1000
+            },
+            "checksum_spec": {
+              "algorithm": "SHA-256",
+              "canonicalisation": "UTF-8 NDJSON per row in result order, newline terminated"
+            },
+            "column_types": [
+              "STRING",
+              "INT64",
+              "FLOAT64",
+              "BOOL",
+              "TIMESTAMP"
+            ],
+            "privileges_and_roles": [
+              {
+                "privilege": "SELECT",
+                "role": "roles/bigquery.dataViewer"
+              }
+            ],
+            "query_error_reasons": [
+              "accessDenied",
+              "notFound",
+              "invalidQuery",
+              "invalid",
+              "required",
+              "stalePolicy"
+            ],
+            "void_reason_codes": [
+              "wrong_table",
+              "wrong_filter_value",
+              "wrong_limit",
+              "superseded_table_content",
+              "recorded_in_error",
+              "retracted_by_analyst"
+            ]
+          }
+        }
+      ],
+      "parameters": [],
+      "writes": false
+    },
+    {
+      "behavior": "Pure read. Returns the Table resource for the ACTIVE registration of table_reference: table_reference, friendly_name, description, state, schema {fields: [{name, type, mode, description}]} in declared order, current_content_version, content history summaries (version_number, row_count, byte_size, loaded_at, state, superseded_by_version_number), numRows and numBytes of the CURRENT version, policy_version, policy_etag, content_etag, registered_at, retired_at, active_grant_count. An unknown reference is refused with notFound/404; a RETIRED registration is returned with state RETIRED and its last content version (not an error).",
+      "goal": "Read one table's schema, current content version and policy token so the administrator can build a valid load, grant write or query.",
+      "name": "get_table",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "content_etag": "tgcontent-v1-8f2c41d0",
+            "current_content_version": 1,
+            "description": "Prediction rows written by Ridgeway runs",
+            "friendly_name": "July 2026 sparse-attention predictions",
+            "numBytes": 0,
+            "numRows": 0,
+            "policy_etag": "tgpolicy-v1-3a91be77",
+            "policy_version": 1,
+            "schema": {
+              "fields": [
+                {
+                  "mode": "REQUIRED",
+                  "name": "run_request_reference",
+                  "type": "STRING"
+                },
+                {
+                  "mode": "REQUIRED",
+                  "name": "example_id",
+                  "type": "STRING"
+                },
+                {
+                  "mode": "NULLABLE",
+                  "name": "split",
+                  "type": "STRING"
+                },
+                {
+                  "mode": "NULLABLE",
+                  "name": "label",
+                  "type": "INT64"
+                },
+                {
+                  "mode": "NULLABLE",
+                  "name": "predicted_label",
+                  "type": "INT64"
+                },
+                {
+                  "mode": "NULLABLE",
+                  "name": "score",
+                  "type": "FLOAT64"
+                },
+                {
+                  "mode": "NULLABLE",
+                  "name": "scored_at",
+                  "type": "TIMESTAMP"
+                }
+              ]
+            },
+            "state": "ACTIVE",
+            "table_reference": "ridgeway-lab.predictions.eval_rows"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "errors": [
+                {
+                  "domain": "global",
+                  "location": "table_reference",
+                  "message": "Table not found: ridgeway-lab.predictions.eval_rows",
+                  "reason": "notFound"
+                }
+              ],
+              "message": "Table not found: ridgeway-lab.predictions.eval_rows"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Fully-qualified table name project.dataset.table as returned by list_tables or register_table. Returns the Table resource with schema fields, content version history, current_content_version, numRows, numBytes, policy_version, policy_etag and content_etag; a retired registration is returned with state RETIRED.",
+          "name": "table_reference",
+          "required": true
+        }
+      ],
+      "writes": false
+    },
+    {
+      "behavior": "Pure read; evaluates the table-level policy for one principal at the current clock instant. Returns allowed (boolean), principal, table_reference, privilege (SELECT), role (roles/bigquery.dataViewer), reason (granted | no_grant | grant_revoked | table_retired | unknown_table), grant_reference of the governing ACTIVE grant (null when none), grant_state of the most recent grant for that principal (null when none), last_grant_reference, policy_version, policy_etag, evaluated_at. Unknown table returns allowed false with reason unknown_table rather than an error, so a refusal can be explained before querying.",
+      "goal": "Explain, before a query, whether a principal may currently read the table and which grant governs that decision.",
+      "name": "get_table_access",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "allowed": false,
+            "evaluated_at": "2026-07-20T14:00:00+00:00",
+            "grant_reference": null,
+            "grant_state": null,
+            "last_grant_reference": null,
+            "policy_etag": "tgpolicy-v1-3a91be77",
+            "policy_version": 1,
+            "principal": "user:analyst@ridgewaylab.example",
+            "privilege": "SELECT",
+            "reason": "no_grant",
+            "role": "roles/bigquery.dataViewer",
+            "table_reference": "ridgeway-lab.predictions.eval_rows"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Fully-qualified table name to evaluate.",
+          "name": "table_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Analyst identity as stated on the grant, for example",
+          "name": "principal",
+          "required": true
+        }
+      ],
+      "writes": false
+    },
+    {
+      "behavior": "Preconditions: an ACTIVE registration of table_reference exists; policy_etag equals the table's current policy_etag (a stale token is refused with stalePolicy/409 and the current etag is returned in the message); no ACTIVE SELECT grant already exists for that principal on that table (duplicate refused with invalid/409, location principal). Effect: creates an ACTIVE TableGrant (grant_reference grant_0001-style, privilege SELECT, role roles/bigquery.dataViewer, granted_by data-platform-admin@ridgewaylab.example, granted_at from the clock), increments policy_version and rotates policy_etag, appends GRANT_CREATED, and returns the grant record plus the new policy_version and policy_etag. A grant covers the whole table, never a run or result set.",
+      "goal": "Authorize a named analyst to read the table at all, which is the precondition run_table_query checks at execution time.",
+      "name": "grant_table_read_access",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grant": {
+              "grant_reference": "grant_0001",
+              "granted_at": "2026-07-20T14:05:00+00:00",
+              "granted_by": "data-platform-admin@ridgewaylab.example",
+              "policy_version": 2,
+              "principal": "user:analyst@ridgewaylab.example",
+              "privilege": "SELECT",
+              "role": "roles/bigquery.dataViewer",
+              "state": "ACTIVE",
+              "table_reference": "ridgeway-lab.predictions.eval_rows"
+            },
+            "policy_etag": "tgpolicy-v2-c40d19aa",
+            "policy_version": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "errors": [
+                {
+                  "domain": "global",
+                  "location": "policy_etag",
+                  "message": "Stale policy etag: expected tgpolicy-v2-c40d19aa",
+                  "reason": "stalePolicy"
+                }
+              ],
+              "message": "Stale policy etag: expected tgpolicy-v2-c40d19aa"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE table to grant read on.",
+          "name": "table_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Analyst identity as the operator states it, for example",
+          "name": "principal",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current policy_etag from get_table, get_table_access or list_table_grants; a stale token is refused with stalePolicy. Returns the new ACTIVE grant with its grant_reference plus the table's new policy_version and policy_etag. A grant covers the whole table, never one run.",
+          "name": "policy_etag",
+          "required": true
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Pure read. Returns queries newest first with query_reference, table_reference, table_content_version, content_is_superseded, principal, state, submitted_at, run_request_reference (from query_spec), row_count, checksum_value, voided_at. Filters combine with AND: table_reference, principal, run_request_reference (matched against the query_spec filter), state (SUCCEEDED|FAILED), submitted_after and submitted_before (RFC 3339 UTC instants, inclusive), voided (boolean; true lists only voided result sets, false only unvoided). limit 1-200, default 50. Unknown state value is refused with invalid/400. Result sets are never expired, so no time window is implied by default.",
+      "goal": "Find the query ID to cite without guessing, by table, principal, run reference, state, void flag and submission time window.",
+      "name": "list_queries",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "queries": [
+              {
+                "checksum_value": "9f2a0d7c5b41e8f6a3c2b1d09e7f4a6c8b5d3e2f1a0c9b8d7e6f5a4b3c2d1e0f",
+                "content_is_superseded": false,
+                "principal": "user:analyst@ridgewaylab.example",
+                "query_reference": "qry_0001",
+                "row_count": 2,
+                "run_request_reference": "RUN-2026-0714-001",
+                "state": "SUCCEEDED",
+                "submitted_at": "2026-07-20T15:24:02+00:00",
+                "table_content_version": 2,
+                "table_reference": "ridgeway-lab.predictions.eval_rows",
+                "voided_at": null
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "errors": [
+                {
+                  "domain": "global",
+                  "location": "state",
+                  "message": "Invalid state: RUNNING",
+                  "reason": "invalid"
+                }
+              ],
+              "message": "Invalid state: RUNNING"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional table filter.",
+          "nullable": true,
+          "name": "table_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact principal filter.",
+          "nullable": true,
+          "name": "principal",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on the run reference the query filtered by.",
+          "nullable": true,
+          "name": "run_request_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional state filter, SUCCEEDED or FAILED.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on submitted_at, RFC 3339 instant.",
+          "nullable": true,
+          "name": "submitted_after",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound on submitted_at, RFC 3339 instant.",
+          "nullable": true,
+          "name": "submitted_before",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Optional void filter; true for voided result sets only, false for unvoided.",
+          "nullable": true,
+          "name": "voided",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum queries returned, 1-200; default 50. Returns a queries list newest first with query_reference, table_reference, table_content_version, content_is_superseded, principal, state, submitted_at, run_request_reference, row_count, checksum_value and voided_at, plus the total.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "writes": false
+    },
+    {
+      "behavior": "Pure read of the append-only trail, newest first. Returns events each with event_reference, event_type, occurred_at, table_reference, query_reference, grant_reference and detail (including the refusal, void or checksum status code). Filters combine with AND: event_type (any catalogued value), table_reference, query_reference, grant_reference, occurred_after (RFC 3339 UTC, inclusive), limit 1-200 (default 50). Unknown event_type is refused with invalid/400. Events are never edited or removed.",
+      "goal": "Audit grants, content loads, submissions, refusals, checksum verifications and voids in one chronological trail.",
+      "name": "list_query_events",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "detail": "result checksum verified: match",
+                "event_reference": "event_0004",
+                "event_type": "CHECKSUM_VERIFIED",
+                "grant_reference": null,
+                "occurred_at": "2026-07-20T15:30:00+00:00",
+                "query_reference": "qry_0001",
+                "table_reference": "ridgeway-lab.predictions.eval_rows"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "errors": [
+                {
+                  "domain": "global",
+                  "location": "event_type",
+                  "message": "Unknown event type: QUERY_CANCELLED",
+                  "reason": "invalid"
+                }
+              ],
+              "message": "Unknown event type: QUERY_CANCELLED"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional event type filter, one of TABLE_REGISTERED, TABLE_RETIRED, CONTENT_VERSION_RECORDED, GRANT_CREATED, GRANT_REVOKED, GRANT_REFUSED, QUERY_SUBMITTED, QUERY_REFUSED, QUERY_SUCCEEDED, CHECKSUM_VERIFIED, RESULT_VOIDED.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional table filter.",
+          "nullable": true,
+          "name": "table_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional query filter.",
+          "nullable": true,
+          "name": "query_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional grant filter.",
+          "nullable": true,
+          "name": "grant_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on occurred_at, RFC 3339 instant.",
+          "nullable": true,
+          "name": "occurred_after",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum events returned, 1-200; default 50. Returns an events list newest first with event_reference, event_type, occurred_at, table_reference, query_reference, grant_reference and detail, plus the total.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "writes": false
+    },
+    {
+      "behavior": "Pure read. Returns grants for the table (ACTIVE first, then newest first) each with grant_reference, table_reference, principal, privilege, role, state, granted_at, granted_by, revoked_at, revocation_reason_code, policy_version; plus table-level policy_version, policy_etag and counts by state. Optional principal and state filters; unknown state value is refused with invalid/400.",
+      "goal": "Audit who currently can read the table and which grants were revoked, so the administrator can pick the grant to revoke or cite.",
+      "name": "list_table_grants",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grants": [
+              {
+                "grant_reference": "grant_0001",
+                "granted_at": "2026-07-20T14:05:00+00:00",
+                "granted_by": "data-platform-admin@ridgewaylab.example",
+                "policy_version": 2,
+                "principal": "user:analyst@ridgewaylab.example",
+                "privilege": "SELECT",
+                "revocation_reason_code": null,
+                "revoked_at": null,
+                "role": "roles/bigquery.dataViewer",
+                "state": "ACTIVE",
+                "table_reference": "ridgeway-lab.predictions.eval_rows"
+              }
+            ],
+            "policy_etag": "tgpolicy-v2-c40d19aa",
+            "policy_version": 2,
+            "table_reference": "ridgeway-lab.predictions.eval_rows"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Table whose grants to list.",
+          "name": "table_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact principal filter.",
+          "nullable": true,
+          "name": "principal",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional state filter, ACTIVE or REVOKED. Returns a grants list (ACTIVE first, then newest first) plus the table's policy_version, policy_etag and counts by state; use the grant_reference and policy_etag to revoke or re-grant.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        }
+      ],
+      "writes": false
+    },
+    {
+      "behavior": "Pure read. Returns every table record, ACTIVE first then RETIRED, newest first, each as a Table resource summary: table_reference, friendly_name, state, schema field names with types and modes, current content version number, numRows and numBytes of the current version, grant counts (active_grant_count, revoked_grant_count), policy_version, content_etag, registered_at, retired_at. Invalid state value is refused with invalid/400.",
+      "goal": "Let the administrator discover the registered table and its current content version before granting access or running a query.",
+      "name": "list_tables",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tables": [
+              {
+                "content_etag": "tgcontent-v1-8f2c41d0",
+                "current_content_version": 1,
+                "friendly_name": "July 2026 sparse-attention predictions",
+                "grant_counts": {
+                  "active": 0,
+                  "revoked": 0
+                },
+                "numBytes": 0,
+                "numRows": 0,
+                "policy_version": 1,
+                "state": "ACTIVE",
+                "table_reference": "ridgeway-lab.predictions.eval_rows"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "errors": [
+                {
+                  "domain": "global",
+                  "location": "state",
+                  "message": "Invalid state: archived",
+                  "reason": "invalid"
+                }
+              ],
+              "message": "Invalid state: archived"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, one of ACTIVE or RETIRED; omit to list both. Returns an object with a `tables` list; each entry carries table_reference, registration_reference, friendly_name, state, schema, current_content_version, numRows, numBytes, grant counts, policy_version, content_etag and registration and retirement instants.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        }
+      ],
+      "writes": false
+    },
+    {
+      "behavior": "Pure read of stored rows; works for voided result sets too. Preconditions: query_reference exists (else notFound/404) and is SUCCEEDED (a FAILED query has no rows; refused with invalid/400, location state). page_index is 0-based and must be less than page_count (else invalid/400); max_results between 1 and 1000, defaulting to the query's page_size. Returns query_reference, state, voided_at, page_index, page_count, total_rows (the result set row_count), row_count (rows on this page), rows (objects keyed by executed schema column name with typed values), next_page_token (a string page marker, null on the last page) and page_checksum (SHA-256 over just this page's rows, so a page can be cited on its own).",
+      "goal": "Page a stored result set so a large result is read without truncation and each page can be cited and re-verified.",
+      "name": "read_query_result",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "next_page_token": null,
+            "page_checksum": "3c9e1b70a2f4d65c8b1e0a9d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b",
+            "page_count": 1,
+            "page_index": 0,
+            "query_reference": "qry_0001",
+            "row_count": 2,
+            "rows": [
+              {
+                "example_id": "ex-0001",
+                "predicted_label": 1,
+                "run_request_reference": "RUN-2026-0714-001",
+                "score": 0.9134
+              },
+              {
+                "example_id": "ex-0002",
+                "predicted_label": 0,
+                "run_request_reference": "RUN-2026-0714-001",
+                "score": 0.1027
+              }
+            ],
+            "state": "SUCCEEDED",
+            "total_rows": 2,
+            "voided_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "errors": [
+                {
+                  "domain": "global",
+                  "location": "state",
+                  "message": "Query qry_0002 FAILED and has no rows",
+                  "reason": "invalid"
+                }
+              ],
+              "message": "Query qry_0002 FAILED and has no rows"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Result set to page, from run_table_query or list_queries.",
+          "name": "query_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Zero-based page index below page_count; default 0.",
+          "nullable": true,
+          "name": "page_index",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to return, 1-1000; defaults to the query's stored page_size. Returns query_reference, state, voided_at, page_index, page_count, total_rows, row_count, typed rows, page_checksum and next_page_token (null on the last page).",
+          "nullable": true,
+          "name": "max_results",
+          "required": false
+        }
+      ],
+      "writes": false
+    },
+    {
+      "behavior": "Records a completed load; it does not perform the load. Preconditions: an ACTIVE table exists; rows is non-empty, at most max_rows_per_load (5000), every row cites a run_request_reference contained in source_run_references, every row carries the REQUIRED schema columns and no unknown column, and each value matches its column type (STRING string, INT64 integer, FLOAT64 number, BOOL boolean, TIMESTAMP RFC 3339 string). (run_request_reference, example_id) must be unique across the resulting snapshot. Effect: builds the next version_number by appending rows to the newest snapshot (replacing a row with the same identity), marks the previous version SUPERSEDED with superseded_by_version_number and superseded_at, sets the new version CURRENT with row_count, byte_size (canonical NDJSON bytes), loaded_at from the clock and source_run_references, rotates content_etag, appends CONTENT_VERSION_RECORDED. Returns the new version summary plus content_etag. Rows loaded for one run are not exclusive to that run: several runs may coexist in one version.",
+      "goal": "Record that new run predictions landed in the table so the next query executes against a known, numbered content version.",
+      "name": "record_table_content_version",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "content_etag": "tgcontent-v2-19ac07bd",
+            "previous_version": {
+              "state": "SUPERSEDED",
+              "superseded_by_version_number": 2,
+              "version_number": 1
+            },
+            "table_reference": "ridgeway-lab.predictions.eval_rows",
+            "version": {
+              "byte_size": 412,
+              "loaded_at": "2026-07-20T15:20:00+00:00",
+              "row_count": 2,
+              "source_run_references": [
+                "RUN-2026-0714-001"
+              ],
+              "state": "CURRENT",
+              "version_number": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "errors": [
+                {
+                  "domain": "global",
+                  "location": "rows[1].label",
+                  "message": "Value for INT64 column label must be an integer",
+                  "reason": "invalidQuery"
+                }
+              ],
+              "message": "Value for INT64 column label must be an integer"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE table receiving the load.",
+          "name": "table_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Run request references whose predictions these rows are; every row's run_request_reference must appear in this list.",
+          "items": {
+            "type": "string"
+          },
+          "name": "source_run_references",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty row objects keyed by schema column name, typed per column (STRING string, INT64 integer, FLOAT64 finite number, BOOL boolean, TIMESTAMP RFC 3339 string), at most 5000 rows. Returns the new CURRENT version summary with version_number, row_count, byte_size, loaded_at and source_run_references, the superseded previous version, and the table's rotated content_etag.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "array",
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "rows",
+          "required": true
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Preconditions: table_reference matches project.dataset.table with three dot-separated non-empty parts, and no ACTIVE registration exists for it (a RETIRED one may exist and is kept). schema_fields must contain run_request_reference as STRING/REQUIRED, have unique names, and use only catalogued types and modes. Effect: creates an ACTIVE AuthorizedTable with policy_version 1, fresh policy_etag and content_etag, and an empty CURRENT content version 1 (row_count 0, byte_size 0); appends a TABLE_REGISTERED event. Duplicate ACTIVE reference is refused with invalid/409 carrying location table_reference; an unknown type or missing run_request_reference is refused with invalidQuery/400 naming the offending field. Returns the Table resource (same shape as get_table).",
+      "goal": "Register the authorized cloud table and its ordered schema so grants, loads and queries have a table_reference to cite.",
+      "name": "register_table",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "content_etag": "tgcontent-v1-8f2c41d0",
+            "current_content_version": 1,
+            "friendly_name": "July 2026 sparse-attention predictions",
+            "policy_etag": "tgpolicy-v1-3a91be77",
+            "policy_version": 1,
+            "registered_at": "2026-07-20T14:00:00+00:00",
+            "schema": {
+              "fields": [
+                {
+                  "mode": "REQUIRED",
+                  "name": "run_request_reference",
+                  "type": "STRING"
+                },
+                {
+                  "mode": "REQUIRED",
+                  "name": "example_id",
+                  "type": "STRING"
+                }
+              ]
+            },
+            "state": "ACTIVE",
+            "table_reference": "ridgeway-lab.predictions.eval_rows"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "errors": [
+                {
+                  "domain": "global",
+                  "location": "table_reference",
+                  "message": "Table already registered: ridgeway-lab.predictions.eval_rows",
+                  "reason": "invalid"
+                }
+              ],
+              "message": "Table already registered: ridgeway-lab.predictions.eval_rows"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Fully-qualified name project.dataset.table; must be unique among ACTIVE registrations.",
+          "name": "table_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human label shown by list_tables and get_table.",
+          "name": "friendly_name",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered column objects with name, type (STRING, INT64, FLOAT64, BOOL or TIMESTAMP), mode (REQUIRED, NULLABLE or REPEATED) and optional description; must declare run_request_reference as STRING REQUIRED.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "schema_fields",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional purpose of the table, returned by get_table. Returns the new Table resource with policy_version 1, its policy_etag and content_etag, and an empty CURRENT content version 1.",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Preconditions: an ACTIVE registration of table_reference exists (else notFound/404); retirement_reason_code is one of superseded_by_reregistration, schema_error, table_obsolete (else invalid/400). Effect: sets state RETIRED, retired_at from the clock, keeps schema, content versions, grants and every earlier query untouched, appends TABLE_RETIRED, and returns the retired Table resource summary. After retirement the same table_reference may be registered again as a new ACTIVE record; grants and queries bind to the record that was current when they were made.",
+      "goal": "Retire a mis-registered or obsolete table record without erasing its schema, grants or earlier result sets, so the table can be registered again correctly.",
+      "name": "retire_table",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "retired_at": "2026-07-20T16:40:00+00:00",
+            "retirement_reason_code": "schema_error",
+            "state": "RETIRED",
+            "table_reference": "ridgeway-lab.predictions.eval_rows"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "errors": [
+                {
+                  "domain": "global",
+                  "location": "retirement_reason_code",
+                  "message": "Unknown retirement reason: duplicate",
+                  "reason": "invalid"
+                }
+              ],
+              "message": "Unknown retirement reason: duplicate"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE table registration to retire.",
+          "name": "table_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of superseded_by_reregistration, schema_error, table_obsolete. Returns the retired record's table_reference, registration_reference, state, retired_at, reason code and current content version; its schema, content versions, grants and earlier result sets stay readable.",
+          "name": "retirement_reason_code",
+          "required": true
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Preconditions: the grant_reference identifies an ACTIVE grant; policy_etag matches the table's current policy_etag (else stalePolicy/409); revocation_reason_code is one of access_no_longer_needed, principal_changed, campaign_ended, granted_in_error (else invalid/400, location revocation_reason_code). Effect: sets the grant to REVOKED with revoked_at from the clock and the reason code, increments policy_version and rotates policy_etag, appends GRANT_REVOKED, and returns the revoked grant with the new policy tokens. Prior result sets are untouched and their checksums still verify; new queries by that principal are then refused with accessDenied.",
+      "goal": "Withdraw a principal's table read access while leaving the table and every earlier result set readable.",
+      "name": "revoke_table_read_access",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "grant": {
+              "grant_reference": "grant_0001",
+              "policy_version": 3,
+              "principal": "user:analyst@ridgewaylab.example",
+              "revocation_reason_code": "campaign_ended",
+              "revoked_at": "2026-07-20T16:10:00+00:00",
+              "state": "REVOKED",
+              "table_reference": "ridgeway-lab.predictions.eval_rows"
+            },
+            "policy_etag": "tgpolicy-v3-77bb02ef",
+            "policy_version": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "errors": [
+                {
+                  "domain": "global",
+                  "location": "revocation_reason_code",
+                  "message": "Unknown revocation reason: rotated",
+                  "reason": "invalid"
+                }
+              ],
+              "message": "Unknown revocation reason: rotated"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE grant to revoke, from grant_table_read_access or list_table_grants.",
+          "name": "grant_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current policy_etag of the grant's table; a mismatch is refused with stalePolicy and nothing changes.",
+          "name": "policy_etag",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of access_no_longer_needed, principal_changed, campaign_ended, granted_in_error. Returns the revoked grant with revoked_at and the reason code plus the table's new policy_version and policy_etag; earlier result sets stay readable and verifiable.",
+          "name": "revocation_reason_code",
+          "required": true
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Synchronous execution; the desk records and returns the result in one call. Preconditions: table_reference identifies an ACTIVE table (else a FAILED query with reason notFound is stored and returned); principal has an ACTIVE SELECT grant at the current clock (else FAILED with reason accessDenied); run_request_reference is supplied and non-empty (else FAILED with reason required); select_columns and filter_split reference declared columns with matching value types (else FAILED with reason invalidQuery); max_rows between 1 and 10000 and page_size between 1 and 1000. Effect on success: allocates query_reference, executes against the CURRENT content version, orders rows by order_by (default example_id ascending, then run_request_reference), caps at max_rows, stores the rows paged by page_size, computes row_count, rows_matched, total_bytes_processed (scanned version byte_size) and the SHA-256 checksum, records grant_reference_used and the executed schema, appends QUERY_SUBMITTED and QUERY_SUCCEEDED (or QUERY_REFUSED). Zero matching rows is a SUCCEEDED result with row_count 0. Returns the query metadata plus the first page of rows. A request missing table_reference or principal, or with a non-object rows shape, is refused before any record is stored.",
+      "goal": "Execute the analyst's run-filtered read against the current table content and return an immutable, checksummed result set with its own query ID.",
+      "name": "run_table_query",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cache_hit": false,
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": "9f2a0d7c5b41e8f6a3c2b1d09e7f4a6c8b5d3e2f1a0c9b8d7e6f5a4b3c2d1e0f",
+            "ended_at": "2026-07-20T15:24:02+00:00",
+            "grant_reference_used": "grant_0001",
+            "page_count": 1,
+            "page_size": 100,
+            "page_token": null,
+            "principal": "user:analyst@ridgewaylab.example",
+            "query_reference": "qry_0001",
+            "query_spec": {
+              "filter_run_request_reference": "RUN-2026-0714-001",
+              "filter_split": null,
+              "max_rows": 10000,
+              "order_by": null,
+              "page_size": 100,
+              "select_columns": [
+                "run_request_reference",
+                "example_id",
+                "predicted_label",
+                "score"
+              ]
+            },
+            "row_count": 2,
+            "rows": [
+              {
+                "example_id": "ex-0001",
+                "predicted_label": 1,
+                "run_request_reference": "RUN-2026-0714-001",
+                "score": 0.9134
+              },
+              {
+                "example_id": "ex-0002",
+                "predicted_label": 0,
+                "run_request_reference": "RUN-2026-0714-001",
+                "score": 0.1027
+              }
+            ],
+            "rows_matched": 2,
+            "schema": {
+              "fields": [
+                {
+                  "mode": "REQUIRED",
+                  "name": "run_request_reference",
+                  "type": "STRING"
+                },
+                {
+                  "mode": "REQUIRED",
+                  "name": "example_id",
+                  "type": "STRING"
+                },
+                {
+                  "mode": "NULLABLE",
+                  "name": "predicted_label",
+                  "type": "INT64"
+                },
+                {
+                  "mode": "NULLABLE",
+                  "name": "score",
+                  "type": "FLOAT64"
+                }
+              ]
+            },
+            "state": "SUCCEEDED",
+            "submitted_at": "2026-07-20T15:24:02+00:00",
+            "table_content_version": 2,
+            "table_reference": "ridgeway-lab.predictions.eval_rows",
+            "total_bytes_processed": 412
+          }
+        },
+        {
+          "label": "access_denied_record",
+          "return": {
+            "cache_hit": false,
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": null,
+            "ended_at": "2026-07-20T15:24:02+00:00",
+            "error": {
+              "location": "principal",
+              "message": "Access Denied: Table ridgeway-lab.predictions.eval_rows: User does not have permission to query table ridgeway-lab.predictions.eval_rows.",
+              "reason": "accessDenied"
+            },
+            "grant_reference_used": null,
+            "page_count": null,
+            "principal": "user:analyst@ridgewaylab.example",
+            "query_reference": "qry_0002",
+            "row_count": null,
+            "state": "FAILED",
+            "table_content_version": null,
+            "table_reference": "ridgeway-lab.predictions.eval_rows",
+            "total_bytes_processed": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "errors": [
+                {
+                  "domain": "global",
+                  "location": "principal",
+                  "message": "principal is required",
+                  "reason": "required"
+                }
+              ],
+              "message": "principal is required"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE registered table to query.",
+          "name": "table_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Analyst identity whose ACTIVE SELECT grant authorizes this query.",
+          "name": "principal",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared case key from RunDesk; the mandatory equality filter, for example RUN-2026-0714-001.",
+          "name": "run_request_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Columns to return in output order; omit or pass an empty array for all declared columns.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "select_columns",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional equality filter on the split column, for example test.",
+          "nullable": true,
+          "name": "filter_split",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Column name, optionally prefixed with - for descending, for example score or -score; defaults to example_id ascending then run_request_reference.",
+          "nullable": true,
+          "name": "order_by",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum rows in the stored result, 1-10000; default 10000.",
+          "nullable": true,
+          "name": "max_rows",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per stored page, 1-1000; default 100. Returns the stored query metadata (query_reference, state, row_count, total_bytes_processed, checksum_value, page_count, page_token) plus the first page of typed rows. A query that fails validation is still recorded under its own query_reference with state FAILED and a failure {reason, message, location}; read it again with get_query, whose error field carries the same detail.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Recomputes SHA-256 over the stored rows of query_reference in result order using the documented canonicalisation (UTF-8 NDJSON per row, executed schema column order, newline terminated) and compares it with the recorded checksum_value. Returns query_reference, status (match | mismatch | unavailable), recorded_checksum, recomputed_checksum, rows_checked, content_is_superseded and voided_at. A FAILED query or one with no stored rows returns status unavailable with recomputed_checksum null (not an error). Unknown query_reference is refused with notFound/404. Effect: appends a CHECKSUM_VERIFIED event carrying the status; rows and the recorded checksum are never altered.",
+      "goal": "Prove that a cited result set still hashes to its recorded SHA-256 before the analyst relies on it in a comparison.",
+      "name": "verify_result_checksum",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "content_is_superseded": false,
+            "query_reference": "qry_0001",
+            "recorded_checksum": "9f2a0d7c5b41e8f6a3c2b1d09e7f4a6c8b5d3e2f1a0c9b8d7e6f5a4b3c2d1e0f",
+            "recomputed_checksum": "9f2a0d7c5b41e8f6a3c2b1d09e7f4a6c8b5d3e2f1a0c9b8d7e6f5a4b3c2d1e0f",
+            "rows_checked": 2,
+            "status": "match",
+            "voided_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "errors": [
+                {
+                  "domain": "global",
+                  "location": "query_reference",
+                  "message": "Query not found: qry_0099",
+                  "reason": "notFound"
+                }
+              ],
+              "message": "Query not found: qry_0099"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Result set whose checksum to re-verify. Returns query_reference, status (match, mismatch or unavailable), recorded_checksum, recomputed_checksum, rows_checked, content_is_superseded and voided_at; the audit trail gains a CHECKSUM_VERIFIED event and no row or checksum is altered.",
+          "name": "query_reference",
+          "required": true
+        }
+      ],
+      "writes": true
+    },
+    {
+      "behavior": "Preconditions: query_reference exists (else notFound/404), is SUCCEEDED (a FAILED refusal record cannot be voided; refused with invalid/400) and is not already voided (refused with invalid/409). void_reason_code is one of wrong_table, wrong_filter_value, wrong_limit, superseded_table_content, recorded_in_error, retracted_by_analyst (else invalid/400); void_note is stored verbatim. Effect: sets voided_at from the clock, void_reason_code and void_note, appends RESULT_VOIDED, and returns the voided record summary. Rows, row_count, checksum and content version stay readable and still verify; a replacement is a new run_table_query with a new query_reference. Voiding never deletes, rewrites or re-checksums anything and never frees a run reference.",
+      "goal": "Retire a result set recorded against the wrong table, filter value or limit, or resting on superseded content, while keeping its rows and checksum readable.",
+      "name": "void_result_set",
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "checksum_value": "9f2a0d7c5b41e8f6a3c2b1d09e7f4a6c8b5d3e2f1a0c9b8d7e6f5a4b3c2d1e0f",
+            "query_reference": "qry_0001",
+            "row_count": 2,
+            "state": "SUCCEEDED",
+            "table_content_version": 2,
+            "table_reference": "ridgeway-lab.predictions.eval_rows",
+            "void_note": "Filter used RUN-2026-0714-001 instead of RUN-2026-0714-002",
+            "void_reason_code": "wrong_filter_value",
+            "voided_at": "2026-07-20T15:41:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "errors": [
+                {
+                  "domain": "global",
+                  "location": "query_reference",
+                  "message": "Query qry_0001 is already voided",
+                  "reason": "invalid"
+                }
+              ],
+              "message": "Query qry_0001 is already voided"
+            }
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Succeeded result set to void.",
+          "name": "query_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of wrong_table, wrong_filter_value, wrong_limit, superseded_table_content, recorded_in_error, retracted_by_analyst.",
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation kept with the void and returned by get_query. Returns the voided record summary with voided_at, void_reason_code and void_note; rows, row_count and checksum stay readable and verifiable, and a replacement is a new run_table_query with a new query_reference.",
+          "name": "void_note",
+          "required": true
+        }
+      ],
+      "writes": true
+    }
+  ]
+}

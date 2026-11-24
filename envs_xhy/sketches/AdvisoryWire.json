@@ -1,0 +1,2594 @@
+{
+  "name": "AdvisoryWire",
+  "description": "The advisory editor's notice registry and subscription service for a Bristol visa assistance office: versioned Portugal entry notices with effective windows and required actions, matched at publication to trips keyed by the consulate returned reference, with coordinator subscriptions, traveler pause/resume, alert delivery records and traveler-safe window reads.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "Notice",
+      "role": "Durable identity of one published destination advisory; groups its immutable numbered versions and carries the current-version summary that search and matching read.",
+      "visibility": "direct",
+      "lifecycle": "Minted by publish_notice_version on first publication of a draft (notice_reference NT-YYYY-NNNN, never reused). Its header fields mirror the current version and refresh on every publication. Status stays open until withdraw_notice_version sets withdrawn, after which no further version may be published against it and a replacement notice is named on the withdrawal. Read by search_notices, get_notice, preview_notice_match and read_notice_window. AdvisoryWire opens at 2026-07-20T14:00:00Z with two published Portugal notices and no subscriptions: NT-2026-0001 (travel_medical_insurance, action_required, obtain_new_insurance, effective 2026-07-01..2026-09-30, action due 2026-08-05, destination-wide, published 2026-07-06T09:30:00Z) and NT-2026-0002 (appointment_or_lodgement_procedure, information, no_action, effective 2026-06-15 open-ended, destination-wide, published 2026-07-13T08:15:00Z), both open at current_version 1 with zero alerts.",
+      "fields": [
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "Durable identity NT-YYYY-NNNN, minted once on first publication and cited by every version, alert and window read."
+        },
+        {
+          "name": "destination_country",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 destination of the current version (PT for this office); the first matching key against a subscription."
+        },
+        {
+          "name": "notice_category",
+          "type": "string",
+          "description": "Closed-catalog classification mirrored from the current version, used as a search filter."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "information, action_required or urgent, mirrored from the current version."
+        },
+        {
+          "name": "affected_rule_set_code",
+          "type": "string",
+          "description": "EntryRules rule set code transcribed from the current version; null means the current version is destination-wide and matches every subscribed trip to that destination."
+        },
+        {
+          "name": "affected_rule_version",
+          "type": "integer",
+          "description": "EntryRules rule version transcribed from the current version; null means destination-wide, otherwise matching requires equality with the subscription's followed_rule_version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open while a current version is in force; withdrawn once its current version is withdrawn, which blocks further publications against this notice."
+        },
+        {
+          "name": "current_version",
+          "type": "integer",
+          "description": "Version number of the version that currently represents the notice; incremented by each publication and retained (status withdrawn) after withdrawal."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant of first publication."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the latest publication or withdrawal of this notice."
+        }
+      ]
+    },
+    {
+      "name": "NoticeVersion",
+      "role": "The immutable citable publication artefact: one numbered edition of a notice with its effective window, rule binding and required action, plus supersession and withdrawal pointers.",
+      "visibility": "direct",
+      "lifecycle": "Created only by publish_notice_version from a staged draft; never edited afterwards. On publication the previous current version becomes superseded with superseded_by set, and the new version records supersedes_version. Withdrawn by withdraw_notice_version (status withdrawn) with a reason and optional replacement pointer; its alerts flip to notice_withdrawn. Read inside get_notice and in traveler-safe form through read_notice_window.",
+      "fields": [
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "Owning notice identity."
+        },
+        {
+          "name": "version_no",
+          "type": "integer",
+          "description": "1..n per notice, assigned in publication order and never reused."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "published (current or not yet superseded), superseded (replaced by a later version) or withdrawn (retracted by the editor)."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Short headline of the change."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Traveler-safe wording; the only prose read_notice_window exposes."
+        },
+        {
+          "name": "internal_note",
+          "type": "string",
+          "description": "Staff-only editorial note; never returned by read_notice_window."
+        },
+        {
+          "name": "notice_category",
+          "type": "string",
+          "description": "Closed catalog: entry_rule_change, documentary_requirement, financial_means_threshold, travel_medical_insurance, consular_fee_change, processing_time_change, appointment_or_lodgement_procedure, consulate_closure_or_disruption."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "description": "information, action_required or urgent."
+        },
+        {
+          "name": "destination_country",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 destination the notice applies to."
+        },
+        {
+          "name": "affected_rule_set_code",
+          "type": "string",
+          "description": "Transcribed EntryRules rule set code, or null when the version is destination-wide; present exactly when affected_rule_version is present."
+        },
+        {
+          "name": "affected_rule_version",
+          "type": "integer",
+          "description": "Transcribed EntryRules rule version the notice is bound to, or null for destination-wide matching."
+        },
+        {
+          "name": "required_action_code",
+          "type": "string",
+          "description": "Closed catalog: no_action, supply_additional_evidence, recheck_entry_rules, review_new_departure_dates, pay_additional_consular_fee, obtain_new_insurance, rebook_appointment, contact_office."
+        },
+        {
+          "name": "required_action_text",
+          "type": "string",
+          "description": "Action wording shown to traveler and coordinator; may quote a published EUR figure as text but never converts currency. Required when the code is not no_action."
+        },
+        {
+          "name": "action_due_local_date",
+          "type": "string",
+          "description": "Europe/London local date YYYY-MM-DD by which the action must be taken, or null for no deadline; drives the outstanding/overdue action status."
+        },
+        {
+          "name": "effective_from_local_date",
+          "type": "string",
+          "description": "Europe/London local date the change applies from; may lie in the future at publication."
+        },
+        {
+          "name": "effective_to_local_date",
+          "type": "string",
+          "description": "Europe/London local date the change stops applying (inclusive), or null for open-ended."
+        },
+        {
+          "name": "source_citation",
+          "type": "string",
+          "description": "Free-text naming of the consulate instruction or rule instrument the version transcribes."
+        },
+        {
+          "name": "change_reason_code",
+          "type": "string",
+          "description": "Why this version exists: initial_publication, consulate_instruction_updated, wrong_effective_window, wrong_rule_version, wrong_destination, duplicate_publication, superseded_by_rule_change."
+        },
+        {
+          "name": "change_note",
+          "type": "string",
+          "description": "Editor's description of what changed against the superseded version; required for revisions."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC instant the version was published (the clock value at publication, not the effective date); the arrival instant used by read_notice_window."
+        },
+        {
+          "name": "published_at_local",
+          "type": "string",
+          "description": "Europe/London rendering of published_at (BST, +01:00 in July 2026)."
+        },
+        {
+          "name": "published_by",
+          "type": "string",
+          "description": "Actor that published the version; advisory_editor for this office."
+        },
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "The draft consumed by this publication."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Version number this publication replaced, or null for the first version."
+        },
+        {
+          "name": "superseded_by",
+          "type": "integer",
+          "description": "Version number that replaced this one, or null while it is current."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant of withdrawal, or null."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "published_in_error, wrong_rule_version, wrong_effective_window, wrong_destination, duplicate_publication, consulate_instruction_updated or superseded_by_rule_change."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Editor's explanation of the withdrawal."
+        },
+        {
+          "name": "replacement_notice_reference",
+          "type": "string",
+          "description": "Notice published instead of this version, or null when nothing replaces it."
+        },
+        {
+          "name": "replacement_version",
+          "type": "integer",
+          "description": "Version number within replacement_notice_reference, or null."
+        },
+        {
+          "name": "content_sha256",
+          "type": "string",
+          "description": "Digest over the canonical version content, recorded at publication so a later read can prove the edition is unedited."
+        },
+        {
+          "name": "matched_alert_count",
+          "type": "integer",
+          "description": "Number of alerts generated for this version at publication (computed on read)."
+        }
+      ]
+    },
+    {
+      "name": "NoticeDraft",
+      "role": "Staged, unversioned candidate notice content that the editor can validate, replace, discard or publish; invisible to coordinator and traveler reads and consuming no version number.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_notice_draft (new notice, or a revision naming notice_reference plus base_version), replaced wholesale by update_notice_draft with re-validation, consumed by publish_notice_version (status published, published_version_no set) or abandoned by discard_notice_draft (status discarded). A published or discarded draft can no longer be updated or published. Read by list_notice_drafts and get_notice is not involved; preview_notice_match reads a staged draft without changing it.",
+      "fields": [
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "DRF-YYYY-NNNN identity returned by create_notice_draft and required by update, discard, preview and publish."
+        },
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "Existing notice being revised, or null for a new notice that mints its own reference at publication."
+        },
+        {
+          "name": "base_version",
+          "type": "integer",
+          "description": "Published version this revision replaces; must still be the notice's current_version at publication."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "staged, published or discarded."
+        },
+        {
+          "name": "material_content",
+          "type": "object",
+          "description": "The sixteen material fields (title, summary, internal_note, notice_category, severity, destination_country, affected_rule_set_code, affected_rule_version, required_action_code, required_action_text, action_due_local_date, effective_from_local_date, effective_to_local_date, source_citation, change_reason_code, change_note) exactly as supplied; these become the immutable version at publication."
+        },
+        {
+          "name": "validation_findings",
+          "type": "object",
+          "description": "blocking[] and warnings[] arrays of {code, field, message} recomputed on every create/update; any blocking finding prevents publication."
+        },
+        {
+          "name": "staged_by",
+          "type": "string",
+          "description": "Actor that staged the draft; advisory_editor."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the draft was staged."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the last wholesale replacement."
+        },
+        {
+          "name": "published_version_no",
+          "type": "integer",
+          "description": "Version number minted when the draft was published, or null."
+        },
+        {
+          "name": "discard_reason_code",
+          "type": "string",
+          "description": "abandoned or superseded_before_publication, set by discard_notice_draft."
+        }
+      ]
+    },
+    {
+      "name": "Subscription",
+      "role": "One trip's following record, keyed by the consulate returned reference, that receives alerts when a matching notice version is published and that the traveler can pause or resume.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_subscription from the coordinator's act (state active, no alert backfill for versions already published). Key facts corrected through correct_subscription, which moves a replaced returned reference into prior_returned_references and a replaced rule pin into prior_followed_rule_versions, keeping matching on the current values. Pause/resume through record_subscription_state_change with actor_role traveler only. Read by list_subscriptions, get_subscription and read_notice_window; alerts are attached by publish_notice_version and settled by record_alert_delivery_result. There is no closure or reopening; AdvisoryWire opens with no subscriptions, so no alert exists at the opening instant.",
+      "fields": [
+        {
+          "name": "subscription_reference",
+          "type": "string",
+          "description": "SUB-YYYY-NNNN identity returned by register_subscription and used by every later subscription read and write."
+        },
+        {
+          "name": "consulate_returned_reference",
+          "type": "string",
+          "description": "Current key transcribed from SubmissionDesk's returned consulate reference; never equal to an application or submission reference and never derived from one."
+        },
+        {
+          "name": "prior_returned_references",
+          "type": "array",
+          "description": "Array of {reference, superseded_at, correction_reason_code} for keys replaced by correct_subscription; retained and readable, and never reusable by any subscription."
+        },
+        {
+          "name": "application_reference",
+          "type": "string",
+          "description": "Transcribed TripCase application reference, kept distinct from the returned reference and never used as a matching key."
+        },
+        {
+          "name": "submission_reference",
+          "type": "string",
+          "description": "Transcribed SubmissionDesk submission reference, or null when the caller did not supply one."
+        },
+        {
+          "name": "traveler_display_name",
+          "type": "string",
+          "description": "Name shown to the coordinator and traveler; correctable with a correction reason."
+        },
+        {
+          "name": "destination_country",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 destination the trip is followed for; the first matching key against a notice."
+        },
+        {
+          "name": "followed_rule_set_code",
+          "type": "string",
+          "description": "Transcribed EntryRules rule set code of the version the trip is pinned to."
+        },
+        {
+          "name": "followed_rule_version",
+          "type": "integer",
+          "description": "Transcribed EntryRules rule version; a rule-bound notice matches only when this equals the notice's affected_rule_version, and a re-pin changes what later publications match."
+        },
+        {
+          "name": "prior_followed_rule_versions",
+          "type": "array",
+          "description": "Array of {rule_set_code, rule_version, superseded_at, correction_reason_code} for pins replaced by a rule_repin correction; retained so the earlier pin stays readable."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "active (matching notices raise queued alerts) or paused (matching notices still raise alerts, recorded as suppressed_paused)."
+        },
+        {
+          "name": "subscribed_at",
+          "type": "string",
+          "description": "UTC instant of registration."
+        },
+        {
+          "name": "subscribed_by_role",
+          "type": "string",
+          "description": "coordinator, recorded from the registering operation."
+        },
+        {
+          "name": "state_changed_at",
+          "type": "string",
+          "description": "UTC instant of the latest pause/resume, equal to subscribed_at until the first change."
+        },
+        {
+          "name": "state_changed_by_role",
+          "type": "string",
+          "description": "traveler after any pause/resume; coordinator at registration."
+        },
+        {
+          "name": "last_corrected_at",
+          "type": "string",
+          "description": "UTC instant of the latest correct_subscription change, or null when never corrected."
+        }
+      ]
+    },
+    {
+      "name": "SubscriptionStateChange",
+      "role": "Append-only trail of every pause and resume on a subscription, so a mistaken switch is corrected by a further change while the earlier one stays visible.",
+      "visibility": "indirect",
+      "lifecycle": "Appended only by record_subscription_state_change (never edited or deleted); read inside get_subscription. Records who changed the state, through which channel and when.",
+      "fields": [
+        {
+          "name": "subscription_reference",
+          "type": "string",
+          "description": "Owning subscription."
+        },
+        {
+          "name": "change_seq",
+          "type": "integer",
+          "description": "1-based sequence within the subscription."
+        },
+        {
+          "name": "from_state",
+          "type": "string",
+          "description": "State before the change (active or paused)."
+        },
+        {
+          "name": "to_state",
+          "type": "string",
+          "description": "State after the change (active or paused)."
+        },
+        {
+          "name": "actor_role",
+          "type": "string",
+          "description": "traveler for every accepted change; coordinator and office_staff are refused, which is how the coordinator is prevented from acting as the traveler."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "traveler_portal, coordinator_desk or advisory_editor."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant of the change."
+        },
+        {
+          "name": "occurred_at_local",
+          "type": "string",
+          "description": "Europe/London rendering of occurred_at."
+        },
+        {
+          "name": "reason_note",
+          "type": "string",
+          "description": "Optional free text from the traveler."
+        }
+      ]
+    },
+    {
+      "name": "SubscriptionAlert",
+      "role": "The observable effect of matching: exactly one record per matched notice version per subscription, holding the key snapshot and the dispatch or suppression outcome.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by publish_notice_version, with alert_status queued for active subscriptions and suppressed_paused for paused ones. Settled by record_alert_delivery_result (queued or delivery_failed to delivered/delivery_failed). Flipped to notice_withdrawn when its version is withdrawn, keeping the prior status and delivery note readable. Never deleted and never re-created by a resume, a correction or a later registration. Read inside get_subscription and read_notice_window.",
+      "fields": [
+        {
+          "name": "alert_reference",
+          "type": "string",
+          "description": "ALR-YYYY-NNNN identity passed to record_alert_delivery_result."
+        },
+        {
+          "name": "subscription_reference",
+          "type": "string",
+          "description": "Subscription the alert was matched to."
+        },
+        {
+          "name": "returned_reference_at_match",
+          "type": "string",
+          "description": "Snapshot of the subscription key at the moment of matching, so a later rebind does not rewrite history."
+        },
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "Notice that produced the alert."
+        },
+        {
+          "name": "notice_version",
+          "type": "integer",
+          "description": "The specific version that produced the alert."
+        },
+        {
+          "name": "match_basis",
+          "type": "string",
+          "description": "rule_version when the notice bound the subscription's followed_rule_version, destination_wide when the notice carried no rule binding."
+        },
+        {
+          "name": "matched_at",
+          "type": "string",
+          "description": "UTC instant of publication that created the alert."
+        },
+        {
+          "name": "matched_at_local",
+          "type": "string",
+          "description": "Europe/London rendering of matched_at; the arrival instant read_notice_window filters on."
+        },
+        {
+          "name": "alert_status",
+          "type": "string",
+          "description": "queued, delivered, delivery_failed, suppressed_paused or notice_withdrawn."
+        },
+        {
+          "name": "prior_alert_status",
+          "type": "string",
+          "description": "Status held before the last transition (for example queued before notice_withdrawn), or null."
+        },
+        {
+          "name": "suppression_reason",
+          "type": "string",
+          "description": "subscription_paused when the subscription was paused at publication, otherwise null."
+        },
+        {
+          "name": "delivery_recorded_at",
+          "type": "string",
+          "description": "UTC instant a delivery outcome was recorded, or null."
+        },
+        {
+          "name": "delivery_note",
+          "type": "string",
+          "description": "Outcome note recorded by record_alert_delivery_result, or null."
+        }
+      ]
+    },
+    {
+      "name": "NoticeEvent",
+      "role": "Append-only audit trail of every notice, draft and subscription action, including discarded drafts and withdrawn versions, so past decisions stay retrievable.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every mutating tool and readable only through list_notice_events; never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "EVT-NNNNNN, monotonically increasing."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "draft_created, draft_updated, draft_discarded, version_published, version_withdrawn, subscription_registered, subscription_corrected, subscription_state_changed or alert_delivery_recorded."
+        },
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "Notice involved, or null for subscription-only events."
+        },
+        {
+          "name": "notice_version",
+          "type": "integer",
+          "description": "Version involved, or null."
+        },
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "Draft involved, or null."
+        },
+        {
+          "name": "subscription_reference",
+          "type": "string",
+          "description": "Subscription involved, or null."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "UTC instant of the event."
+        },
+        {
+          "name": "at_local",
+          "type": "string",
+          "description": "Europe/London rendering of at."
+        },
+        {
+          "name": "actor_role",
+          "type": "string",
+          "description": "traveler, coordinator or office_staff."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Reason or discard/withdrawal/correction code carried by the event, or null."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Short summary of the action, for example the fields changed by a correction."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_subscription",
+      "goal": "Fixes a subscription's key facts — a returned reference SubmissionDesk has superseded, a re-pinned EntryRules version, or a mistranscribed name/destination/cross-reference — while keeping the earlier values readable and matching on the corrected values.",
+      "behavior": "Requires an existing subscription and at least one corrected value; a call with no change, an unknown subscription, or a rebind to a reference that is the current or prior reference of another subscription is refused with nothing changed. Each change requires its matching correction_reason_code: a new returned reference needs returned_reference_corrected, a rule version change needs rule_repin, a destination change needs destination_correction or transcription_error, a name change needs traveler_name_correction or transcription_error, and an application/submission reference change needs transcription_error; a mismatched reason is refused. The replaced returned reference is appended to prior_returned_references with superseded_at and the reason and is never reusable; a replaced pin is appended to prior_followed_rule_versions; a new returned reference must not equal the subscription's application or submission reference. Alerts already created keep their returned_reference_at_match snapshot, and no alert is created for versions published before the correction; later publications match the corrected destination and rule version. Appends a subscription_corrected audit event and returns the updated subscription.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Subscription to correct, SUB-YYYY-NNNN.",
+          "name": "subscription_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "A subscription correction reason code that matches the fields changed.",
+          "name": "correction_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected returned reference reported by SubmissionDesk.",
+          "nullable": true,
+          "name": "new_returned_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected EntryRules rule set code, with the rule version.",
+          "nullable": true,
+          "name": "new_followed_rule_set_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected EntryRules rule version the trip is pinned to.",
+          "nullable": true,
+          "name": "new_followed_rule_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected traveler name.",
+          "nullable": true,
+          "name": "new_traveler_display_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected uppercase ISO 3166-1 alpha-2 destination.",
+          "nullable": true,
+          "name": "new_destination_country",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected transcribed TripCase application reference.",
+          "nullable": true,
+          "name": "new_application_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected transcribed SubmissionDesk submission reference.",
+          "nullable": true,
+          "name": "new_submission_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional explanation stored on the audit event.",
+          "nullable": true,
+          "name": "correction_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subscription_reference": "SUB-2026-0001",
+            "consulate_returned_reference": "LIS-2026-884213",
+            "prior_returned_references": [
+              {
+                "reference": "LIS-2026-884012",
+                "superseded_at": "2026-07-20T16:02:00Z",
+                "correction_reason_code": "returned_reference_corrected"
+              }
+            ],
+            "application_reference": "VO-APP-2026-0417",
+            "submission_reference": "SUB-REF-2026-0417",
+            "traveler_display_name": "A. Okafor",
+            "destination_country": "PT",
+            "followed_rule_set_code": "PT-SHORT-STAY",
+            "followed_rule_version": 3,
+            "prior_followed_rule_versions": [],
+            "state": "active",
+            "last_corrected_at": "2026-07-20T16:02:00Z",
+            "alerts_unchanged": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reference_already_in_use",
+              "message": "Returned reference LIS-2026-771903 is the current key of subscription SUB-2026-0002.",
+              "field": "new_returned_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_notice_draft",
+      "goal": "Stages a candidate notice — either a brand-new notice or a revision of an existing one — so the editor can validate content and preview matching before anything is published or any alert exists.",
+      "behavior": "Stores a new draft with status staged and returns its draft_reference plus validation_findings. Values outside a closed catalog (notice_category, severity, required_action_code, change_reason_code) or a malformed date/instant are refused and nothing is stored. Consistency problems are stored as blocking findings and prevent publication until the draft is replaced: effective_to_local_date before effective_from_local_date; exactly one of affected_rule_set_code/affected_rule_version supplied; action_due_local_date after effective_to_local_date when the action code is not no_action and the window is closed; empty required_action_text when the action code is not no_action; action_due_local_date already past the current Europe/London date (warning only). For a revision, notice_reference and base_version must both be supplied and name the notice's current published version; an unknown notice, a withdrawn notice or a stale base_version is refused. A destination other than the office's served destinations is refused. Appends a draft_created audit event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Short headline of the change.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Traveler-safe wording; the only prose the traveler window read exposes.",
+          "name": "summary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "A notice_category code from get_reference_data.",
+          "name": "notice_category",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "information, action_required or urgent.",
+          "name": "severity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Uppercase ISO 3166-1 alpha-2 destination; PT is served here.",
+          "name": "destination_country",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "A required_action_code from get_reference_data.",
+          "name": "required_action_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD Europe/London date the change applies from.",
+          "name": "effective_from_local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free text naming the consulate instruction or rule instrument.",
+          "name": "source_citation",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional staff-only internal note; never shown to travelers.",
+          "nullable": true,
+          "name": "summary_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Rule set code, supplied together with affected_rule_version.",
+          "nullable": true,
+          "name": "affected_rule_set_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rule version, supplied together with affected_rule_set_code.",
+          "nullable": true,
+          "name": "affected_rule_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Action wording; mandatory when the action code is not no_action.",
+          "nullable": true,
+          "name": "required_action_text",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD Europe/London action deadline, or omit for none.",
+          "nullable": true,
+          "name": "action_due_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD inclusive end date, or omit for open-ended.",
+          "nullable": true,
+          "name": "effective_to_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Defaults to initial_publication; a revision needs another code.",
+          "nullable": true,
+          "name": "change_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What changed against the base version; mandatory when revising.",
+          "nullable": true,
+          "name": "change_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing notice being revised; omit to stage a new notice.",
+          "nullable": true,
+          "name": "notice_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The notice's current version being revised; required with notice_reference.",
+          "nullable": true,
+          "name": "base_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DRF-2026-0003",
+            "notice_reference": "NT-2026-0001",
+            "base_version": 2,
+            "status": "staged",
+            "staged_by": "advisory_editor",
+            "created_at": "2026-07-20T14:22:00Z",
+            "updated_at": "2026-07-20T14:22:00Z",
+            "material_content": {
+              "title": "Portugal raises travel medical insurance cover to EUR 35,000",
+              "summary": "From 1 August 2026 the consulate requires travel medical insurance cover of at least EUR 35,000.",
+              "internal_note": "Consulate circular 19/2026.",
+              "notice_category": "travel_medical_insurance",
+              "severity": "action_required",
+              "destination_country": "PT",
+              "affected_rule_set_code": null,
+              "affected_rule_version": null,
+              "required_action_code": "obtain_new_insurance",
+              "required_action_text": "Obtain a policy covering at least EUR 35,000 for the whole trip.",
+              "action_due_local_date": "2026-08-12",
+              "effective_from_local_date": "2026-08-01",
+              "effective_to_local_date": null,
+              "source_citation": "Consulate circular 19/2026",
+              "change_reason_code": "consulate_instruction_updated",
+              "change_note": "Cover threshold raised from EUR 30,000 to EUR 35,000."
+            },
+            "validation_findings": {
+              "blocking": [],
+              "warnings": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "notice_category must be one of the published notice categories.",
+              "field": "notice_category"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_notice_draft",
+      "goal": "Abandons a staged draft with a reason so a mistaken or superseded candidate consumes no version number while the decision stays in the audit trail.",
+      "behavior": "Requires a staged draft; a published or discarded draft is refused, as is an unknown draft_reference or a discard_reason_code outside the catalog. Sets status discarded with the reason code; mints no version, mints no notice_reference and creates no alert. Appends a draft_discarded audit event readable through list_notice_events.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Staged draft to abandon, from create_notice_draft or list_notice_drafts.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "abandoned or superseded_before_publication.",
+          "name": "discard_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DRF-2026-0002",
+            "status": "discarded",
+            "discard_reason_code": "abandoned",
+            "notice_reference": null,
+            "published_version_no": null,
+            "updated_at": "2026-07-20T14:09:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_staged",
+              "message": "Draft DRF-2026-0003 was published and cannot be discarded.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_notice",
+      "goal": "Full staff read of one notice: identity, the current version, every version with its status, supersession and withdrawal pointers, and per-version matched alert counts, so the editor can cite an exact edition before revising or withdrawing.",
+      "behavior": "Pure read. Requires an existing notice_reference; unknown references are refused. Returns the notice header plus a versions array ordered by version_no ascending, each version carrying all NoticeVersion fields (including the staff-only internal_note and content_sha256) and matched_alert_count computed from live alerts. Withdrawn notices remain readable with status withdrawn.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice identity NT-YYYY-NNNN from search_notices or a publication result.",
+          "name": "notice_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NT-2026-0001",
+            "destination_country": "PT",
+            "notice_category": "travel_medical_insurance",
+            "severity": "action_required",
+            "affected_rule_set_code": null,
+            "affected_rule_version": null,
+            "status": "open",
+            "current_version": 2,
+            "created_at": "2026-07-06T09:30:00Z",
+            "updated_at": "2026-07-20T14:41:00Z",
+            "versions": [
+              {
+                "version_no": 1,
+                "status": "superseded",
+                "title": "Portugal requires travel medical insurance cover of EUR 30,000",
+                "summary": "Insurance cover of at least EUR 30,000 is required.",
+                "internal_note": "Consulate circular 14/2026.",
+                "notice_category": "travel_medical_insurance",
+                "severity": "action_required",
+                "destination_country": "PT",
+                "affected_rule_set_code": null,
+                "affected_rule_version": null,
+                "required_action_code": "obtain_new_insurance",
+                "required_action_text": "Buy a policy covering at least EUR 30,000 for the whole trip.",
+                "action_due_local_date": "2026-08-05",
+                "effective_from_local_date": "2026-07-01",
+                "effective_to_local_date": "2026-09-30",
+                "source_citation": "Consulate circular 14/2026",
+                "change_reason_code": "initial_publication",
+                "change_note": null,
+                "published_at": "2026-07-06T09:30:00Z",
+                "published_at_local": "2026-07-06T10:30:00+01:00",
+                "published_by": "advisory_editor",
+                "draft_reference": "DRF-2026-0001",
+                "supersedes_version": null,
+                "superseded_by": 2,
+                "withdrawn_at": null,
+                "withdrawal_reason_code": null,
+                "withdrawal_note": null,
+                "replacement_notice_reference": null,
+                "replacement_version": null,
+                "content_sha256": "9f2c...e1",
+                "matched_alert_count": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_notice_reference",
+              "message": "Notice NT-2026-0099 was not found.",
+              "field": "notice_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the editor every closed catalog and format AdvisoryWire enforces (notice categories, severities, action codes, statuses, reason codes, matching policy) so no caller has to guess a code before staging, publishing or correcting.",
+      "behavior": "Pure read; changes nothing. With no catalog argument it returns the whole reference bundle; with catalog it returns only that key. Returns codes as arrays of strings, the destination format (ISO 3166-1 alpha-2), local date format YYYY-MM-DD in Europe/London, instant format ISO 8601 UTC with a separate local rendering, and the matching policy text: a notice version matches a subscription when destination_country is equal and either the version is destination-wide (affected_rule_version null) or affected_rule_version equals the subscription followed_rule_version; matching happens only at publication, with no retroactive backfill on registration, correction or resume.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional single catalog key (for example notice_categories, required_action_codes, alert_statuses, withdrawal_reason_codes); omit to return every catalog plus the format and policy block.",
+          "nullable": true,
+          "name": "catalog",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_categories": [
+              "entry_rule_change",
+              "documentary_requirement",
+              "financial_means_threshold",
+              "travel_medical_insurance",
+              "consular_fee_change",
+              "processing_time_change",
+              "appointment_or_lodgement_procedure",
+              "consulate_closure_or_disruption"
+            ],
+            "severities": [
+              "information",
+              "action_required",
+              "urgent"
+            ],
+            "required_action_codes": [
+              "no_action",
+              "supply_additional_evidence",
+              "recheck_entry_rules",
+              "review_new_departure_dates",
+              "pay_additional_consular_fee",
+              "obtain_new_insurance",
+              "rebook_appointment",
+              "contact_office"
+            ],
+            "subscription_states": [
+              "active",
+              "paused"
+            ],
+            "alert_statuses": [
+              "queued",
+              "delivered",
+              "delivery_failed",
+              "suppressed_paused",
+              "notice_withdrawn"
+            ],
+            "actor_roles": [
+              "traveler",
+              "coordinator",
+              "office_staff"
+            ],
+            "formats": {
+              "destination_country": "ISO 3166-1 alpha-2",
+              "local_date": "YYYY-MM-DD Europe/London",
+              "instant": "ISO 8601 UTC with local_rendering"
+            },
+            "policy": {
+              "matching": "destination equality AND (destination-wide OR affected_rule_version equals followed_rule_version)",
+              "matching_time": "publication only, no retroactive backfill",
+              "subscriptions_per_returned_reference": "one"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_catalog",
+              "message": "Catalog 'fees' is not part of the reference data.",
+              "field": "catalog"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_subscription",
+      "goal": "Full staff read of one subscription: current and prior returned references with correction reasons, followed rule version, state with its change trail, and the alert history with outstanding and overdue actions — the read CoordinatorDesk presents for a trip.",
+      "behavior": "Pure read. Resolve the subscription by subscription_reference or by consulate_returned_reference (current or prior); an unknown value, or both arguments together, is refused. Returns the subscription with prior_returned_references, prior_followed_rule_versions, state_changes ordered by change_seq, alerts ordered by matched_at (each with notice reference, version, match_basis, status, suppression reason and delivery outcome) and actions derived from the current stored evidence: one entry per alert whose notice version is not withdrawn and whose required_action_code is not no_action, with action_status overdue when action_due_local_date is before the current Europe/London date, outstanding otherwise (missed obligations stay listed), and no entry for withdrawn versions or no_action notices.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Subscription identity SUB-YYYY-NNNN; supply instead of the returned reference.",
+          "nullable": true,
+          "name": "subscription_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Current or prior returned reference; supply instead of subscription_reference.",
+          "nullable": true,
+          "name": "consulate_returned_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subscription_reference": "SUB-2026-0001",
+            "consulate_returned_reference": "LIS-2026-884213",
+            "prior_returned_references": [
+              {
+                "reference": "LIS-2026-884012",
+                "superseded_at": "2026-07-20T16:02:00Z",
+                "correction_reason_code": "returned_reference_corrected"
+              }
+            ],
+            "application_reference": "VO-APP-2026-0417",
+            "submission_reference": "SUB-REF-2026-0417",
+            "traveler_display_name": "A. Okafor",
+            "destination_country": "PT",
+            "followed_rule_set_code": "PT-SHORT-STAY",
+            "followed_rule_version": 3,
+            "prior_followed_rule_versions": [],
+            "state": "paused",
+            "subscribed_at": "2026-07-20T14:35:00Z",
+            "subscribed_by_role": "coordinator",
+            "state_changed_at": "2026-07-20T15:10:00Z",
+            "state_changed_by_role": "traveler",
+            "last_corrected_at": "2026-07-20T16:02:00Z",
+            "state_changes": [
+              {
+                "change_seq": 1,
+                "from_state": "active",
+                "to_state": "paused",
+                "actor_role": "traveler",
+                "channel": "traveler_portal",
+                "occurred_at": "2026-07-20T15:10:00Z",
+                "occurred_at_local": "2026-07-20T16:10:00+01:00",
+                "reason_note": "Away from email until 10 August."
+              }
+            ],
+            "alerts": [
+              {
+                "alert_reference": "ALR-2026-0001",
+                "notice_reference": "NT-2026-0001",
+                "notice_version": 2,
+                "match_basis": "destination_wide",
+                "returned_reference_at_match": "LIS-2026-884012",
+                "alert_status": "delivered",
+                "prior_alert_status": "queued",
+                "suppression_reason": null,
+                "matched_at": "2026-07-20T14:41:00Z",
+                "matched_at_local": "2026-07-20T15:41:00+01:00",
+                "delivery_recorded_at": "2026-07-20T14:42:00Z",
+                "delivery_note": "Sent to traveler email."
+              }
+            ],
+            "actions": [
+              {
+                "notice_reference": "NT-2026-0001",
+                "notice_version": 2,
+                "required_action_code": "obtain_new_insurance",
+                "required_action_text": "Buy a policy covering at least EUR 30,000 for the whole trip.",
+                "action_due_local_date": "2026-08-05",
+                "action_status": "outstanding"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_subscription",
+              "message": "No subscription follows returned reference LIS-2026-000000.",
+              "field": "consulate_returned_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_notice_drafts",
+      "goal": "Lists staged, published and discarded notice drafts so the editor can find a draft_reference to replace, discard, preview or publish.",
+      "behavior": "Pure read over all drafts, newest first by updated_at, optionally filtered by status, notice_reference or whether blocking findings exist. Returns draft summaries including finding counts; full material content is returned by create/update and by get_notice once published. page starts at 1 (default 1) and page_size defaults 20, maximum 100.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "staged, published or discarded; omit for all.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only drafts staged as revisions of this notice.",
+          "nullable": true,
+          "name": "notice_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true for drafts with blocking findings, false for clean drafts.",
+          "nullable": true,
+          "name": "has_blocking_findings",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, default 20, maximum 100.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 20,
+            "total": 2,
+            "items": [
+              {
+                "draft_reference": "DRF-2026-0003",
+                "notice_reference": "NT-2026-0001",
+                "base_version": 2,
+                "status": "staged",
+                "title": "Portugal raises travel medical insurance cover to EUR 35,000",
+                "destination_country": "PT",
+                "effective_from_local_date": "2026-09-01",
+                "blocking_finding_count": 0,
+                "warning_count": 1,
+                "staged_by": "advisory_editor",
+                "created_at": "2026-07-20T14:22:00Z",
+                "updated_at": "2026-07-20T14:31:00Z"
+              },
+              {
+                "draft_reference": "DRF-2026-0002",
+                "notice_reference": null,
+                "base_version": null,
+                "status": "discarded",
+                "title": "Consulate closure 15 August",
+                "destination_country": "PT",
+                "effective_from_local_date": "2026-08-15",
+                "blocking_finding_count": 0,
+                "warning_count": 0,
+                "staged_by": "advisory_editor",
+                "created_at": "2026-07-20T14:05:00Z",
+                "updated_at": "2026-07-20T14:09:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "status must be one of staged, published, discarded.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_notice_events",
+      "goal": "Reads the append-only audit trail of drafts, publications, withdrawals, subscriptions, corrections, state changes and delivery outcomes so a past decision — including a discarded draft or withdrawn version — stays retrievable.",
+      "behavior": "Pure read over all events, newest first by event_id. Filters combine with AND; an event_type outside the catalog is refused. Returns event rows with UTC and Europe/London renderings; page starts at 1 (default 1) and page_size defaults 20, maximum 100.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only events for this notice.",
+          "nullable": true,
+          "name": "notice_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only events for this subscription.",
+          "nullable": true,
+          "name": "subscription_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only events for this draft.",
+          "nullable": true,
+          "name": "draft_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One event_type code from get_reference_data.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC ISO 8601 instant; keep events at or after it.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC ISO 8601 instant; keep events at or before it.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, default 20, maximum 100.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 20,
+            "total": 3,
+            "items": [
+              {
+                "event_id": "EVT-000007",
+                "event_type": "version_published",
+                "notice_reference": "NT-2026-0001",
+                "notice_version": 3,
+                "draft_reference": "DRF-2026-0003",
+                "subscription_reference": null,
+                "at": "2026-07-20T14:40:00Z",
+                "at_local": "2026-07-20T15:40:00+01:00",
+                "actor_role": "office_staff",
+                "reason_code": "consulate_instruction_updated",
+                "note": "Published version 3 superseding version 2; 2 alerts created."
+              },
+              {
+                "event_id": "EVT-000004",
+                "event_type": "draft_discarded",
+                "notice_reference": null,
+                "notice_version": null,
+                "draft_reference": "DRF-2026-0002",
+                "subscription_reference": null,
+                "at": "2026-07-20T14:09:00Z",
+                "at_local": "2026-07-20T15:09:00+01:00",
+                "actor_role": "office_staff",
+                "reason_code": "abandoned",
+                "note": "Draft discarded; no version number consumed."
+              },
+              {
+                "event_id": "EVT-000001",
+                "event_type": "subscription_registered",
+                "notice_reference": null,
+                "notice_version": null,
+                "draft_reference": null,
+                "subscription_reference": "SUB-2026-0001",
+                "at": "2026-07-20T14:35:00Z",
+                "at_local": "2026-07-20T15:35:00+01:00",
+                "actor_role": "coordinator",
+                "reason_code": null,
+                "note": "Subscribed returned reference LIS-2026-884213."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "event_type must be one of the published event types.",
+              "field": "event_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_subscriptions",
+      "goal": "Finds a subscription by returned reference, application reference, traveler name, destination, followed rule version, state or subscription date so the coordinator or traveler can reach the subscription to follow, correct or read.",
+      "behavior": "Pure read over all subscriptions, newest first by subscribed_at. Filters combine with AND; query matches traveler_display_name, consulate_returned_reference, any prior returned reference and application_reference case-insensitively. Returns subscription summaries with state, followed rule version and alert counts; the state trail and alert list come from get_subscription. page starts at 1 (default 1) and page_size defaults 20, maximum 100.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Match the current or a prior returned reference exactly.",
+          "nullable": true,
+          "name": "consulate_returned_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Match the transcribed TripCase application reference exactly.",
+          "nullable": true,
+          "name": "application_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring over traveler name, references and application reference.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Uppercase ISO 3166-1 alpha-2 destination.",
+          "nullable": true,
+          "name": "destination_country",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Only subscriptions currently pinned to this EntryRules rule version.",
+          "nullable": true,
+          "name": "followed_rule_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "active or paused.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC ISO 8601 instant; keep subscriptions registered at or after it.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "subscribed_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC ISO 8601 instant; keep subscriptions registered at or before it.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "subscribed_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, default 20, maximum 100.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 20,
+            "total": 1,
+            "items": [
+              {
+                "subscription_reference": "SUB-2026-0001",
+                "consulate_returned_reference": "LIS-2026-884213",
+                "application_reference": "VO-APP-2026-0417",
+                "traveler_display_name": "A. Okafor",
+                "destination_country": "PT",
+                "followed_rule_set_code": "PT-SHORT-STAY",
+                "followed_rule_version": 3,
+                "state": "active",
+                "subscribed_at": "2026-07-20T14:35:00Z",
+                "alert_count": 1,
+                "outstanding_action_count": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "state must be active or paused.",
+              "field": "state"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_notice_match",
+      "goal": "Dry-runs publication so the editor sees which subscriptions would receive an alert, which would be suppressed because the traveler paused, and which would not match and why, before publishing an irreversible version.",
+      "behavior": "Pure read; creates no alert and changes no state. Supply either draft_reference (the draft's stored destination and rule binding are used, and blocking findings are reported without preventing the preview) or destination_country with optional affected_rule_set_code/affected_rule_version. When draft_reference is supplied, destination and rule arguments are refused as conflicting. Evaluates every subscription with the publication matching rule (destination equality AND (destination-wide OR affected_rule_version equals followed_rule_version)) and returns matched, suppressed_paused and unmatched entries, each unmatched entry carrying a reason (destination_mismatch, rule_version_mismatch) and the compared values.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Staged draft whose stored destination and rule binding are previewed.",
+          "nullable": true,
+          "name": "draft_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 3166-1 alpha-2 destination for an ad-hoc preview.",
+          "nullable": true,
+          "name": "destination_country",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Rule set code for a rule-bound ad-hoc preview.",
+          "nullable": true,
+          "name": "affected_rule_set_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rule version for a rule-bound ad-hoc preview.",
+          "nullable": true,
+          "name": "affected_rule_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "previewed_from": {
+              "draft_reference": "DRF-2026-0003",
+              "destination_country": "PT",
+              "affected_rule_set_code": null,
+              "affected_rule_version": null,
+              "destination_wide": true
+            },
+            "blocking_findings": [],
+            "matched": [
+              {
+                "subscription_reference": "SUB-2026-0001",
+                "consulate_returned_reference": "LIS-2026-884213",
+                "traveler_display_name": "A. Okafor",
+                "state": "active",
+                "match_basis": "destination_wide",
+                "would_be_alert_status": "queued"
+              }
+            ],
+            "suppressed_paused": [
+              {
+                "subscription_reference": "SUB-2026-0002",
+                "consulate_returned_reference": "LIS-2026-771903",
+                "traveler_display_name": "M. Silva",
+                "state": "paused",
+                "match_basis": "destination_wide",
+                "would_be_alert_status": "suppressed_paused"
+              }
+            ],
+            "unmatched": [
+              {
+                "subscription_reference": "SUB-2026-0003",
+                "consulate_returned_reference": "MAD-2026-550117",
+                "reason": "destination_mismatch",
+                "subscription_destination_country": "ES",
+                "notice_destination_country": "PT"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "conflicting_arguments",
+              "message": "Supply either draft_reference or destination_country, not both.",
+              "field": "destination_country"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_notice_version",
+      "goal": "Turns a validated draft into the next immutable numbered notice version and matches it to existing subscriptions, creating one alert per matched subscription — the irreversible act that makes a notice citable and visible to coordinator and traveler reads.",
+      "behavior": "Requires a staged draft with no blocking validation findings; unknown drafts, published or discarded drafts and drafts with blocking findings are refused with nothing changed. For a new notice it mints notice_reference NT-YYYY-NNNN; for a revision the base_version must still equal the notice's current_version and the notice must be open (an advanced base version or a withdrawn notice is refused and the draft stays staged for re-staging). Sets published_at from the current clock (never the effective date), published_at_local in Europe/London, published_by advisory_editor, supersedes_version to the replaced version, marks the previous version superseded with superseded_by, refreshes the notice header from this version and sets current_version, then creates alerts for every non-closed subscription: alert_status queued when state is active, suppressed_paused with suppression_reason subscription_paused when paused, match_basis rule_version or destination_wide. Publication happens at the publication instant even if effective_from_local_date is in the future. Alert creation is not retroactive for other subscriptions. Marks the draft published with published_version_no, appends a version_published audit event and returns the new version with alert counts.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Staged draft with no blocking findings, from create_notice_draft or list_notice_drafts.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NT-2026-0001",
+            "version_no": 3,
+            "status": "published",
+            "current_version": 3,
+            "notice_status": "open",
+            "title": "Portugal raises travel medical insurance cover to EUR 35,000",
+            "destination_country": "PT",
+            "affected_rule_set_code": null,
+            "affected_rule_version": null,
+            "required_action_code": "obtain_new_insurance",
+            "action_due_local_date": "2026-08-12",
+            "effective_from_local_date": "2026-09-01",
+            "effective_to_local_date": null,
+            "published_at": "2026-07-20T14:40:00Z",
+            "published_at_local": "2026-07-20T15:40:00+01:00",
+            "published_by": "advisory_editor",
+            "supersedes_version": 2,
+            "superseded_by": null,
+            "draft_reference": "DRF-2026-0003",
+            "content_sha256": "4a71...c9",
+            "alert_summary": {
+              "created": 2,
+              "queued": 1,
+              "suppressed_paused": 1,
+              "unmatched": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "base_version_stale",
+              "message": "Notice NT-2026-0001 is now at version 3; re-stage the draft against the current version.",
+              "field": "base_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_notice_window",
+      "goal": "The traveler-safe window read: for one subscription, lists every notice that arrived inside a chosen Europe/London window — including arrivals while paused and withdrawn versions — with the effective window, required action and that subscription's alert status.",
+      "behavior": "Pure read; never changes state and never re-dispatches an alert. Resolve the subscription by subscription_reference or consulate_returned_reference (exactly one); an unknown value or both together is refused. window_from and window_to are required UTC ISO 8601 instants compared inclusively against each alert's matched_at; window_to before window_from is refused. Every alert in the window is listed regardless of alert_status, so suppressed_paused and notice_withdrawn entries appear rather than being dropped. outstanding_action_only true returns only entries whose version is not withdrawn and whose required_action_code is not no_action. Each entry's action_status is overdue when the due local date is before the current Europe/London date, outstanding when it is today or later or absent, none for no_action, and withdrawn for a withdrawn version so a retracted action is never presented as outstanding. The response omits internal_note, content_sha256, published_by, draft_reference and every staff-only field; entries carry title, summary, local effective dates, action text and due date, alert status, suppression reason and the local arrival rendering, plus window_from_local and window_to_local renderings of the requested instants.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "UTC ISO 8601 instant, inclusive start of the arrival window.",
+          "format": "date-time",
+          "name": "window_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO 8601 instant, inclusive end of the arrival window.",
+          "format": "date-time",
+          "name": "window_to",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Subscription to read; supply instead of the returned reference.",
+          "nullable": true,
+          "name": "subscription_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The traveler's own returned reference (current or prior).",
+          "nullable": true,
+          "name": "consulate_returned_reference",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, keep only entries whose version is not withdrawn and requires an action other than no_action.",
+          "name": "outstanding_action_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subscription_reference": "SUB-2026-0001",
+            "consulate_returned_reference": "LIS-2026-884213",
+            "traveler_display_name": "A. Okafor",
+            "destination_country": "PT",
+            "subscription_state": "paused",
+            "window_from": "2026-07-20T00:00:00Z",
+            "window_to": "2026-07-31T23:59:59Z",
+            "window_from_local": "2026-07-20T01:00:00+01:00",
+            "window_to_local": "2026-08-01T00:59:59+01:00",
+            "total": 2,
+            "entries": [
+              {
+                "notice_reference": "NT-2026-0001",
+                "notice_version": 2,
+                "version_status": "published",
+                "title": "Portugal requires travel medical insurance cover of EUR 30,000",
+                "summary": "Insurance cover of at least EUR 30,000 is required.",
+                "notice_category": "travel_medical_insurance",
+                "severity": "action_required",
+                "effective_from_local_date": "2026-07-01",
+                "effective_to_local_date": "2026-09-30",
+                "required_action_code": "obtain_new_insurance",
+                "required_action_text": "Buy a policy covering at least EUR 30,000 for the whole trip.",
+                "action_due_local_date": "2026-08-05",
+                "action_status": "outstanding",
+                "arrived_at": "2026-07-20T14:41:00Z",
+                "arrived_at_local": "2026-07-20T15:41:00+01:00",
+                "alert_status": "suppressed_paused",
+                "suppression_reason": "subscription_paused"
+              },
+              {
+                "notice_reference": "NT-2026-0002",
+                "notice_version": 1,
+                "version_status": "withdrawn",
+                "title": "Lodgement counter hours change from 15 June",
+                "summary": "The consulate lodgement counter closes at 12:30 on Fridays.",
+                "notice_category": "appointment_or_lodgement_procedure",
+                "severity": "information",
+                "effective_from_local_date": "2026-06-15",
+                "effective_to_local_date": null,
+                "required_action_code": "rebook_appointment",
+                "required_action_text": "Book a morning slot.",
+                "action_due_local_date": "2026-07-10",
+                "action_status": "withdrawn",
+                "arrived_at": "2026-07-20T14:52:00Z",
+                "arrived_at_local": "2026-07-20T15:52:00+01:00",
+                "alert_status": "notice_withdrawn",
+                "suppression_reason": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_window",
+              "message": "window_to must not precede window_from.",
+              "field": "window_to"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_alert_delivery_result",
+      "goal": "Records the dispatch outcome on one alert so the coordinator and traveler views show whether a matched notice was actually delivered, failed, or remained suppressed while the subscription was paused.",
+      "behavior": "Requires an existing alert_reference and a result of delivered or delivery_failed; an unknown alert, a result outside the catalog, a notice_withdrawn alert or a suppressed_paused alert is refused with nothing changed (a suppressed alert is not dispatched by this call and a later resume does not re-dispatch it). Sets alert_status, prior_alert_status to the previous value, delivery_recorded_at from the current clock and delivery_note. Repeating the same result is refused as a no-op. Appends an alert_delivery_recorded audit event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Alert to settle, ALR-YYYY-NNNN, from get_subscription or read_notice_window.",
+          "name": "alert_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "delivered or delivery_failed.",
+          "name": "result",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note describing the dispatch or the failure cause.",
+          "nullable": true,
+          "name": "delivery_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "alert_reference": "ALR-2026-0001",
+            "subscription_reference": "SUB-2026-0001",
+            "notice_reference": "NT-2026-0001",
+            "notice_version": 1,
+            "alert_status": "delivered",
+            "prior_alert_status": "queued",
+            "suppression_reason": null,
+            "delivery_recorded_at": "2026-07-20T14:42:00Z",
+            "delivery_note": "Sent to traveler email."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "alert_not_dispatchable",
+              "message": "Alert ALR-2026-0002 was suppressed because the subscription was paused and cannot be dispatched.",
+              "field": "alert_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_subscription_state_change",
+      "goal": "Records the traveler's pause or resume of the advisory subscription, so new alerts are suppressed without deleting any notice and every switch stays in an append-only trail.",
+      "behavior": "Requires an existing subscription and a target_state different from the current one; a no-op change, an unknown subscription and a malformed channel are refused with nothing changed. Only the traveler may pause or resume: actor_role must be traveler, so coordinator and office_staff are refused (the coordinator subscribes a trip but cannot act as the traveler). Sets state and state_changed_at from the current clock, appends a SubscriptionStateChange with from_state, to_state, actor_role, channel, instant and local rendering, and appends a subscription_state_changed audit event. Pausing affects only future publications; existing alerts and their delivery outcomes are unchanged, and no notice becomes hidden.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Subscription whose switch changes, SUB-YYYY-NNNN.",
+          "name": "subscription_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "active to resume alerts, paused to suppress new alerts.",
+          "name": "target_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be traveler; coordinator and office_staff are refused.",
+          "name": "actor_role",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "traveler_portal, coordinator_desk or advisory_editor; recorded on the change.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional traveler note explaining the switch.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subscription_reference": "SUB-2026-0001",
+            "state": "paused",
+            "state_changed_at": "2026-07-20T15:10:00Z",
+            "state_changed_by_role": "traveler",
+            "state_change": {
+              "change_seq": 1,
+              "from_state": "active",
+              "to_state": "paused",
+              "actor_role": "traveler",
+              "channel": "traveler_portal",
+              "occurred_at": "2026-07-20T15:10:00Z",
+              "occurred_at_local": "2026-07-20T16:10:00+01:00",
+              "reason_note": "Away from email until 10 August."
+            },
+            "alerts_unchanged": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "actor_not_permitted",
+              "message": "Only the traveler may pause or resume this subscription.",
+              "field": "actor_role"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_subscription",
+      "goal": "The coordinator's act of following a submitted trip: creates the one subscription keyed by the consulate returned reference so later matching notice versions raise alerts for that trip.",
+      "behavior": "Creates a subscription in state active with subscribed_by_role coordinator and no alerts for versions already published (registration never backfills). Refused with nothing created when the consulate_returned_reference equals the supplied application_reference or submission_reference (the identifiers are never interchangeable), when any supplied reference is already the current or a prior returned reference of an existing subscription (one non-closed subscription per returned reference), when destination_country is not an uppercase ISO 3166-1 alpha-2 code, when followed_rule_set_code or followed_rule_version is missing, or when traveler_display_name is blank. Appends a subscription_registered audit event. Subsequent notice versions match only on the stored destination and followed rule version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Returned consulate reference read from SubmissionDesk; the key.",
+          "name": "consulate_returned_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TripCase application reference for the same case, kept distinct.",
+          "name": "application_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Traveler name shown in subscription reads.",
+          "name": "traveler_display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Uppercase ISO 3166-1 alpha-2 destination the trip was submitted for.",
+          "name": "destination_country",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EntryRules rule set code of the version pinned on the case.",
+          "name": "followed_rule_set_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "EntryRules rule version pinned on the case; notices bound to it match.",
+          "name": "followed_rule_version",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional SubmissionDesk submission reference for the same case.",
+          "nullable": true,
+          "name": "submission_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subscription_reference": "SUB-2026-0001",
+            "consulate_returned_reference": "LIS-2026-884213",
+            "prior_returned_references": [],
+            "application_reference": "VO-APP-2026-0417",
+            "submission_reference": "SUB-REF-2026-0417",
+            "traveler_display_name": "A. Okafor",
+            "destination_country": "PT",
+            "followed_rule_set_code": "PT-SHORT-STAY",
+            "followed_rule_version": 3,
+            "state": "active",
+            "subscribed_at": "2026-07-20T14:35:00Z",
+            "subscribed_by_role": "coordinator",
+            "state_changed_at": "2026-07-20T14:35:00Z",
+            "state_changed_by_role": "coordinator",
+            "last_corrected_at": null,
+            "alerts": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reference_already_subscribed",
+              "message": "Returned reference LIS-2026-884213 is already followed by subscription SUB-2026-0001.",
+              "field": "consulate_returned_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_notices",
+      "goal": "Finds published notices by destination, category, severity, status, rule binding, effective window or free text, and is how the editor locates a notice to revise or withdraw and how peers confirm a notice exists.",
+      "behavior": "Pure read over every notice, newest first by updated_at. All filters combine with AND; omitted filters do not constrain. effective window filters return notices whose [effective_from_local_date, effective_to_local_date or open-ended] range overlaps the supplied local date range inclusively. published_from/published_to compare against each version published_at instant. page starts at 1 (default 1), page_size default 20, maximum 100; out-of-range values are clamped. Returns only notices; drafts are listed by list_notice_drafts.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 3166-1 alpha-2 destination, for example PT.",
+          "nullable": true,
+          "name": "destination_country",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A notice_category code from get_reference_data.",
+          "nullable": true,
+          "name": "notice_category",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "information, action_required or urgent.",
+          "nullable": true,
+          "name": "severity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "open or withdrawn.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Only notices whose current version is bound to this rule version.",
+          "nullable": true,
+          "name": "affected_rule_version",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, only notices whose current version has no rule binding.",
+          "name": "destination_wide_only",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only notices whose current version carries this action code.",
+          "nullable": true,
+          "name": "required_action_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD Europe/London start of the effective-overlap range.",
+          "nullable": true,
+          "name": "window_from_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD Europe/London inclusive end of the overlap range.",
+          "nullable": true,
+          "name": "window_to_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC ISO 8601 instant; keep notices with a version published at/after it.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "published_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC ISO 8601 instant; keep notices with a version published at/before it.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "published_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the current version title or summary.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, default 20, maximum 100.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 20,
+            "total": 2,
+            "items": [
+              {
+                "notice_reference": "NT-2026-0001",
+                "current_version": 1,
+                "title": "Portugal requires travel medical insurance cover of EUR 30,000",
+                "notice_category": "travel_medical_insurance",
+                "severity": "action_required",
+                "destination_country": "PT",
+                "affected_rule_set_code": null,
+                "affected_rule_version": null,
+                "required_action_code": "obtain_new_insurance",
+                "effective_from_local_date": "2026-07-01",
+                "effective_to_local_date": "2026-09-30",
+                "status": "open",
+                "published_at": "2026-07-06T09:30:00Z",
+                "updated_at": "2026-07-06T09:30:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "window_to_local_date must not be before window_from_local_date.",
+              "field": "window_to_local_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_notice_draft",
+      "goal": "Replaces a staged draft's material content wholesale and re-validates it, so a mistaken window, action code or rule binding is fixed before publication without touching any published version.",
+      "behavior": "Requires a staged draft; a published or discarded draft is refused, as is an unknown draft_reference. All supplied values replace the draft's material content completely: optional fields omitted in the call are cleared to null, and the same closed-catalog, date and consistency checks as create_notice_draft apply (catalog violations refused with nothing changed; consistency problems stored as blocking findings). The draft's notice_reference/base_version revision target may be changed to another notice's current version or cleared to convert the draft into a new notice, subject to the same currency checks. Updates updated_at and appends a draft_updated audit event listing changed fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Staged draft to replace, from create_notice_draft or list_notice_drafts.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short headline of the change.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Traveler-safe wording of the change.",
+          "name": "summary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "A notice_category code from get_reference_data.",
+          "name": "notice_category",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "information, action_required or urgent.",
+          "name": "severity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Uppercase ISO 3166-1 alpha-2 destination; PT is served here.",
+          "name": "destination_country",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "A required_action_code from get_reference_data.",
+          "name": "required_action_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD Europe/London date the change applies from.",
+          "name": "effective_from_local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free text naming the consulate instruction or rule instrument.",
+          "name": "source_citation",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional staff-only note; omit to clear it.",
+          "nullable": true,
+          "name": "summary_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Rule set code, supplied with affected_rule_version.",
+          "nullable": true,
+          "name": "affected_rule_set_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rule version, supplied with affected_rule_set_code.",
+          "nullable": true,
+          "name": "affected_rule_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Action wording; mandatory when the action code is not no_action.",
+          "nullable": true,
+          "name": "required_action_text",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD Europe/London due date, or omit for none.",
+          "nullable": true,
+          "name": "action_due_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD inclusive end date, or omit for open-ended.",
+          "nullable": true,
+          "name": "effective_to_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A change_reason_code; defaults to initial_publication.",
+          "nullable": true,
+          "name": "change_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What changed against the base version; mandatory when revising.",
+          "nullable": true,
+          "name": "change_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Revision target notice; omit to make the draft a new notice.",
+          "nullable": true,
+          "name": "notice_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Revision target's current version; required with notice_reference.",
+          "nullable": true,
+          "name": "base_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DRF-2026-0003",
+            "notice_reference": "NT-2026-0001",
+            "base_version": 2,
+            "status": "staged",
+            "updated_at": "2026-07-20T14:31:00Z",
+            "material_content": {
+              "title": "Portugal raises travel medical insurance cover to EUR 35,000",
+              "summary": "From 1 September 2026 the consulate requires travel medical insurance cover of at least EUR 35,000.",
+              "internal_note": null,
+              "notice_category": "travel_medical_insurance",
+              "severity": "action_required",
+              "destination_country": "PT",
+              "affected_rule_set_code": null,
+              "affected_rule_version": null,
+              "required_action_code": "obtain_new_insurance",
+              "required_action_text": "Obtain a policy covering at least EUR 35,000 for the whole trip.",
+              "action_due_local_date": "2026-08-12",
+              "effective_from_local_date": "2026-09-01",
+              "effective_to_local_date": null,
+              "source_citation": "Consulate circular 19/2026",
+              "change_reason_code": "consulate_instruction_updated",
+              "change_note": "Cover threshold raised from EUR 30,000 to EUR 35,000."
+            },
+            "validation_findings": {
+              "blocking": [],
+              "warnings": [
+                {
+                  "code": "action_due_before_effective_from",
+                  "field": "action_due_local_date",
+                  "message": "The action due date precedes the effective date; confirm the consulate's deadline."
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_staged",
+              "message": "Draft DRF-2026-0001 was published and can no longer be changed.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_notice_version",
+      "goal": "Retracts a published version published in error or overtaken by a consulate update, keeping the edition and its alerts readable while stopping the required action from being presented as outstanding.",
+      "behavior": "Requires an existing notice and a version_no whose status is published or superseded; an already-withdrawn version, an unknown version or a reason code outside the catalog is refused with nothing changed. Sets the version status withdrawn with withdrawn_at from the current clock, withdrawal_reason_code, withdrawal_note and the optional replacement_notice_reference/replacement_version (which must name an existing, non-withdrawn version when supplied). When the withdrawn version is the notice's current version the notice status becomes withdrawn and no further version may be published against it, so the change must be republished as a new notice; when an earlier version is withdrawn the notice keeps its current version. Every alert generated from the withdrawn version changes to alert_status notice_withdrawn with prior_alert_status and any delivery note retained, and its required action stops counting as outstanding; alerts are never deleted. Appends a version_withdrawn audit event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice identity NT-YYYY-NNNN.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number to withdraw; it must not already be withdrawn.",
+          "name": "version_no",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "A withdrawal_reason_code from get_reference_data.",
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Editor's explanation of the withdrawal.",
+          "name": "withdrawal_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Notice carrying the change instead; optional.",
+          "nullable": true,
+          "name": "replacement_notice_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version within the replacement notice; required with it.",
+          "nullable": true,
+          "name": "replacement_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NT-2026-0001",
+            "version_no": 3,
+            "version_status": "withdrawn",
+            "notice_status": "withdrawn",
+            "current_version": 3,
+            "withdrawn_at": "2026-07-20T15:05:00Z",
+            "withdrawal_reason_code": "wrong_effective_window",
+            "withdrawal_note": "The consulate instruction starts on 1 August, not 1 September.",
+            "replacement_notice_reference": "NT-2026-0004",
+            "replacement_version": 1,
+            "alerts_updated": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_already_withdrawn",
+              "message": "Version 3 of NT-2026-0001 is already withdrawn.",
+              "field": "version_no"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

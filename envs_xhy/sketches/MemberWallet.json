@@ -1,0 +1,1796 @@
+{
+  "name": "MemberWallet",
+  "description": "TravelClub's finance desk for the Buffalo–Toronto member trips: the club finance administrator manages saved card tokens and the documented CAD→USD rate, and authorizes, captures, voids and refunds USD charges requested by the booking desk and attraction box office.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "Wallet",
+      "role": "MemberWallet's money-side record for one club member, keyed by the opaque member_reference that TripDesk supplies; it groups saved methods and payments and holds the wallet default.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for the opening club member; read by get_wallet; its default is changed by register_payment_method, set_default_payment_method and revoke_payment_method. It is never created or deleted by a public tool because member identity belongs to TripDesk.",
+      "fields": [
+        {
+          "name": "member_reference",
+          "type": "string",
+          "description": "Opaque join key supplied by TripDesk; unique per member. The opening member is MEM-2026-014."
+        },
+        {
+          "name": "holder_name",
+          "type": "string",
+          "description": "Display name used on statements and billing readback; not an identity of record."
+        },
+        {
+          "name": "charge_currency",
+          "type": "string",
+          "description": "Fixed charge currency for this club wallet; always usd."
+        },
+        {
+          "name": "default_payment_method_reference",
+          "type": "string",
+          "description": "Token of the wallet's default saved method, or null when no active default remains."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant when the wallet record was opened."
+        }
+      ]
+    },
+    {
+      "name": "PaymentMethod",
+      "role": "A tokenized saved card attached to a member wallet; the only instrument MemberWallet can authorize, capture against or refund to.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_payment_method or seeded for the opening member; status is changed by revoke_payment_method; is_default is changed by register_payment_method, set_default_payment_method and revoke_payment_method. Reads compute effective_status expired when an active card's month/year is before current_time. No PAN or CVC is stored.",
+      "fields": [
+        {
+          "name": "payment_method_reference",
+          "type": "string",
+          "description": "Opaque tokenized saved-method reference, prefixed pm_; the token TripDesk displays and BookingDesk sends back."
+        },
+        {
+          "name": "member_reference",
+          "type": "string",
+          "description": "Wallet that owns this saved method."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Saved-method type; the club stores only card."
+        },
+        {
+          "name": "brand",
+          "type": "string",
+          "description": "Card brand: visa, mastercard, amex or discover."
+        },
+        {
+          "name": "last4",
+          "type": "string",
+          "description": "Last four digits of the tokenized card, exactly four characters; no full card number is stored."
+        },
+        {
+          "name": "exp_month",
+          "type": "integer",
+          "description": "Card expiry month, 1 through 12."
+        },
+        {
+          "name": "exp_year",
+          "type": "integer",
+          "description": "Four-digit card expiry year."
+        },
+        {
+          "name": "funding",
+          "type": "string",
+          "description": "Card funding type: credit, debit or prepaid."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "Two-letter ISO 3166-1 alpha-2 issuer country."
+        },
+        {
+          "name": "billing_name",
+          "type": "string",
+          "description": "Billing name shown with the saved method."
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "Billing postal code shown with the saved method."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Stored method status: active, frozen, lost, stolen or revoked. Effective expired is derived when active and the expiry month/year is before current_time."
+        },
+        {
+          "name": "is_default",
+          "type": "boolean",
+          "description": "Whether this is the wallet's default method the coordinator should use."
+        },
+        {
+          "name": "attached_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant when the token was attached to the wallet."
+        },
+        {
+          "name": "revoked_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant when the method was blocked, or null."
+        },
+        {
+          "name": "replaced_by_reference",
+          "type": "string",
+          "description": "Replacement saved-method token supplied when the old card was lost, stolen, frozen, expired or revoked, or null."
+        },
+        {
+          "name": "revoked_reason",
+          "type": "string",
+          "description": "Reason the method was blocked: lost, stolen, frozen, expired or revoked; null while active."
+        }
+      ]
+    },
+    {
+      "name": "ConversionRate",
+      "role": "The club's documented CAD-to-USD policy rate, versioned so the coordinator can compare CAD provider offers and payments can retain the exact basis used.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with the opening 0.73 rate; publish_conversion_rate creates a new published version and supersedes the prior; withdraw_conversion_rate retires a version when no payment cites it and may restore the prior published version. get_conversion_rate reads the current or a referenced version.",
+      "fields": [
+        {
+          "name": "rate_reference",
+          "type": "string",
+          "description": "Version identifier prefixed fxr_; the opening version is fxr_20260720_cad_usd."
+        },
+        {
+          "name": "from_currency",
+          "type": "string",
+          "description": "Source currency; always cad for the documented club rate."
+        },
+        {
+          "name": "to_currency",
+          "type": "string",
+          "description": "Target currency; always usd for the documented club rate."
+        },
+        {
+          "name": "rate",
+          "type": "number",
+          "description": "Decimal CAD-to-USD multiplier; the opening value is 0.73."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Date from which the version applies, YYYY-MM-DD; opening value 2026-07-20."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the version was published; opening value 2026-07-20T13:00:00Z."
+        },
+        {
+          "name": "published_by",
+          "type": "string",
+          "description": "Publisher identity; club_finance for club policy versions."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "published, superseded or withdrawn."
+        },
+        {
+          "name": "supersedes_reference",
+          "type": "string",
+          "description": "Prior rate version this version replaced, or null."
+        },
+        {
+          "name": "superseded_by_reference",
+          "type": "string",
+          "description": "Later rate version that replaced this one, or null."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Short policy note stored with the version and returned on reads."
+        }
+      ]
+    },
+    {
+      "name": "Payment",
+      "role": "One USD authorization or charge owned by MemberWallet, requested by BookingDesk or AdmissionDesk against a saved method and external reference.",
+      "visibility": "direct",
+      "lifecycle": "Created by authorize_payment, including declined attempts that persist as requires_payment_method. Manual holds move to succeeded by capture_payment or to canceled by cancel_payment or the 7-day automatic-hold cancellation. update_payment corrects reconciliation fields and may change the amount only before capture; money facts never change after capture. Refunds are separate records. Read by get_payment, list_payments and get_trip_payment_summary.",
+      "fields": [
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "Payment identifier prefixed pi_; returned to the requester and used for capture, cancel, update, refund and readback."
+        },
+        {
+          "name": "requesting_party",
+          "type": "string",
+          "description": "Who requested the charge: booking_desk or admission_desk."
+        },
+        {
+          "name": "external_reference",
+          "type": "string",
+          "description": "Requester's own reference: BookingDesk's authorization reference or AdmissionDesk's admission order reference."
+        },
+        {
+          "name": "trip_case_reference",
+          "type": "string",
+          "description": "TripDesk trip-case reference used for coordinator-facing summary readback; null when the requester supplies none."
+        },
+        {
+          "name": "member_reference",
+          "type": "string",
+          "description": "Wallet member whose saved method was used."
+        },
+        {
+          "name": "payment_method_reference",
+          "type": "string",
+          "description": "Saved-method token actually authorized or declined."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Requested amount in USD minor units (cents); correctable only before capture."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Charge currency; always usd."
+        },
+        {
+          "name": "source_amount",
+          "type": "integer",
+          "description": "Provider CAD amount in minor units when the requester supplied a CAD basis, otherwise null."
+        },
+        {
+          "name": "source_currency",
+          "type": "string",
+          "description": "Source currency for source_amount; cad when supplied, otherwise null."
+        },
+        {
+          "name": "conversion_rate_reference",
+          "type": "string",
+          "description": "ConversionRate version recorded at authorization when a CAD basis was supplied, otherwise null; it never changes afterwards."
+        },
+        {
+          "name": "conversion_rate",
+          "type": "number",
+          "description": "Decimal rate copied from that ConversionRate version, otherwise null."
+        },
+        {
+          "name": "conversion_mismatch",
+          "type": "boolean",
+          "description": "True when a supplied CAD basis does not reconcile to amount at the recorded rate; the payment is still recorded for finance review."
+        },
+        {
+          "name": "capture_method",
+          "type": "string",
+          "description": "automatic for immediate purchase or manual for a hold."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "requires_payment_method after a decline, requires_capture for a manual hold, succeeded after automatic or captured payment, or canceled after a void or the 7-day hold expiry."
+        },
+        {
+          "name": "amount_captured",
+          "type": "integer",
+          "description": "Captured amount in USD cents; zero until capture."
+        },
+        {
+          "name": "amount_refunded",
+          "type": "integer",
+          "description": "Sum of succeeded refunds in USD cents."
+        },
+        {
+          "name": "amount_refund_pending",
+          "type": "integer",
+          "description": "Sum of pending refunds in USD cents; reserves refundable capacity until canceled."
+        },
+        {
+          "name": "last_payment_error",
+          "type": "object",
+          "description": "Decline details {type, code, decline_code, message} when the attempt was declined, otherwise null."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Human-readable charge description; correctable at any time without changing money."
+        },
+        {
+          "name": "requester_reference_list",
+          "type": "array",
+          "description": "Reservation or order references supplied by the requester for reconciliation; strings, not MemberWallet records."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the payment record was created."
+        },
+        {
+          "name": "authorized_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the authorization succeeded, or null for a declined attempt; the 7-day hold window runs from here."
+        },
+        {
+          "name": "captured_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the payment was captured, or null."
+        },
+        {
+          "name": "canceled_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the payment was canceled, or null."
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "requested_by_customer, duplicate, fraudulent or automatic; null unless canceled."
+        }
+      ]
+    },
+    {
+      "name": "Refund",
+      "role": "A full or partial return of a captured payment, appended to the payment and sent back to the token that paid.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_refund; active methods settle succeeded immediately, frozen methods create pending refunds that cancel_refund can cancel, and lost/stolen/revoked/expired methods create failed records with a failure reason. Succeeded and failed refunds are terminal; pending refunds reserve refundable capacity until canceled.",
+      "fields": [
+        {
+          "name": "refund_reference",
+          "type": "string",
+          "description": "Refund identifier prefixed re_; used by cancel_refund and readback."
+        },
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "Captured payment being refunded."
+        },
+        {
+          "name": "amount",
+          "type": "integer",
+          "description": "Refund amount in USD minor units (cents)."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Refund currency; always usd."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Closed refund reason: duplicate, fraudulent or requested_by_customer."
+        },
+        {
+          "name": "reason_detail",
+          "type": "string",
+          "description": "Club basis for the refund, such as a fare-rule cancellation or schedule-change recovery."
+        },
+        {
+          "name": "requester_request_reference",
+          "type": "string",
+          "description": "BookingDesk's or AdmissionDesk's own refund request reference for reconciliation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending, succeeded, failed or canceled."
+        },
+        {
+          "name": "failure_reason",
+          "type": "string",
+          "description": "card_revoked or card_expired when the refund failed, otherwise null."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the refund record was created."
+        },
+        {
+          "name": "settled_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the refund reached succeeded, failed or canceled, or null while pending."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "authorize_payment",
+      "goal": "The core money write: BookingDesk (for the accepted itinerary) or AdmissionDesk (for its admission order) obtains a USD authorization against a saved method, and finance gets a payment record whether it succeeds or is declined.",
+      "behavior": "Requires an existing wallet for member_reference, a token attached to that wallet, currency usd, an integer amount greater than 0 in cents, a non-empty external_reference and requesting_party booking_desk or admission_desk. Preconditions are checked before anything is written: missing wallet (member_unknown), token not attached to that wallet (payment_method_not_in_wallet), currency not usd (currency_unsupported), amount not a positive integer or blank external_reference (parameter_invalid); a refusal stores nothing. Otherwise a Payment is always created and returned. With capture_method automatic and a usable method it is captured immediately (status succeeded, amount_captured = amount, authorized_at and captured_at = current_time). With capture_method manual it is a hold (status requires_capture, authorized_at = current_time, amount_captured 0). With a blocked or expired method the attempt persists with status requires_payment_method and last_payment_error {type card_error, code, decline_code, message}: stored status lost/stolen gives lost_card/stolen_card, frozen gives do_not_honor, revoked gives card_declined, and expiry month/year before current_time gives expired_card. When source_amount and source_currency are supplied the currency must be cad and the currently published ConversionRate version is recorded; conversion_mismatch is true when round_half_up(source_amount x rate) differs from amount, and the payment is still recorded. trip_case_reference, description and requester_reference_list are stored for readback. A new call always creates a new payment; there is no replay shortcut, so a corrected charge is a new payment after the previous hold is canceled.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Wallet member whose saved method pays; from the TripDesk handoff.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Saved-method token to charge; must be attached to this wallet.",
+          "name": "payment_method_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Charge amount in USD minor units (cents); a positive integer.",
+          "name": "amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Charge currency; must be usd.",
+          "enum": [
+            "usd"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requester: booking_desk for the itinerary, admission_desk for an admission order.",
+          "enum": [
+            "booking_desk",
+            "admission_desk"
+          ],
+          "name": "requesting_party",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requester's own reference (booking authorization or admission order reference).",
+          "name": "external_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "automatic to charge immediately, manual to place a hold that must be captured.",
+          "enum": [
+            "automatic",
+            "manual"
+          ],
+          "name": "capture_method",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "TripDesk trip-case reference stored for the coordinator summary readback.",
+          "nullable": true,
+          "name": "trip_case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional provider CAD amount in minor units; requires source_currency cad.",
+          "nullable": true,
+          "name": "source_amount",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Currency of source_amount; only cad is accepted.",
+          "enum": [
+            "cad",
+            null
+          ],
+          "nullable": true,
+          "name": "source_currency",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Human-readable charge description, e.g. the itinerary or admission summary.",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Reservation or order references supplied by the requester for reconciliation.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "requester_reference_list",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_reference": "pi_3PqXaK2eZvKYlo2C1",
+            "requesting_party": "booking_desk",
+            "external_reference": "BA-2026-09-014-1",
+            "trip_case_reference": "TC-2026-09-014",
+            "member_reference": "MEM-2026-014",
+            "payment_method_reference": "pm_1TcClubVisa4242",
+            "amount": 129900,
+            "currency": "usd",
+            "source_amount": 177945,
+            "source_currency": "cad",
+            "conversion_rate_reference": "fxr_20260720_cad_usd",
+            "conversion_rate": 0.73,
+            "conversion_mismatch": false,
+            "capture_method": "automatic",
+            "status": "succeeded",
+            "amount_captured": 129900,
+            "amount_refunded": 0,
+            "amount_refund_pending": 0,
+            "last_payment_error": null,
+            "description": "TravelClub booking, trip case TC-2026-09-014",
+            "requester_reference_list": [
+              "BR-RF-88120",
+              "BR-AF-4471",
+              "BR-SF-2210"
+            ],
+            "created_at": "2026-08-03T15:22:10Z",
+            "authorized_at": "2026-08-03T15:22:10Z",
+            "captured_at": "2026-08-03T15:22:10Z",
+            "canceled_at": null,
+            "cancellation_reason": null
+          }
+        },
+        {
+          "label": "declined_attempt",
+          "writes": true,
+          "return": {
+            "payment_reference": "pi_3PqXb12eZvKYlo2C2",
+            "requesting_party": "booking_desk",
+            "external_reference": "BA-2026-09-014-2",
+            "trip_case_reference": "TC-2026-09-014",
+            "member_reference": "MEM-2026-014",
+            "payment_method_reference": "pm_1TcClubExp0826",
+            "amount": 129900,
+            "currency": "usd",
+            "capture_method": "automatic",
+            "status": "requires_payment_method",
+            "amount_captured": 0,
+            "amount_refunded": 0,
+            "last_payment_error": {
+              "type": "card_error",
+              "code": "expired_card",
+              "decline_code": "expired_card",
+              "message": "Your card has expired."
+            },
+            "created_at": "2026-08-03T15:24:02Z",
+            "authorized_at": null,
+            "captured_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "payment_method_not_in_wallet",
+              "message": "The saved method does not belong to this member's wallet.",
+              "param": "payment_method_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_payment",
+      "goal": "Void an uncaptured authorization when the amount, method or external reference is wrong or the coordinator declines a change, freeing the hold so a corrected authorization can be created.",
+      "behavior": "Requires an existing payment in status requires_capture or requires_payment_method. Sets status canceled, canceled_at current_time and cancellation_reason to requested_by_customer, duplicate or fraudulent. A canceled payment is terminal: the authorization reference stays readable and the same external_reference can be authorized again as a new payment (identifiers are not consumed). Refuses with invalid_request_error code payment_intent_unexpected_state when the payment is succeeded (refund it instead) or already canceled. Nothing changes on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Payment to void; it must be an uncaptured hold or a declined attempt.",
+          "name": "payment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the authorization is voided: requested_by_customer, duplicate or fraudulent.",
+          "enum": [
+            "requested_by_customer",
+            "duplicate",
+            "fraudulent"
+          ],
+          "name": "cancellation_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_reference": "pi_3PqXaK2eZvKYlo2C1",
+            "status": "canceled",
+            "amount": 129900,
+            "amount_captured": 0,
+            "amount_refunded": 0,
+            "canceled_at": "2026-08-04T13:40:00Z",
+            "cancellation_reason": "requested_by_customer"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "payment_intent_unexpected_state",
+              "message": "This payment is captured or already canceled; captured money must be refunded.",
+              "param": "payment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_refund",
+      "goal": "Release a still-pending refund that was recorded against the wrong amount or reference so the refundable capacity becomes available again, while succeeded and failed refunds stay final.",
+      "behavior": "Requires an existing refund in status pending. Sets status canceled and settled_at current_time, releasing its reserved amount back to the payment's refundable capacity; the refund record stays readable. Refuses with invalid_request_error code refund_not_cancelable when the refund is succeeded, failed or already canceled, changing nothing. A canceled refund is terminal; a corrected refund is created as a new record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pending refund to cancel; succeeded, failed and canceled refunds are final.",
+          "name": "refund_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "refund_reference": "re_3PqXbF9eZvKYlo2C4",
+            "payment_reference": "pi_3PqXaK2eZvKYlo2C1",
+            "amount": 45000,
+            "currency": "usd",
+            "reason": "requested_by_customer",
+            "status": "canceled",
+            "failure_reason": null,
+            "created_at": "2026-08-25T09:00:00Z",
+            "settled_at": "2026-08-25T09:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "refund_not_cancelable",
+              "message": "Only a pending refund can be canceled; this refund is already settled.",
+              "param": "refund_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "capture_payment",
+      "goal": "Turn a manual authorization hold into a captured USD charge (fully or partially) once the booking desk or box office confirms the purchase, releasing any uncaptured remainder.",
+      "behavior": "Requires an existing payment whose effective status is requires_capture. A hold authorized more than 7 days before current_time has already been canceled automatically (status canceled, cancellation_reason automatic) and cannot be captured; a new authorization is required. amount_to_capture defaults to the full authorized amount; it must be an integer greater than 0 and no greater than amount. Captures at most once: sets amount_captured, status succeeded and captured_at current_time, releasing the uncaptured remainder with no second capture possible. Refuses with invalid_request_error code payment_intent_unexpected_state when the payment is succeeded, canceled or requires_payment_method, and code amount_too_large when amount_to_capture exceeds the authorized amount. Nothing changes on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Payment to capture; it must still be a live hold at the current instant.",
+          "name": "payment_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "USD cents to capture, at most the authorized amount; omit to capture all of it.",
+          "nullable": true,
+          "name": "amount_to_capture",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_reference": "pi_3PqXaK2eZvKYlo2C1",
+            "status": "succeeded",
+            "amount": 129900,
+            "amount_captured": 120000,
+            "amount_refunded": 0,
+            "capture_method": "manual",
+            "captured_at": "2026-08-05T14:02:00Z",
+            "authorized_at": "2026-08-03T15:22:10Z",
+            "canceled_at": null,
+            "cancellation_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "payment_intent_unexpected_state",
+              "message": "This payment can no longer be captured; it is already captured, canceled or its 7-day hold expired.",
+              "param": "payment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_refund",
+      "goal": "Return all or part of a captured charge to the token that paid, so BookingDesk can record a fare-rule refund after a cancellation or the club can recover an overcharge.",
+      "behavior": "Requires an existing payment in status succeeded whose amount_captured exceeds amount_refunded plus amount_refund_pending. amount defaults to that refundable remainder; when supplied it must be a positive integer no greater than the remainder. reason must be duplicate, fraudulent or requested_by_customer; reason_detail and requester_request_reference are stored for reconciliation, and currency must be usd. A Refund is always created and returned: with an active paying token it is succeeded (settled_at = current_time); with a frozen token it is pending, reserving capacity until cancel_refund releases it; with a lost, stolen, revoked or expired token it is failed with failure_reason card_revoked or card_expired and the amount stays refundable. Succeeded plus pending refunds never exceed amount_captured. Refuses with payment_intent_unexpected_state when the payment is not succeeded (hold or canceled), amount_too_large when the amount exceeds the remainder, and currency_unsupported for a non-usd currency; nothing is stored on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Captured payment to refund; it must be in status succeeded.",
+          "name": "payment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed refund reason: duplicate, fraudulent or requested_by_customer.",
+          "enum": [
+            "duplicate",
+            "fraudulent",
+            "requested_by_customer"
+          ],
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "USD cents to refund; omit to refund the full remaining refundable amount.",
+          "nullable": true,
+          "name": "amount",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Club basis for the refund, e.g. the fare-rule cancellation or overcharge correction.",
+          "nullable": true,
+          "name": "reason_detail",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The requester's own refund request reference for reconciliation.",
+          "nullable": true,
+          "name": "requester_request_reference",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Refund currency; only usd is accepted.",
+          "enum": [
+            "usd"
+          ],
+          "name": "currency",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "refund_reference": "re_3PqXaK2eZvKYlo2C7",
+            "payment_reference": "pi_3PqXaK2eZvKYlo2C1",
+            "amount": 45000,
+            "currency": "usd",
+            "reason": "requested_by_customer",
+            "reason_detail": "RailFinder schedule change; fare rule RF-ECON refundable 65%",
+            "requester_request_reference": "RF-0003",
+            "status": "succeeded",
+            "failure_reason": null,
+            "created_at": "2026-08-24T13:15:00Z",
+            "settled_at": "2026-08-24T13:15:00Z"
+          }
+        },
+        {
+          "label": "failed_refund",
+          "writes": true,
+          "return": {
+            "refund_reference": "re_3PqXbF9eZvKYlo2C4",
+            "payment_reference": "pi_3PqXaK2eZvKYlo2C1",
+            "amount": 45000,
+            "currency": "usd",
+            "reason": "requested_by_customer",
+            "reason_detail": "Rail fare-rule cancellation",
+            "requester_request_reference": "RF-0004",
+            "status": "failed",
+            "failure_reason": "card_revoked",
+            "created_at": "2026-08-25T09:00:00Z",
+            "settled_at": "2026-08-25T09:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "amount_too_large",
+              "message": "Refund amount exceeds the refundable amount on this payment.",
+              "param": "amount"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_conversion_rate",
+      "goal": "Publish-side readback of the club's documented CAD-to-USD rate so the coordinator can convert CAD provider offers, and so finance can inspect any version a payment cites.",
+      "behavior": "Pure read; persists nothing. With no rate_reference, returns the current published version (from_currency cad, to_currency usd, effective_from, rate, published_at, published_by, status published). With a rate_reference, returns that version whatever its status (published, superseded or withdrawn) together with supersedes_reference, superseded_by_reference, note and cited_payment_count (how many payments recorded this version). Only CAD to USD exists; no inverse rate is produced. Unknown reference is refused with code rate_unknown, and a request for the current rate when every version is withdrawn returns refusal code rate_unavailable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Specific version to read, e.g. fxr_20260720_cad_usd; omit for the currently published version.",
+          "nullable": true,
+          "name": "rate_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rate_reference": "fxr_20260720_cad_usd",
+            "from_currency": "cad",
+            "to_currency": "usd",
+            "rate": 0.73,
+            "effective_from": "2026-07-20",
+            "published_at": "2026-07-20T13:00:00Z",
+            "published_by": "club_finance",
+            "status": "published",
+            "supersedes_reference": null,
+            "superseded_by_reference": null,
+            "note": "Documented club rate for CAD provider offers.",
+            "cited_payment_count": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "rate_unavailable",
+              "message": "No published CAD to USD rate version is available.",
+              "param": "rate_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_payment",
+      "goal": "Read one payment by its reference for the requester's confirmation and TripDesk's coordinator readback, including the method used, USD amounts, conversion basis, decline details and nested refunds.",
+      "behavior": "Pure read; persists nothing. Returns the full payment (all Payment fields) with a payment_method sub-object (brand, last4, exp_month, exp_year, funding, country, status, effective_status) taken from the token used, and a refunds array of that payment's refunds ordered by created_at. When a manual hold is older than 7 days it reads as canceled with cancellation_reason automatic, and any capture attempt is refused. Unknown reference is refused with code payment_unknown.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Payment to read, e.g. pi_00000001.",
+          "name": "payment_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_reference": "pi_3PqXaK2eZvKYlo2C1",
+            "requesting_party": "booking_desk",
+            "external_reference": "BA-2026-09-014-1",
+            "trip_case_reference": "TC-2026-09-014",
+            "member_reference": "MEM-2026-014",
+            "payment_method_reference": "pm_1TcClubVisa4242",
+            "payment_method": {
+              "brand": "visa",
+              "last4": "4242",
+              "exp_month": 8,
+              "exp_year": 2028,
+              "funding": "credit",
+              "country": "US",
+              "status": "active",
+              "effective_status": "active"
+            },
+            "amount": 129900,
+            "currency": "usd",
+            "source_amount": 177945,
+            "source_currency": "cad",
+            "conversion_rate_reference": "fxr_20260720_cad_usd",
+            "conversion_rate": 0.73,
+            "conversion_mismatch": false,
+            "capture_method": "automatic",
+            "status": "succeeded",
+            "amount_captured": 129900,
+            "amount_refunded": 45000,
+            "amount_refund_pending": 0,
+            "last_payment_error": null,
+            "description": "TravelClub booking, trip case TC-2026-09-014",
+            "requester_reference_list": [
+              "BR-RF-88120",
+              "BR-AF-4471",
+              "BR-SF-2210"
+            ],
+            "created_at": "2026-08-03T15:22:10Z",
+            "authorized_at": "2026-08-03T15:22:10Z",
+            "captured_at": "2026-08-03T15:22:10Z",
+            "canceled_at": null,
+            "cancellation_reason": null,
+            "refunds": [
+              {
+                "refund_reference": "re_3PqXaK2eZvKYlo2C7",
+                "amount": 45000,
+                "currency": "usd",
+                "reason": "requested_by_customer",
+                "status": "succeeded",
+                "created_at": "2026-08-24T13:15:00Z",
+                "settled_at": "2026-08-24T13:15:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "payment_unknown",
+              "message": "No payment exists for this reference.",
+              "param": "payment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_trip_payment_summary",
+      "goal": "The coordinator-facing readback TripDesk mirrors: every payment for a trip case with its requester, saved method, USD amounts, payment status and refunds.",
+      "behavior": "Pure read; persists nothing. Groups all payments whose trip_case_reference equals the supplied value, ordered by created_at ascending, and returns totals in USD cents: total_authorized (sum of amount for succeeded and requires_capture payments), total_captured (sum of amount_captured), total_refunded (sum of succeeded refunds), total_refund_pending and net_captured (total_captured minus total_refunded). Each payment row carries payment_reference, requesting_party, external_reference, status, amount, amount_captured, amount_refunded, amount_refund_pending, payment_method_reference, payment_method (brand, last4), decline_reason (last_payment_error.decline_code or null) and its refunds (refund_reference, amount, status). A trip case with no payments returns zero totals and an empty payments array, not an error. Manual holds older than 7 days read as canceled with cancellation_reason automatic.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "TripDesk trip-case reference to summarize, e.g. TC-2026-09-014.",
+          "name": "trip_case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "trip_case_reference": "TC-2026-09-014",
+            "member_reference": "MEM-2026-014",
+            "currency": "usd",
+            "totals": {
+              "total_authorized": 129900,
+              "total_captured": 129900,
+              "total_refunded": 45000,
+              "total_refund_pending": 0,
+              "net_captured": 84900
+            },
+            "payments": [
+              {
+                "payment_reference": "pi_3PqXaK2eZvKYlo2C1",
+                "requesting_party": "booking_desk",
+                "external_reference": "BA-2026-09-014-1",
+                "status": "succeeded",
+                "amount": 129900,
+                "amount_captured": 129900,
+                "amount_refunded": 45000,
+                "amount_refund_pending": 0,
+                "payment_method_reference": "pm_1TcClubVisa4242",
+                "payment_method": {
+                  "brand": "visa",
+                  "last4": "4242"
+                },
+                "decline_reason": null,
+                "refunds": [
+                  {
+                    "refund_reference": "re_3PqXaK2eZvKYlo2C7",
+                    "amount": 45000,
+                    "status": "succeeded"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "parameter_invalid",
+              "message": "A trip case reference is required.",
+              "param": "trip_case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_wallet",
+      "goal": "Discovery entry point: the finance administrator resolves a member's wallet by the member_reference TripDesk carries, sees the saved-method tokens (with the default the coordinator displays) and a payment summary before authorizing anything.",
+      "behavior": "Pure read; persists nothing. Requires an existing wallet for member_reference (opening member MEM-2026-014 holds one active default visa token whose reference equals the saved-method reference TripDesk displays, plus one optional second card). Returns the wallet with charge_currency usd, default_payment_method_reference, a payment_methods array (payment_method_reference, type, brand, last4, exp_month, exp_year, funding, country, billing_name, postal_code, status, effective_status, is_default, attached_at, revoked_at, revoked_reason, replaced_by_reference) and a payment_summary (payment_count, authorized_amount, captured_amount, refunded_amount, pending_refund_amount in USD cents). effective_status is computed from current_time: an active card whose exp_year/exp_month is before current_time reads expired. No PAN or CVC is ever returned. Unknown member_reference is refused with member_unknown.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque member join key supplied by TripDesk on the handoff, e.g. MEM-2026-014.",
+          "name": "member_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_reference": "MEM-2026-014",
+            "holder_name": "Club member",
+            "charge_currency": "usd",
+            "default_payment_method_reference": "pm_1TcClubVisa4242",
+            "created_at": "2026-05-04T15:20:00Z",
+            "payment_methods": [
+              {
+                "payment_method_reference": "pm_1TcClubVisa4242",
+                "type": "card",
+                "brand": "visa",
+                "last4": "4242",
+                "exp_month": 8,
+                "exp_year": 2028,
+                "funding": "credit",
+                "country": "US",
+                "billing_name": "Club member",
+                "postal_code": "14202",
+                "status": "active",
+                "effective_status": "active",
+                "is_default": true,
+                "attached_at": "2026-05-04T15:20:00Z",
+                "revoked_at": null,
+                "revoked_reason": null,
+                "replaced_by_reference": null
+              }
+            ],
+            "payment_summary": {
+              "payment_count": 0,
+              "authorized_amount": 0,
+              "captured_amount": 0,
+              "refunded_amount": 0,
+              "pending_refund_amount": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "member_unknown",
+              "message": "No wallet exists for this member reference.",
+              "param": "member_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payments",
+      "goal": "Discovery of payment references when the trip leader or coordinator does not have them: filter by member, requester reference, trip case, requester, status or creation window.",
+      "behavior": "Pure read; persists nothing. All filters are optional and combine with AND; at least one filter other than limit/offset is required (invalid_request_error code filter_required otherwise). created_from and created_to are inclusive ISO 8601 date-time bounds on created_at. Results are ordered by created_at descending, then payment_reference, and paginated with limit (1-100, default 20) and offset (default 0). Returns data rows with payment_reference, requesting_party, external_reference, trip_case_reference, member_reference, payment_method_reference, amount, currency, status, amount_captured, amount_refunded, amount_refund_pending, created_at; has_more and total_count. Manual holds older than 7 days are returned as canceled with cancellation_reason automatic.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by wallet member reference.",
+          "nullable": true,
+          "name": "member_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by the requester's own reference (booking authorization or admission order).",
+          "nullable": true,
+          "name": "external_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by TripDesk trip-case reference.",
+          "nullable": true,
+          "name": "trip_case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by requester: booking_desk or admission_desk.",
+          "enum": [
+            "booking_desk",
+            "admission_desk",
+            null
+          ],
+          "nullable": true,
+          "name": "requesting_party",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by payment status.",
+          "enum": [
+            "requires_payment_method",
+            "requires_capture",
+            "processing",
+            "succeeded",
+            "canceled",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on created_at, ISO 8601 date-time.",
+          "nullable": true,
+          "name": "created_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on created_at, ISO 8601 date-time.",
+          "nullable": true,
+          "name": "created_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100; default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "payment_reference": "pi_3PqXaK2eZvKYlo2C1",
+                "requesting_party": "booking_desk",
+                "external_reference": "BA-2026-09-014-1",
+                "trip_case_reference": "TC-2026-09-014",
+                "member_reference": "MEM-2026-014",
+                "payment_method_reference": "pm_1TcClubVisa4242",
+                "amount": 129900,
+                "currency": "usd",
+                "status": "succeeded",
+                "amount_captured": 129900,
+                "amount_refunded": 45000,
+                "amount_refund_pending": 0,
+                "created_at": "2026-08-03T15:22:10Z"
+              }
+            ],
+            "has_more": false,
+            "total_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "filter_required",
+              "message": "Provide at least one filter to list payments.",
+              "param": "member_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_refunds",
+      "goal": "Closes the refund reconciliation loop for the booking desk: read refunds by payment, requester request reference or status, including pending and failed ones.",
+      "behavior": "Pure read; persists nothing. Requires at least one of payment_reference, requester_request_reference or status (invalid_request_error code filter_required otherwise); filters combine with AND. Results ordered by created_at descending and paginated with limit (1-100, default 20) and offset (default 0). Returns rows with refund_reference, payment_reference, amount, currency, reason, reason_detail, requester_request_reference, status, failure_reason, created_at, settled_at, plus has_more and total_count. Unknown payment_reference yields an empty page, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to refunds of one payment; an unknown reference yields an empty page.",
+          "nullable": true,
+          "name": "payment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by the requester's own refund request reference.",
+          "nullable": true,
+          "name": "requester_request_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by refund status: pending, succeeded, failed or canceled.",
+          "enum": [
+            "pending",
+            "succeeded",
+            "failed",
+            "canceled",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100; default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "data": [
+              {
+                "refund_reference": "re_3PqXaK2eZvKYlo2C7",
+                "payment_reference": "pi_3PqXaK2eZvKYlo2C1",
+                "amount": 45000,
+                "currency": "usd",
+                "reason": "requested_by_customer",
+                "reason_detail": "RailFinder schedule change; fare rule RF-ECON refundable 65%",
+                "requester_request_reference": "RF-0003",
+                "status": "succeeded",
+                "failure_reason": null,
+                "created_at": "2026-08-24T13:15:00Z",
+                "settled_at": "2026-08-24T13:15:00Z"
+              }
+            ],
+            "has_more": false,
+            "total_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "filter_required",
+              "message": "Provide a payment reference, requester request reference or status.",
+              "param": "payment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_conversion_rate",
+      "goal": "Publish a new documented CAD-to-USD rate version, superseding the prior one for future authorizations while every payment keeps the version it recorded.",
+      "behavior": "Creates a ConversionRate with a generated rate_reference (fxr_<effective_from YYYYMMDD>_v<n>), from_currency cad, to_currency usd, status published, published_at current_time and published_by club_finance. The currently published version becomes superseded with superseded_by_reference pointing at the new one, and the new version's supersedes_reference points back. Requires rate greater than 0 with at most 6 decimals and effective_from on or after the currently published version's effective_from; otherwise refusal invalid_request_error with code parameter_invalid. Already recorded payments keep their conversion_rate_reference and conversion_rate unchanged, and nothing re-prices. Returns the new published version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "number",
+          "description": "Decimal CAD-to-USD multiplier, e.g. 0.73; positive with at most 6 decimals.",
+          "name": "rate",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date the version applies from, YYYY-MM-DD; must not precede the currently published version's effective date.",
+          "name": "effective_from",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short policy note stored with the version, e.g. the policy source of the update.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rate_reference": "fxr_20260803_v2",
+            "from_currency": "cad",
+            "to_currency": "usd",
+            "rate": 0.735,
+            "effective_from": "2026-08-03",
+            "published_at": "2026-08-03T15:10:00Z",
+            "published_by": "club_finance",
+            "status": "published",
+            "supersedes_reference": "fxr_20260720_cad_usd",
+            "superseded_by_reference": null,
+            "note": "August policy update."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "parameter_invalid",
+              "message": "The rate or effective date is not acceptable for a new published version.",
+              "param": "effective_from"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_payment_method",
+      "goal": "Attach an already-tokenized saved card to a member's wallet so BookingDesk or AdmissionDesk can charge it, optionally making it the wallet default the coordinator sees.",
+      "behavior": "Requires an existing wallet for member_reference. Creates a PaymentMethod with type card, validating brand (visa|mastercard|amex|discover), last4 (exactly four characters), exp_month 1-12, exp_year, funding (credit|debit|prepaid) and two-letter country; billing_name and postal_code are stored for display. attached_at is current_time and status is active. Refuses with invalid_request_error when the token is already attached to any wallet (code payment_method_already_attached, including this wallet), when brand/last4/exp_month/exp_year/funding are missing or invalid (code parameter_invalid), or when exp_year/exp_month is already before current_time (code expired_card). set_as_default true clears is_default on every other method of the wallet and updates default_payment_method_reference. A token that is already registered in this wallet keeps its original billing/expiry facts. Returns the saved-method record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Wallet to attach the token to; the member_reference TripDesk supplied.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tokenized saved-method token produced outside MemberWallet; never a card number.",
+          "name": "payment_method_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Card brand: visa, mastercard, amex or discover.",
+          "enum": [
+            "visa",
+            "mastercard",
+            "amex",
+            "discover"
+          ],
+          "name": "brand",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last four characters of the tokenized card.",
+          "name": "last4",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Card expiry month, 1 through 12.",
+          "name": "exp_month",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Four-digit card expiry year; the card must not already be expired.",
+          "name": "exp_year",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Card funding: credit, debit or prepaid.",
+          "enum": [
+            "credit",
+            "debit",
+            "prepaid"
+          ],
+          "name": "funding",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Two-letter ISO 3166-1 alpha-2 issuer country, e.g. US or CA.",
+          "name": "country",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Billing name stored with the token for statement readback.",
+          "nullable": true,
+          "name": "billing_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Billing postal code stored with the token, e.g. 14202.",
+          "nullable": true,
+          "name": "postal_code",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, make this the wallet default and clear the previous default.",
+          "name": "set_as_default",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_method_reference": "pm_1TcClubAmex3005",
+            "member_reference": "MEM-2026-014",
+            "type": "card",
+            "brand": "amex",
+            "last4": "3005",
+            "exp_month": 3,
+            "exp_year": 2029,
+            "funding": "credit",
+            "country": "US",
+            "billing_name": "Club member",
+            "postal_code": "14202",
+            "status": "active",
+            "effective_status": "active",
+            "is_default": true,
+            "attached_at": "2026-08-02T16:05:00Z",
+            "revoked_at": null,
+            "revoked_reason": null,
+            "replaced_by_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "payment_method_already_attached",
+              "message": "This saved method is already attached to a wallet.",
+              "param": "payment_method_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoke_payment_method",
+      "goal": "Block a saved method that is lost, stolen, frozen, expired or replaced so no new authorization can use it, while keeping its past payments and refunds readable and refundable.",
+      "behavior": "Requires an existing token in any wallet. Sets status to the requested reason (lost|stolen|frozen|expired|revoked), revoked_at to current_time, revoked_reason to that value, is_default false, and stores replaced_by_reference when supplied. When the blocked token was the wallet default, the default becomes replaced_by_reference if given, otherwise null. replaced_by_reference must be a different token in the same wallet whose status is active and which is not expired at current_time (invalid_request_error code replacement_invalid otherwise). Blocking an already blocked token with the same reason is idempotent; a different reason overwrites it. Existing payments keep their recorded payment_method_reference, and refunds to a blocked token still create a failed refund record with its failure reason. Returns the saved-method record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Token of the saved method to block.",
+          "name": "payment_method_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Blocking reason: lost, stolen, frozen, expired or revoked.",
+          "enum": [
+            "lost",
+            "stolen",
+            "frozen",
+            "expired",
+            "revoked"
+          ],
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional token of the replacement saved method in the same wallet; it must be active and unexpired, and becomes the default when the blocked token was the default.",
+          "nullable": true,
+          "name": "replaced_by_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_method_reference": "pm_1TcClubVisa4242",
+            "member_reference": "MEM-2026-014",
+            "type": "card",
+            "brand": "visa",
+            "last4": "4242",
+            "exp_month": 8,
+            "exp_year": 2028,
+            "funding": "credit",
+            "country": "US",
+            "status": "lost",
+            "effective_status": "lost",
+            "is_default": false,
+            "attached_at": "2026-05-04T15:20:00Z",
+            "revoked_at": "2026-08-02T16:05:00Z",
+            "revoked_reason": "lost",
+            "replaced_by_reference": "pm_1TcClubAmex3005"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "payment_method_unknown",
+              "message": "No saved method exists for this reference.",
+              "param": "payment_method_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_default_payment_method",
+      "goal": "Change which saved method is the wallet default so the coordinator's display and the trip leader's expected method stay aligned after a card is replaced.",
+      "behavior": "Requires the token to belong to member_reference and to be usable (stored status active and not expired at current_time). Sets is_default true on it, false on all other methods of that wallet, and updates default_payment_method_reference. Refuses with invalid_request_error code payment_method_not_in_wallet when the token belongs to another wallet or does not exist, and code payment_method_unusable when the stored status is frozen, lost, stolen or revoked, or the expiry month/year is before current_time. A no-op call on the current default returns the record unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Wallet whose default changes.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Token to make the wallet default; must belong to this wallet and be active and unexpired at the current instant.",
+          "name": "payment_method_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_reference": "MEM-2026-014",
+            "default_payment_method_reference": "pm_1TcClubAmex3005",
+            "payment_methods": [
+              {
+                "payment_method_reference": "pm_1TcClubAmex3005",
+                "is_default": true,
+                "status": "active"
+              },
+              {
+                "payment_method_reference": "pm_1TcClubVisa4242",
+                "is_default": false,
+                "status": "active"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "payment_method_unusable",
+              "message": "This saved method is frozen, lost, stolen, revoked or expired and cannot become the default.",
+              "param": "payment_method_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_payment",
+      "goal": "Correct the reconciliation fields of a payment and, while it is still uncaptured, its amount, so a mistaken reference or amount is repaired without touching settled money.",
+      "behavior": "Requires an existing payment that is not canceled (canceled payments are terminal and must be replaced by a new authorization). description, external_reference and requester_reference_list are replaced when supplied; trip_case_reference may be set when it was null. amount may be changed only while status is requires_capture or requires_payment_method: it must be a positive integer and is re-validated against any recorded CAD basis, recomputing conversion_mismatch. For a succeeded payment only description, external_reference and requester_reference_list may change and money fields are untouched; an amount on a succeeded payment is refused with invalid_request_error code payment_intent_unexpected_state, and an overcharge is corrected by create_refund instead. A non-positive or non-integer amount or a blank external_reference is refused with code parameter_invalid. Returns the full payment record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Payment to correct; it must not be canceled.",
+          "name": "payment_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement human-readable description.",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected requester reference (booking authorization or admission order reference).",
+          "nullable": true,
+          "name": "external_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement list of reservation or order references for reconciliation.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "requester_reference_list",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Trip-case reference to attach when it was previously null.",
+          "nullable": true,
+          "name": "trip_case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected USD cents amount, allowed only before capture; must be a positive integer.",
+          "nullable": true,
+          "name": "amount",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_reference": "pi_3PqXaK2eZvKYlo2C1",
+            "status": "requires_capture",
+            "amount": 124900,
+            "amount_captured": 0,
+            "external_reference": "BA-2026-09-014-1",
+            "trip_case_reference": "TC-2026-09-014",
+            "description": "TravelClub booking, corrected room",
+            "requester_reference_list": [
+              "BR-RF-88120",
+              "BR-AF-4471",
+              "BR-SF-2211"
+            ],
+            "conversion_mismatch": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "payment_intent_unexpected_state",
+              "message": "The captured amount cannot be changed; refund the difference or authorize a new payment.",
+              "param": "amount"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_conversion_rate",
+      "goal": "Retire a rate version published in error, restoring the prior published version, so future authorizations cannot record a wrong conversion basis while already-recorded payments keep theirs.",
+      "behavior": "Requires the rate_reference to exist and to have cited_payment_count 0; if any payment recorded this version the call is refused with invalid_request_error code rate_in_use and nothing changes. Sets the version's status to withdrawn and clears its superseded_by_reference. If it was the currently published version, the version it superseded (when that one is not withdrawn) becomes published again with superseded_by_reference null and is returned as restored_rate_reference; if it had no predecessor, no version is published and later get_conversion_rate calls return rate_unavailable. If it was already superseded, the later version's supersedes_reference is cleared. Returns the withdrawn version plus restored_rate_reference (or null).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Version to withdraw, e.g. fxr_20260803_v2; it must not be cited by any payment.",
+          "name": "rate_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rate_reference": "fxr_20260803_v2",
+            "from_currency": "cad",
+            "to_currency": "usd",
+            "rate": 0.735,
+            "effective_from": "2026-08-03",
+            "published_at": "2026-08-03T15:10:00Z",
+            "published_by": "club_finance",
+            "status": "withdrawn",
+            "supersedes_reference": "fxr_20260720_cad_usd",
+            "superseded_by_reference": null,
+            "note": "Withdrawn: policy figure entered in error.",
+            "cited_payment_count": 0,
+            "restored_rate_reference": "fxr_20260720_cad_usd"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "rate_in_use",
+              "message": "Payments already cite this rate version, so it cannot be withdrawn.",
+              "param": "rate_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

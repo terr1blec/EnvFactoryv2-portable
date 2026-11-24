@@ -1,0 +1,1933 @@
+{
+  "name": "DataVault",
+  "description": "Ridgeway Model Lab's immutable dataset-revision registry, used by the data steward to register datasets and schema versions, stage and publish numbered revisions with snapshot date, row count, schema, SHA-256 checksum and access tier, answer revision lookups and checksum checks by reference, and supersede, retire or reclassify revisions while history stays readable.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "Dataset",
+      "role": "Durable dataset identity that outlives its snapshots and owns schema versions and revisions; it is what the steward registers, corrects and retires, and what a researcher browses before copying a revision reference into a run configuration.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_dataset in status active with no current revision. update_dataset corrects descriptive fields only. current_revision_id moves to each newly published revision (the previous one stays published until supersede_dataset_revision names it) and is cleared when the current revision is retired. retire_dataset is terminal: it requires no current revision, blocks new schema versions, drafts and revisions, and leaves every published revision readable. Opening registry at 2026-07-20T14:00:00Z: longctx-pile-2026.06 (active, schema v1, current revision dsv-longctx-pile-2026.06@r1, internal) and eval-longbench-lite-2026.07 (active, schema v1, current revision dsv-eval-longbench-lite-2026.07@r1, open).",
+      "fields": [
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "description": "Opaque local identifier such as `ds_01`, issued by register_dataset and referenced by schema versions, revisions and events."
+        },
+        {
+          "name": "dataset_code",
+          "type": "string",
+          "description": "Stable lowercase human-citable slug unique across the registry, e.g. `longctx-pile-2026.06`; accepted by every dataset read and by draft and revision writes; never reused even after retirement."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human display name of the dataset; correctable through update_dataset."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Purpose of the dataset and what a snapshot contains; correctable through update_dataset."
+        },
+        {
+          "name": "owner",
+          "type": "string",
+          "description": "Accountable owner, e.g. the research group or the steward; correctable through update_dataset."
+        },
+        {
+          "name": "license_code",
+          "type": "string",
+          "description": "Short licence code such as `lab-internal` or `cc-by-4.0`; correctable through update_dataset."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "`active` or `retired`; retired is terminal and blocks new schema versions, drafts and revisions while every published revision stays readable."
+        },
+        {
+          "name": "current_revision_id",
+          "type": "string",
+          "description": "Revision id of the dataset's current published revision, or null when nothing is published or the current revision was retired; set by publish_dataset_revision, cleared by retire_dataset_revision."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the identity was registered."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the last descriptive correction or status change."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "UTC instant retire_dataset ran; null while active."
+        },
+        {
+          "name": "retirement_reason_code",
+          "type": "string",
+          "description": "One of dataset_obsolete, licence_withdrawn, registered_in_error, other; null while active."
+        },
+        {
+          "name": "retirement_note",
+          "type": "string",
+          "description": "Optional steward note stored with the dataset retirement; null when none was supplied."
+        }
+      ]
+    },
+    {
+      "name": "SchemaVersion",
+      "role": "Ordered column manifest a revision cites, so `schema_version` on a revision is a checkable fact (typed, ordered columns plus a digest) rather than a free-text label.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_schema_version as an immutable manifest for one active dataset (label unique per dataset, identical column manifest refused); read back through get_dataset and inside get_dataset_revision; cited by revision drafts and by published revisions. It is never edited: a corrected manifest is registered under a new label.",
+      "fields": [
+        {
+          "name": "schema_version_id",
+          "type": "string",
+          "description": "Opaque local identifier such as `sv_01`."
+        },
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "description": "Dataset that owns this manifest."
+        },
+        {
+          "name": "schema_version",
+          "type": "string",
+          "description": "Label unique within the dataset, e.g. `v1`; the value a draft and a revision cite."
+        },
+        {
+          "name": "columns",
+          "type": "array",
+          "description": "Ordered array of {position: integer starting at 1, name: string, data_type: one of string|int64|float64|bool|date|timestamp|category, nullable: boolean, description: string or null}."
+        },
+        {
+          "name": "key_columns",
+          "type": "array",
+          "description": "Ordered column names forming the record key; empty when none was declared."
+        },
+        {
+          "name": "schema_digest",
+          "type": "string",
+          "description": "SHA-256 over the newline-joined `name:data_type:nullable` manifest in column order, 64 lowercase hex characters."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the manifest was registered."
+        },
+        {
+          "name": "created_by",
+          "type": "string",
+          "description": "Actor recorded for the registration; always the signed-in data steward."
+        }
+      ]
+    },
+    {
+      "name": "DatasetRevision",
+      "role": "The immutable published snapshot record every downstream member cites: it carries the revision reference, snapshot date, row count, schema version, SHA-256 checksum and access tier that RunDesk copies and MetricsDesk binds metric series to.",
+      "visibility": "direct",
+      "lifecycle": "Created only by publish_dataset_revision from a staged draft: revision_number is the dataset's next number, revision_reference is `dsv-<dataset_code>@r<n>`, status published, and it becomes the dataset's current revision while the previous current revision stays published until supersede_dataset_revision names it. supersede_dataset_revision moves a published revision to superseded with a replacement pointer and reason code; retire_dataset_revision moves a published revision to retired, terminal. reclassify_revision_access_tier is the only material change allowed on a current revision. Reference, number, snapshot date, row count, schema version, checksum and manifest never change after publication. Opening records at 2026-07-20T14:00:00Z: dsv-longctx-pile-2026.06@r1 (published, current, internal, 24,850,000 rows, snapshot 2026-06-30, checksum 3b7e1c9a4d5f60812b3c4d5e6f708192a3b4c5d6e7f80912a2b3c4d5e6f70819) and dsv-eval-longbench-lite-2026.07@r1 (published, current, open, 1,200 rows, snapshot 2026-07-10, checksum b41f8e2d9c0a7b635d2e1f048a9b7c6d1e2f3a4b5c6d7e8f90123456789abcde).",
+      "fields": [
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "Opaque local identifier such as `rv_01`."
+        },
+        {
+          "name": "revision_reference",
+          "type": "string",
+          "description": "Citable, stable, unique reference of the form `dsv-<dataset_code>@r<revision_number>`; assigned once at publication and never reused."
+        },
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "description": "Dataset that owns the revision."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Monotonic per-dataset sequence starting at 1; consumed only by publication."
+        },
+        {
+          "name": "snapshot_date",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD of the extracted data (as-of date), never the publication instant."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Rows (records) summed across all splits of the snapshot; at least 1."
+        },
+        {
+          "name": "split_row_counts",
+          "type": "array",
+          "description": "Optional array of {split: string, row_count: integer}; when present the values sum to row_count."
+        },
+        {
+          "name": "total_bytes",
+          "type": "integer",
+          "description": "Total stored size of the snapshot in bytes, derived from the manifest when the draft supplied one."
+        },
+        {
+          "name": "schema_version",
+          "type": "string",
+          "description": "Label of the SchemaVersion this revision was produced under; its column manifest is resolved on read."
+        },
+        {
+          "name": "files",
+          "type": "array",
+          "description": "Ordered content manifest of {path, size_bytes, sha256} copied from the draft; the basis of checksum_value and read back on every revision read."
+        },
+        {
+          "name": "checksum_algorithm",
+          "type": "string",
+          "description": "Always `sha256`."
+        },
+        {
+          "name": "checksum_value",
+          "type": "string",
+          "description": "64 lowercase hex characters over the canonical content manifest; the value RunDesk copies and verifies."
+        },
+        {
+          "name": "access_tier",
+          "type": "string",
+          "description": "`open`, `internal` or `restricted`; revision-scoped and changeable only through reclassify_revision_access_tier while current."
+        },
+        {
+          "name": "access_tier_changed_at",
+          "type": "string",
+          "description": "UTC instant of the last tier reclassification; null when never reclassified."
+        },
+        {
+          "name": "access_tier_change_reason",
+          "type": "string",
+          "description": "Reason text stored with the last tier reclassification; null when never reclassified."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "`published`, `superseded` or `retired`; superseded and retired revisions stay readable and keep their reference, checksum and manifest."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC instant of publication, from the member clock."
+        },
+        {
+          "name": "published_by",
+          "type": "string",
+          "description": "Actor that published the revision; always the signed-in data steward."
+        },
+        {
+          "name": "published_from_draft_reference",
+          "type": "string",
+          "description": "Draft that was consumed by publication, keeping the staged-to-published trace."
+        },
+        {
+          "name": "superseded_by_revision_id",
+          "type": "string",
+          "description": "Replacement revision id when status is superseded; null otherwise."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "UTC instant the supersession was recorded; null unless superseded."
+        },
+        {
+          "name": "supersession_reason_code",
+          "type": "string",
+          "description": "One of corrected_extract, metadata_error, schema_change, licence_change, other; null unless superseded."
+        },
+        {
+          "name": "supersession_note",
+          "type": "string",
+          "description": "Optional steward note stored with the supersession; null when none was supplied."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "UTC instant the retirement was recorded; null unless retired."
+        },
+        {
+          "name": "retirement_reason_code",
+          "type": "string",
+          "description": "One of wrong_dataset, corrupt_content, recorded_in_error, licence_withdrawn, other; null unless retired."
+        },
+        {
+          "name": "retirement_note",
+          "type": "string",
+          "description": "Optional steward note stored with the retirement; null when none was supplied."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional note carried from the draft, describing the snapshot; null when none was supplied."
+        }
+      ]
+    },
+    {
+      "name": "RevisionFile",
+      "role": "One entry of a revision's content manifest (path, size, per-file SHA-256); the ordered manifest is what the revision checksum is computed over, so a staged revision's checksum can be derived instead of invented and a mistyped manifest is refused.",
+      "visibility": "indirect",
+      "lifecycle": "Supplied inside save_revision_draft or replaced wholesale by update_revision_draft; copied verbatim onto the DatasetRevision at publication and read back inside get_dataset_revision. Never edited on a published revision.",
+      "fields": [
+        {
+          "name": "path",
+          "type": "string",
+          "description": "Relative object path inside the snapshot, unique within the manifest, e.g. `data/train-00000.parquet`."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "Stored size of the file in bytes, at least 0."
+        },
+        {
+          "name": "sha256",
+          "type": "string",
+          "description": "Per-file SHA-256 as 64 lowercase hex characters, the value that enters the canonical manifest digest."
+        }
+      ]
+    },
+    {
+      "name": "RevisionDraft",
+      "role": "Staged, not-yet-published revision facts so a mistyped row count, checksum, snapshot date or dataset is fixed before immutability applies and before a revision number is consumed; invisible to every other member.",
+      "visibility": "indirect",
+      "lifecycle": "Created by save_revision_draft (no revision_reference, no revision number), replaced wholesale by update_revision_draft, consumed by publish_dataset_revision or removed by discard_revision_draft. A discarded or published draft can no longer be updated or published again.",
+      "fields": [
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "Staged identifier such as `draft_01`; the input to update, discard and publish."
+        },
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "description": "Dataset the candidate revision belongs to; may be replaced by update_revision_draft when the snapshot was staged against the wrong dataset."
+        },
+        {
+          "name": "snapshot_date",
+          "type": "string",
+          "description": "Proposed as-of calendar date YYYY-MM-DD."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Proposed total rows across splits."
+        },
+        {
+          "name": "split_row_counts",
+          "type": "array",
+          "description": "Optional per-split row counts that must sum to row_count."
+        },
+        {
+          "name": "total_bytes",
+          "type": "integer",
+          "description": "Optional total size in bytes; when omitted it is derived from the manifest."
+        },
+        {
+          "name": "schema_version",
+          "type": "string",
+          "description": "Label of a SchemaVersion already registered for the dataset."
+        },
+        {
+          "name": "checksum_value",
+          "type": "string",
+          "description": "Staged SHA-256 (64 lowercase hex); must equal the digest derived from the staged manifest when a manifest is supplied."
+        },
+        {
+          "name": "access_tier",
+          "type": "string",
+          "description": "Proposed tier: open, internal or restricted."
+        },
+        {
+          "name": "files",
+          "type": "array",
+          "description": "Ordered RevisionFile entries forming the content manifest; empty array when the draft was staged from an externally computed checksum."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Optional steward note carried onto the published revision."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the draft was staged."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the last wholesale replacement."
+        },
+        {
+          "name": "staged_by",
+          "type": "string",
+          "description": "Actor that staged the draft; always the signed-in data steward."
+        }
+      ]
+    },
+    {
+      "name": "RevisionEvent",
+      "role": "Append-only audit trail so dataset corrections, schema registrations, draft stages, publications, supersessions, retirements and tier changes are explainable after the fact and can be read by dataset, revision or event type.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every mutating tool; read back through list_revision_events and embedded in get_dataset_revision. Events are never edited or deleted, and they survive the supersession or retirement of the record they describe.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Monotonic identifier such as `evt_0001` in append order."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of dataset_registered, dataset_updated, dataset_retired, schema_version_registered, draft_staged, draft_updated, draft_discarded, revision_published, revision_superseded, revision_retired, access_tier_changed."
+        },
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "description": "Dataset the event concerns."
+        },
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "Published revision the event concerns; null for dataset-level and draft-level events."
+        },
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "Draft the event concerns; null for dataset-level and revision-level events."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "UTC instant of the event, taken from the member clock."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Actor recorded for the event; always the signed-in data steward."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Reason code supplied by the calling tool, or null when that tool takes none."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text note supplied by the calling tool, or null."
+        },
+        {
+          "name": "changed_fields",
+          "type": "object",
+          "description": "Object mapping each changed field name to {from, to}; empty for pure creation events."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discard_revision_draft",
+      "goal": "Abandon a staged revision that should never be published, leaving an audit event and consuming no revision number or revision reference.",
+      "behavior": "Removes an unpublished draft from the staging area and appends a draft_discarded event with the supplied reason. The discarded draft can no longer be updated or published. Refuses a draft_reference that was already published (code draft_already_published) or already discarded (code draft_not_found). Returns the discarded draft's reference, its dataset and the discard instant; no revision_reference is created.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to discard, e.g. `draft_01`.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the draft is being abandoned; stored on the draft_discarded event.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "draft_02",
+            "dataset_id": "ds_01",
+            "dataset_code": "longctx-pile-2026.06",
+            "discarded_at": "2026-07-21T15:00:00Z",
+            "reason": "Staged against the wrong snapshot; re-staging from the corrected extract.",
+            "revision_reference": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_dataset",
+      "goal": "Give a full readback of one dataset: its descriptive and licence facts, status, every registered schema version with its ordered column manifest, and a revision summary list, so a caller can tell which schema labels and revisions exist before staging or publishing.",
+      "behavior": "Pure read by `dataset` (dataset_code or dataset_id). Returns the dataset record, all schema versions ordered by registration, and a revision summary list newest first. Unknown dataset returns a refusal listing the closest matching dataset_codes; a retired dataset is still returned with status `retired`.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "dataset_code (e.g. `longctx-pile-2026.06`) or dataset_id (e.g. `ds_01`).",
+          "name": "dataset",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dataset": {
+              "dataset_id": "ds_01",
+              "dataset_code": "longctx-pile-2026.06",
+              "name": "Long-context pretraining pile (June 2026 extract)",
+              "description": "Sparse-attention pretraining corpus extracted 2026-06-30.",
+              "owner": "Ridgeway language-model group",
+              "license_code": "lab-internal",
+              "status": "active",
+              "current_revision_id": "rv_01",
+              "current_revision_reference": "dsv-longctx-pile-2026.06@r1",
+              "created_at": "2026-07-06T15:12:00Z",
+              "updated_at": "2026-07-14T16:40:00Z",
+              "retired_at": null,
+              "retirement_reason_code": null,
+              "retirement_note": null
+            },
+            "schema_versions": [
+              {
+                "schema_version_id": "sv_01",
+                "schema_version": "v1",
+                "columns": [
+                  {
+                    "position": 1,
+                    "name": "doc_id",
+                    "data_type": "string",
+                    "nullable": false,
+                    "description": "Stable document identifier"
+                  },
+                  {
+                    "position": 2,
+                    "name": "text",
+                    "data_type": "string",
+                    "nullable": false,
+                    "description": null
+                  },
+                  {
+                    "position": 3,
+                    "name": "token_count",
+                    "data_type": "int64",
+                    "nullable": false,
+                    "description": null
+                  },
+                  {
+                    "position": 4,
+                    "name": "source",
+                    "data_type": "category",
+                    "nullable": true,
+                    "description": null
+                  }
+                ],
+                "key_columns": [
+                  "doc_id"
+                ],
+                "schema_digest": "5d0c1e8f7a6b4c3d2e1f009182736455463728190abcdef0123456789abcdef01",
+                "created_at": "2026-07-06T15:20:00Z"
+              }
+            ],
+            "revisions": [
+              {
+                "revision_id": "rv_01",
+                "revision_reference": "dsv-longctx-pile-2026.06@r1",
+                "revision_number": 1,
+                "snapshot_date": "2026-06-30",
+                "row_count": 24850000,
+                "schema_version": "v1",
+                "checksum_value": "3b7e1c9a4d5f60812b3c4d5e6f708192a3b4c5d6e7f80912a2b3c4d5e6f70819",
+                "access_tier": "internal",
+                "status": "published",
+                "is_current": true,
+                "published_at": "2026-07-14T16:40:00Z",
+                "superseded_by_revision_reference": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_dataset_revision",
+      "goal": "Answer the citable read every downstream member uses: fetch one revision by its reference (or id) with its snapshot date, row count, schema manifest, checksum, access tier, status, supersession or retirement pointers and audit events, so a researcher can copy the reference and checksum and an analyst can tell whether the revision is still current.",
+      "behavior": "Pure read by `revision` (revision_reference such as `dsv-longctx-pile-2026.06@r1`, or revision_id). Superseded and retired revisions are returned normally with their status, never as an error. Unknown reference is refused with code revision_not_found and the closest dataset_codes in the message. Reads never persist anything.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "revision_reference such as `dsv-longctx-pile-2026.06@r1`, or a revision_id such as `rv_01`.",
+          "name": "revision",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision_id": "rv_01",
+            "revision_reference": "dsv-longctx-pile-2026.06@r1",
+            "dataset_id": "ds_01",
+            "dataset_code": "longctx-pile-2026.06",
+            "revision_number": 1,
+            "snapshot_date": "2026-06-30",
+            "row_count": 24850000,
+            "split_row_counts": [
+              {
+                "split": "train",
+                "row_count": 24700000
+              },
+              {
+                "split": "validation",
+                "row_count": 150000
+              }
+            ],
+            "total_bytes": 41234567890,
+            "schema_version": "v1",
+            "schema": {
+              "schema_version": "v1",
+              "columns": [
+                {
+                  "position": 1,
+                  "name": "doc_id",
+                  "data_type": "string",
+                  "nullable": false,
+                  "description": "Stable document identifier"
+                },
+                {
+                  "position": 2,
+                  "name": "text",
+                  "data_type": "string",
+                  "nullable": false,
+                  "description": null
+                }
+              ],
+              "key_columns": [
+                "doc_id"
+              ],
+              "schema_digest": "5d0c1e8f7a6b4c3d2e1f009182736455463728190abcdef0123456789abcdef01"
+            },
+            "checksum_algorithm": "sha256",
+            "checksum_value": "3b7e1c9a4d5f60812b3c4d5e6f708192a3b4c5d6e7f80912a2b3c4d5e6f70819",
+            "access_tier": "internal",
+            "access_tier_changed_at": null,
+            "access_tier_change_reason": null,
+            "status": "superseded",
+            "is_current": false,
+            "published_at": "2026-07-14T16:40:00Z",
+            "published_by": "data-steward",
+            "published_from_draft_reference": "draft_01",
+            "files": [
+              {
+                "path": "data/train-00000.parquet",
+                "size_bytes": 987654321,
+                "sha256": "9f2c1e3d4b5a69788796a5b4c3d2e1f00192837465564738291a0b1c2d3e4f50"
+              }
+            ],
+            "superseded_by_revision_id": "rv_02",
+            "superseded_by_revision_reference": "dsv-longctx-pile-2026.06@r2",
+            "superseded_at": "2026-07-21T15:05:00Z",
+            "supersession_reason_code": "corrected_extract",
+            "supersession_note": "Re-extracted with the duplicate documents removed.",
+            "retired_at": null,
+            "retirement_reason_code": null,
+            "retirement_note": null,
+            "notes": "June extract for the sparse-attention comparison.",
+            "events": [
+              {
+                "event_id": "evt_0004",
+                "event_type": "revision_published",
+                "at": "2026-07-14T16:40:00Z",
+                "actor": "data-steward",
+                "reason_code": null,
+                "note": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "revision_not_found",
+              "message": "No revision matches `dsv-longctx-pile-2026.05@r1`; closest dataset codes: longctx-pile-2026.06, eval-longbench-lite-2026.07.",
+              "field": "revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give the steward and every downstream reader the closed vocabularies and formats DataVault enforces (access tiers, schema data types, checksum spec and manifest-digest rule, status and reason-code catalogues, revision-reference format, snapshot-date and row-count rules, pagination limits) so no caller has to guess an accepted value.",
+      "behavior": "Pure read, no state change. Returns the static reference block plus the member's current UTC instant and the corresponding America/Chicago local date, which is the latest snapshot_date a publication may cite. Reads never persist anything.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "time_zone": "America/Chicago",
+            "current_time": "2026-07-20T14:00:00Z",
+            "local_date": "2026-07-20",
+            "workday_local": "09:00-17:30",
+            "instant_format": "UTC ISO 8601, e.g. 2026-07-20T14:00:00Z",
+            "snapshot_date_format": "YYYY-MM-DD (as-of date of the extracted data; must not be later than the local publication date; never the publication instant)",
+            "row_count_unit": "rows (records) summed across all splits; publication requires at least 1",
+            "revision_reference_format": "dsv-<dataset_code>@r<revision_number>",
+            "access_tiers": [
+              {
+                "code": "open",
+                "meaning": "publishable outside the lab",
+                "downstream_effect": "any lab member may cite"
+              },
+              {
+                "code": "internal",
+                "meaning": "lab members only",
+                "downstream_effect": "citable inside Ridgeway only"
+              },
+              {
+                "code": "restricted",
+                "meaning": "named project or DUA only",
+                "downstream_effect": "citable only for the approved project; the citing configuration must be refused otherwise"
+              }
+            ],
+            "schema_data_types": [
+              "string",
+              "int64",
+              "float64",
+              "bool",
+              "date",
+              "timestamp",
+              "category"
+            ],
+            "checksum": {
+              "algorithm": "sha256",
+              "value_format": "64 lowercase hex characters",
+              "manifest_digest": "SHA-256 over the UTF-8 string formed by joining one line per file, in manifest order, of `path` + TAB + `size_bytes` + TAB + per-file `sha256`, joined by newline with no trailing newline (lab policy; local definition)"
+            },
+            "dataset_statuses": [
+              "active",
+              "retired"
+            ],
+            "revision_statuses": [
+              "published",
+              "superseded",
+              "retired"
+            ],
+            "supersession_reason_codes": [
+              "corrected_extract",
+              "metadata_error",
+              "schema_change",
+              "licence_change",
+              "other"
+            ],
+            "revision_retirement_reason_codes": [
+              "wrong_dataset",
+              "corrupt_content",
+              "recorded_in_error",
+              "licence_withdrawn",
+              "other"
+            ],
+            "dataset_retirement_reason_codes": [
+              "dataset_obsolete",
+              "licence_withdrawn",
+              "registered_in_error",
+              "other"
+            ],
+            "pagination": {
+              "default_limit": 20,
+              "max_limit": 100
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_dataset_revisions",
+      "goal": "Show one dataset's revision history newest first with each revision's status, snapshot date, row count, schema version, checksum, access tier, publication instant and supersession pointer, so a caller can see which revision is current and what replaced what.",
+      "behavior": "Pure read by `dataset` (dataset_code or dataset_id), optionally narrowed by revision `status`. Returns revision summaries ordered by revision_number descending, including superseded and retired revisions. Unknown dataset is refused; no revisions returns an empty items array with total 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "dataset_code or dataset_id whose history to list.",
+          "name": "dataset",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact filter, `published`, `superseded` or `retired`.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 20, maximum 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of revisions to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dataset_code": "longctx-pile-2026.06",
+            "items": [
+              {
+                "revision_id": "rv_02",
+                "revision_reference": "dsv-longctx-pile-2026.06@r2",
+                "revision_number": 2,
+                "snapshot_date": "2026-06-30",
+                "row_count": 24850310,
+                "schema_version": "v1",
+                "checksum_value": "9c1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f809",
+                "access_tier": "internal",
+                "status": "published",
+                "is_current": true,
+                "published_at": "2026-07-21T15:05:00Z",
+                "superseded_by_revision_reference": null
+              },
+              {
+                "revision_id": "rv_01",
+                "revision_reference": "dsv-longctx-pile-2026.06@r1",
+                "revision_number": 1,
+                "snapshot_date": "2026-06-30",
+                "row_count": 24850000,
+                "schema_version": "v1",
+                "checksum_value": "3b7e1c9a4d5f60812b3c4d5e6f708192a3b4c5d6e7f80912a2b3c4d5e6f70819",
+                "access_tier": "internal",
+                "status": "superseded",
+                "is_current": false,
+                "published_at": "2026-07-14T16:40:00Z",
+                "superseded_by_revision_reference": "dsv-longctx-pile-2026.06@r2"
+              }
+            ],
+            "total": 2,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_datasets",
+      "goal": "Let the steward or a downstream researcher find the datasets whose revisions can be cited, and see each dataset's current revision reference, current checksum and access tier before copying anything into a run configuration.",
+      "behavior": "Pure read over all registered datasets including retired ones. Filters: free-text `query` matched case-insensitively against dataset_code, name, description and owner; exact `status` filter. Returns datasets ordered by dataset_code ascending with their current citable facts and revision counts. Unknown `status` value is refused; no match returns an empty items array with total 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case-insensitive free text matched against dataset_code, name, description and owner.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact filter, `active` or `retired`.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 20, maximum 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of datasets to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "dataset_id": "ds_01",
+                "dataset_code": "longctx-pile-2026.06",
+                "name": "Long-context pretraining pile (June 2026 extract)",
+                "owner": "Ridgeway language-model group",
+                "license_code": "lab-internal",
+                "status": "active",
+                "current_revision_reference": "dsv-longctx-pile-2026.06@r1",
+                "current_checksum_value": "3b7e1c9a4d5f60812b3c4d5e6f708192a3b4c5d6e7f80912a2b3c4d5e6f70819",
+                "current_access_tier": "internal",
+                "current_snapshot_date": "2026-06-30",
+                "revision_count": 1
+              }
+            ],
+            "total": 2,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_revision_drafts",
+      "goal": "Show the staged, unpublished revision drafts of a dataset (or all datasets) with every material field, so the steward can find a draft_reference again, confirm a correction landed and check that nothing is pending before a review.",
+      "behavior": "Pure read over the staging area, newest first. `dataset` narrows to one dataset; omitting it lists drafts across all datasets. Returns the full draft records including draft_reference, material fields, files and timestamps. Drafts are never visible to other members and carry no revision_reference. Unknown dataset is refused; no drafts returns an empty items array with total 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional dataset_code or dataset_id to restrict the list.",
+          "nullable": true,
+          "name": "dataset",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 20, maximum 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of drafts to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "draft_reference": "draft_02",
+                "dataset_id": "ds_01",
+                "dataset_code": "longctx-pile-2026.06",
+                "snapshot_date": "2026-06-30",
+                "row_count": 24850000,
+                "split_row_counts": [
+                  {
+                    "split": "train",
+                    "row_count": 24700000
+                  },
+                  {
+                    "split": "validation",
+                    "row_count": 150000
+                  }
+                ],
+                "total_bytes": 41234567012,
+                "schema_version": "v1",
+                "checksum_value": "9c1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f809",
+                "access_tier": "internal",
+                "files": [
+                  {
+                    "path": "data/train-00000.parquet",
+                    "size_bytes": 987654321,
+                    "sha256": "9f2c1e3d4b5a69788796a5b4c3d2e1f00192837465564738291a0b1c2d3e4f50"
+                  }
+                ],
+                "notes": "Re-extracted with duplicate documents removed.",
+                "created_at": "2026-07-21T14:40:00Z",
+                "updated_at": "2026-07-21T14:52:00Z",
+                "staged_by": "data-steward"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_revision_events",
+      "goal": "Explain after the fact why a revision is no longer current: return the append-only audit events for a dataset or revision, filtered by event type and instant range, so supersessions, retirements and tier reclassifications can be traced.",
+      "behavior": "Pure read over the append-only event log, newest first. At least one of `dataset` or `revision` should be supplied to narrow the result; both may be combined. `event_type` accepts one of the eleven documented event types. `from`/`to` are UTC ISO 8601 instants bounding `at` inclusively. Unknown dataset or revision is refused; no matching events returns an empty items array with total 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional dataset_code or dataset_id to restrict events.",
+          "nullable": true,
+          "name": "dataset",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional revision_reference or revision_id to restrict events.",
+          "nullable": true,
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact type such as `revision_superseded`, `revision_retired` or `access_tier_changed`.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound, UTC ISO 8601 instant (the `from` filter).",
+          "nullable": true,
+          "name": "from_instant",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound, UTC ISO 8601 instant.",
+          "nullable": true,
+          "name": "to_instant",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 20, maximum 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of events to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_id": "evt_0009",
+                "event_type": "revision_superseded",
+                "dataset_id": "ds_01",
+                "dataset_code": "longctx-pile-2026.06",
+                "revision_id": "rv_01",
+                "revision_reference": "dsv-longctx-pile-2026.06@r1",
+                "draft_reference": null,
+                "at": "2026-07-21T15:05:00Z",
+                "actor": "data-steward",
+                "reason_code": "corrected_extract",
+                "note": "Re-extracted with the duplicate documents removed.",
+                "changed_fields": {
+                  "status": {
+                    "from": "published",
+                    "to": "superseded"
+                  },
+                  "superseded_by_revision_id": {
+                    "from": null,
+                    "to": "rv_02"
+                  }
+                }
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_dataset_revision",
+      "goal": "Turn a validated draft into the dataset's next numbered immutable revision and make it the current citable snapshot, returning the revision reference and checksum the researcher copies into a run configuration.",
+      "behavior": "Requires an existing draft_reference whose dataset is still `active`. Re-validates at publication: the schema_version label must still exist on that dataset, snapshot_date must not be later than the current America/Chicago date, row_count must be at least 1, the checksum must be 64 lowercase hex, and the checksum must differ from the dataset's current revision checksum (code content_unchanged). On success it allocates revision_number = highest existing number + 1, sets revision_reference `dsv-<dataset_code>@r<n>`, copies snapshot_date, row_count, split counts, total bytes, schema version, checksum, access tier, manifest files and notes verbatim, sets status `published` with published_at from the clock, makes it the dataset's current revision, consumes the draft, and appends a revision_published event. It does not supersede the previous revision: that is the separate supersede_dataset_revision act, so both remain `published` and only one is current. A previously published draft cannot be published again (code draft_already_published); a failed job or changed dataset needs a new draft, never an edit of a published revision.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to publish, e.g. `draft_01`, from save_revision_draft or list_revision_drafts.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision_id": "rv_02",
+            "revision_reference": "dsv-longctx-pile-2026.06@r2",
+            "dataset_id": "ds_01",
+            "dataset_code": "longctx-pile-2026.06",
+            "revision_number": 2,
+            "snapshot_date": "2026-06-30",
+            "row_count": 24850000,
+            "schema_version": "v1",
+            "checksum_algorithm": "sha256",
+            "checksum_value": "9c1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f809",
+            "access_tier": "internal",
+            "status": "published",
+            "is_current": true,
+            "published_at": "2026-07-21T15:05:00Z",
+            "published_by": "data-steward",
+            "published_from_draft_reference": "draft_02",
+            "superseded_by_revision_id": null,
+            "previous_current_revision_reference": "dsv-longctx-pile-2026.06@r1",
+            "previous_current_revision_status": "published"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "content_unchanged",
+              "message": "Draft checksum equals the dataset's current revision checksum; publish a revision only when the snapshot content changed.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reclassify_revision_access_tier",
+      "goal": "Change the access tier of the dataset's current published revision (for example from internal to restricted) with a recorded reason, without changing the checksum, snapshot date, row count or schema, so downstream citability tracks the real access decision.",
+      "behavior": "Updates only access_tier, access_tier_changed_at and access_tier_change_reason on the named revision. The revision must be the dataset's current revision in status `published`; a non-current, superseded or retired revision is refused (code revision_not_reclassifiable) because its citability is historical. `access_tier` must be one of open, internal, restricted, and a `reason` is required. Appends an access_tier_changed event with before/after values. Returns the revision with its new tier and unchanged content facts.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "revision_reference or revision_id of the current published revision.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New tier, one of `open`, `internal`, `restricted`.",
+          "enum": [
+            "open",
+            "internal",
+            "restricted"
+          ],
+          "name": "access_tier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the tier is being changed; stored on the revision and the event.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision_reference": "dsv-longctx-pile-2026.06@r2",
+            "dataset_code": "longctx-pile-2026.06",
+            "status": "published",
+            "is_current": true,
+            "access_tier": "restricted",
+            "access_tier_changed_at": "2026-07-22T15:30:00Z",
+            "access_tier_change_reason": "Vendor DUA now covers one named project only.",
+            "checksum_value": "9c1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f809",
+            "snapshot_date": "2026-06-30",
+            "row_count": 24850000,
+            "schema_version": "v1"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "revision_not_reclassifiable",
+              "message": "Revision `dsv-longctx-pile-2026.06@r1` is superseded; only the dataset's current published revision can be reclassified.",
+              "field": "revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_dataset",
+      "goal": "Create the durable dataset identity (code, name, description, owner, licence) that schema versions and revisions hang off, and return its dataset_id and dataset_code so the steward can register a schema version and later publish a revision.",
+      "behavior": "Creates one Dataset with status `active`, no current revision and no revisions. Refuses a `dataset_code` that is not a lowercase slug of letters, digits, dots, hyphens and underscores, or that is already registered (code dataset_code_taken, including codes of retired datasets, which are never reused). `license_code` must be a non-empty short code. Appends a dataset_registered event with the created field values. Returns the created dataset record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable lowercase slug of letters, digits, dots, hyphens and underscores, e.g. `longctx-pile-2026.07`.",
+          "name": "dataset_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human display name of the dataset.",
+          "name": "name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Purpose of the dataset and what its snapshots contain.",
+          "name": "description",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Accountable owner, e.g. `Ridgeway language-model group`.",
+          "name": "owner",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short licence code such as `lab-internal` or `cc-by-4.0`.",
+          "name": "license_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dataset_id": "ds_03",
+            "dataset_code": "longctx-pile-2026.07",
+            "name": "Long-context pretraining pile (July 2026 extract)",
+            "description": "Sparse-attention pretraining corpus extracted 2026-07-15.",
+            "owner": "Ridgeway language-model group",
+            "license_code": "lab-internal",
+            "status": "active",
+            "current_revision_id": null,
+            "created_at": "2026-07-20T14:12:00Z",
+            "updated_at": "2026-07-20T14:12:00Z",
+            "retired_at": null,
+            "retirement_reason_code": null,
+            "retirement_note": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "dataset_code_taken",
+              "message": "Dataset code `longctx-pile-2026.06` is already registered and codes are never reused.",
+              "field": "dataset_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_schema_version",
+      "goal": "Record the ordered, typed column manifest a revision will cite, and return the schema_version label so a draft and its published revision carry a checkable schema fact instead of a free-text label.",
+      "behavior": "Appends an immutable SchemaVersion to an active dataset, computing schema_digest over the ordered `name:data_type:nullable` lines. Column positions must start at 1 and be contiguous; names must be unique; `data_type` must be one of string, int64, float64, bool, date, timestamp, category; `key_columns`, when supplied, must name existing columns. Refuses a label already used in that dataset (code schema_version_taken) and a column manifest identical to an existing version of the same dataset (code schema_manifest_duplicate). Refuses a retired dataset. Appends a schema_version_registered event. Returns the created manifest.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "dataset_code or dataset_id the manifest belongs to.",
+          "name": "dataset",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Label unique within the dataset, e.g. `v2`.",
+          "name": "schema_version",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered array of {position, name, data_type, nullable, description}; data_type is one of string, int64, float64, bool, date, timestamp, category.",
+          "items": {
+            "type": "object"
+          },
+          "name": "columns",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional ordered column names forming the record key; defaults to an empty array.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "key_columns",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schema_version_id": "sv_02",
+            "dataset_id": "ds_01",
+            "dataset_code": "longctx-pile-2026.06",
+            "schema_version": "v2",
+            "columns": [
+              {
+                "position": 1,
+                "name": "doc_id",
+                "data_type": "string",
+                "nullable": false,
+                "description": "Stable document identifier"
+              },
+              {
+                "position": 2,
+                "name": "text",
+                "data_type": "string",
+                "nullable": false,
+                "description": null
+              },
+              {
+                "position": 3,
+                "name": "token_count",
+                "data_type": "int64",
+                "nullable": false,
+                "description": null
+              },
+              {
+                "position": 4,
+                "name": "source",
+                "data_type": "category",
+                "nullable": true,
+                "description": null
+              },
+              {
+                "position": 5,
+                "name": "extracted_at",
+                "data_type": "timestamp",
+                "nullable": false,
+                "description": null
+              }
+            ],
+            "key_columns": [
+              "doc_id"
+            ],
+            "schema_digest": "0a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef",
+            "created_at": "2026-07-20T14:30:00Z",
+            "created_by": "data-steward"
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_dataset",
+      "goal": "Retire a whole dataset that must never receive another revision, while keeping every published revision, its checksum and its events readable for the runs that already cite them.",
+      "behavior": "Sets dataset status `retired` with retired_at from the clock, a reason code and an optional note, so no further schema version, draft or revision can be created for it. Refuses an already retired dataset, and refuses while the dataset still has a current published revision: the steward must first retire that revision with retire_dataset_revision, which clears current_revision_id. Published, superseded and retired revisions all stay readable. Appends a dataset_retired event. Returns the retired dataset record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "dataset_code or dataset_id to retire.",
+          "name": "dataset",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of `dataset_obsolete`, `licence_withdrawn`, `registered_in_error`, `other`.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional steward explanation stored with the retirement.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dataset_id": "ds_04",
+            "dataset_code": "longctx-pile-2026.03",
+            "status": "retired",
+            "current_revision_id": null,
+            "retired_at": "2026-07-20T15:02:00Z",
+            "retirement_reason_code": "dataset_obsolete",
+            "retirement_note": "Superseded by the June extract; no further revisions will be published.",
+            "updated_at": "2026-07-20T15:02:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "dataset_has_current_revision",
+              "message": "Dataset `longctx-pile-2026.06` still has current revision dsv-longctx-pile-2026.06@r1; retire that revision first.",
+              "field": "dataset"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_dataset_revision",
+      "goal": "Retire a published revision that must never be cited (wrong dataset, corrupt content, recorded in error) without naming a replacement, while keeping the record, its checksum and its events readable for audit.",
+      "behavior": "Sets the revision to status `retired` with retired_at from the clock, a reason code and an optional note; retirement is terminal. Refuses a revision that is already retired or superseded (code revision_not_retirable), because a superseded revision already has a replacement and a retired one is final. When the retired revision was the dataset's current revision, current_revision_id is cleared, so the dataset has nothing citable until a valid revision is published; the same snapshot may then be staged under the correct dataset as a new draft. Appends a revision_retired event. Returns the retired revision.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "revision_reference or revision_id of the revision to retire.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of `wrong_dataset`, `corrupt_content`, `recorded_in_error`, `licence_withdrawn`, `other`.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional steward explanation stored on the retired revision.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision_id": "rv_05",
+            "revision_reference": "dsv-eval-longbench-lite-2026.07@r2",
+            "dataset_code": "eval-longbench-lite-2026.07",
+            "status": "retired",
+            "is_current": false,
+            "retired_at": "2026-07-20T16:20:00Z",
+            "retirement_reason_code": "wrong_dataset",
+            "retirement_note": "Snapshot belongs to the pretraining corpus; re-staged under longctx-pile-2026.06.",
+            "dataset_current_revision_reference": null,
+            "checksum_value": "1f2e3d4c5b6a798807162534435261708f9e0d1c2b3a4958677685940312abcd"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_revision_draft",
+      "goal": "Stage a candidate revision so a mistyped row count, checksum, snapshot date or wrong dataset is corrected before immutability applies and before a revision number is consumed; the draft is invisible to every other member.",
+      "behavior": "Creates a RevisionDraft and returns its draft_reference; publishes nothing and consumes no revision number. Requires an existing active dataset and a schema_version label registered on that dataset. Validates snapshot_date as YYYY-MM-DD not later than the current America/Chicago date, row_count >= 1, checksum_value as 64 lowercase hex, access_tier in the closed catalogue, unique manifest paths, and split_row_counts summing to row_count. When `files` is supplied, total_bytes is derived from the manifest and checksum_value must equal the manifest digest; a mismatch is refused (code checksum_manifest_mismatch) rather than silently corrected. Refuses a draft whose checksum equals the dataset's current revision checksum (code content_unchanged). Appends a draft_staged event. Returns the staged draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "dataset_code or dataset_id of an active dataset.",
+          "name": "dataset",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "As-of calendar date of the extracted data, YYYY-MM-DD, not later than today in America/Chicago.",
+          "name": "snapshot_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Total rows across all splits; at least 1.",
+          "name": "row_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Label of a schema version registered on this dataset, e.g. `v1`.",
+          "name": "schema_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHA-256 over the canonical content manifest, 64 lowercase hex characters.",
+          "name": "checksum_value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of `open`, `internal`, `restricted`.",
+          "enum": [
+            "open",
+            "internal",
+            "restricted"
+          ],
+          "name": "access_tier",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional ordered manifest of {path, size_bytes, sha256} used to derive total_bytes and to verify checksum_value.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "files",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional array of {split, row_count} summing to row_count.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "split_row_counts",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional total size in bytes; omit it when `files` is supplied because it is derived from the manifest.",
+          "nullable": true,
+          "name": "total_bytes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note carried onto the published revision.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "draft_02",
+            "dataset_id": "ds_01",
+            "dataset_code": "longctx-pile-2026.06",
+            "snapshot_date": "2026-06-30",
+            "row_count": 24850310,
+            "split_row_counts": [
+              {
+                "split": "train",
+                "row_count": 24700310
+              },
+              {
+                "split": "validation",
+                "row_count": 150000
+              }
+            ],
+            "total_bytes": 41234567012,
+            "schema_version": "v1",
+            "checksum_value": "9c1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f809",
+            "access_tier": "internal",
+            "files": [
+              {
+                "path": "data/train-00000.parquet",
+                "size_bytes": 987654321,
+                "sha256": "9f2c1e3d4b5a69788796a5b4c3d2e1f00192837465564738291a0b1c2d3e4f50"
+              }
+            ],
+            "notes": "Re-extracted with duplicate documents removed.",
+            "created_at": "2026-07-21T14:40:00Z",
+            "updated_at": "2026-07-21T14:40:00Z",
+            "staged_by": "data-steward"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "checksum_manifest_mismatch",
+              "message": "checksum_value does not match the digest derived from the supplied file manifest.",
+              "field": "checksum_value"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_dataset_revision",
+      "goal": "Record that an earlier published revision has been replaced, so downstream members reading the same revision reference immediately see it is no longer current and can mark runs bound to it non-comparable.",
+      "behavior": "Sets the earlier revision (by `revision`) to status `superseded` with superseded_by_revision_id, superseded_at from the clock, a reason code and an optional note. Requires both revisions to belong to the same dataset, the replacement to be `published` and not itself superseded or retired, the earlier revision to be `published` (it may be the current revision or an older published one), and the two to differ. Refuses an earlier revision already superseded or retired (code revision_not_supersedable), a replacement of another dataset, and a replacement that is not published. The earlier revision keeps its reference, checksum, row count, snapshot date, artifacts and events; it is not reversible, so a mistaken supersession is repaired by superseding the wrong replacement or retiring it. Clears the dataset's current_revision_id when the superseded revision was current. Appends a revision_superseded event. Returns the superseded revision and its replacement pointer.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "revision_reference or revision_id of the earlier revision being replaced.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "revision_reference or revision_id of the published replacement of the same dataset.",
+          "name": "replacement_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of `corrected_extract`, `metadata_error`, `schema_change`, `licence_change`, `other`.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional steward explanation stored on the superseded revision.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision_id": "rv_01",
+            "revision_reference": "dsv-longctx-pile-2026.06@r1",
+            "dataset_code": "longctx-pile-2026.06",
+            "status": "superseded",
+            "is_current": false,
+            "superseded_by_revision_id": "rv_02",
+            "superseded_by_revision_reference": "dsv-longctx-pile-2026.06@r2",
+            "superseded_at": "2026-07-21T15:10:00Z",
+            "supersession_reason_code": "corrected_extract",
+            "supersession_note": "Re-extracted with the duplicate documents removed.",
+            "checksum_value": "3b7e1c9a4d5f60812b3c4d5e6f708192a3b4c5d6e7f80912a2b3c4d5e6f70819",
+            "dataset_current_revision_reference": "dsv-longctx-pile-2026.06@r2"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "revision_not_supersedable",
+              "message": "Revision `dsv-longctx-pile-2026.06@r1` is already superseded; supersession is not reversible.",
+              "field": "revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_dataset",
+      "goal": "Correct the descriptive facts of a dataset (name, description, owner, licence) after registration without touching any published revision, so a wrong owner or licence does not require a new dataset code.",
+      "behavior": "Updates only the supplied fields of an existing dataset (by `dataset`, dataset_code or dataset_id); omitted fields keep their current values. Refuses a retired dataset, and refuses any attempt to change dataset_code or to alter revision facts — those need a new code or a supersession. Appends a dataset_updated event recording each changed field's before/after value. Returns the updated dataset record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "dataset_code or dataset_id of the dataset to correct.",
+          "name": "dataset",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement display name; omit to keep the current one.",
+          "nullable": true,
+          "name": "name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement description; omit to keep the current one.",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement accountable owner; omit to keep the current one.",
+          "nullable": true,
+          "name": "owner",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement licence code; omit to keep the current one.",
+          "nullable": true,
+          "name": "license_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dataset_id": "ds_01",
+            "dataset_code": "longctx-pile-2026.06",
+            "name": "Long-context pretraining pile (June 2026 extract)",
+            "description": "Sparse-attention pretraining corpus extracted 2026-06-30.",
+            "owner": "Ridgeway language-model group",
+            "license_code": "lab-internal",
+            "status": "active",
+            "current_revision_id": "rv_01",
+            "created_at": "2026-07-06T15:12:00Z",
+            "updated_at": "2026-07-20T14:20:00Z",
+            "retired_at": null,
+            "retirement_reason_code": null,
+            "retirement_note": null,
+            "changed_fields": {
+              "owner": {
+                "from": "Ridgeway NLP group",
+                "to": "Ridgeway language-model group"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_revision_draft",
+      "goal": "Fix a staged revision before it becomes immutable: replace the draft's material fields wholesale when the checksum, snapshot date, row count, schema version, access tier, manifest or even the dataset was wrong.",
+      "behavior": "Replaces every material field of an existing unpublished draft with the supplied values (omitted optional fields are cleared), re-running the same validations as save_revision_draft against the possibly new dataset. Refuses a draft_reference that was already published or discarded (code draft_not_editable) and refuses a draft whose dataset is now retired. Appends a draft_updated event with the changed fields. Returns the replaced draft; the draft_reference is unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to replace, e.g. `draft_01`.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "dataset_code or dataset_id the corrected snapshot actually belongs to.",
+          "name": "dataset",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected as-of date, YYYY-MM-DD, not later than today in America/Chicago.",
+          "name": "snapshot_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected total rows across splits; at least 1.",
+          "name": "row_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected schema label registered on the target dataset.",
+          "name": "schema_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected SHA-256, 64 lowercase hex characters.",
+          "name": "checksum_value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of `open`, `internal`, `restricted`.",
+          "enum": [
+            "open",
+            "internal",
+            "restricted"
+          ],
+          "name": "access_tier",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional replacement manifest of {path, size_bytes, sha256}.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "files",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional replacement {split, row_count} array summing to row_count.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "split_row_counts",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional replacement total size in bytes.",
+          "nullable": true,
+          "name": "total_bytes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional replacement note.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "draft_02",
+            "dataset_id": "ds_01",
+            "dataset_code": "longctx-pile-2026.06",
+            "snapshot_date": "2026-06-30",
+            "row_count": 24850000,
+            "schema_version": "v1",
+            "checksum_value": "9c1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f809",
+            "access_tier": "internal",
+            "created_at": "2026-07-21T14:40:00Z",
+            "updated_at": "2026-07-21T14:52:00Z",
+            "staged_by": "data-steward",
+            "changed_fields": {
+              "row_count": {
+                "from": 24850310,
+                "to": 24850000
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_revision_checksum",
+      "goal": "Let the researcher confirm that the SHA-256 value held in a run configuration still matches the revision it names and see whether that revision is still citable, before the configuration is submitted downstream.",
+      "behavior": "Pure read by `revision` and a `checksum_value` the caller holds. Returns matches (boolean), the stored checksum and algorithm, the revision status and whether it is the dataset's current revision. A mismatch or a superseded/retired revision is a normal successful result, not an error; only an unknown revision is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "revision_reference or revision_id to verify against.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The SHA-256 the caller holds, 64 lowercase hex characters, compared case-sensitively with the stored value.",
+          "name": "checksum_value",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "revision_reference": "dsv-longctx-pile-2026.06@r1",
+            "dataset_code": "longctx-pile-2026.06",
+            "checksum_algorithm": "sha256",
+            "stored_checksum_value": "3b7e1c9a4d5f60812b3c4d5e6f708192a3b4c5d6e7f80912a2b3c4d5e6f70819",
+            "submitted_checksum_value": "3b7e1c9a4d5f60812b3c4d5e6f708192a3b4c5d6e7f80912a2b3c4d5e6f70819",
+            "matches": false,
+            "revision_status": "superseded",
+            "is_current": false,
+            "snapshot_date": "2026-06-30",
+            "row_count": 24850000,
+            "access_tier": "internal",
+            "checked_at": "2026-07-20T14:00:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}
