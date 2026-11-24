@@ -14,6 +14,7 @@ from src.gen.grade_gen.grade import (
     implementation_digest,
 )
 from src.gen.grade_gen.prompts import AUDIT_TAG
+from src.gen.grade_gen.bindings import MAX_VARIATIONS, supported_variations
 from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normalize_trajectory
 from src.utils.parser import json_error_context, strip_code_fences
 from src.gen.task_contract import parse_task_spec, parse_tool_calls, quotes_request, validate_evidence
@@ -29,7 +30,7 @@ BLOCKING_KINDS = {"evaluation_error", "reproducibility_mismatch", "check_mismatc
 CONTRAST_PROVENANCE = {"reference", "near_miss", "alternative"}
 MAX_AUDIT_CASES = 3 # Base Audit budget per task; each check without a near-miss adds one
 QUALIFICATION_POLICY_VERSION = 5 # Realized negatives, resolved vectors, admitted final-source Audit, CPU probes
-BOUND_POLICY_VERSION = 13
+BOUND_POLICY_VERSION = 14
 
 
 def development_trials(context: "GradeGenContext") -> list[dict]:
@@ -60,6 +61,58 @@ def uncovered_checks(context: "GradeGenContext") -> list[str]:
         if trial.get("check_results", {}).get(check_id) is False
     }
     return [check.id for check in context.spec.checks if check.id not in covered]
+
+
+def _validate_covers(covers, requirements: dict) -> None:
+    if (not isinstance(covers, list) or any(not isinstance(target, str) for target in covers)
+            or len(covers) != len(set(covers)) or not set(covers) <= set(requirements)):
+        raise ValueError("Variation covers must name unique known supported variation targets (check/id).")
+
+
+def uncovered_variations(context: "GradeGenContext") -> list[str]:
+    """Only distinct executed, independently accepted whole solutions cover declared routes."""
+    from collections import Counter
+    from src.gen.grade_gen.helpers import _gg_touched, _gg_added
+    requirements = supported_variations(context.evidence)
+    if not requirements:
+        return []
+    check_ids = {check.id for check in context.spec.checks}
+    trials = development_trials(context)
+    references = [trial for trial in trials if trial.get("provenance") == "reference"]
+    accepted, covered = [], set()
+
+    def actions(trial):
+        return Counter(json.dumps({"name": event.get("name"), "arguments": event.get("arguments")},
+                                  sort_keys=True) for event in normalize_trajectory(trial.get("trajectory", []))
+                       if event.get("name") != FINAL_REPLY)
+
+    for trial in trials:
+        if (trial.get("provenance") != "alternative" or trial.get("error")
+                or trial.get("judge_decision") is not True or trial.get("request_satisfied") is not True):
+            continue
+        try:
+            validate_contrast_labels(trial, check_ids)
+            _validate_covers(trial.get("covers", []), requirements)
+            validate_contrast_unique(trial, [*references, *accepted])
+        except ValueError:
+            continue
+        executed = actions(trial)
+        if not executed or not references:
+            continue
+        final = trial.get("final_state", {})
+        if any(not (_gg_touched(reference.get("final_state", {}), final)
+                    or _gg_added(reference.get("final_state", {}), final)) for reference in references):
+            continue
+        deltas = [executed - actions(reference) for reference in references]
+        if any(not delta for delta in deltas):
+            continue
+        accepted.append(trial)
+        for target in trial.get("covers", []):
+            tools = {source["tool"] for source in requirements[target]["sources"] if source["kind"] == "tool"}
+            if tools and any(not any(json.loads(action)["name"] in tools for action in delta) for delta in deltas):
+                continue
+            covered.add(target)
+    return [target for target in requirements if target not in covered]
 
 
 def audited(context: "GradeGenContext") -> bool:
@@ -148,11 +201,9 @@ def parse_json_object(value: object, label: str) -> dict:
     return value
 
 
-MAX_VARIATIONS = 3 # Executed positives per task, one per allowed_variation route
-
-
 def parse_edits(
     value: object, *, plan: List[dict], check_ids: List[str], tools: Set[str], variations: bool = True,
+    supported_variations: dict | None = None,
 ) -> dict:
     """Resolve Contrast's near-miss and allowed-variation plan edits against the reference plan."""
     payload = parse_json_object(value, "<edits>")
@@ -177,8 +228,11 @@ def parse_edits(
         try:
             if not isinstance(route, dict) or not isinstance(route.get("claim"), str) or not route["claim"].strip():
                 raise ValueError("needs the allowed_variation claim it realizes")
+            covers = route.get("covers", [])
+            _validate_covers(covers, supported_variations or {})
             resolved.append({**_resolve_edit({key: route.get(key) for key in ("tool_calls", "reply")},
-                                             by_id, plan, tools), "claim": route["claim"].strip()})
+                                             by_id, plan, tools), "claim": route["claim"].strip(),
+                             **({"covers": list(covers)} if "covers" in route else {})})
         except ValueError as exc:
             rejected[f"variation_{index + 1}"] = str(exc) # Variations are not redone
     return {"near_misses": near_misses, "variations": resolved, "rejected": rejected}
@@ -1140,6 +1194,8 @@ def validate_context(context: "GradeGenContext") -> None:
         if trial.get("provenance") not in CONTRAST_PROVENANCE:
             raise ValueError(f"Invalid contrast provenance for {trial_key(trial, index)}.")
         validate_contrast_labels(trial, check_ids)
+        if "covers" in trial:
+            _validate_covers(trial["covers"], supported_variations(context.evidence))
     for index, trial in enumerate(context.audit_trials):
         validate_audit_labels(trial, check_ids)
         validate_contrast_unique(trial, [*context.trials, *context.audit_trials[:index]])

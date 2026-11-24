@@ -11,6 +11,7 @@ from src.gen.grade_gen.helpers import _gg_added, _gg_decode, _gg_records, _gg_sa
 
 
 OPS = {"rows_equal", "rows_include", "unchanged"}
+MAX_VARIATIONS = 3
 
 
 def _require(condition, message):
@@ -31,12 +32,63 @@ def _fields(value, label, *, empty=False):
              and len(value) == len(set(value)), f"{label} needs unique field names.")
 
 
+def _validate_sources(sources, label: str, request: str, tools: set[str] | None) -> None:
+    _require(isinstance(sources, list) and bool(sources), f"{label} needs authoritative sources.")
+    for source in sources:
+        _require(isinstance(source, dict), f"{label}.source must be an object.")
+        kind = source.get("kind")
+        if kind == "request":
+            _require(set(source) == {"kind", "quote"} and isinstance(source["quote"], str)
+                     and quotes_request(source["quote"], request), f"{label}.source must quote the request.")
+        elif kind == "initial":
+            _require(set(source) == {"kind", "env", "path", "tool"}
+                     and isinstance(source["env"], str) and bool(source["env"]),
+                     f"{label}.initial source needs env, path and public tool.")
+            _path(source["path"], f"{label}.source.path")
+            _require(isinstance(source["tool"], str) and bool(source["tool"])
+                     and (tools is None or source["tool"] in tools), f"{label}.source.tool is not public.")
+        elif kind == "tool":
+            _require(set(source) == {"kind", "tool"} and isinstance(source["tool"], str)
+                     and bool(source["tool"]) and (tools is None or source["tool"] in tools),
+                     f"{label}.tool source must identify public tool documentation.")
+        else:
+            _require(False, f"{label}.source kind must be request, initial or tool.")
+
+
+def supported_variations(evidence: dict) -> dict:
+    """Declared routes in their check-local namespace, within the existing positive budget."""
+    routes = {f"{check_id}/{route['id']}": route for check_id, entry in evidence.items()
+              for route in entry.get("binding", {}).get("supported_variations", [])}
+    _require(len(routes) <= MAX_VARIATIONS,
+             f"Supported variation requirements exceed the existing {MAX_VARIATIONS}-case allowance; "
+             "reduce the declared packet to feasible concrete routes before Contrast.")
+    return routes
+
+
 def validate_binding(value, request: str, *, tools: set[str] | None = None) -> dict:
     """Validate authored parameters; Review still owns authority and semantic completeness."""
     _require(isinstance(value, dict) and {"assertions", "allowed_variation"} <= set(value)
-             <= {"assertions", "allowed_variation", "unbound_fields", "answer_facts"},
-             "binding needs exactly assertions and allowed_variation, and optionally unbound_fields "
-             "and answer_facts.")
+             <= {"assertions", "allowed_variation", "unbound_fields", "answer_facts", "supported_variations"},
+             "binding needs exactly assertions and allowed_variation, and optionally unbound_fields, "
+             "answer_facts and supported_variations.")
+    if "supported_variations" in value:
+        routes = value["supported_variations"]
+        _require(isinstance(routes, list) and len(routes) <= MAX_VARIATIONS,
+                 f"binding.supported_variations must be a list of at most {MAX_VARIATIONS} concrete routes.")
+        route_ids = set()
+        for route in routes:
+            _require(isinstance(route, dict) and set(route) == {"id", "kind", "description", "sources"},
+                     "Each supported variation needs exactly id, kind, description and sources.")
+            rid = route["id"]
+            _require(isinstance(rid, str) and rid.isidentifier() and rid.isascii()
+                     and not rid.startswith("_") and rid not in route_ids,
+                     "Supported variation ids must be unique simple identifiers within each check.")
+            route_ids.add(rid)
+            _require(route["kind"] in ("recovery", "representation"),
+                     f"{rid}.kind must be recovery or representation.")
+            _require(isinstance(route["description"], str) and bool(route["description"].strip()),
+                     f"{rid}.description must state a concrete executable difference and its invariants.")
+            _validate_sources(route["sources"], rid, request, tools)
     unbound = value.get("unbound_fields", {})
     _require(isinstance(unbound, dict) and all(
         isinstance(key, str) and len(key.split(".")) >= 3 and all(key.split("."))
@@ -79,27 +131,7 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
         seen.add(aid)
         _require(isinstance(item["scope"], str) and bool(item["scope"].strip()),
                  f"{aid}.scope must describe the complete subject/relationship selection.")
-        sources = item["sources"]
-        _require(isinstance(sources, list) and bool(sources), f"{aid} needs authoritative sources.")
-        for source in sources:
-            _require(isinstance(source, dict), f"{aid}.source must be an object.")
-            kind = source.get("kind")
-            if kind == "request":
-                _require(set(source) == {"kind", "quote"} and isinstance(source["quote"], str)
-                         and quotes_request(source["quote"], request), f"{aid}.source must quote the request.")
-            elif kind == "initial":
-                _require(set(source) == {"kind", "env", "path", "tool"}
-                         and isinstance(source["env"], str) and bool(source["env"]),
-                         f"{aid}.initial source needs env, path and public tool.")
-                _path(source["path"], f"{aid}.source.path")
-                _require(isinstance(source["tool"], str) and bool(source["tool"])
-                         and (tools is None or source["tool"] in tools), f"{aid}.source.tool is not public.")
-            elif kind == "tool":
-                _require(set(source) == {"kind", "tool"} and isinstance(source["tool"], str)
-                         and bool(source["tool"]) and (tools is None or source["tool"] in tools),
-                         f"{aid}.tool source must identify public tool documentation.")
-            else:
-                _require(False, f"{aid}.source kind must be request, initial or tool.")
+        _validate_sources(item["sources"], aid, request, tools)
         if op == "unchanged":
             _require(isinstance(item["env"], str) and bool(item["env"]), f"{aid}.env is required.")
             _path(item["path"], f"{aid}.path")
@@ -323,12 +355,14 @@ def answer_field_problems(answer_fields: dict, evidence: dict) -> list[str]:
 def validate_binding_paths(evidence: dict, initial: dict) -> None:
     """Resolve all opening paths and report the complete packet's defects before paid review."""
     from src.rewards.answer_delivery import contract_from_bindings, contract_problems
+    supported_variations(evidence)
     errors = contract_problems(contract_from_bindings(
         {check_id: entry["binding"] for check_id, entry in evidence.items() if "binding" in entry}))
     for check_id, entry in evidence.items():
-        for assertion in entry.get("binding", {}).get("assertions", []):
+        binding = entry.get("binding", {})
+        for assertion in [*binding.get("assertions", []), *binding.get("supported_variations", [])]:
             references = [source for source in assertion["sources"] if source["kind"] == "initial"]
-            if assertion["op"] == "unchanged":
+            if assertion.get("op") == "unchanged":
                 references.append(assertion)
             for source in references:
                 try:
@@ -396,12 +430,13 @@ def resolved_binding_sources(evidence: dict, initial: dict) -> dict:
     facts = {}
     for check_id, entry in evidence.items():
         sources = facts[check_id] = []
-        for assertion in entry.get("binding", {}).get("assertions", []):
+        binding = entry.get("binding", {})
+        for assertion in [*binding.get("assertions", []), *binding.get("supported_variations", [])]:
             sources.extend(
                 {**source, "value": deepcopy(_gg_path(initial, source["env"], source["path"]))}
                 for source in assertion["sources"] if source["kind"] == "initial"
             )
-            if assertion["op"] != "unchanged":
+            if assertion.get("op") != "unchanged":
                 continue
             target = _gg_path(initial, assertion["env"], assertion["path"])
             rows = [target] if assertion["shape"] == "object" else (
