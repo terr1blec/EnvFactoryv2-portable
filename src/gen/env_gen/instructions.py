@@ -67,10 +67,9 @@ def get_draft_agent_instructions(context: RunContextWrapper, agent: Agent) -> st
     else:
         raise ValueError(f"Unknown mode: {mode}")
     tool_limit = draft_tool_limit(ctx.config, getattr(ctx.config, "expected_name", None) or ctx.env_name)
-    if tool_limit >= 18:
-        prompt += ("\nAim for roughly 12 to 18 substantive public tools (within the {max_tools} ceiling) covering "
-                   "discovery, core writes, updates/corrections, and readbacks; avoid overly thin 5-9 tool stubs "
-                   "or padded boilerplate.")
+    prompt += ("\nLet business needs determine the tool count; tool and entity limits are ceilings, not targets. "
+               "Keep mandatory ecosystem wire endpoints and the operations needed to complete core workflows; "
+               "do not add tools just to reach a count.")
     prompt += ("\nWhen a negative outcome stores a record, put writes:true on that output example, beside "
                "return, and show the completed business record. A native refusal stores nothing, even for "
                "audit. Keep its receipt lifecycle and the shared interface consistent.")
