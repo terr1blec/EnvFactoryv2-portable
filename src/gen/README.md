@@ -59,6 +59,9 @@ MiMo is not a Qwen-equivalent full-history replay format. DeepSeek raw rendering
 requires its official encoder; do not substitute hand-written DSML templates.
 Unknown native tool names return an error to the model for correction within the
 existing turn limits.
+Public-tool dispatch verifies registered names and validates the JSON object before
+opening a world. Invalid arguments remain controller observations and participate in
+the same repetition fuse as successful calls, so corrected trajectories replay exactly.
 Chat Completions requests explicitly declare identity request/response encoding. This matches
 the plain JSON transport and avoids gateway gzip-decoder failures; model selection and retry
 budgets are unchanged.

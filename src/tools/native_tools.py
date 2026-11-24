@@ -113,13 +113,9 @@ def parse_tool_arguments(arguments: str | dict) -> dict:
 
 
 def build_tools(tools: list, call_tool) -> list:
-    """Bind public schemas to one session's ToolManager callback."""
+    """Bind raw SDK calls to controller-owned argument validation and execution."""
     def handler(name):
         async def invoke(context, arguments):
-            try:
-                parse_tool_arguments(arguments)
-            except (TypeError, ValueError) as exc:
-                return json.dumps({"error": str(exc)})
             result = call_tool(NativeToolCall(
                 name=name, arguments=arguments, call_id=context.tool_call_id,
             ))

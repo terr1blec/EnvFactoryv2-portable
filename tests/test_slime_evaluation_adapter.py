@@ -978,13 +978,15 @@ def test_benchmark_does_not_require_training_format_alignment(adapter, monkeypat
 ])
 def test_native_policy_tool_errors_remain_observations(adapter, name, arguments, expected):
     from src.tools.tool_manager import ToolManager
+    from src.tools.tool_schema import build_schema_from_fn
 
-    def reject(**arguments):
+    def reject():
+        """Reject this call according to the native business rule."""
         raise ValueError("native business rejection")
 
     manager = object.__new__(ToolManager)
     manager._servers = {"Test": {}}
-    manager._tool_schemas = {}
+    manager._tool_schemas = {"test_add": build_schema_from_fn(reject, "test_add")}
     manager._clients = {"Test-smoke": {"tools": {"add": reject}}}
     try:
         results = adapter.call_tools(manager, [SimpleNamespace(name=name, arguments=arguments)],

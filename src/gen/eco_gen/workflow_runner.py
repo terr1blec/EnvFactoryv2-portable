@@ -11,7 +11,7 @@ from agents import function_tool
 from src.gen.env_gen.checks import CLOCK_FIELDS, _parse_clock
 from src.gen.query_gen.execute import _decode_tool_result
 from src.tools.tool_manager import ENVIRONMENT_NAME, ToolManager
-from src.tools.native_tools import build_tools
+from src.tools.native_tools import build_tools, parse_tool_arguments
 from src.utils.tool_result import is_tool_error
 
 
@@ -151,7 +151,11 @@ class WorkflowRunner:
     def _make_tools(self):
         # 沿用训练时的 SDK 适配器，直接暴露每个成员的原生名称、参数和说明。
         def invoke(call):
-            return json.dumps(self.call(call.name, json.loads(call.arguments)), ensure_ascii=False)
+            try:
+                arguments = parse_tool_arguments(call.arguments)
+            except (TypeError, ValueError) as exc:
+                return json.dumps({"error": str(exc)})
+            return json.dumps(self.call(call.name, arguments), ensure_ascii=False)
 
         @function_tool
         async def start_scenario(label: str) -> str:

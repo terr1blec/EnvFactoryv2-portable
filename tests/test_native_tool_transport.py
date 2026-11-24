@@ -45,6 +45,37 @@ def _gen(api_mode="chat_completions"):
     return gen
 
 
+@pytest.fixture
+def replay_manager(tmp_path):
+    source = b'''from pydantic import BaseModel
+from src.utils.decorator import tool
+
+class Config(BaseModel):
+    reads: int = 0
+
+class Env:
+    def __init__(self, config: dict = {}):
+        self.config = Config(**config)
+
+    @tool
+    def read(self) -> dict:
+        """Read the record and count the observation."""
+        self.config.reads += 1
+        return self.config.model_dump()
+
+TOOL_CLASS = Env
+DATABASE_SCHEMA = [Config]
+'''
+    path = tmp_path / "Env.py"
+    path.write_bytes(source)
+    manager = ToolManager(builtin_config_path="")
+    try:
+        assert manager.register_server("Env", str(path), source_code=source)
+        yield manager
+    finally:
+        manager.shutdown()
+
+
 @pytest.mark.parametrize("api_mode,expected", [
     ("chat_completions", DegenGuardLitellmModel),
     ("responses", DegenGuardResponsesModel),
@@ -451,10 +482,15 @@ async def test_native_history_keeps_an_oversized_latest_round_and_warns(caplog):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("arguments", ['[]', '"text"', '{broken'])
-async def test_non_object_arguments_never_reach_the_toolmanager_callback(arguments):
-    tools = build_tools([SCHEMA], lambda call: pytest.fail("Invalid input executed"))
+async def test_non_object_arguments_never_open_a_public_world(arguments, replay_manager):
+    from src.gen.query_gen.execute import _call_public_tool
+
+    clients = {}
+    tools = build_tools([SCHEMA], lambda call: _call_public_tool(
+        replay_manager, clients, {"Env": {"reads": 0}}, {"Env"}, "invalid", call.name, call.arguments,
+    ))
     result = await tools[0].on_invoke_tool(SimpleNamespace(tool_call_id="call_1"), arguments)
-    assert "error" in result
+    assert is_tool_error(result) and not clients and not replay_manager._clients
 
 
 @pytest.mark.parametrize("optional", [False, True])
@@ -655,8 +691,7 @@ async def test_native_textual_pseudo_call_gets_feedback_without_execution(api_mo
 @pytest.mark.parametrize("name,arguments", [
     ("env_get", "{}"), ("env_read", "[]"), ("env_read", "{broken"),
 ])
-async def test_corrected_native_rejections_replay_without_state_divergence(api_mode, name, arguments):
-    from copy import deepcopy
+async def test_corrected_native_rejections_replay_without_state_divergence(api_mode, name, arguments, replay_manager):
     from src.gen.query_gen.execute import _call_public_tool, replay_public_calls
 
     class CorrectedCall(UnknownToolThenAnswer):
@@ -666,28 +701,7 @@ async def test_corrected_native_rejections_replay_without_state_divergence(api_m
                 response.output[0].arguments = arguments
             return response
 
-    class Manager:
-        def __init__(self):
-            self.clients = {}
-            self.executions = 0
-
-        def resolve_server(self, tool):
-            if tool != "env_read":
-                raise KeyError(tool)
-            return "Env"
-
-        def get_or_create_client(self, client, opening):
-            self.clients[client] = deepcopy(opening)
-
-        def call_tool(self, client, tool, payload):
-            self.executions += 1
-            self.clients[client]["reads"] += 1
-            return json.dumps(self.clients[client])
-
-        def close_client(self, client):
-            return self.clients.pop(client)
-
-    gen, manager = _gen(api_mode), Manager()
+    gen, manager = _gen(api_mode), replay_manager
     opening, clients = {"Env": {"reads": 0}}, {}
     model = CorrectedCall(name)
     agent = gen._bind_tools(Agent(name="ReplayProbe", model=model), [SCHEMA],
@@ -701,12 +715,57 @@ async def test_corrected_native_rejections_replay_without_state_divergence(api_m
             if pending is None:
                 break
         assert reason == "assistant_final"
-        assert manager.executions == 1
         final = {"Env": manager.close_client(clients["Env"])}
         assert final == {"Env": {"reads": 1}}
         rejected = next(step["tools"][0]["result"] for step in trajectory if step["role"] == "tool")
         assert is_tool_error(rejected)
         assert replay_public_calls(manager, opening, ["Env"], "replay", trajectory, final, 3) == ""
-        assert manager.executions == 2 and not manager.clients
+        assert not manager._clients
+    finally:
+        session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("api_mode", ["chat_completions", "responses"])
+@pytest.mark.parametrize("arguments", ["[]", "{broken"])
+async def test_repeated_invalid_arguments_preserve_live_replay_warnings(api_mode, arguments, replay_manager):
+    from src.gen.query_gen.execute import _call_public_tool, _fused_result, replay_public_calls
+
+    class RepeatedThenCorrected(ToolThenAnswer):
+        async def get_response(self, *args, **kwargs):
+            response = await super().get_response(*args, **kwargs)
+            turn = len(self.inputs)
+            if turn <= 4:
+                response.output = [ResponseFunctionToolCall(
+                    type="function_call", name="env_read", arguments=arguments if turn <= 3 else "{}",
+                    call_id=f"call_{turn}",
+                )]
+            return response
+
+    gen, model = _gen(api_mode), RepeatedThenCorrected()
+    opening, clients, repetitions = {"Env": {"reads": 0}}, {}, {}
+
+    def call_tool(call):
+        result = _call_public_tool(replay_manager, clients, opening, {"Env"}, "live", call.name, call.arguments)
+        return _fused_result(repetitions, 3, call.name, call.arguments, result)
+
+    agent = gen._bind_tools(Agent(name="RepeatProbe", model=model), [SCHEMA], call_tool)
+    session = SQLiteSession("native-repeat-replay")
+    trajectory, pending = [], "inspect"
+    try:
+        for turn in range(5):
+            output = await gen._run_agent(agent, input=pending, session=session)
+            pending, reason = gen._handle_agent_output(trajectory, output, "")
+            if turn < 3:
+                assert not clients and not replay_manager._clients
+        assert pending is None and reason == "assistant_final"
+        results = [tool["result"] for step in trajectory if step["role"] == "tool" for tool in step["tools"]]
+        assert results[0] == results[1] and is_tool_error(results[0])
+        assert results[2].startswith("[Repeated result]") and results[2].endswith(results[0])
+        assert max(repetitions.values()) == 3
+        final = {"Env": replay_manager.close_client(clients["Env"])}
+        assert final == {"Env": {"reads": 1}}
+        assert replay_public_calls(replay_manager, opening, ["Env"], "replay", trajectory, final, 3) == ""
+        assert not replay_manager._clients
     finally:
         session.close()

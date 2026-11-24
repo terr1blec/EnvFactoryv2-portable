@@ -17,7 +17,7 @@ import src.gen.query_gen.review as review_stage
 from src.gen.grade_gen.grade import implementation_digest
 from src.gen.grade_gen.bindings import validate_binding_paths
 from src.data.process_data import _gold_tool_calls
-from src.gen import GenContextManager
+from src.gen import Gen, GenContextManager
 from src.gen.grade_gen import GradeGen, GradeGenContext
 from src.gen.grade_gen.grade import grade_spec_from_contract
 from src.gen.grade_gen.state import parse_edits, validate_context
@@ -34,7 +34,7 @@ from src.gen.query_gen.query import (
     Turn,
     load_turn,
 )
-from src.gen.query_gen.run import QueryGen, QueryGenContext
+from src.gen.query_gen.run import QueryGen, QueryGenConfig, QueryGenContext
 from src.gen.task_contract import (
     MAX_CHECKS, TaskCheck, TaskSpec, load_task_spec, parse_proposal, parse_task_spec, validate_check_results,
 )
@@ -43,6 +43,7 @@ from src.utils.parser import parse_structured_output
 from src.gen.env_gen.checks import is_read_tool
 from src.gen.query_gen.complexity import count_tool_calls, reference_profile
 from src.gen.query_gen.execute import _parse_judge_verdict
+from tests.test_envgen_default_state import _bind_scripted_tools, _scripted_output
 
 
 _LEVERS = [
@@ -1188,23 +1189,18 @@ def test_public_tool_exploration_uses_disposable_state():
     tools = Tools()
     outputs = iter(["call", "done"])
 
-    async def run_agent(*args, **kwargs):
-        return SimpleNamespace(final_output=next(outputs))
+    async def run_agent(agent, **kwargs):
+        step = next(outputs)
+        output, _ = await _scripted_output(
+            agent, [("Env_touch", "{}")] if step == "call" else (), final="" if step == "call" else "done",
+        )
+        return output
 
     async def log(*args, **kwargs):
         return {"reasoning_content": ""}
 
-    def handle(trajectory, output, reasoning, call_tool, **_kwargs):
-        if output == "call":
-            call = SimpleNamespace(name="Env_touch", arguments={})
-            result = call_tool(call)
-            trajectory.extend([
-                {"role": "assistant", "tools": [{"name": call.name, "arguments": {}}]},
-                {"role": "tool", "tools": [{"name": call.name, "result": result}]},
-            ])
-            return result, None
-        trajectory.append({"role": "assistant", "content": "done", "tools": []})
-        return None, "assistant_final"
+    def handle(trajectory, output, reasoning):
+        return Gen._handle_agent_output(gen, trajectory, output, reasoning)
 
     gen = SimpleNamespace(
         tool_manager=tools,
@@ -1219,9 +1215,13 @@ def test_public_tool_exploration_uses_disposable_state():
         ),
         _active_envs=lambda context: ["Env"],
         _run_agent=run_agent, log=log, _handle_agent_output=handle,
+        _bind_tools=_bind_scripted_tools, tool_parser=Gen.tool_parser,
     )
     context = SimpleNamespace(
         id="test", current_turn=SimpleNamespace(init_state=opening),
+        assistant_tools=[{"type": "function", "function": {
+            "name": "Env_touch", "parameters": {"type": "object", "properties": {}},
+        }}],
     )
     trace, scratch, reason, _ = asyncio.run(run_public_tool_loop(
         gen, context, SimpleNamespace(name="ProposeAgent"), "inspect", sub_id="proposal",
@@ -1414,9 +1414,8 @@ def test_propose_retry_keeps_its_session_and_contract():
     async def log(*args, **kwargs):
         return {"reasoning_content": ""}
 
-    def handle(trajectory, output, reasoning, call_tool, **_kwargs):
-        trajectory.append({"role": "assistant", "content": output, "tools": []})
-        return None, "assistant_final"
+    def handle(trajectory, output, reasoning):
+        return Gen._handle_agent_output(gen, trajectory, output, reasoning)
 
     gen = SimpleNamespace(
         tool_manager=None,
@@ -1431,6 +1430,7 @@ def test_propose_retry_keeps_its_session_and_contract():
         ),
         _active_envs=lambda context: ["Env"],
         _run_agent=run_agent, log=log, _handle_agent_output=handle,
+        _bind_tools=_bind_scripted_tools, tool_parser=Gen.tool_parser,
     )
     context = SimpleNamespace(id="test", current_turn=SimpleNamespace(init_state={"Env": {}}))
     agent = SimpleNamespace(name="ProposeAgent")
@@ -2069,7 +2069,7 @@ def _saving_gen(tmp_path):
     from src.gen import GenLogger
 
     gen = object.__new__(QueryGen)
-    gen.config = SimpleNamespace(save_folder=tmp_path / "task", environment_config_path="configs/v5.json")
+    gen.config = QueryGenConfig(save_folder=tmp_path / "task", environment_config_path="configs/v5.json")
     gen.logger = GenLogger(tmp_path / "log", stage="QueryGen")
     gen._task_folders = {}
     gen.tool_manager = SimpleNamespace(builtin_servers=["Clock"], _servers={

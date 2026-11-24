@@ -53,6 +53,7 @@ from src.gen.env_gen.state import (
 from src.gen.query_gen.execute import BUDGET_HINT_ROUNDS, shown_tool_result
 from src.tools.tool_manager import BUILTIN_ENVS, ENVIRONMENT_NAME, ToolManager
 from src.tools.tool_parser import ToolCall
+from src.tools.native_tools import parse_tool_arguments
 from src.tools.tool_validation import ToolValidationError, release_module, validate_env_file
 from src.tools.world_author import validate_authoring_compatibility
 from src.utils.mapping import AVAILABLE_DOMAINS
@@ -581,6 +582,10 @@ class EnvGen(EnvEvolution, Gen):
 
         def call_tool(tc) -> str:
             nonlocal current_state_hash
+            try:
+                args = parse_tool_arguments(tc.arguments)
+            except (TypeError, ValueError) as exc:
+                return json.dumps({"error": str(exc)})
             # The world is built lazily from the canonical state on the first call.
             self.tool_manager.get_or_create_client(client_id, state)
             if current_state_hash is None:
@@ -590,7 +595,7 @@ class EnvGen(EnvEvolution, Gen):
             before_hash = current_state_hash
             arguments = deepcopy(tc.arguments)
             if tc.name == ADVANCE_TIME:
-                result = advance_clock(self.tool_manager, client_id, context.env_name, json_object(tc.arguments))
+                result = advance_clock(self.tool_manager, client_id, context.env_name, args)
             else:
                 result = self.tool_manager.call_tool(client_id, tc.name, tc.arguments)
             after = self.tool_manager.get_config(client_id)

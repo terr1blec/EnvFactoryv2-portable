@@ -581,6 +581,8 @@ class ToolManager:
 
     def resolve_server(self, tool_name: str) -> str:
         """Resolve a namespaced tool name (``envname_tool``) to its server key (``EnvName``)."""
+        if tool_name not in self._tool_schemas:
+            raise KeyError(f"No registered tool '{tool_name}'.")
         prefix = tool_name.split("_", 1)[0] # envname
         for server_name in self._servers:
             if server_name.lower() == prefix:
