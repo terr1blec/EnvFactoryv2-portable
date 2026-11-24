@@ -42,6 +42,7 @@ from src.gen.env_gen.checks import (
     probe_judge_calls, public_contract, run_checks, advance_clock, check_producer_output, check_receiver_examples,
 )
 from src.gen.env_gen.evidence import research_excerpt
+from src.gen.env_gen.history import HistoryEvent, history_payload, publication_copy, publish_path, record, source_hashes
 from src.gen.env_gen.evolve import ACTIONS, MODES, PRODUCTION_ACTIONS, EnvEvolution
 from src.gen.env_gen.library import atomic_bytes, commit, json_bytes, recover_pending_publication, settle_commit
 from src.gen.env_gen.validation import out_of_scope, reusable_tool_names
@@ -424,6 +425,7 @@ class EnvGenContext:
     judge_attempts: List[Dict[str, Any]] = field(default_factory=list)
     verdict: Optional[Verdict] = None
     judge_incomplete: bool = False # The latest judge round was incomplete
+    history: List[HistoryEvent] = field(default_factory=list)
 
     @property
     def code_path(self) -> Path:
@@ -1346,6 +1348,9 @@ class EnvGen(EnvEvolution, Gen):
             if not context.draft_revisions:
                 revision["original"] = deepcopy(previous)
             context.draft_revisions.append(revision)
+            record(context, "draft_revision", {"reason": feedback, "diff": revision["diff"]},
+                   before_sketch_sha256=source_hashes(context)["sketch_sha256"],
+                   after_sketch_sha256=sha256_json(revised))
         context.sketch = sketch
         context.draft_parts = None
         context.env_name = name
@@ -1611,6 +1616,8 @@ class EnvGen(EnvEvolution, Gen):
         judged: bool = True,
     ) -> EnvGenState:
         """Send an implementation defect back to CodeAgent."""
+        record(context, "code_revision", {"reason": feedback, "check_resolutions": getattr(context, "check_resolutions", {})},
+               source="judge" if judged else "pre_judge")
         if judged: # The rejudge diff is against the last judged revision
             context.code_prev = context.code
         if client_id is not None:
@@ -1654,12 +1661,21 @@ class EnvGen(EnvEvolution, Gen):
         judge_sub_id = f"{self.judge_agent.name}:r{context.judge_round}"
 
         # Judge or Rejudge
-        verdict = await self._judge_one(
-            context,
-            state=default_state,
-            sub_id=judge_sub_id,
-            expected_tools=[schema["function"]["name"] for schema in tools],
-        )
+        try:
+            verdict = await self._judge_one(
+                context,
+                state=default_state,
+                sub_id=judge_sub_id,
+                expected_tools=[schema["function"]["name"] for schema in tools],
+            )
+        except BaseException as exc:
+            record(context, "judge", {
+                "decision": None, "feedback": str(exc), "items": {},
+                "check_resolutions": getattr(context, "check_resolutions", {}),
+                "attempts": getattr(context, "judge_attempts", []),
+            }, default_state=default_state, status="provider_error" if provider_failure_kind(exc) else "error",
+                   incomplete=True, error_type=type(exc).__name__)
+            raise
 
         # Replay the Judge's calls with one argument made invalid, reaching branches the default world cannot
         replay_findings = await self._checks(
@@ -1702,6 +1718,9 @@ class EnvGen(EnvEvolution, Gen):
 
         context.default_state = default_state
         context.judge_incomplete = verdict.incomplete
+        record(context, "judge", {**verdict_artifact(verdict), "check_resolutions": verdict.check_resolutions,
+                                  "check_waivers": verdict.check_waivers, "attempts": getattr(context, "judge_attempts", [])}, default_state=default_state,
+               status="incomplete" if verdict.incomplete else "complete", incomplete=verdict.incomplete)
         if verdict.incomplete:
             self.logger.logger.warning("⚠️  %s judge round %d was incomplete", env_name, context.judge_round)
             if not any(item["decision"] is False for item in verdict.items.values()):
@@ -1903,7 +1922,9 @@ class EnvGen(EnvEvolution, Gen):
                 "code_sha256": code_sha256,
                 "finished_at": finished_at,
                 "operation_id": context.id,
-                "artifact": str(operation_path),
+                "artifact": publish_path(judge_path),
+                "static_grade": {"status": "unassessed", "reason": "not_run"},
+                "history": history_payload(context.history),
                 "guidelines": context.guidelines,
                 # Keep the oracle even when Code added a recovery tool or removed an endpoint.
                 "draft_sketch": context.sketch,
@@ -1913,10 +1934,11 @@ class EnvGen(EnvEvolution, Gen):
                     {
                         "schema": context.default_state,
                         **verdict_artifact(context.verdict),
-                        "attempts": context.judge_attempts,
+                        "attempts": getattr(context, "judge_attempts", []),
                     }
                 ],
             }
+            payload = publication_copy(payload)
             files[judge_path] = json.dumps(payload, ensure_ascii=False, indent=2, default=str).encode("utf-8")
 
         # Keep the generation version after a later evolution replaces current files.
