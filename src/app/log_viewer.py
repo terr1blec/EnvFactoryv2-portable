@@ -11,6 +11,7 @@ if _BASE_DIR not in sys.path:
 from flask import Blueprint, render_template, request, jsonify  # noqa: E402
 
 from src.utils.pricing import estimate_cost  # noqa: E402
+from src.utils.telemetry import BUCKET as TELEMETRY_BUCKET  # noqa: E402
 
 # Mounted at /logs by viewer.py, the single entry point for both viewers.
 log_bp = Blueprint('logs', __name__)
@@ -159,7 +160,7 @@ def parse_log_data(log_data, file_path=None):
 
     if isinstance(log_data, dict):
         for sub_id, entries in log_data.items():
-            if not isinstance(entries, list):
+            if not isinstance(entries, list) or sub_id == TELEMETRY_BUCKET:
                 continue
             items = []
             for entry in entries:

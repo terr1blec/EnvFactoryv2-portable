@@ -36,7 +36,7 @@ from src.tools.tool_template import get_template
 from src.utils.litellm import DegenGuardLitellmModel, DegenGuardResponsesModel
 from src.utils.mapping import PROVIDER_MAPPING, PROVIDER_MAX_TOKENS
 from src.utils.parser import json_error_context, json_object, parse_bare_json, parse_structured_output, strip_code_fences
-from src.utils.pricing import estimate_cost
+from src.utils import telemetry
 
 def runtime_overrides() -> dict:
     """Serving settings from the environment, shared by every entry point that loads a Gen config."""
@@ -125,9 +125,10 @@ for _handler in logging.getLogger().handlers:
 
 
 class GenLogger:
-    def __init__(self, log_folder: str | Path, stage: str = ""):
+    def __init__(self, log_folder: str | Path, stage: str = "", prices: Optional[dict] = None):
         self.log_folder = Path(log_folder)
         self.stage = stage or self.log_folder.name
+        self.prices = telemetry.parse_prices(prices or {})
         # Lifecycle id -> its task's `logs/` folder; shared by the stages of one pipeline
         self.task_logs: Dict[str, Path] = {}
         self.logs: Dict[str, Dict[str, list]] = {}
@@ -200,6 +201,23 @@ class GenLogger:
                 delta[name] = step
         return delta
 
+    def _cost(self, model: str, prompt_tokens: int, cache_hit_tokens: Optional[int],
+              completion_tokens: int) -> Tuple[Optional[float], Optional[str]]:
+        price = self.prices.get(model)
+        return (telemetry.cost(price, prompt_tokens, cache_hit_tokens, completion_tokens),
+                price["currency"] if price else None)
+
+    def record_telemetry(self, id: str, row: dict) -> None:
+        """Keep one telemetry row in its own bucket; a failed run is snapshotted now, since no log() follows it."""
+        if row.get("kind") == "agent_run":
+            row = {**row, "requests": [telemetry.priced(request, self.prices) for request in row["requests"]]}
+        self.add_log(id, telemetry.BUCKET, row)
+        if row.get("kind") == "agent_run" and row["outcome"] != "ok":
+            self.save_progress(id)
+
+    def record_retry(self, id: str, agent: str, category: str) -> None:
+        self.record_telemetry(id, telemetry.retry_row(self.stage, agent, category))
+
     def aborted_requests(self) -> int:
         """Requests killed by the wall-clock guard, whose usage never came back."""
         return sum(model.aborted_requests for model in self._models)
@@ -264,14 +282,16 @@ class GenLogger:
         delta lands on whichever run dumps next; only the per-batch total is exact.
         """
         for model, step in self._discarded_delta().items():
+            cost, currency = self._cost(model, step["prompt_tokens"], step["cache_hit_tokens"], step["completion_tokens"])
             usage = {
                 "model": model,
                 **step,
                 "cache_miss_tokens": step["prompt_tokens"] - step["cache_hit_tokens"],
                 "total_tokens": step["prompt_tokens"] + step["completion_tokens"],
-                "cost": estimate_cost(
-                    model, step["prompt_tokens"], step["cache_hit_tokens"], step["completion_tokens"]
-                ),
+                "cost": cost,
+                "currency": currency,
+                # Its requests are rows of the _telemetry ledger; reports must not add this summary again
+                "telemetry_schema": telemetry.SCHEMA,
             }
             self.add_log(id, "_discarded", {
                 "agent": "Discarded",
@@ -292,8 +312,7 @@ class GenLogger:
                 aborted,
             )
 
-    @staticmethod
-    def _usage_summary(output: RunResult, agent: Agent) -> dict:
+    def _usage_summary(self, output: RunResult, agent: Agent) -> dict:
         """Compute the per-run usage summary without terminal output."""
         usage = output.context_wrapper.usage
         model = output.last_agent.model.model
@@ -301,6 +320,7 @@ class GenLogger:
 
         cache_hit_tokens = getattr(usage.input_tokens_details, "cached_tokens", None)
         cache_miss_tokens = usage.input_tokens - cache_hit_tokens if cache_hit_tokens is not None else None
+        cost, currency = self._cost(model, usage.input_tokens, cache_hit_tokens, usage.output_tokens)
         return {
             "model": model,
             "requests": usage.requests,
@@ -310,7 +330,9 @@ class GenLogger:
             "completion_tokens": usage.output_tokens,
             "reasoning_tokens": reasoning_tokens,
             "total_tokens": usage.total_tokens,
-            "cost": estimate_cost(model, usage.input_tokens, cache_hit_tokens, usage.output_tokens),
+            "cost": cost,
+            "currency": currency,
+            "telemetry_schema": telemetry.SCHEMA,
         }
 
     def _print_usage(self, agent_name: str, usage: dict) -> None:
@@ -322,12 +344,12 @@ class GenLogger:
             if cache_hit_tokens is not None and prompt_tokens else None
         )
         cache_hit_rate = "N/A" if cache_hit_rate is None else f"{cache_hit_rate * 100:.0f}%"
-        cost = estimate_cost(usage["model"], prompt_tokens, cache_hit_tokens, usage["completion_tokens"])
+        cost, currency = self._cost(usage["model"], prompt_tokens, cache_hit_tokens, usage["completion_tokens"])
         self.logger.info(
             "🤖 %s | Model: %s | Steps: %d | Prompt: %d (Cache Hit Rate %s) | Completion: %d | Reasoning: %d | Cost: %s",
             agent_name, usage["model"], usage["requests"], prompt_tokens, cache_hit_rate,
             usage["completion_tokens"], usage["reasoning_tokens"],
-            "N/A" if cost is None else f"${cost:.4f}",
+            "N/A" if cost is None else f"{cost:.4f} {currency}",
         )
 
     def reset_run(self, id: str, sub_id: str, agent: Agent) -> None:
@@ -426,6 +448,10 @@ class GenConfig:
     # Output-contract retries per agent stage (see utils.decorator.retry)
     output_max_retries: int = 3
 
+    # Exact transport model id -> {currency, input, output, cached_input?} per million tokens.
+    # Empty by default: telemetry leaves an unconfigured model's cost unknown, never zero.
+    prices: Dict[str, Dict[str, object]] = field(default_factory=dict)
+
     # Log configuration
     log_folder: str = "log"
     environment_config_path: str = "configs/environment_config.json"
@@ -452,6 +478,7 @@ class GenConfig:
             raise ValueError("max_tokens_cap must be a positive integer or null.")
         if not isinstance(self.agent_settings, dict):
             raise ValueError("agent_settings must be a mapping.")
+        self.prices = telemetry.parse_prices(self.prices)
         for name, setting in self.agent_settings.items():
             if self.agent_names and name not in self.agent_names:
                 raise ValueError(f"Unknown agent_settings agent {name!r}; expected one of {self.agent_names}.")
@@ -568,6 +595,7 @@ class Gen(ABC):
         self.logger = GenLogger(
             log_folder = self.config.log_folder,
             stage = type(self).__name__,
+            prices = self.config.prices,
         )
         self.template = get_template(self.config.model_family)
 
@@ -739,7 +767,10 @@ class Gen(ABC):
                 )
         session = kwargs.get("session")
         baseline = len(await session.get_items()) if session else None
-        with self.logger.run_in_flight():
+        log_id = getattr(kwargs.get("context"), "id", None) or "unattributed"
+        record = getattr(self.logger, "record_telemetry", lambda *_: None)
+        stage = getattr(self.logger, "stage", type(self).__name__)
+        with self.logger.run_in_flight(), telemetry.agent_run(stage, agent.name, lambda row: record(log_id, row)):
             output = await self._run_agent_attempts(agent, baseline, **kwargs)
         if session and shown_result and getattr(self.template, "native_tool_calls", False):
             # Runner already persisted the raw results. Cap only the model's session copy;
@@ -788,6 +819,7 @@ class Gen(ABC):
                 # A gateway content rejection refuses this payload every time; resending it only burns minutes
                 if attempt == self.config.connection_max_retries or stalled_requests > 1 or "unauthorized_access_rejected" in str(e):
                     raise
+                telemetry.count_retry(telemetry.transport_retry(e))
 
                 resume = current is not None and current > baseline
                 if resume:
@@ -883,6 +915,8 @@ class Gen(ABC):
         missing = [tag for tag in tags if tag not in output_json]
         if missing and str(getattr(output, "final_output", "") or "").strip():
             # A reply that reasoned up to its answer but never wrote the block gets one nudge, not a full retry
+            if record_retry := getattr(getattr(self, "logger", None), "record_retry", None):
+                record_retry(id, agent.name, "missing_tag")
             output = await self._run_agent(
                 agent, input=MISSING_TAG_PROMPT.format(tags=", ".join(f"<{tag}>...</{tag}>" for tag in missing)),
                 session=session, context=context, max_turns=turn_limit,

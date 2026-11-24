@@ -17,6 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from src.utils.data_root import ROOT
+from src.utils import telemetry
 from src.utils.mapping import PROVIDER_MAPPING
 from src.utils.run_metadata import RUN, atomic_write, merge_run_metadata, read_run_metadata
 
@@ -28,8 +29,9 @@ _ENV_PREFIXES = (
     "ENVIRONMENT_CONFIG", "ECOSYSTEM_", "TOOLAGENT_", "VLLM_MODEL", "VLLM_BASE_URL",
 )
 _SECRET = re.compile(r"(KEY|_TOKEN|SECRET|PASSWORD|AUTH)$", re.IGNORECASE) # GEN_MAX_TOKENS_CAP is not a secret
+_SECRET_FLAG = re.compile(r"(api[-_]?key|secret|password|passwd|auth|access[-_]?token|bearer)", re.IGNORECASE)
 _RECORDS: dict[tuple[str, str], dict] = {} # Isolate stages and destinations within this process
-_INVOCATION = ("stage", "configs", "models", "outcome", "generation_outcome", "error_type", "error_message", "finished_at")
+_INVOCATION = ("stage", "configs", "models", "telemetry", "outcome", "generation_outcome", "error_type", "error_message", "finished_at")
 
 
 def _git(*args: str) -> str | None:
@@ -38,6 +40,21 @@ def _git(*args: str) -> str | None:
     except Exception:
         return None
     return result.stdout.strip() if result.returncode == 0 else None
+
+
+def _redacted_argv(argv: list[str]) -> list[str]:
+    """argv without URL paths or the values of secret-named flags."""
+    kept, hide_next = [], False
+    for arg in argv:
+        flag, equals, value = arg.partition("=")
+        if hide_next:
+            kept.append("[redacted]")
+        elif equals and flag.startswith("-") and _SECRET_FLAG.search(flag):
+            kept.append(f"{flag}=[redacted]")
+        else:
+            kept.append(telemetry.redact(arg))
+        hide_next = arg.startswith("-") and not equals and bool(_SECRET_FLAG.search(arg))
+    return kept
 
 
 def utc_now() -> str:
@@ -51,12 +68,12 @@ def run_record() -> dict:
     return {
         "run_id": os.environ.get("GEN_RUN_ID") or f"{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}",
         "started_at": utc_now(),
-        "argv": list(sys.argv),
+        "argv": _redacted_argv(sys.argv),
         "commit": _git("rev-parse", "HEAD"), # None outside a git checkout
         "dirty_files": (_git("diff", "--name-only", "HEAD") or "").splitlines(),
         "diff_sha256": hashlib.sha256(diff.encode()).hexdigest() if diff else "",
         "env": {
-            key: value for key, value in sorted(os.environ.items())
+            key: telemetry.redact(value) for key, value in sorted(os.environ.items())
             if key.startswith(_ENV_PREFIXES) and not _SECRET.search(key)
         },
     }
@@ -113,7 +130,8 @@ def recorded(stage: str, *configs, record_path: Path | None = None, **extra):
             logger.exception("Run record %s was not saved", stage)
 
     try:
-        described = {"configs": {type(c).__name__: asdict(c) for c in configs}, "models": config_models(*configs)}
+        described = {"configs": {type(c).__name__: asdict(c) for c in configs}, "models": config_models(*configs),
+                     "telemetry": {"schema": telemetry.SCHEMA, "log_bucket": telemetry.BUCKET}}
     except Exception:
         logger.exception("Run record %s could not describe its configs", stage)
         described = {}
@@ -128,7 +146,7 @@ def recorded(stage: str, *configs, record_path: Path | None = None, **extra):
         summary.setdefault("outcome", "completed")
     except BaseException as exc:
         summary.setdefault("outcome", "interrupted" if isinstance(exc, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)) else "failed")
-        summary.update(error_type=type(exc).__name__, error_message=str(exc)[:500])
+        summary.update(error_type=type(exc).__name__, error_message=telemetry.redact(str(exc))[:500])
         raise
     finally:
         if previous is not None:

@@ -64,6 +64,32 @@ the plain JSON transport and avoids gateway gzip-decoder failures; model selecti
 budgets are unchanged.
 
 
+## Cost and retry telemetry
+
+Every `_run_agent` call writes one `agent_run` row to the `_telemetry` bucket of its
+stage log. The row has a random `run_id`, UTC start and end times, a monotonic
+duration, the outcome and retry counts by category. Failed and cancelled runs are
+written and snapshotted to `in_progress/` too. Each network attempt is a request row
+with a random `request_id`, including context-shrink, reasoning-replay and degenerate
+resends. Its `usage` comes only from the provider. A stream without provider usage
+records `usage: null`, even when LiteLLM estimates tokens. Output-contract, turn-limit,
+context-overflow and missing-tag retries are separate `retry` rows. Rows hold no
+prompts, keys or URLs.
+
+Costs come only from the optional `prices` table in `gen.yaml`. Keys are exact
+transport model ids as logged in `usage.model`. Prices are per million tokens:
+
+```yaml
+prices:
+  openai/deepseek-v4-flash: {currency: USD, input: 0.15, cached_input: 0.003, output: 0.6}
+```
+
+These numbers illustrate the format only. Verify current provider prices before
+you use them. The table is empty by default, so new costs are unknown rather than
+zero. `cached_input` defaults to `input`. A different cache rate leaves a request
+unpriced when the provider omits cache tokens. Each request row keeps the price it
+used. The built-in table in `src/utils/pricing.py` remains only for viewing old logs.
+
 `output_max_retries` limits output-contract retries; `max_sdk_turns` limits turns
 within one SDK run. `max_interaction_steps` limits host interaction rounds, while
 `max_plan_calls` limits public calls in the final reference plan. QueryGen may allow
