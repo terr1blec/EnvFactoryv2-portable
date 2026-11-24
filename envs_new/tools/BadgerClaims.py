@@ -23,8 +23,11 @@ FULL_VALUE_BASIS = (
     "Repair to prior condition or replace with like kind and quality; no depreciation."
 )
 BASIC_BASIS = (
-    "Replacement cost less recorded depreciation factor; 60 cents per pound per article cap "
-    "documented but not enforced because the claim wire carries no weight."
+    "BASIC replacement or total loss uses floor(replacement_cost_usd * depreciation_factor). "
+    "The local depreciation_factor is the remaining-value fraction, not the depreciation rate: "
+    "0 means zero retained value, 1 means full retained value, and 0.3 means 30% retained value. "
+    "Repair uses repair cost. The 60 cents per pound per article cap is documented but not "
+    "enforced because the claim wire carries no weight."
 )
 
 LINE_METHOD: Dict[str, Optional[str]] = {
@@ -84,7 +87,7 @@ def _derive_cav(
     valuation_coverage: Optional[str],
 ) -> int:
     """current_actual_value_usd for one assessment: repair cost, replacement cost,
-    or floor(replacement cost * depreciation) under BASIC; 0 for no damage."""
+    or floor(replacement cost * remaining-value fraction) under BASIC; 0 for no damage."""
     if assessment_type == "NO_DAMAGE":
         return 0
     if assessment_type == "REPAIR_ESTIMATE":
@@ -148,7 +151,12 @@ class ItemAssessment(BaseModel):
     ]
     repair_cost_usd: Optional[int] = Field(default=None, ge=0)
     replacement_cost_usd: Optional[int] = Field(default=None, ge=0)
-    depreciation_factor: Optional[float] = Field(default=None, ge=0, le=1)
+    depreciation_factor: Optional[float] = Field(
+        default=None, ge=0, le=1,
+        description="Remaining-value fraction, not depreciation rate: 0 means zero retained value, "
+        "1 means full retained value, and 0.3 means 30% retained value. Required for BASIC "
+        "replacement or total loss; null for FULL_VALUE, repair or no damage.",
+    )
     current_actual_value_usd: int = Field(ge=0)
     evidence_reference: str
     assessed_at: str
@@ -1409,8 +1417,10 @@ class BadgerClaims:
             repair_cost_usd: Integer USD repair estimate; required for REPAIR_ESTIMATE, otherwise null.
             replacement_cost_usd: Integer USD replacement quote; required for REPLACEMENT_QUOTE or
                 TOTAL_LOSS, otherwise null.
-            depreciation_factor: Decimal 0-1; required for BASIC replacement or total loss and null
-                under FULL_VALUE, repair or no damage.
+            depreciation_factor: Remaining-value fraction 0-1, not depreciation rate. 0 means zero
+                retained value, 1 means full retained value, and 0.3 means 30% retained value.
+                BASIC replacement or total loss uses floor(replacement_cost_usd * depreciation_factor).
+                Required for BASIC replacement or total loss; null under FULL_VALUE, repair or no damage.
 
         Returns:
             The ACTIVE assessment including its derived current_actual_value_usd and linkage fields,
@@ -1541,8 +1551,10 @@ class BadgerClaims:
             repair_cost_usd: Integer USD repair estimate; required for REPAIR_ESTIMATE, otherwise null.
             replacement_cost_usd: Integer USD replacement quote; required for REPLACEMENT_QUOTE or
                 TOTAL_LOSS, otherwise null.
-            depreciation_factor: Decimal 0-1; required for BASIC replacement or total loss and null
-                under FULL_VALUE, repair or no damage.
+            depreciation_factor: Remaining-value fraction 0-1, not depreciation rate. 0 means zero
+                retained value, 1 means full retained value, and 0.3 means 30% retained value.
+                BASIC replacement or total loss uses floor(replacement_cost_usd * depreciation_factor).
+                Required for BASIC replacement or total loss; null under FULL_VALUE, repair or no damage.
 
         Returns:
             The new ACTIVE assessment with supersedes_assessment_id set, or an error object naming
