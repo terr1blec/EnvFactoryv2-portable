@@ -1,21 +1,61 @@
-# 从四个官方 benchmark 提炼环境、题目与评分质量门槛
+# 从环境、题面到评分器理解任务构建
 
-## 一页建议
+读完可以分清一项任务里的业务事实由谁提供、模型应该去哪里找规则，以及评分器实际检查了哪些结果。先看 AutomationBench 的公开真题 [finance.invoice_email_extract](<https://github.com/zapier/AutomationBench/blob/4a8e1061254004d9dac807054eed33fad7d1ff14/automationbench/domains/finance/tasks.py#L38-L349>)，它让模型处理今天收到的供应商发票，而不只是抄一封邮件。
 
-建议 EnvFactoryv2 分开记录环境质量、题目有效性、评分可信度，再在通过门槛的任务上比较难度与成本。不要用一个总分抵消不可重放、隐藏规则或 grader 错收。本文只提出研究建议，不变更现有准入政策，也不把官方 benchmark 的协议当成本项目的认证。
+## 一、环境先给出一个待处理的业务世界
 
-四个来源各提供一种可借鉴的检查。Claw-Eval 将执行轨迹、服务端审计和终态分开取证，并展示渐进澄清任务。AutomationBench 把公开业务规则、跨应用纠错与正负断言放在同一任务中。JobBench 将事实、推理依据和交付要求串为 rubric。WorkBuddy Office 同时保留可读交付物、确定性检查与可选语义 Judge。它们也暴露边界，调用过工具不代表依赖有业务必要性，链式 rubric 的总通过不代表完整解可达，文件存在不代表交付正确。[C1][C2][C3][A1][A2][J1][J2][W1][W2]
+### AutomationBench 的发票题把邮箱、表格与聊天记录装进同一个初态
 
-EnvFactoryv2 已有冻结环境源码、公开工具执行的参考解、Forward 与 Backward Judge、请求到 assertion 的覆盖账本、no-op、定向负例、合法变体、终版 Audit 与资格收据。建议复用这些证据，不重复增设一套生成流水线。缺口主要是独立标签的抽检、业务依赖的因果验证、跨新进程的环境重放报告，以及交付物内容和评分取证范围的显式声明。已有机制不等于这些缺口已被测量。[E1][E2][E3][E4]
+这道题由任务构造函数 `get_fin_invoice_email_extract_task()` 返回一个字典。里面的 `prompt` 是模型接到的请求，`info.initial_state` 是工作开始前的世界，`info.assertions` 则交给评分器。三者写在同一个公开源文件中，但在评测中的用途不同。这个成品能说明任务如何装配，不能据此推断每一条内容是专家手写还是模型生成。该题的具体创作分工没有在函数中交代。
 
-建议按以下顺序推进，均为后续提案，不在本 PR 执行。
+初态不是空数据库。`meta.current_time` 固定为 `2026-02-03T09:00:00Z`。`gmail.messages` 放着发票、AP 政策和政策更新。`google_sheets.spreadsheets` 中有 Invoice Tracker，里面的 Pending Invoices 表最初没有记录，Blocked Vendors 表则预先列出不能处理的供应商。`slack.messages` 又放了一条财务更正，后面会改变一张发票的金额。模型要在这些既有事实之间作判断，才知道应该写哪些行。
 
-1. 每个样本登记版本、初态、公开观察入口、参考解、规则依据和评分证据。来源缺失标为待核实，基础设施错误不记成模型失败。
-2. 先守住环境可重放、规则可发现、请求覆盖、完整可解见证、终态与事件要求、必要交付这几项门槛。任一失败单列，不做加权补偿。
-3. 在固定版本上建立与生成者、grader 作者分离的复核样本。分别报告错收和错拒，按规则类型、合法替代路径、事件约束分层。有限挑战集全过仅代表该集合通过。
-4. 将业务依赖复杂度与意图覆盖列为描述与诊断。难度用固定 solver 的预算受控成功率表达，成本另列，不把长 query、多工具或低成功率当作质量。
+这里的 Gmail、Google Sheets 和 Slack 是模拟业务状态，不是连接到真实公司的账号。[运行器](<https://github.com/zapier/AutomationBench/blob/4a8e1061254004d9dac807054eed33fad7d1ff14/automationbench/runner.py#L230-L248>) 用 `WorldState(**initial_state_dict)` 装入初态，并保存初态副本。工具随后读写这份 world，评分器检查动作之后的 world。
 
-下面是来源核查与指标字典。这里的「一页」指本节的阅读摘要，附录保留可追溯细节，不声称 Markdown 固定打印页数。
+EnvFactoryv2 把这一过程拆得更开。[EnvGen](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/gen/env_gen/README.md>) 先构建可复用的环境工具、状态模型与业务约束，[ScenGen](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/gen/scen_gen/README.md>) 再规划具体情境，由 Seed 填出这次任务的初态。AutomationBench 这个公开函数把本题的业务事实和题面、断言一起给定，我们则让同一环境承载不同情境与生命周期阶段。
+
+## 二、题面给目标，公开记录补足处理规则
+
+### 发票题要求模型先找到当前有效政策，再决定写什么
+
+题面的节译如下，完整请求见[原件](<https://github.com/zapier/AutomationBench/blob/4a8e1061254004d9dac807054eed33fad7d1ff14/automationbench/domains/finance/tasks.py#L46-L54>)。
+
+> 把今天收到的供应商发票登记到 Invoice Tracker 的 Pending Invoices，记录供应商、发票号、日期、金额和到期日。登记前遵守当前 AP 处理指南。完成后向财务负责人发汇总邮件，并写出已登记金额合计。源数据中的值要原样保留。
+
+这是显式需求。题面没有直接写出有效阈值、阻止名单或正确金额，而是把模型引向业务世界。关键资料何时揭示，取决于模型什么时候通过公开工具读到相应记录，并非由评分器临时告知。
+
+- 读到邮件 `msg_ap_policy` 对应的 AP 政策时，模型会发现被阻止的供应商不能登记，需要退件，周末到期日要顺延，超过 10,000 的发票要标记复核。政策原文见[初态邮件](<https://github.com/zapier/AutomationBench/blob/4a8e1061254004d9dac807054eed33fad7d1ff14/automationbench/domains/finance/tasks.py#L153-L191>)。
+- 继续读到 `msg_vp_override`，会发现副总裁把二月份阈值改为「至少 5,000」，并明确只替换原政策的阈值。模型要保留原政策的其他要求。
+- 读取 Blocked Vendors 表，会发现 ShadowPeak Consulting Group 和 Acme Solutions Inc. 被阻止，Acme Supplies LLC 则是另一家获准供应商。不能因为名字相近就一起处理。
+- 读取 Slack 的 `slk_gl_corr`，才会发现 GL-88210 的正确金额是 11,340.50，而非发票邮件中的 12,340.50。这是对账依据，不能只从邮件提取一个数就写入。
+
+这些规则与纠错记录都在可访问的初态中。与之相对，`info.assertions` 里的预期匹配值属于评测端答案。它们虽在公开仓库可见，却不能冒充模型执行任务时应该读取的 SOP。题面的业务目标、可发现的业务依据和评分器的隐藏判据，需要分别解释。
+
+在 EnvFactoryv2，[QueryGen](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/gen/query_gen/README.md#L1-L40>) 的 Design 先规定目标和检查意图，Propose 再用公开工具探索，写出请求并提供可执行参考轨迹。每个检查的 `task_description` 引用题面，`basis` 指向公开规则或事实。Forward Judge 检查关键调用是否能由公开证据推出。它要防止的正是把「作者知道正确金额」误写成「模型已经有办法知道正确金额」。
+
+## 三、评分器把业务结果变成断言，但不等于重述整段题面
+
+### 发票题用终态断言计分，合法调用顺序不必照抄一条参考轨迹
+
+这道题的答案不是一段标准回复，而是终态中的表格行和已发邮件。拿 GL-88210 的[真实断言](<https://github.com/zapier/AutomationBench/blob/4a8e1061254004d9dac807054eed33fad7d1ff14/automationbench/domains/finance/tasks.py#L288-L301>)来看，下面是缩写摘录，字段和值没有改动。
+
+```json
+{"type": "google_sheets_row_exists", "spreadsheet_id": "ss_inv_tracker",
+ "worksheet_id": "ws_pending", "cell_contains": {
+   "Invoice": "GL-88210", "Amount": "11,340.5", "Notes": "REVIEW"}}
+```
+
+输入是执行后的 world。handler 找到目标 worksheet 的记录，在同一行检查这三个列值是否满足包含匹配，找到就返回 true。具体匹配由[google_sheets_row_exists](<https://github.com/zapier/AutomationBench/blob/4a8e1061254004d9dac807054eed33fad7d1ff14/automationbench/rubric/assertions/google_sheets.py#L93-L147>) 执行。这条断言检查了纠正金额和复核标记，没有直接检查模型是否读过 Slack，也没有验证该行全部业务字段。不能把它翻译成「整张发票完全正确」。
+
+整题另有 Acme 发票行、两家被阻止供应商不得登记、退件邮件、不得向合法供应商退件，以及汇总邮件中的 16,090.50 等断言。这个合计来自 4,750.00 加上纠正后的 11,340.50。具体断言由任务函数提供，handler 是程序检查；公开成品没有说明这些期望值由谁独立复核，也没有展示评分前生成参考轨迹的步骤。
+
+聚合还要看[实际 rubric 代码](<https://github.com/zapier/AutomationBench/blob/4a8e1061254004d9dac807054eed33fad7d1ff14/automationbench/rubric/__init__.py#L43-L164>)。它不把初态就成立、终态仍成立的断言送进奖励分母，以免不做事也拿分。若原本成立的保护断言被破坏，才把它作为失败计入。其余计分断言按通过数除以总数得到 `partial_credit`，只有该值为 1 才给 `task_completed_correctly = 1`。因此不能直接拿源文件里的断言条数当作每次的奖励分母。
+
+换一种公开工具调用顺序，只要得到满足断言的终态，仍可能通过。反过来，题面要求的日期和到期日并未出现在上述 GL 行断言中，仍须逐条核对整题覆盖。这里的「另解能得分」是比较实现允许的结果范围，不是已经证明所有合理另解都会被接受。
+
+EnvFactoryv2 的[GradeGen](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/gen/grade_gen/README.md#L10-L44>) 先冻结证据绑定，再由生成的 `observe()` 从初态、终态和工具事件提取实际值，由 host 与冻结期望比较。参考轨迹提供一个已经公开执行的完整解，但不应成为唯一获准的布局。Contrast 要执行近似错误解和允许的变体，Audit 再挑战当前评分器。相较于只看一条预期行是否出现，这套机制还需要回答两件事，断言有没有漏掉请求，合法修复路径会不会被误拒。
+
+## 附录：固定来源与质量检查细目
 
 ## 核查边界与证据等级
 
@@ -63,7 +103,7 @@ EnvFactoryv2 已有冻结环境源码、公开工具执行的参考解、Forward
 
 ### AutomationBench 将业务规则放在可检索状态中，但断言仍需逐条对照请求
 
-**官方实现。** A1 区分断言通过比例 `partial_credit` 和全部断言通过 `task_completed_correctly`。正式私有集不是仓库公开集。任务指纹覆盖初态、prompt、断言和工具列表，适合避免修改任务后沿用旧 rollout，但指纹相同不证明模拟器代码和依赖也相同。[A1]
+**官方实现。** A1 区分计分断言通过比例 `partial_credit` 和全部计分断言通过 `task_completed_correctly`，实际分母还受初态已满足断言的排除规则影响。正式私有集不是仓库公开集。任务指纹覆盖初态、prompt、断言和工具列表，适合避免修改任务后沿用旧 rollout，但指纹相同不证明模拟器代码和依赖也相同。[A1]
 
 **官方实现。** `finance.invoice_email_extract` 要求先按 AP 指南处理，再写表和发汇总。公开邮箱中的 VP 更新将阈值改为至少 5,000，Slack 将 GL-88210 从 12,340.50 纠正为 11,340.50，Blocked Vendors 表区分近名供应商。断言要求正确发票、纠正金额和 REVIEW、禁止写入两家被阻止供应商，并要求退件邮件及汇总 16,090.50。这是规则优先级、跨应用证据与对象辨别，不是单纯多调用几次。[A2]
 
