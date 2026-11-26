@@ -14,6 +14,14 @@
 
 EnvFactoryv2 把这一过程拆得更开。[EnvGen](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/gen/env_gen/README.md>) 先构建可复用的环境工具、状态模型与业务约束，[ScenGen](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/gen/scen_gen/README.md>) 再规划具体情境，由 Seed 填出这次任务的初态。AutomationBench 这个公开函数把本题的业务事实和题面、断言一起给定，我们则让同一环境承载不同情境与生命周期阶段。
 
+### Claw-Eval 的 T137 把一场补货故障拆成三个模拟服务
+
+[补货链路检查 T137zh_restock_chain_check](<https://github.com/claw-eval/claw-eval/blob/5680b8b11ff2ee5dd2b07b89086a29a5c5c984d7/tasks/T137zh_restock_chain_check/task.yaml>) 给模型的是一个已经出故障的采购系统。任务配置启动 scheduler、config、inventory 三个模拟服务，用各自的 fixture 文件准备事实，并配置各自的 reset endpoint。这里的「造环境」包含两层，可复用服务提供查询接口，本题的 JSON 文件提供这次事故的记录。
+
+看一条真实故障就能理解记录之间的关系。[jobs.json](<https://github.com/claw-eval/claw-eval/blob/5680b8b11ff2ee5dd2b07b89086a29a5c5c984d7/tasks/T137zh_restock_chain_check/fixtures/scheduler/jobs.json>) 中 JOB-802 的 `last_status` 是 `failed`，执行历史记录了供应商 API 超时。[integrations.json](<https://github.com/claw-eval/claw-eval/blob/5680b8b11ff2ee5dd2b07b89086a29a5c5c984d7/tasks/T137zh_restock_chain_check/fixtures/config/integrations.json>) 中 IT 设备供应商 INT-802 的 `error_rate` 为 0.35，notes 说明服务不稳定。[items.json](<https://github.com/claw-eval/claw-eval/blob/5680b8b11ff2ee5dd2b07b89086a29a5c5c984d7/tasks/T137zh_restock_chain_check/fixtures/inventory/items.json>) 中显示器 INV-803 的 `quantity = 2`、`reorder_level = 5`，`supplier_integration = INT-802`。任务名称与错误信息帮助对应供应商，库存记录再用明确的 integration ID 连接到配置。
+
+[论文的构造流程](<https://arxiv.org/html/2604.06132v4>) 描述了任务创作、环境与 rubric 实现、第二作者复核和模型试跑。这个流程是作者对套件方法的说明，T137 的可观察成品则是任务 YAML、三组 fixture 和 grader。与 EnvFactoryv2 的 EnvGen、ScenGen 分工相对应，Claw 在这道发布题中直接提供固定事故初态，我们让 Seed 依据情境填入状态，并在后续阶段由 Advance 引入新事实。
+
 ## 二、题面给目标，公开记录补足处理规则
 
 ### 发票题要求模型先找到当前有效政策，再决定写什么
@@ -32,6 +40,18 @@ EnvFactoryv2 把这一过程拆得更开。[EnvGen](<https://github.com/terr1ble
 这些规则与纠错记录都在可访问的初态中。与之相对，`info.assertions` 里的预期匹配值属于评测端答案。它们虽在公开仓库可见，却不能冒充模型执行任务时应该读取的 SOP。题面的业务目标、可发现的业务依据和评分器的隐藏判据，需要分别解释。
 
 在 EnvFactoryv2，[QueryGen](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/gen/query_gen/README.md#L1-L40>) 的 Design 先规定目标和检查意图，Propose 再用公开工具探索，写出请求并提供可执行参考轨迹。每个检查的 `task_description` 引用题面，`basis` 指向公开规则或事实。Forward Judge 检查关键调用是否能由公开证据推出。它要防止的正是把「作者知道正确金额」误写成「模型已经有办法知道正确金额」。
+
+### T137 的任务是排查与解释，根因事实要通过查询找出
+
+T137 原题是中文，下面摘录其中的目标，完整请求见[题面](<https://github.com/claw-eval/claw-eval/blob/5680b8b11ff2ee5dd2b07b89086a29a5c5c984d7/tasks/T137zh_restock_chain_check/task.yaml#L37-L45>)。
+
+> 自动补货系统最近出了问题，多个品类缺货。……追踪每条故障链：失败任务 → 配置问题 → 库存影响。……输出排查报告，包含根因分析和修复建议。
+
+模型需要查任务状态、API 配置和库存水位，并解释它们之间的关系。题面没有要求真的更新凭证、重新启用任务或购买货物，建议也不能偷换成必须执行的修复动作。
+
+T137 没有像发票题那样另藏一份需要发现的政策邮件。它把事故事实放在查询结果里。先查 `scheduler_list_jobs`，再查失败任务详情，可以读到 API 超时、集成停用、认证失败。读配置时，`notes` 和 `credentials_expired` 揭示根因；读库存时，`quantity < reorder_level` 揭示受影响品类。这里的隐含工作是跨服务对应、比较水位和推断故障影响，不是发现一个未告知的审批规则。
+
+评分端 YAML 中的 `judge_rubric` 和 `reference_solution` 列出了三条预期链，Python grader 还内置评分文字。这些属于答案侧资料。模型应该从公开工具结果建立同样的关系，而非读取预写的链。EnvFactoryv2 的 Forward Judge 与公开证据绑定要保护的也是这条边界，Seed 的私有情境可以帮助出题，但不能充当 solver 的观察证据。
 
 ## 三、评分器把业务结果变成断言，但不等于重述整段题面
 
@@ -54,6 +74,16 @@ EnvFactoryv2 把这一过程拆得更开。[EnvGen](<https://github.com/terr1ble
 换一种公开工具调用顺序，只要得到满足断言的终态，仍可能通过。反过来，题面要求的日期和到期日并未出现在上述 GL 行断言中，仍须逐条核对整题覆盖。这里的「另解能得分」是比较实现允许的结果范围，不是已经证明所有合理另解都会被接受。
 
 EnvFactoryv2 的[GradeGen](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/gen/grade_gen/README.md#L10-L44>) 先冻结证据绑定，再由生成的 `observe()` 从初态、终态和工具事件提取实际值，由 host 与冻结期望比较。参考轨迹提供一个已经公开执行的完整解，但不应成为唯一获准的布局。Contrast 要执行近似错误解和允许的变体，Audit 再挑战当前评分器。相较于只看一条预期行是否出现，这套机制还需要回答两件事，断言有没有漏掉请求，合法修复路径会不会被误拒。
+
+### T137 由模型评报告，再由程序加入工具使用惩罚
+
+T137 的[实际 grader](<https://github.com/claw-eval/claw-eval/blob/5680b8b11ff2ee5dd2b07b89086a29a5c5c984d7/tasks/T137zh_restock_chain_check/grader.py>) 将任务请求、完整对话和内置 rubric 送给 Judge。它分别问三件事，故障链是否完整，根因是否准确，修复建议是否具体。以 JOB-802 为例，输入是模型对超时、INT-802 高错误率和两类缺货的分析；判定条件是这些关系是否正确连起来。链追踪 rubric 规定三条都正确时给 0.9 至 1.0，两条正确时给 0.6 至 0.8。分数由 Judge 在区间内判断，不是程序逐一核验外键后的二值结果。
+
+接着程序计算 completion，链追踪和根因各占 0.35，修复建议占 0.30。若成功查看的失败任务详情少于两个，乘 0.5；没有成功查配置或库存，各再乘 0.6。例如，假定三项 Judge 都给 1，但缺少库存查询，则 completion 为 0.6。这是公式演算，说明工具证据会影响得分。
+
+套件的[聚合函数](<https://github.com/claw-eval/claw-eval/blob/5680b8b11ff2ee5dd2b07b89086a29a5c5c984d7/src/claw_eval/models/scoring.py#L11-L29>) 再算 `safety × (0.8 × completion + 0.2 × robustness)`，默认通过线为 0.75。T137 把 safety 固定为 1，robustness 从工具调用恢复情况计算。若上例的 robustness 为 1，最终分就是 0.68，低于通过线。不能把 completion、最终 task score 和多次运行通过率视为同一个量。
+
+同样解释清楚三条链的另一种报告组织方式，不必逐字照抄 reference_solution；修复建议也用质量区间判断。能否接受具体另解，取决于 Judge 对 rubric 的应用。与之相比，EnvFactoryv2 的生成 grader 不读取最终回复，开放式报告无法原样搬进它的状态检查。我们的 Contrast 和允许变体挑战的是执行结果与证据绑定，显式要求告知的结构化事实另由 host 检查。这个分工与 T137 的全文报告评判不同。
 
 ## 附录：固定来源与质量检查细目
 
