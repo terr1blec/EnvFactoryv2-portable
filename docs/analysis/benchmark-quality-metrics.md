@@ -22,6 +22,16 @@ EnvFactoryv2 把这一过程拆得更开。[EnvGen](<https://github.com/terr1ble
 
 [论文的构造流程](<https://arxiv.org/html/2604.06132v4>) 描述了任务创作、环境与 rubric 实现、第二作者复核和模型试跑。这个流程是作者对套件方法的说明，T137 的可观察成品则是任务 YAML、三组 fixture 和 grader。与 EnvFactoryv2 的 EnvGen、ScenGen 分工相对应，Claw 在这道发布题中直接提供固定事故初态，我们让 Seed 依据情境填入状态，并在后续阶段由 Advance 引入新事实。
 
+### JobBench 的 data_entry_keyers/task1 把现实工作资料装成文件工作区
+
+[JobBench 的数据录入核对题](<https://huggingface.co/datasets/JobBench/job-bench/blob/d43a66575635da0d3f6cb9a20976dc1a60f3ffc9/dataset/data_entry_keyers/task1/task_card.md>) 不让模型调用 CRM 或 ERP 服务。它提供两个系统的导出工作簿、十张手写订单扫描图、客户主数据和核查模板，让模型在隔离目录中产出审计交付物。模拟的不是在线系统接口，而是专业人员已经收集到桌面的证据包。
+
+这道 main 题的真实目录位于 `dataset/data_entry_keyers/task1/`。`task_folder/` 中有 `Source_Sales_Orders_Q3_2025.xlsx`、`Data_Entry_Records_Q3_2025.xlsx`、`Customer_Master_List.csv`、`Error_Log_Template.xlsx`、`Compliance_Checklist.xlsx` 和十张订单 PNG。相邻的 `RUBRICS.json` 是评测端评分材料，不能和输入资料一起解释成模型的工作文件。完整输入文件名见[任务指令](<https://huggingface.co/datasets/JobBench/job-bench/blob/d43a66575635da0d3f6cb9a20976dc1a60f3ffc9/dataset/data_entry_keyers/task1/task_folder/TASK_INSTRUCTIONS.txt>)。
+
+这些资料怎样变成一题，[论文 §3](<https://arxiv.org/html/2605.26329v1>) 给出的是作者流程。先依据 Workbank 的职业委托偏好选择工作，再由专家草拟情境、推理难点、交付物和标准，借助 AI 扩写工作区与 rubric，之后审计并由标注者修订。论文也说明源资料同时含公开记录与合成材料。这里能观察到的 task1 成品不能进一步证明每一个单元格的具体作者。
+
+EnvFactoryv2 的 Seed 主要把资料写进环境的结构化状态，模型通过公开工具读取；JobBench 则把主要信息直接放在文件工作区。两者都需要有冲突、缺失和干扰信息，差别是模型在哪里观察、用什么接口处理，以及交付物由谁保存。
+
 ## 二、题面给目标，公开记录补足处理规则
 
 ### 发票题要求模型先找到当前有效政策，再决定写什么
@@ -52,6 +62,18 @@ T137 原题是中文，下面摘录其中的目标，完整请求见[题面](<ht
 T137 没有像发票题那样另藏一份需要发现的政策邮件。它把事故事实放在查询结果里。先查 `scheduler_list_jobs`，再查失败任务详情，可以读到 API 超时、集成停用、认证失败。读配置时，`notes` 和 `credentials_expired` 揭示根因；读库存时，`quantity < reorder_level` 揭示受影响品类。这里的隐含工作是跨服务对应、比较水位和推断故障影响，不是发现一个未告知的审批规则。
 
 评分端 YAML 中的 `judge_rubric` 和 `reference_solution` 列出了三条预期链，Python grader 还内置评分文字。这些属于答案侧资料。模型应该从公开工具结果建立同样的关系，而非读取预写的链。EnvFactoryv2 的 Forward Judge 与公开证据绑定要保护的也是这条边界，Seed 的私有情境可以帮助出题，但不能充当 solver 的观察证据。
+
+### JobBench 录入题把来源优先级写在题面，把冲突留在文件里
+
+`data_entry_keyers/task1` 的[指令](<https://huggingface.co/datasets/JobBench/job-bench/blob/d43a66575635da0d3f6cb9a20976dc1a60f3ffc9/dataset/data_entry_keyers/task1/task_folder/TASK_INSTRUCTIONS.txt>)可节译为：
+
+> 在季度合规审计前核对 CRM 导出、手写订单扫描件与 ERP 录入记录。有扫描原件时以扫描件为准，否则 CRM 优先于 ERP。把差异、出错系统和错误模式记入日志，生成核对后的主数据、审计发现报告，并完成合规检查表。
+
+来源优先级是显式要求，不是等模型自己发现的隐藏规则。客户是否登记、国名应如何写、订单到底是 1,020 还是 1,200 件，需要打开资料后判断。模型先读取两份工作簿，能发现字段冲突；读取订单扫描件，才能决定前十张订单的权威值；对于没有扫描件的其余订单，再按题面指定的 CRM 优先级处理。读取客户主数据，才能区分未登记客户和普通拼写问题。
+
+[任务卡](<https://huggingface.co/datasets/JobBench/job-bench/blob/d43a66575635da0d3f6cb9a20976dc1a60f3ffc9/dataset/data_entry_keyers/task1/task_card.md>) 明确这题的资料都在本地，不需要外部搜索。因而不能借其他 JobBench 题需要找网络资料，就给这题补上一份「应该自行查到的政策」。相邻 rubric 中预写的正确值与判分要求属于评测端资料。若其中某项要求不能从请求和输入资料建立，就应核对题目与 rubric 的一致性，不能要求模型猜测 gold。
+
+这个区别也对应 EnvFactoryv2 的 `task_description` 与 `basis`。前者固定用户说了什么，后者解释环境资料怎样支撑判断。JobBench 的扫描件优先级应当归于前者，扫描件和客户表中的具体事实才是后者，二者不能混记成一条笼统的「有参考资料」。
 
 ## 三、评分器把业务结果变成断言，但不等于重述整段题面
 
@@ -84,6 +106,16 @@ T137 的[实际 grader](<https://github.com/claw-eval/claw-eval/blob/5680b8b11ff
 套件的[聚合函数](<https://github.com/claw-eval/claw-eval/blob/5680b8b11ff2ee5dd2b07b89086a29a5c5c984d7/src/claw_eval/models/scoring.py#L11-L29>) 再算 `safety × (0.8 × completion + 0.2 × robustness)`，默认通过线为 0.75。T137 把 safety 固定为 1，robustness 从工具调用恢复情况计算。若上例的 robustness 为 1，最终分就是 0.68，低于通过线。不能把 completion、最终 task score 和多次运行通过率视为同一个量。
 
 同样解释清楚三条链的另一种报告组织方式，不必逐字照抄 reference_solution；修复建议也用质量区间判断。能否接受具体另解，取决于 Judge 对 rubric 的应用。与之相比，EnvFactoryv2 的生成 grader 不读取最终回复，开放式报告无法原样搬进它的状态检查。我们的 Contrast 和允许变体挑战的是执行结果与证据绑定，显式要求告知的结构化事实另由 host 检查。这个分工与 T137 的全文报告评判不同。
+
+### JobBench 用带事实锚点的 rubric 给交付物整块计分
+
+录入题的[评分原件](<https://huggingface.co/datasets/JobBench/job-bench/blob/d43a66575635da0d3f6cb9a20976dc1a60f3ffc9/dataset/data_entry_keyers/task1/RUBRICS.json>) 有 12 个 rubric，总权重 92。第一项权重 10，检查 ORD-202507-0002 的计算错误。输入是交付的错误日志，条件包括说明 ERP 错值 6794.25、给出 `75 × 89.99 = 6749.25`、归类为 ERP 的 Calculation 错误，并解释 45.00 的偏差。按协议，这些 criteria 全部通过才拿这 10 分，有一项未过就不给这块分。这里的数值锚点来自 rubric 原件，实际评判日志如何表达这些事实仍由模型 Judge 完成。
+
+[Judge](<https://github.com/Job-Bench/job-bench-eval/blob/660b33a86ed032559df0b2fdc1ad38cf7ceb83f3/eval/judge.py#L699-L729>) 接收提取后的交付物内容，返回逐 criterion 结果与 `rubric_passed`。程序按后者发放该 rubric 的全部权重，不在这段代码里重新对逐项 Boolean 求 conjunction。因此「协议要求全过」和「host 逐项强制全过」是两种实现，不能混称。提取层也决定 Judge 实际能看见哪些表格、公式或图片，详见[证据提取说明](<https://github.com/Job-Bench/job-bench-eval/blob/660b33a86ed032559df0b2fdc1ad38cf7ceb83f3/eval/README.md#L185-L201>)。
+
+[聚合规则](<https://github.com/Job-Bench/job-bench-eval/blob/660b33a86ed032559df0b2fdc1ad38cf7ceb83f3/README.md#L15-L27>) 先算每题所得权重除以总权重，再在任务之间等权平均。若这道题只通过第一项，题内分数就是 `round(10/92, 4) = 0.1087`，不是把 10 分直接并入全套题的总权重。另解也有明确空间，例如 ORD-202508-0008 的单价错误允许归为 Transposition 或 Typo；而要求的正确金额与出错系统仍须保留。
+
+与 EnvFactoryv2 相比，JobBench 这份公开成品给出了工作材料和评分事实链，但没有给出本题经 host 重放的完整参考调用轨迹。我们保留公开执行参考解，再让 Contrast 构造「金额对、来源错」等实际近似错误解，验证绑定是否区分它们；JobBench 则直接检查交付物是否同时讲对事实、推理和分类。可借鉴的是将这些要求写清楚，不能把论文中不同运行的 rubric 并集通过率，当成同一份交付物已经完整做对。
 
 ## 附录：固定来源与质量检查细目
 
