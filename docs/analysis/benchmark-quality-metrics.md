@@ -40,6 +40,16 @@ Dockerfile 以 `python:3.12-slim` 为基础，把 workspace 归档放进容器�
 
 发布元数据将这题标成 `data-file-ops`、`easy`，`task.toml` 的 authors 列表为空。这些成品能说明部署与资料布局，不能证明 CSV、题面和 gold 分别由专家还是模型创作。与 EnvFactoryv2 相比，这里的 Dockerfile 管理文件任务的运行依赖；我们的 EnvGen 管理业务工具和状态约束，ScenGen、Seed 再形成一轮具体业务。两者的环境边界不同，不应把「有容器」当成与「有模拟业务状态机」相同的构造方式。
 
+### EnvFactoryv2 的 legacy-willow 把业务状态、参考调用与 grader 一起保存
+
+本项目贯穿使用仓库已提交的 [legacy-willow 样本](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/tests/fixtures/willow_legacy_task.json#L530-L629>)。它要求在 WillowBendFarm 登记雏鸡和饲料的接收保管记录。[配套测试](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/tests/test_schema_exporter_versions.py#L1-L5>) 说明样本是在旧版本下捕获的契约，现用于兼容性验证。这里沿同一份真实保存工件解释结构，再与当前生成机制对照。
+
+环境实现是 [WillowBendFarm](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/envs_new/tools/WillowBendFarm.py>)，有收到的 placement、feed ticket 以及自己登记的 custody receipt。样本初态中的 `placements` 已有一份 ISSUED placement，`tickets` 已有一份 DELIVERED feed ticket，而 `chick_receipts` 和 `feed_receipts` 仍为空。这里要做的是记录接管，不能把「已收到上游业务单」和「农场已经登记保管」混为一件事。
+
+该题的具体数据也保存在样本中，placement 总数为 46,800 只，覆盖 HOUSE-1 与 HOUSE-2，feed ticket 为 12.5 吨。参考调用分别写入每栋 23,400 只和 6.25 吨。与 AutomationBench 的邮箱加表格初态类似，这些是模拟业务记录；与 JobBench 的工作簿不同，它们通过环境工具操作，并成为后续阶段可继续使用的状态。
+
+按当前分工，EnvGen 负责工具、模型和业务约束，ScenGen 的 Plan 负责情境，Seed 负责初态，QueryGen 负责请求和参考解。legacy-willow 保存了初态与调用结果，但没有完整记录它当时每一步创作的模型对话。因而这份旧工件能展示产物结构，当前流程的阶段职责则由生成器文档说明，两种来源不能互相补写成一段未保存的历史。
+
 ## 二、题面给目标，公开记录补足处理规则
 
 ### 发票题要求模型先找到当前有效政策，再决定写什么
@@ -95,6 +105,20 @@ T137 没有像发票题那样另藏一份需要发现的政策邮件。它把事
 
 题目旁边的 `tests/gold/gold_answer.json` 保存预期计数和抽查对象，`tests/judge.yaml` 描述语义评分。这两份文件服务于 verifier，不是用户给模型的业务输入。在 EnvFactoryv2 中，同样要区分请求里已经固定的比较规则、工具可读的数据，以及评分绑定中的期望结果。若只是把更多答案字段塞进私有绑定，不会自动让 query 变得更有业务规则。
 
+### legacy-willow 的接收目标很短，版本、数量与时间条件由工具契约补足
+
+样本保存的 query 原文是：
+
+> Record custody of the chicks and feed for the received placement and feed ticket.
+
+译为「为已收到的雏鸡安置单和饲料票据登记保管接收」。显式目标只有两类接收记录，没有把源单编号、版本和数量直接抄进请求。
+
+这些参数有公开观察入口。[list_received_wire](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/envs_new/tools/WillowBendFarm.py#L2763-L2783>) 按单据类型返回上游原始字段、版本链和 `is_current`。读到它，模型才能知道哪张单、哪个版本以及对应鸡舍。写入前还可以从 [record_chick_placement 的工具说明](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/envs_new/tools/WillowBendFarm.py#L1635-L1657>) 得知，安置版本必须是当前且未撤回的版本，鸡舍必须恰好覆盖源单，每栋数量为正且总数不能超过源单，短收需要说明。[饲料接收工具](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/envs_new/tools/WillowBendFarm.py#L1799-L1822>) 则规定接收时间不能早于实际送达，总吨数与鸡舍分配也有约束。
+
+这题没有另放一封政策邮件，隐含的业务条件主要在工具契约与返回单据里。源单给总量与适用鸡舍，并不自动推出两栋只能平均分；保存的参考轨迹采用平均分，是其中一条具体执行路线。工具允许范围与用户目标、grader 是否认可其他路线，要分别判断。
+
+样本的[参考轨迹](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/tests/fixtures/willow_legacy_task.json#L629-L679>) 从两个写入调用开始，没有展示上述读取调用。当前 QueryGen 的 discoverability 与 Forward Judge 则要求关键参数有此前公开依据，并在保存 evidence 时区分题面引用和公共 basis。旧样本中的调用参数不能充当已经保存了发现过程的证明，这恰好说明为什么需要保留参考轨迹之外的证据绑定。
+
 ## 三、评分器把业务结果变成断言，但不等于重述整段题面
 
 ### 发票题用终态断言计分，合法调用顺序不必照抄一条参考轨迹
@@ -146,6 +170,35 @@ T137 的[实际 grader](<https://github.com/claw-eval/claw-eval/blob/5680b8b11ff
 另一路是 `tests/judge.yaml` 的语义 rubric，例如问汇总是否说明类别分母、是否把重叠类别错误当成唯一异常数，以及金额与数量证据是否分开。若配置了 verifier 侧 Judge，本题合并权重为 Rule 0.85、Judge 0.15。若没有配置这一路，归档成员 `shared/verifier/scoring.py` 保留 Rule 分数。[Office 默认配置](<https://github.com/Tencent/workbuddy-bench/blob/625b2233093ae4f23e76be28c1f341d41cc70373/configs/bench/wb-bench-office-v1.0.yaml>) 正是不启用 Judge。因此报告分数时，要先说清用的是哪种评分契约。
 
 对合法另解，Rule 侧按 ID 集合与 gold 的内容重合识别 sheet，不单凭 sheet 名字，因而容纳一定的命名差别。但题面要求的五类结果、具体数值和输出路径仍是业务交付要求，不能由检查器宽松就反推用户允许省略。与 EnvFactoryv2 的 Contrast 相比，Office 的产物检查提供了一个清楚的借鉴对象，正确另类表示与错误汇总都应被具体挑战。需要另外保留的是文件可读性、提取范围和 Rule、Judge 各自覆盖什么，不能把一份工作簿压成一个不透明的总分。
+
+### legacy-willow 的旧 grader 只查记录存在，当前 GradeGen 要把业务断言绑定得更细
+
+同一份样本的 `grade_fcn` 保存了实际评分函数。下面摘录它的业务判断部分，省略前面的 host helpers。
+
+```python
+farm = final_state['WillowBendFarm']
+return verdict({'custody': (
+    bool(farm['chick_receipts']) and bool(farm['feed_receipts']), {}
+)})
+```
+
+输入是执行后的农场状态，条件是两类接收集合都非空，输出是唯一 subgoal `custody` 的 Boolean。按[运行时聚合](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/rewards/grade_runtime.py#L250-L279>)，没有违反约束、没有额外交付项且唯一 subgoal 通过时，reward 为 1。这是根据函数与聚合规则作出的判断；保存样本中的 `grade_score` 为 null，不是一条已测得 1 分的运行记录。
+
+这份 legacy grader 没有比较源单 ID、版本、鸡舍分配和数量，`grade_spec.binding` 也为空。即使某种额外记录或错误对象也让两个集合非空，这条业务判断本身仍不能分辨。因此它能真实展示「参考执行成功」与「评分器足够准确」是两回事，不能当成当前绑定质量的示范。
+
+当前 [GradeGen 的冻结绑定](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/gen/grade_gen/README.md#L10-L44>) 要保存期望行、比较字段、公开来源及允许变化，生成的 `observe()` 负责提取实际值，host 负责比较。将同一接收目标按这套机制表达时，应区分单据身份、版本、有效状态、实际接收内容与不应改动的旧记录。这里讲的是当前机制如何弥补该类粗检查，未把这些新绑定倒填进旧样本。
+
+[Contrast 与 Audit](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/gen/grade_gen/README.md#L87-L174>) 会执行近似错误解和合法变体，再让独立 Judge 给标签。对这类题，错误来源、缺一类接收记录、合法数量分配或受支持的作废重建，都是需要按公开权限选择的挑战方向。合法另解必须服从用户目标与工具业务规则，既不能照抄参考轨迹的偶然 ID 和布局，也不能只因为 grader 接受就宣称业务正确。它与另外四题的共同点，是评分标准都必须回到目标和可观察事实，而不能停在一个函数返回 true。
+
+## 四、借鉴证据组织，保留本项目的分工
+
+四题加上 legacy-willow 展示了不同的任务载体，模拟服务、结构化状态和文件工作区。值得借的是每个载体怎样让模型获得事实、让 reviewer 看见判定依据，而不是把它们改写成同一种评分公式。
+
+- **借鉴 Claw 的跨服务取证。** 补货题让任务错误、集成配置与库存事实互相解释。我们应保留公开读取路径和事件证据；它的全文报告 Judge 与工具次数惩罚不直接套进只评状态与工具轨迹的生成 grader。
+- **借鉴 AutomationBench 的业务规则放置。** 有效邮件、跨应用更正和阻止名单让一个短请求产生真实业务判断。保留我们对公共 basis、请求覆盖和 no-op 的检查，同时对照实际断言核查漏项，不能从短 query 或大量断言推断质量。
+- **借鉴 JobBench 的事实与推理一起评分。** 「金额对」与「正确说明哪个系统错、为何错」可以是不同要求。保留完整参考解和合法变体，不照搬 rubric 并集当整题可解证据，也不拿 Judge 自报全过代替 host 的比较语义。
+- **借鉴 Office 的交付物契约。** 路径、格式、明细和汇总都需要检查。保留 Rule 与语义 Judge 的分项结果，暂不把开放式文件语义塞进现有生成 grader；它和 host 的 requested answer facts 不是同一功能。
+- **保留 EnvFactoryv2 的可重放参考与资格身份。** 同时从旧 Willow 样本看见其边界，冻结一个粗 grader 只能防漂移，不能把粗判断变成精细业务判断。需要检验的是绑定覆盖、错收与错拒，难度和成本另列。
 
 ## 附录：固定来源与质量检查细目
 
