@@ -48,6 +48,7 @@ def _contract(request=CITY_REQUEST, env="CityNewsroom", rows=None):
         "levers": [{"lever": lever["lever"], "leak": ""} for lever in spec.levers],
         "clauses": [{"sentence": index, "kind": "obligation",
                      "assertions": {"finish": {"statuses": fields}}, "mandatory_fields": {}, "answer_fields": {},
+                     "reply_obligations": [],
                      "why": "The frozen assertion compares the requested record identities and final statuses",
                      "problem": "", "violation": ""}
                     for index, _ in enumerate(request_sentences(request), 1)],

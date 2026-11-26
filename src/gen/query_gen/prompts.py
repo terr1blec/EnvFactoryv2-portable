@@ -145,6 +145,19 @@ host checks only binding.answer_facts in the final reply.
   to [check_id, assertion_id, compared_field], or [] for a gap. Do not list only fields already
   bound. A mandatory path cannot be unbound in ANY check. A derived field needs its independent
   public derivation in why; it cannot merely rename missing evidence as success.
+- reply_obligations independently inventories EVERY requested closing-reply deliverable in this
+  sentence BEFORE inspecting answer_fields or answer_facts: [{"quote": "request span",
+  "coverage": "facts" | "unsupported"}]. Use [] only when no reply deliverable is requested
+  (an action alone needs no repeated facts). Quote this sentence using the existing quote convention.
+  facts means representable by existing typed answer_facts AND requires nonempty answer_fields
+  with complete host-checked coverage. Explanations, reasons, rationales, counts and any other
+  results not representable as identifiers/statuses/amounts/instants are unsupported: inventory
+  them explicitly, even if all state checks are ok. Never silently omit them or pretend an
+  explanation is a status. Mixed sentences may need both facts and unsupported entries.
+  unsupported always routes a blocking Design finding: name the unsupported delivery boundary
+  and redesign without losing the requested deliverable. Do not weaken state assertions or
+  remove a legitimate user request merely to pass Review. This inventory is a semantic judgment,
+  not a keyword test; the host cannot detect a mistakenly empty inventory.
 - answer_fields maps owning check IDs to {frozen_row_assertion_id: [field, ...]} for every
   identifier, status, amount or instant the sentence explicitly asks the user to be told now
   (a list, table, worksheet, figure or time to hand over); {} when it asks to be told nothing.
@@ -175,6 +188,7 @@ Inside <review>...</review>, return this JSON object with actual values, not typ
  "clauses": [{"sentence": int, "kind": "obligation" | "prohibition" | "context",
    "assertions": {"check_id": {"frozen_assertion_id": ["compared_field"]}},
    "mandatory_fields": {"Env.collection.field": ["check_id", "frozen_assertion_id", "compared_field"]},
+   "reply_obligations": [{"quote": str, "coverage": "facts" | "unsupported"}],
    "answer_fields": {"check_id": {"frozen_row_assertion_id": ["requested_field"]}},
    "why": str, "problem": str, "violation": str}]}
 List every check, lever and numbered request sentence exactly once, in order.
