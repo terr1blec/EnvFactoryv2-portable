@@ -32,6 +32,14 @@ EnvFactoryv2 把这一过程拆得更开。[EnvGen](<https://github.com/terr1ble
 
 EnvFactoryv2 的 Seed 主要把资料写进环境的结构化状态，模型通过公开工具读取；JobBench 则把主要信息直接放在文件工作区。两者都需要有冲突、缺失和干扰信息，差别是模型在哪里观察、用什么接口处理，以及交付物由谁保存。
 
+### WorkBuddy Office 的采购对账题把工作区与评分文件分开打包
+
+WorkBuddy Office 的 `procurement-reconcile-L3-015` 也处理文件，但发布单位是一个完整任务包。[官方 Office 归档](<https://huggingface.co/datasets/tencent/workbuddy-bench/blob/3e8ad839685c589d83a1dd60fe2d15eabb75f27a/wb-bench-office-v1.0.tar.gz>) 中，该题位于 `wb-bench-office-v1.0/tasks/procurement-reconcile-L3-015/`。同一目录下的 `instruction.md` 给目标，`environment/workspace.tar.gz` 给工作资料，`environment/Dockerfile` 定义运行环境，`tests/` 放评分端材料。下文引用的 Office 原件均来自这个固定归档。
+
+Dockerfile 以 `python:3.12-slim` 为基础，把 workspace 归档放进容器的 `/workspace`，安装 openpyxl、pandas 和 pytest，并创建 `/workspace/output`。业务输入是「采购订单.csv」与「入库记录.csv」，需要交付「对账报告.xlsx」。它不像 Claw 那样启动三个业务查询服务，而是让模型使用文件与程序处理能力完成表格任务。
+
+发布元数据将这题标成 `data-file-ops`、`easy`，`task.toml` 的 authors 列表为空。这些成品能说明部署与资料布局，不能证明 CSV、题面和 gold 分别由专家还是模型创作。与 EnvFactoryv2 相比，这里的 Dockerfile 管理文件任务的运行依赖；我们的 EnvGen 管理业务工具和状态约束，ScenGen、Seed 再形成一轮具体业务。两者的环境边界不同，不应把「有容器」当成与「有模拟业务状态机」相同的构造方式。
+
 ## 二、题面给目标，公开记录补足处理规则
 
 ### 发票题要求模型先找到当前有效政策，再决定写什么
@@ -75,6 +83,18 @@ T137 没有像发票题那样另藏一份需要发现的政策邮件。它把事
 
 这个区别也对应 EnvFactoryv2 的 `task_description` 与 `basis`。前者固定用户说了什么，后者解释环境资料怎样支撑判断。JobBench 的扫描件优先级应当归于前者，扫描件和客户表中的具体事实才是后者，二者不能混记成一条笼统的「有参考资料」。
 
+### Office 采购题把关联与容差直接写进题面，数据只负责给出待核对的值
+
+`procurement-reconcile-L3-015/instruction.md` 的中文请求可以短摘为：
+
+> 把「采购订单.csv」和「入库记录.csv」对账一下，输出一份 xlsx 文件……分 5 个 sheet：数量差异、金额差异、未入库订单、无对应订单入库、汇总。
+
+同一题面明确规定 `RECEIPT_NO` 的格式为「订单号-NN」，应取订单号部分关联 `ORDER_ID`；还列出 `SUPPLIER↔VENDOR_NAME`、`ORDER_QTY↔RECV_QTY` 等字段映射，金额按 0.01 元容差判断。已经识别为数量或金额差异的订单，不得重复计入未入库。最终路径也是显式指定的 `output/对账报告.xlsx`。
+
+因此，这道题没有一份稍后才能发现的 SOP。模型在接题时就知道关联规则、分类方式和容差，读取 CSV 后才得到各订单与入库的实际值。需要推导的是哪些记录属于哪类异常、类别是否重叠以及汇总怎样对应明细。不能把 gold 里写好的异常个数说成模型应该发现的额外业务规定。
+
+题目旁边的 `tests/gold/gold_answer.json` 保存预期计数和抽查对象，`tests/judge.yaml` 描述语义评分。这两份文件服务于 verifier，不是用户给模型的业务输入。在 EnvFactoryv2 中，同样要区分请求里已经固定的比较规则、工具可读的数据，以及评分绑定中的期望结果。若只是把更多答案字段塞进私有绑定，不会自动让 query 变得更有业务规则。
+
 ## 三、评分器把业务结果变成断言，但不等于重述整段题面
 
 ### 发票题用终态断言计分，合法调用顺序不必照抄一条参考轨迹
@@ -116,6 +136,16 @@ T137 的[实际 grader](<https://github.com/claw-eval/claw-eval/blob/5680b8b11ff
 [聚合规则](<https://github.com/Job-Bench/job-bench-eval/blob/660b33a86ed032559df0b2fdc1ad38cf7ceb83f3/README.md#L15-L27>) 先算每题所得权重除以总权重，再在任务之间等权平均。若这道题只通过第一项，题内分数就是 `round(10/92, 4) = 0.1087`，不是把 10 分直接并入全套题的总权重。另解也有明确空间，例如 ORD-202508-0008 的单价错误允许归为 Transposition 或 Typo；而要求的正确金额与出错系统仍须保留。
 
 与 EnvFactoryv2 相比，JobBench 这份公开成品给出了工作材料和评分事实链，但没有给出本题经 host 重放的完整参考调用轨迹。我们保留公开执行参考解，再让 Contrast 构造「金额对、来源错」等实际近似错误解，验证绑定是否区分它们；JobBench 则直接检查交付物是否同时讲对事实、推理和分类。可借鉴的是将这些要求写清楚，不能把论文中不同运行的 rubric 并集通过率，当成同一份交付物已经完整做对。
+
+### Office 采购题先检查工作簿，再按配置加入语义评分
+
+`procurement-reconcile-L3-015/tests/grading/eval_core.py` 读取产出的工作簿与 `tests/gold/gold_answer.json`。例如 `qty_mismatch_count_correct` 先收集被识别为数量差异 sheet 中的订单 ID，再比较其去重数量是否等于 gold 的 `qty_mismatch_count = 15`。输入是 sheet 的 ID 集合，判定条件是数量相等，输出是一个 Boolean。它没有在这一步重算每个数量差。
+
+同一个 evaluator 总共生成 21 项检查，包含四类 sheet 的存在、异常计数、指定 ID 抽查、部分正常记录不应误入差异表，以及汇总数字。`test_verify.py` 把每项变成 pytest 断言，`score_core.py` 再从评测结果计算通过比例。因此，若只缺这一项而另外 20 项都过，Rule 比例为 `round(20/21, 4) = 0.9524`。这是计分演算，不表示实际工作簿只错了一个业务字段。该文件里的 CLI 主函数另有 0.5 的退出码阈值，不能拿它替代 CompositeVerifier 的最终 reward 与全分判断。
+
+另一路是 `tests/judge.yaml` 的语义 rubric，例如问汇总是否说明类别分母、是否把重叠类别错误当成唯一异常数，以及金额与数量证据是否分开。若配置了 verifier 侧 Judge，本题合并权重为 Rule 0.85、Judge 0.15。若没有配置这一路，归档成员 `shared/verifier/scoring.py` 保留 Rule 分数。[Office 默认配置](<https://github.com/Tencent/workbuddy-bench/blob/625b2233093ae4f23e76be28c1f341d41cc70373/configs/bench/wb-bench-office-v1.0.yaml>) 正是不启用 Judge。因此报告分数时，要先说清用的是哪种评分契约。
+
+对合法另解，Rule 侧按 ID 集合与 gold 的内容重合识别 sheet，不单凭 sheet 名字，因而容纳一定的命名差别。但题面要求的五类结果、具体数值和输出路径仍是业务交付要求，不能由检查器宽松就反推用户允许省略。与 EnvFactoryv2 的 Contrast 相比，Office 的产物检查提供了一个清楚的借鉴对象，正确另类表示与错误汇总都应被具体挑战。需要另外保留的是文件可读性、提取范围和 Rule、Judge 各自覆盖什么，不能把一份工作簿压成一个不透明的总分。
 
 ## 附录：固定来源与质量检查细目
 
