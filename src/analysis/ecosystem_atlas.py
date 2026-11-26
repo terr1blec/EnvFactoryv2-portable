@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 PAGE = Path(__file__).with_name("templates") / "ecosystem_atlas.html"
 PLAN = "configs/gen/ecosystems_new.tsv"
+DEFAULT_LIBRARY = "verified"
 REMOTE = "/data/user/hxu827/Envfactory/ToolAgent"
 ACTIVE = {"RUNNING", "COMPLETING", "SUSPENDED", "SIGNALING"}
 WAITING = {"PENDING", "CONFIGURING", "REQUEUED", "RESIZING", "REQUEUE_HOLD"}
@@ -67,19 +68,39 @@ def latest_build(folder):
     return read_object(path) if path.exists() else {}
 
 
-def describe(name, spec, envs, build, job, warnings):
+def latest_grade(folder):
+    if not folder.is_dir():
+        return {}
+    grades = list(folder.glob("*/grade.json"))
+    latest = max(grades, key=lambda p: p.stat().st_mtime_ns, default=None)
+    return read_object(latest) if latest is not None else {}
+
+
+def describe(name, spec, envs, build, job, warnings, grade_report=None):
     members = list(spec.get("environments", {}))
     admitted = [member for member in members if member in envs]
     contracts = len(spec.get("handoffs", []))
     receipt = spec.get("handoff_validation") or {}
     hashes = receipt.get("source_hashes") or {}
-    verified = bool(contracts and receipt.get("passed") is True and receipt.get("contract_hash")
-                    and set(hashes) == set(members)
-                    and all(hashes[m] and hashes[m] == envs.get(m, {}).get("code_sha256") for m in members)
-                    and (not build.get("contract_hash") or build["contract_hash"] == receipt["contract_hash"]))
+    handoff_verified = bool(
+        contracts and receipt.get("passed") is True and receipt.get("contract_hash")
+        and set(hashes) == set(members)
+        and all(hashes[m] and hashes[m] == envs.get(m, {}).get("code_sha256") for m in members)
+        and (not build.get("contract_hash") or build["contract_hash"] == receipt["contract_hash"])
+    )
+    wg = spec.get("workflow_grade") or {}
+    wg_hashes = wg.get("source_hashes") or {}
+    wg_verified = bool(
+        members and wg.get("passed") is True and wg.get("contract_hash")
+        and set(wg_hashes) == set(members)
+        and all(wg_hashes[m] and wg_hashes[m] == envs.get(m, {}).get("code_sha256") for m in members)
+    )
+    verified = wg_verified or handoff_verified
     full = bool(members and len(admitted) == len(members))
-    finished = full and (verified if contracts else "handoff_checks" in build and not build.get("error"))
+    finished = full and (verified if (contracts or wg) else "handoff_checks" in build and not build.get("error"))
     slurm = job[1] if job else ""
+    state_detail = ""
+    grade_state = None
     if slurm in WAITING:
         state = "queued"
     elif slurm in ACTIVE:
@@ -88,12 +109,25 @@ def describe(name, spec, envs, build, job, warnings):
         state = "failed"
     elif build.get("error"):
         state = "failed"
+    elif wg_verified and full:
+        state = "complete"
+        state_detail = "graded"
+        grade_state = "PASSED"
     elif finished:
         state = "complete"
     elif members or build or slurm == "COMPLETED":
         state = "partial"
     else:
         state = "unknown" if warnings else "planned"
+    if not wg_verified and full and grade_report:
+        gstatus = grade_report.get("status")
+        if gstatus == "passed":
+            verified = True
+            state, state_detail, grade_state = "complete", "graded", "PASSED"
+        elif gstatus == "failed":
+            state, state_detail, grade_state = "failed", "grade_failed", "FAILED"
+        elif gstatus == "incomplete":
+            state, state_detail, grade_state = "partial", "grade_incomplete", "INCOMPLETE"
     audit = build.get("handoff_audit") or {}
     handoff_failed = bool(
         state == "failed" and not verified and contracts and full
@@ -101,9 +135,15 @@ def describe(name, spec, envs, build, job, warnings):
         and audit.get("contract_hash") and audit["contract_hash"] == build.get("contract_hash")
         and audit.get("source_hashes") == {member: envs[member].get("code_sha256") for member in members}
     )
-    return dict(name=name, state=state, members=members, admitted=admitted, contracts=contracts,
-                verified=verified, handoff_failed=handoff_failed,
-                slurm=slurm, error=str(build.get("error") or "")[:250] if state == "failed" else "")
+    row = dict(name=name, state=state, members=members, admitted=admitted, contracts=contracts,
+               verified=verified, handoff_failed=handoff_failed,
+               slurm=slurm, error=str(build.get("error") or "")[:250] if state == "failed" else "",
+               description=str(spec.get("description") or ""))
+    if state_detail:
+        row["state_detail"] = state_detail
+    if grade_state:
+        row["grade_state"] = grade_state
+    return row
 
 
 def add_delivery_progress(row, direct, worker, audit, root, spec, environments):
@@ -194,28 +234,35 @@ def process_stopped(pid):
         return False
 
 
-def snapshot(root):
-    plan = root / PLAN
-    with plan.open(encoding="utf-8", newline="") as stream:
-        rows = csv.reader(stream, delimiter="\t")
-        if next(rows, None) != ["name", "description"]:
-            raise ValueError("Expected name and description in the batch plan")
-        names = []
-        for name, description in rows:
-            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name) or not description.strip() or name in names:
-                raise ValueError(f"Invalid batch plan row {len(names) + 2}")
-            names.append(name)
-    ecosystems = read_object(root / "configs/ecosystem_config_new.json")
-    environments = read_object(root / "configs/environment_config_new.json")
-    audit_path = root / "envs_new/logs/direct/quality.json"
+def snapshot(root, library=DEFAULT_LIBRARY):
+    env_dir = root / f"envs_{library}"
+    ecosystems = read_object(root / f"configs/ecosystem_config_{library}.json")
+    environments = read_object(root / f"configs/environment_config_{library}.json")
+    audit_path = env_dir / "logs/direct/quality.json"
     audit = read_object(audit_path) if audit_path.exists() else {}
-    status_path = root / "envs_new/logs/direct/status.json"
+    status_path = env_dir / "logs/direct/status.json"
     direct = read_object(status_path) if status_path.exists() else None
+    plan = root / PLAN
+    if library == "new" and plan.is_file():
+        with plan.open(encoding="utf-8", newline="") as stream:
+            rows_in = csv.reader(stream, delimiter="\t")
+            if next(rows_in, None) != ["name", "description"]:
+                raise ValueError("Expected name and description in the batch plan")
+            names = []
+            for name, description in rows_in:
+                if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name) or not description.strip() or name in names:
+                    raise ValueError(f"Invalid batch plan row {len(names) + 2}")
+                names.append(name)
+    else:
+        names = sorted(ecosystems.keys())
     paused = bool(direct and not direct.get("finished") and direct["host"] == socket.gethostname()
                   and process_stopped(direct["pid"]))
     if direct is None:
-        since = datetime.fromtimestamp(plan.stat().st_mtime).strftime("%Y-%m-%d")
-        jobs, warnings = array_jobs(root, since)
+        if library == "new" and plan.is_file():
+            since = datetime.fromtimestamp(plan.stat().st_mtime).strftime("%Y-%m-%d")
+            jobs, warnings = array_jobs(root, since)
+        else:
+            jobs, warnings = {}, []
     else:
         if list(direct.get("rows", {})) != names:
             raise ValueError("Direct scheduler and plan do not match")
@@ -223,13 +270,15 @@ def snapshot(root):
         warnings = ["直接调度心跳"] if age > 90 and not direct.get("finished") and not paused else []
     rows = []
     for index, name in enumerate(names, 1):
-        build = latest_build(root / "envs_new/reports/ecosystem" / name)
+        eco_report_dir = env_dir / "reports/ecosystem" / name
+        build = latest_build(eco_report_dir)
+        grade_report = latest_grade(eco_report_dir)
         if direct is not None:
             worker = direct["rows"][name]
             status = worker["state"]
             uncertain = status in ACTIVE | WAITING and (warnings or direct.get("finished"))
             job = None if uncertain else (worker.get("pid"), status)
-            row = describe(name, ecosystems.get(name, {}), environments, build, job, warnings)
+            row = describe(name, ecosystems.get(name, {}), environments, build, job, warnings, grade_report)
             if uncertain:
                 row["state"] = "unknown"
             row.update(job="" if status in WAITING else str(worker.get("pid") or ""), slurm="", worker=status,
@@ -244,20 +293,22 @@ def snapshot(root):
             add_delivery_progress(row, direct, worker, audit, root, ecosystems.get(name, {}), environments)
         else:
             job = jobs.get(index)
-            row = describe(name, ecosystems.get(name, {}), environments, build, job, warnings)
+            row = describe(name, ecosystems.get(name, {}), environments, build, job, warnings, grade_report)
             row["job"] = f"{job[0]}_{index}" if job else ""
         if name in audit.get("ecosystems", {}):
             row["quality"] = dict(audit["ecosystems"][name], checked=audit["checked"])
         rows.append(row)
+    mode = "direct" if direct else ("verified" if library == "verified" else "library")
     return dict(host=direct["host"] if direct else socket.gethostname(),
-                mode="direct" if direct else "slurm", limit=direct["limit"] if direct else None,
+                library=f"envs_{library}",
+                mode=mode, limit=direct["limit"] if direct else None,
                 paused=paused, observed=datetime.now(timezone.utc).isoformat(),
                 warnings=warnings, rows=rows)
 
 
 class Progress:
-    def __init__(self, root, host):
-        self.root, self.host = root, host
+    def __init__(self, root, host, library=DEFAULT_LIBRARY):
+        self.root, self.host, self.library = root, host, library
         self.lock = threading.Lock()
         self.value, self.time = None, 0
 
@@ -266,13 +317,13 @@ class Progress:
             if self.value is None or time.monotonic() - self.time >= 10:
                 try:
                     if self.host:
-                        command = f"cd {REMOTE} && python3 src/analysis/ecosystem_atlas.py --snapshot"
+                        command = f"cd {REMOTE} && python3 src/analysis/ecosystem_atlas.py --snapshot --library {self.library}"
                         response = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6",
                                                    "-o", "ControlPersist=60", self.host, command],
                                                   capture_output=True, timeout=23, check=True)
                         self.value = json.loads(response.stdout)
                     else:
-                        self.value = snapshot(self.root)
+                        self.value = snapshot(self.root, self.library)
                 except (OSError, subprocess.SubprocessError, ValueError):
                     if self.value is None:
                         raise
@@ -316,13 +367,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ssh", help="Read the HPC4 checkout via this SSH alias")
     parser.add_argument("--root", type=Path, default=ROOT, help="Local EcoGen checkout or fixture")
+    parser.add_argument("--library", default=DEFAULT_LIBRARY, help="Library suffix (default: verified -> envs_verified)")
     parser.add_argument("--snapshot", action="store_true", help="Print a single local snapshot")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     if args.snapshot:
-        print(json.dumps(snapshot(args.root.resolve()), ensure_ascii=False))
+        print(json.dumps(snapshot(args.root.resolve(), args.library), ensure_ascii=False))
         return
-    handler = partial(Handler, progress=Progress(args.root.resolve(), args.ssh))
+    handler = partial(Handler, progress=Progress(args.root.resolve(), args.ssh, args.library))
     with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
         print(f"http://127.0.0.1:{server.server_port}/", flush=True)
         server.serve_forever()
