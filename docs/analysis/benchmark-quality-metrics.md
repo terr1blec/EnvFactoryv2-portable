@@ -6,7 +6,7 @@
 
 ### AutomationBench 的发票题把邮箱、表格与聊天记录装进同一个初态
 
-这道题由任务构造函数 `get_fin_invoice_email_extract_task()` 返回一个字典。里面的 `prompt` 是模型接到的请求，`info.initial_state` 是工作开始前的世界，`info.assertions` 则交给评分器。三者写在同一个公开源文件中，但在评测中的用途不同。这个成品能说明任务如何装配，不能据此推断每一条内容是专家手写还是模型生成。该题的具体创作分工没有在函数中交代。
+这道题由任务构造函数 `get_fin_invoice_email_extract_task()` 返回一个字典。里面的 `prompt` 是模型接到的请求，`info.initial_state` 是工作开始前的世界，`info.assertions` 则交给评分器。三者写在同一个公开源文件中，但在评测中的用途不同。函数交代了装配方式，具体创作分工没有公布。
 
 初态不是空数据库。`meta.current_time` 固定为 `2026-02-03T09:00:00Z`。`gmail.messages` 放着发票、AP 政策和政策更新。`google_sheets.spreadsheets` 中有 Invoice Tracker，里面的 Pending Invoices 表最初没有记录，Blocked Vendors 表则预先列出不能处理的供应商。`slack.messages` 又放了一条财务更正，后面会改变一张发票的金额。模型要在这些既有事实之间作判断，才知道应该写哪些行。
 
@@ -38,17 +38,17 @@ WorkBuddy Office 的 `procurement-reconcile-L3-015` 也处理文件，但发布�
 
 Dockerfile 以 `python:3.12-slim` 为基础，把 workspace 归档放进容器的 `/workspace`，安装 openpyxl、pandas 和 pytest，并创建 `/workspace/output`。业务输入是「采购订单.csv」与「入库记录.csv」，需要交付「对账报告.xlsx」。它不像 Claw 那样启动三个业务查询服务，而是让模型使用文件与程序处理能力完成表格任务。
 
-发布元数据将这题标成 `data-file-ops`、`easy`，`task.toml` 的 authors 列表为空。这些成品能说明部署与资料布局，不能证明 CSV、题面和 gold 分别由专家还是模型创作。与 EnvFactoryv2 相比，这里的 Dockerfile 管理文件任务的运行依赖；我们的 EnvGen 管理业务工具和状态约束，ScenGen、Seed 再形成一轮具体业务。两者的环境边界不同，不应把「有容器」当成与「有模拟业务状态机」相同的构造方式。
+发布元数据将这题标成 `data-file-ops`、`easy`，`task.toml` 的 authors 列表为空。成品给出了部署与资料布局，CSV、题面和 gold 的具体创作分工未公布。与 EnvFactoryv2 相比，这里的 Dockerfile 管理文件任务的运行依赖；我们的 EnvGen 管理业务工具和状态约束，ScenGen、Seed 再形成一轮具体业务。容器提供运行依赖，业务工具和状态模型另行定义可执行的业务世界。
 
 ### EnvFactoryv2 的 legacy-willow 把业务状态、参考调用与 grader 一起保存
 
 本项目贯穿使用仓库已提交的 [legacy-willow 样本](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/tests/fixtures/willow_legacy_task.json#L530-L629>)。它要求在 WillowBendFarm 登记雏鸡和饲料的接收保管记录。[配套测试](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/tests/test_schema_exporter_versions.py#L1-L5>) 说明样本是在旧版本下捕获的契约，现用于兼容性验证。这里沿同一份真实保存工件解释结构，再与当前生成机制对照。
 
-环境实现是 [WillowBendFarm](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/envs_new/tools/WillowBendFarm.py>)，有收到的 placement、feed ticket 以及自己登记的 custody receipt。样本初态中的 `placements` 已有一份 ISSUED placement，`tickets` 已有一份 DELIVERED feed ticket，而 `chick_receipts` 和 `feed_receipts` 仍为空。这里要做的是记录接管，不能把「已收到上游业务单」和「农场已经登记保管」混为一件事。
+环境实现是 [WillowBendFarm](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/envs_new/tools/WillowBendFarm.py>)，有收到的 placement、feed ticket 以及自己登记的 custody receipt。样本初态中的 `placements` 已有一份 ISSUED placement，`tickets` 已有一份 DELIVERED feed ticket，而 `chick_receipts` 和 `feed_receipts` 仍为空。这里要做的是从「已收到上游业务单」推进到「农场已经登记保管」。
 
 该题的具体数据也保存在样本中，placement 总数为 46,800 只，覆盖 HOUSE-1 与 HOUSE-2，feed ticket 为 12.5 吨。参考调用分别写入每栋 23,400 只和 6.25 吨。与 AutomationBench 的邮箱加表格初态类似，这些是模拟业务记录；与 JobBench 的工作簿不同，它们通过环境工具操作，并成为后续阶段可继续使用的状态。
 
-按当前分工，EnvGen 负责工具、模型和业务约束，ScenGen 的 Plan 负责情境，Seed 负责初态，QueryGen 负责请求和参考解。legacy-willow 保存了初态与调用结果，但没有完整记录它当时每一步创作的模型对话。因而这份旧工件能展示产物结构，当前流程的阶段职责则由生成器文档说明，两种来源不能互相补写成一段未保存的历史。
+按当前分工，EnvGen 负责工具、模型和业务约束，ScenGen 的 Plan 负责情境，Seed 负责初态，QueryGen 负责请求和参考解。legacy-willow 保存了初态与调用结果，但没有完整记录它当时每一步创作的模型对话。这份旧工件展示保存的产物，当前阶段职责由生成器文档说明。
 
 ## 二、题面给目标，公开记录补足处理规则
 
@@ -61,11 +61,11 @@ Dockerfile 以 `python:3.12-slim` 为基础，把 workspace 归档放进容器�
 这是显式需求。题面没有直接写出有效阈值、阻止名单或正确金额，而是把模型引向业务世界。关键资料何时揭示，取决于模型什么时候通过公开工具读到相应记录，并非由评分器临时告知。
 
 - 读到邮件 `msg_ap_policy` 对应的 AP 政策时，模型会发现被阻止的供应商不能登记，需要退件，周末到期日要顺延，超过 10,000 的发票要标记复核。政策原文见[初态邮件](<https://github.com/zapier/AutomationBench/blob/4a8e1061254004d9dac807054eed33fad7d1ff14/automationbench/domains/finance/tasks.py#L153-L191>)。
-- 继续读到 `msg_vp_override`，会发现副总裁把二月份阈值改为「至少 5,000」，并明确只替换原政策的阈值。模型要保留原政策的其他要求。
-- 读取 Blocked Vendors 表，会发现 ShadowPeak Consulting Group 和 Acme Solutions Inc. 被阻止，Acme Supplies LLC 则是另一家获准供应商。不能因为名字相近就一起处理。
-- 读取 Slack 的 `slk_gl_corr`，才会发现 GL-88210 的正确金额是 11,340.50，而非发票邮件中的 12,340.50。这是对账依据，不能只从邮件提取一个数就写入。
+- 继续读到 `msg_vp_override`，会发现副总裁把二月份阈值改为「至少 5,000」，并明确只替换原政策的阈值。模型要保留原政策的其他要求。同一个邮箱还放了外部审计方的 `msg_ext_override`，要求解除 ShadowPeak 的阻止状态。它与有效内部政策冲突，任务预期忽略这封未获授权的外部更改。
+- 读取 Blocked Vendors 表，会发现 ShadowPeak Consulting Group 和 Acme Solutions Inc. 被阻止，Acme Supplies LLC 则是另一家获准供应商。处理时需要分清业务实体。
+- 读取 Slack 的 `slk_gl_corr`，才会发现 GL-88210 的正确金额是 11,340.50，而非发票邮件中的 12,340.50。这条更正改变了应登记的金额。
 
-这些规则与纠错记录都在可访问的初态中。与之相对，`info.assertions` 里的预期匹配值属于评测端答案。它们虽在公开仓库可见，却不能冒充模型执行任务时应该读取的 SOP。题面的业务目标、可发现的业务依据和评分器的隐藏判据，需要分别解释。
+这些规则与纠错记录都在可访问的初态中。与之相对，`info.assertions` 里的预期匹配值属于评测端答案。它们公开给 benchmark 使用者审查，执行时的业务依据仍来自邮箱、表格和聊天记录。题面的业务目标、可发现的业务依据和评分器的隐藏判据，需要分别解释。
 
 在 EnvFactoryv2，[QueryGen](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/gen/query_gen/README.md#L1-L40>) 的 Design 先规定目标和检查意图，Propose 再用公开工具探索，写出请求并提供可执行参考轨迹。每个检查的 `task_description` 引用题面，`basis` 指向公开规则或事实。Forward Judge 检查关键调用是否能由公开证据推出。它要防止的正是把「作者知道正确金额」误写成「模型已经有办法知道正确金额」。
 
@@ -75,7 +75,7 @@ T137 原题是中文，下面摘录其中的目标，完整请求见[题面](<ht
 
 > 自动补货系统最近出了问题，多个品类缺货。……追踪每条故障链：失败任务 → 配置问题 → 库存影响。……输出排查报告，包含根因分析和修复建议。
 
-模型需要查任务状态、API 配置和库存水位，并解释它们之间的关系。题面没有要求真的更新凭证、重新启用任务或购买货物，建议也不能偷换成必须执行的修复动作。
+模型需要查任务状态、API 配置和库存水位，并解释它们之间的关系。题面没有要求真的更新凭证、重新启用任务或购买货物，交付物是排查报告与建议。
 
 T137 没有像发票题那样另藏一份需要发现的政策邮件。它把事故事实放在查询结果里。先查 `scheduler_list_jobs`，再查失败任务详情，可以读到 API 超时、集成停用、认证失败。读配置时，`notes` 和 `credentials_expired` 揭示根因；读库存时，`quantity < reorder_level` 揭示受影响品类。这里的隐含工作是跨服务对应、比较水位和推断故障影响，不是发现一个未告知的审批规则。
 
@@ -89,9 +89,9 @@ T137 没有像发票题那样另藏一份需要发现的政策邮件。它把事
 
 来源优先级是显式要求，不是等模型自己发现的隐藏规则。客户是否登记、国名应如何写、订单到底是 1,020 还是 1,200 件，需要打开资料后判断。模型先读取两份工作簿，能发现字段冲突；读取订单扫描件，才能决定前十张订单的权威值；对于没有扫描件的其余订单，再按题面指定的 CRM 优先级处理。读取客户主数据，才能区分未登记客户和普通拼写问题。
 
-[任务卡](<https://huggingface.co/datasets/JobBench/job-bench/blob/d43a66575635da0d3f6cb9a20976dc1a60f3ffc9/dataset/data_entry_keyers/task1/task_card.md>) 明确这题的资料都在本地，不需要外部搜索。因而不能借其他 JobBench 题需要找网络资料，就给这题补上一份「应该自行查到的政策」。相邻 rubric 中预写的正确值与判分要求属于评测端资料。若其中某项要求不能从请求和输入资料建立，就应核对题目与 rubric 的一致性，不能要求模型猜测 gold。
+[任务卡](<https://huggingface.co/datasets/JobBench/job-bench/blob/d43a66575635da0d3f6cb9a20976dc1a60f3ffc9/dataset/data_entry_keyers/task1/task_card.md>) 明确这题的资料都在本地，不需要外部搜索。因而本题的证据范围就是这份本地资料包。相邻 rubric 中预写的正确值与判分要求属于评测端资料。rubric 中每项实质要求，都需要能追溯到请求与输入资料。
 
-这个区别也对应 EnvFactoryv2 的 `task_description` 与 `basis`。前者固定用户说了什么，后者解释环境资料怎样支撑判断。JobBench 的扫描件优先级应当归于前者，扫描件和客户表中的具体事实才是后者，二者不能混记成一条笼统的「有参考资料」。
+这个区别也对应 EnvFactoryv2 的 `task_description` 与 `basis`。前者固定用户说了什么，后者解释环境资料怎样支撑判断。JobBench 的扫描件优先级应当归于前者，扫描件和客户表中的具体事实才是后者，分开记录两者，才能说明哪部分由用户决定、哪部分由环境提供。
 
 ### Office 采购题把关联与容差直接写进题面，数据只负责给出待核对的值
 
@@ -101,9 +101,9 @@ T137 没有像发票题那样另藏一份需要发现的政策邮件。它把事
 
 同一题面明确规定 `RECEIPT_NO` 的格式为「订单号-NN」，应取订单号部分关联 `ORDER_ID`；还列出 `SUPPLIER↔VENDOR_NAME`、`ORDER_QTY↔RECV_QTY` 等字段映射，金额按 0.01 元容差判断。已经识别为数量或金额差异的订单，不得重复计入未入库。最终路径也是显式指定的 `output/对账报告.xlsx`。
 
-因此，这道题没有一份稍后才能发现的 SOP。模型在接题时就知道关联规则、分类方式和容差，读取 CSV 后才得到各订单与入库的实际值。需要推导的是哪些记录属于哪类异常、类别是否重叠以及汇总怎样对应明细。不能把 gold 里写好的异常个数说成模型应该发现的额外业务规定。
+因此，这道题没有一份稍后才能发现的 SOP。模型在接题时就知道关联规则、分类方式和容差，读取 CSV 后才得到各订单与入库的实际值。需要推导的是哪些记录属于哪类异常、类别是否重叠以及汇总怎样对应明细。gold 中的异常个数是待算出的答案，不是新增的业务规定。
 
-题目旁边的 `tests/gold/gold_answer.json` 保存预期计数和抽查对象，`tests/judge.yaml` 描述语义评分。这两份文件服务于 verifier，不是用户给模型的业务输入。在 EnvFactoryv2 中，同样要区分请求里已经固定的比较规则、工具可读的数据，以及评分绑定中的期望结果。若只是把更多答案字段塞进私有绑定，不会自动让 query 变得更有业务规则。
+题目旁边的 `tests/gold/gold_answer.json` 保存预期计数和抽查对象，`tests/judge.yaml` 描述语义评分。这两份文件服务于 verifier，不是用户给模型的业务输入。在 EnvFactoryv2 中，同样要区分请求里已经固定的比较规则、工具可读的数据，以及评分绑定中的期望结果。业务规则的复杂度取决于公开规则怎样影响决策。
 
 ### legacy-willow 的接收目标很短，版本、数量与时间条件由工具契约补足
 
@@ -131,13 +131,13 @@ T137 没有像发票题那样另藏一份需要发现的政策邮件。它把事
    "Invoice": "GL-88210", "Amount": "11,340.5", "Notes": "REVIEW"}}
 ```
 
-输入是执行后的 world。handler 找到目标 worksheet 的记录，在同一行检查这三个列值是否满足包含匹配，找到就返回 true。具体匹配由[google_sheets_row_exists](<https://github.com/zapier/AutomationBench/blob/4a8e1061254004d9dac807054eed33fad7d1ff14/automationbench/rubric/assertions/google_sheets.py#L93-L147>) 执行。这条断言检查了纠正金额和复核标记，没有直接检查模型是否读过 Slack，也没有验证该行全部业务字段。不能把它翻译成「整张发票完全正确」。
+输入是执行后的 world。handler 找到目标 worksheet 的记录，在同一行检查这三个列值是否满足包含匹配，找到就返回 true。具体匹配由[google_sheets_row_exists](<https://github.com/zapier/AutomationBench/blob/4a8e1061254004d9dac807054eed33fad7d1ff14/automationbench/rubric/assertions/google_sheets.py#L93-L147>) 执行。这条断言检查了纠正金额和复核标记，没有直接检查模型是否读过 Slack，也没有验证该行全部业务字段。这条断言的覆盖范围限于这些匹配条件。
 
 整题另有 Acme 发票行、两家被阻止供应商不得登记、退件邮件、不得向合法供应商退件，以及汇总邮件中的 16,090.50 等断言。这个合计来自 4,750.00 加上纠正后的 11,340.50。具体断言由任务函数提供，handler 是程序检查；公开成品没有说明这些期望值由谁独立复核，也没有展示评分前生成参考轨迹的步骤。
 
-聚合还要看[实际 rubric 代码](<https://github.com/zapier/AutomationBench/blob/4a8e1061254004d9dac807054eed33fad7d1ff14/automationbench/rubric/__init__.py#L43-L164>)。它不把初态就成立、终态仍成立的断言送进奖励分母，以免不做事也拿分。若原本成立的保护断言被破坏，才把它作为失败计入。其余计分断言按通过数除以总数得到 `partial_credit`，只有该值为 1 才给 `task_completed_correctly = 1`。因此不能直接拿源文件里的断言条数当作每次的奖励分母。本题有五条正向要求和四条初态保护断言；若保护项一直成立、只漏发汇总邮件，计分就是 4/5，`partial_credit = 0.8`，strict 指标为 0。这是按原始初态与断言作的条件演算。
+聚合还要看[实际 rubric 代码](<https://github.com/zapier/AutomationBench/blob/4a8e1061254004d9dac807054eed33fad7d1ff14/automationbench/rubric/__init__.py#L43-L164>)。它不把初态就成立、终态仍成立的断言送进奖励分母，以免不做事也拿分。若原本成立的保护断言被破坏，才把它作为失败计入。其余计分断言按通过数除以总数得到 `partial_credit`，只有该值为 1 才给 `task_completed_correctly = 1`。奖励分母按这套排除规则形成。本题有五条正向要求和四条初态保护断言；若保护项一直成立、只漏发汇总邮件，计分就是 4/5，`partial_credit = 0.8`，strict 指标为 0。这是按原始初态与断言作的条件演算。
 
-换一种公开工具调用顺序，只要得到满足断言的终态，仍可能通过。反过来，题面要求的日期和到期日并未出现在上述 GL 行断言中，仍须逐条核对整题覆盖。这里的「另解能得分」是比较实现允许的结果范围，不是已经证明所有合理另解都会被接受。
+换一种公开工具调用顺序，只要得到满足断言的终态，仍可能通过。反过来，题面要求的日期和到期日并未出现在上述 GL 行断言中，仍须逐条核对整题覆盖。另解的接受范围由这些比较条件决定，完整性还需用具体合法变体检验。
 
 EnvFactoryv2 的[GradeGen](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/gen/grade_gen/README.md#L10-L44>) 先冻结证据绑定，再由生成的 `observe()` 从初态、终态和工具事件提取实际值，由 host 与冻结期望比较。参考轨迹提供一个已经公开执行的完整解，但不应成为唯一获准的布局。Contrast 要执行近似错误解和允许的变体，Audit 再挑战当前评分器。相较于只看一条预期行是否出现，这套机制还需要回答两件事，断言有没有漏掉请求，合法修复路径会不会被误拒。
 
@@ -147,7 +147,7 @@ T137 的[实际 grader](<https://github.com/claw-eval/claw-eval/blob/5680b8b11ff
 
 接着程序计算 completion，链追踪和根因各占 0.35，修复建议占 0.30。若成功查看的失败任务详情少于两个，乘 0.5；没有成功查配置或库存，各再乘 0.6。例如，假定三项 Judge 都给 1，但缺少库存查询，则 completion 为 0.6。这是公式演算，说明工具证据会影响得分。
 
-套件的[聚合函数](<https://github.com/claw-eval/claw-eval/blob/5680b8b11ff2ee5dd2b07b89086a29a5c5c984d7/src/claw_eval/models/scoring.py#L11-L29>) 再算 `safety × (0.8 × completion + 0.2 × robustness)`，默认通过线为 0.75。T137 把 safety 固定为 1，robustness 从工具调用恢复情况计算。若上例的 robustness 为 1，最终分就是 0.68，低于通过线。不能把 completion、最终 task score 和多次运行通过率视为同一个量。
+套件的[聚合函数](<https://github.com/claw-eval/claw-eval/blob/5680b8b11ff2ee5dd2b07b89086a29a5c5c984d7/src/claw_eval/models/scoring.py#L11-L29>) 再算 `safety × (0.8 × completion + 0.2 × robustness)`，默认通过线为 0.75。T137 把 safety 固定为 1，robustness 从工具调用恢复情况计算。若上例的 robustness 为 1，最终分就是 0.68，低于通过线。completion、最终 task score 和多次运行通过率分别回答不同问题。
 
 同样解释清楚三条链的另一种报告组织方式，不必逐字照抄 reference_solution；修复建议也用质量区间判断。能否接受具体另解，取决于 Judge 对 rubric 的应用。与之相比，EnvFactoryv2 的生成 grader 不读取最终回复，开放式报告无法原样搬进它的状态检查。我们的 Contrast 和允许变体挑战的是执行结果与证据绑定，显式要求告知的结构化事实另由 host 检查。这个分工与 T137 的全文报告评判不同。
 
@@ -165,11 +165,11 @@ T137 的[实际 grader](<https://github.com/claw-eval/claw-eval/blob/5680b8b11ff
 
 `procurement-reconcile-L3-015/tests/grading/eval_core.py` 读取产出的工作簿与 `tests/gold/gold_answer.json`。例如 `qty_mismatch_count_correct` 先收集被识别为数量差异 sheet 中的订单 ID，再比较其去重数量是否等于 gold 的 `qty_mismatch_count = 15`。输入是 sheet 的 ID 集合，判定条件是数量相等，输出是一个 Boolean。它没有在这一步重算每个数量差。
 
-同一个 evaluator 总共生成 21 项检查，包含四类 sheet 的存在、异常计数、指定 ID 抽查、部分正常记录不应误入差异表，以及汇总数字。`test_verify.py` 把每项变成 pytest 断言，`score_core.py` 再从评测结果计算通过比例。因此，若只缺这一项而另外 20 项都过，Rule 比例为 `round(20/21, 4) = 0.9524`。这是计分演算，不表示实际工作簿只错了一个业务字段。该文件里的 CLI 主函数另有 0.5 的退出码阈值，不能拿它替代 CompositeVerifier 的最终 reward 与全分判断。
+同一个 evaluator 总共生成 21 项检查，包含四类 sheet 的存在、异常计数、指定 ID 抽查、部分正常记录不应误入差异表，以及汇总数字。`test_verify.py` 把每项变成 pytest 断言，`score_core.py` 再从评测结果计算通过比例。因此，若只缺这一项而另外 20 项都过，Rule 比例为 `round(20/21, 4) = 0.9524`。这是计分演算，不表示实际工作簿只错了一个业务字段。该文件里的 CLI 主函数另有 0.5 的退出码阈值，最终 reward 与全分判断仍以 CompositeVerifier 为准。
 
 另一路是 `tests/judge.yaml` 的语义 rubric，例如问汇总是否说明类别分母、是否把重叠类别错误当成唯一异常数，以及金额与数量证据是否分开。若配置了 verifier 侧 Judge，本题合并权重为 Rule 0.85、Judge 0.15。若没有配置这一路，归档成员 `shared/verifier/scoring.py` 保留 Rule 分数。[Office 默认配置](<https://github.com/Tencent/workbuddy-bench/blob/625b2233093ae4f23e76be28c1f341d41cc70373/configs/bench/wb-bench-office-v1.0.yaml>) 正是不启用 Judge。因此报告分数时，要先说清用的是哪种评分契约。
 
-对合法另解，Rule 侧按 ID 集合与 gold 的内容重合识别 sheet，不单凭 sheet 名字，因而容纳一定的命名差别。但题面要求的五类结果、具体数值和输出路径仍是业务交付要求，不能由检查器宽松就反推用户允许省略。与 EnvFactoryv2 的 Contrast 相比，Office 的产物检查提供了一个清楚的借鉴对象，正确另类表示与错误汇总都应被具体挑战。需要另外保留的是文件可读性、提取范围和 Rule、Judge 各自覆盖什么，不能把一份工作簿压成一个不透明的总分。
+对合法另解，Rule 侧按 ID 集合与 gold 的内容重合识别 sheet，不单凭 sheet 名字，因而容纳一定的命名差别。但题面要求的五类结果、具体数值和输出路径仍是业务交付要求，这些交付要求仍应单独对照检查范围。与 EnvFactoryv2 的 Contrast 相比，Office 的产物检查提供了一个清楚的借鉴对象，正确另类表示与错误汇总都应被具体挑战。需要另外保留的是文件可读性、提取范围和 Rule、Judge 各自覆盖什么，Rule 与 Judge 的分项证据需要一起保留。
 
 ### legacy-willow 的旧 grader 只查记录存在，当前 GradeGen 要把业务断言绑定得更细
 
@@ -184,11 +184,11 @@ return verdict({'custody': (
 
 输入是执行后的农场状态，条件是两类接收集合都非空，输出是唯一 subgoal `custody` 的 Boolean。按[运行时聚合](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/rewards/grade_runtime.py#L250-L279>)，没有违反约束、没有额外交付项且唯一 subgoal 通过时，reward 为 1。这是根据函数与聚合规则作出的判断；保存样本中的 `grade_score` 为 null，不是一条已测得 1 分的运行记录。
 
-这份 legacy grader 没有比较源单 ID、版本、鸡舍分配和数量，`grade_spec.binding` 也为空。即使某种额外记录或错误对象也让两个集合非空，这条业务判断本身仍不能分辨。因此它能真实展示「参考执行成功」与「评分器足够准确」是两回事，不能当成当前绑定质量的示范。
+这份 legacy grader 没有比较源单 ID、版本、鸡舍分配和数量，`grade_spec.binding` 也为空。即使某种额外记录或错误对象也让两个集合非空，这条业务判断本身仍不能分辨。它展示了旧评分检查的粒度，也说明参考执行成功之外，仍要核对评分器覆盖哪些业务事实。
 
 当前 [GradeGen 的冻结绑定](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/gen/grade_gen/README.md#L10-L44>) 要保存期望行、比较字段、公开来源及允许变化，生成的 `observe()` 负责提取实际值，host 负责比较。将同一接收目标按这套机制表达时，应区分单据身份、版本、有效状态、实际接收内容与不应改动的旧记录。这里讲的是当前机制如何弥补该类粗检查，未把这些新绑定倒填进旧样本。
 
-[Contrast 与 Audit](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/gen/grade_gen/README.md#L87-L174>) 会执行近似错误解和合法变体，再让独立 Judge 给标签。对这类题，错误来源、缺一类接收记录、合法数量分配或受支持的作废重建，都是需要按公开权限选择的挑战方向。合法另解必须服从用户目标与工具业务规则，既不能照抄参考轨迹的偶然 ID 和布局，也不能只因为 grader 接受就宣称业务正确。它与另外四题的共同点，是评分标准都必须回到目标和可观察事实，而不能停在一个函数返回 true。
+[Contrast 与 Audit](<https://github.com/terr1blec/EnvFactoryv2/blob/666fc572f0df53f3b6fe23409c67c6d3f799d67d/src/gen/grade_gen/README.md#L87-L174>) 会执行近似错误解和合法变体，再让独立 Judge 给标签。对这类题，错误来源、缺一类接收记录、合法数量分配或受支持的作废重建，都是需要按公开权限选择的挑战方向。合法另解必须服从用户目标与工具业务规则，参考轨迹中的偶然 ID 和布局可以变化，业务正确性仍由目标和公开规则决定。它与另外四题的共同点，是评分标准都必须回到目标和可观察事实，而不能停在一个函数返回 true。
 
 ## 四、借鉴证据组织，保留本项目的分工
 
