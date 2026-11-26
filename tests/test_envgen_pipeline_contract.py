@@ -12,7 +12,8 @@ from pathlib import Path
 
 from src.gen import GenContextManager
 from src.gen.artifacts import operation_folder
-from src.gen.env_gen import EnvGenConfig, library
+from src.gen.env_gen import EnvGenConfig
+from src.tools import environment_library as library
 from src.tools.tool_validation import ToolValidationError
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError
 from src.utils.sketch import load_sketches_from_config
@@ -1211,7 +1212,7 @@ class TestPublication:
         assert json.loads(registry.read_text())["Office"]["version"] == 2
 
     def test_a_commit_never_overwrites_an_unreadable_registry(self, tmp_path):
-        from src.gen.env_gen.library import commit
+        from src.tools.environment_library import commit
         registry = tmp_path / "environments.json"
         registry.write_text('{"Existing": {"path": "a.py"}')
         (tmp_path / "tools").mkdir()

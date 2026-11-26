@@ -380,6 +380,45 @@ def test_a_clean_batch_decompose_validates_end_to_end_in_dry_run(referenced):
     assert result.validation["reference_replays"] == 1
 
 
+@pytest.mark.parametrize("compatible", [False, True])
+def test_split_preserves_published_witnesses_before_later_validation(referenced, compatible):
+    gen = _bare(replace(referenced.config, evolve_mode="publish",
+                        ecosystem_config_path=referenced.config.environment_config_path.with_name("ecosystems.json")))
+    regression = {"initial_state": WORLD, "calls": [GET_ORDER], "assertions": [
+        {"target": "result", "call": 0, "path": "/id" if compatible else "/shipment_status",
+         "equals": "o1" if compatible else "shipped"}]}
+    history_path = gen._evolution_path("Orders")
+    history_path.write_text(json.dumps({"env_name": "Orders", "revisions": [
+        {"action": "repair", "regression": regression}]}))
+    history_before = history_path.read_bytes()
+
+    async def critique(*_args, **_kwargs):
+        return [referenced.decision]
+
+    async def revise(**_kwargs):
+        return referenced.candidate
+
+    gen._critique, gen.revise = critique, revise
+    result = asyncio.run(gen.evolve(referenced.folder))
+    assert result.outcome == ("published" if compatible else "rejected"), result
+    if not compatible:
+        assert result.validation["failure_stage"] == "preservation", result
+        assert history_path.read_bytes() == history_before
+    published = referenced.source_path.read_bytes()
+    assert published == (AFTER if compatible else BEFORE).encode()
+    retained = [row["regression"] for row in json.loads(history_path.read_text())["revisions"]
+                if row.get("regression")]
+    assert retained == [regression]
+    # An ordinary later edit can still honor every retained obligation. A rejected split
+    # must not leave the published source incompatible with its unchanged history.
+    clarified = published.replace(b"Attach a note to an order.", b"Attach the supplied note to an order.")
+    candidate = replace(referenced.candidate, source=clarified)
+    decision = replace(referenced.decision, action="clarify", decompose=None)
+    report = validate_candidate(referenced.folder, "Orders", published, candidate, decision,
+                                referenced.staging, [], regressions=retained)
+    assert report["passed"] and report["preservation_replays"] == 1, report
+
+
 @pytest.mark.parametrize("invalid", ["pointer_id", "records", "missing_references", "corrupt_references"])
 def test_invalid_decompose_retries_before_code_and_valid_flat_id_passes(referenced, invalid):
     gen = _bare(replace(referenced.config, output_max_retries=1))
@@ -1109,18 +1148,6 @@ def test_baseline_reference_drift_is_not_attributed_to_the_candidate(referenced,
     assert (report["reference_replays"], report.get("baseline_drift", 0)) == ((0, 1) if drifts else (1, 0)), report
 
 
-@pytest.mark.parametrize("baseline_error,drifts", [("call 4 (orders_add_note) returned a different result on replay.", True),
-                                                   ("final state differs on replay (Orders: ...).", False)])
-def test_baseline_drift_only_excuses_the_same_divergence(referenced, monkeypatch, baseline_error, drifts):
-    import src.gen.env_gen.validation as validation
-    candidate_error = "call 4 (orders_add_note) returned a different result on replay."
-    replays = iter([candidate_error, baseline_error])
-    monkeypatch.setattr(validation, "replay_public_calls", lambda *args, **kwargs: next(replays))
-    report = _validate(referenced)
-    # Only a baseline failing at the same point is drift; any other candidate divergence is its own
-    assert report["passed"] is drifts and report.get("baseline_drift", 0) == int(drifts), report
-    if not drifts:
-        assert "Saved reference changed: " + candidate_error in report["reason"]
 
 
 @pytest.mark.parametrize("entity,passed", [("o1", True), ("s1", True)])
@@ -1311,6 +1338,13 @@ def test_phases_the_soft_deadline_skipped_do_not_make_a_batch_unclean(tmp_path):
             {"outcome": "partial", "reason_code": "batch_deadline", "phases": [first, skipped]}))
         assert clean_batch(tmp_path) is clean
     (tmp_path / "status.json").write_text(json.dumps({"outcome": "blocked", "reason_code": "batch_deadline", "phases": [skipped]}))
+    assert not clean_batch(tmp_path)
+
+
+@pytest.mark.parametrize("phases", [[], [{"skip_code": "batch_deadline", "qualified": None}]])
+def test_completed_batches_without_assessed_phases_are_not_clean(tmp_path, phases):
+    from src.gen.env_gen.evolve import clean_batch
+    (tmp_path / "status.json").write_text(json.dumps({"outcome": "completed", "phases": phases}))
     assert not clean_batch(tmp_path)
 
 

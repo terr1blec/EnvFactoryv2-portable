@@ -21,6 +21,7 @@ from uuid import uuid4
 from src.data.task_bundle import active_attempt
 from src.gen.artifacts import evolution_artifact, operation_folder
 from src.gen.evidence import last_payload
+from src.gen.patch import same_json
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, retry
 from src.utils.provenance import run_id, run_record, utc_now
 from src.utils.query_sample import load_query_sample
@@ -28,7 +29,8 @@ from src.utils.run_metadata import merge_run_metadata, read_run_metadata
 from .checks import declared_effects
 from .evidence import (_excerpt, _read, batch_blocks, build_evidence, cited_tools, environment_context, failure_sites,
                        reference_evidence, tool_refusals)
-from .library import atomic_bytes, commit, json_bytes, library_lock, pending_receipt, recover_pending_publication, sha256_bytes
+from src.tools.environment_library import (atomic_bytes, commit, json_bytes, library_lock, pending_receipt,
+                                           recover_pending_publication, sha256_bytes)
 from .validation import (_ExecutedLines, _baseline_witness_problem, _manager, _witness, baseline_findings,
                          decompose_problem, regression_opening, revision_scope, scope_reached, validate_candidate,
                          witness_spec)
@@ -201,8 +203,9 @@ def clean_batch(folder: Path) -> bool:
     """Completed with every phase's grader qualified; phases the batch's soft deadline skipped do not count."""
     status = json.loads((folder / "status.json").read_text()) if (folder / "status.json").is_file() else {}
     phases = [phase for phase in status.get("phases") or [] if phase.get("skip_code") != "batch_deadline"]
-    deadline = status.get("reason_code") == "batch_deadline" and bool(phases)
-    return (status.get("outcome") == "completed" or deadline) and all(phase.get("qualified") is True for phase in phases)
+    return bool(phases) and (
+        status.get("outcome") == "completed" or status.get("reason_code") == "batch_deadline"
+    ) and all(phase.get("qualified") is True for phase in phases)
 
 
 def _rejected_attempts(folder: Path, sources: dict[str, bytes]):
@@ -369,10 +372,10 @@ def _kept_assertions(prior: dict, corrected: dict) -> bool:
             return True
         indices = old.get("call"), new.get("call")
         return (all(type(index) is int and 0 <= index < len(listed) for index, listed in zip(indices, calls))
-                and calls[0][indices[0]] == calls[1][indices[1]])
+                and same_json(calls[0][indices[0]], calls[1][indices[1]]))
 
     return (isinstance(after, list) and len(after) >= len(before)
-            and all(fixed(old) == fixed(new) and same_call(old, new) for old, new in zip(before, after))
+            and all(same_json(fixed(old), fixed(new)) and same_call(old, new) for old, new in zip(before, after))
             and all(isinstance(item, dict) and item.get("preserve") is True for item in after[len(before):]))
 
 
@@ -385,7 +388,7 @@ def parse_review(raw) -> dict:
             raise ModelOutputValidationError("Review must contain valid JSON") from exc
     if not isinstance(raw, dict):
         raise ModelOutputValidationError("Review must be one JSON object")
-    findings = raw.get("findings", [])
+    findings = raw.get("findings")
     # A blocking finding must cite what it rests on; a note's missing citation never costs an approval
     if (not isinstance(raw.get("reason"), str) or not raw["reason"].strip() or not isinstance(findings, list)
             or not all(isinstance(item, dict) and type(item.get("blocking")) is bool
@@ -507,11 +510,13 @@ def parse_decision(raw, folder: Path, environments, actions: tuple[str, ...], *,
         counter_proof = (extra and allow_authoring and decision.action == "repair"
                          and prior.get("authoring_member") == corrected.get("authoring_member") == decision.environment
                          and "AUTHORING_POLICY" in (corrected.get("scope") or []) and added_scope <= {"AUTHORING_POLICY"}
-                         and corrected.get("calls") == prior.get("calls") and assertions[:len(original)] == original
+                         and same_json(corrected.get("calls"), prior.get("calls"))
+                         and same_json(assertions[:len(original)], original)
                          and all(isinstance(a, dict) and a.get("target") == "state" and type(a.get("equals")) is int
                                  for a in extra))
         if (not (counter_proof or (_kept_assertions(prior, corrected) and (not added_scope or scope_may_grow)))
-                or corrected.get("initial_state") not in (prior.get("initial_state"), "saved")):
+                or not (corrected.get("initial_state") == "saved"
+                        or same_json(corrected.get("initial_state"), prior.get("initial_state")))):
             raise ModelOutputValidationError('A validation correction may move an assertion\'s path, follow its call past an '
                                              'inserted prerequisite, or append preserve assertions, but cannot change '
                                              'other assertion fields, expand repair scope (unless answering a '
@@ -896,9 +901,7 @@ class EnvEvolution:
         # Unmigrated libraries still keep published witnesses in the admission record.
         history = (json.loads(baseline_files.get(history_path) or b"null")
                    or {"revisions": prior_admission.get("revisions", [])})
-        # Decomposition reconstructs intentionally changed read results through its own reference checks.
-        regressions = ([] if decision.action == "decompose" else
-                       [row["regression"] for row in history.get("revisions", []) if row.get("regression")])
+        regressions = [row["regression"] for row in history.get("revisions", []) if row.get("regression")]
         source_path = Path(entries[env]["path"]).resolve()
         with _locks(self.config):
             current_registry = json.loads(self.config.environment_config_path.read_text())
@@ -1170,12 +1173,12 @@ class EnvEvolution:
                                          if clean else "No evolution action is enabled for this batch.")
             else:
                 budget = self.config.max_evidence_chars
-                listed = {path: "Env tool refusals and exceptions Propose met in this batch:\n" + lines
+                listed = {path: "Env tool refusal evidence from this batch:\n" + lines
                           for path, lines in refusals.items()}
                 reserve = min(budget // 6, sum(map(len, listed.values())))
                 packet = (reference_evidence if clean else build_evidence)(folder, budget - reserve)
                 # The digest shares its log's key; the excerpt rows it replaces stay in the original file
-                packet.update((path, (packet[path] + "\n\n" if path in packet else "") + text[:reserve // len(listed)])
+                packet.update((path, (packet[path] + "\n\n" if path in packet else "") + _excerpt(text, reserve // len(listed)))
                               for path, text in listed.items())
                 if publish: # Replace an earlier pass's record, so recovery never inherits its actions
                     merge_run_metadata(folder, evolution=result.to_dict())

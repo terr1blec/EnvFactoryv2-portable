@@ -11,10 +11,10 @@ import pytest
 from src.gen import GenContextManager, GenLogger
 from src.gen.env_gen import CandidateRevision, EnvGen, EnvGenConfig
 import src.gen.env_gen.evolve as evo_module
-import src.gen.env_gen.library as library
+import src.tools.environment_library as library
 from src.gen.env_gen.evolve import (DEFECT_ACTIONS, EvolutionDecision, EvolutionResult, EvolveContext, parse_decision,
                                     saved_world)
-from src.gen.env_gen.library import pending_receipt, recover_pending_publication
+from src.tools.environment_library import pending_receipt, recover_pending_publication
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError
 from src.gen.env_gen.validation import validate_candidate
 from src.tools.tool_manager import ToolManager
@@ -596,7 +596,7 @@ def test_folder_without_run_json_is_critiqued(fixture, monkeypatch):
 
 
 def test_clean_batch_without_decompose_skips_the_critique(fixture, monkeypatch):
-    (fixture.folder / "status.json").write_text(json.dumps({"outcome": "completed"}))
+    (fixture.folder / "status.json").write_text(json.dumps({"outcome": "completed", "phases": [{"qualified": True}]}))
     fixture.config = replace(fixture.config, evolve_actions=list(DEFECT_ACTIONS))
     gen = _bare(fixture.config)
     gen._critique = lambda *_: pytest.fail("clean batch was critiqued without a complexity action")
@@ -993,7 +993,7 @@ def _prior_decompose_failures(fixture, count=2, *, prior_run="current", source=S
 def test_two_rejected_decompositions_skip_further_revision_for_this_source(fixture):
     _prior_decompose_failures(fixture)
     fixture.config = replace(fixture.config, evolve_actions=["decompose"])
-    (fixture.folder / "status.json").write_text('{"outcome": "completed"}')
+    (fixture.folder / "status.json").write_text(json.dumps({"outcome": "completed", "phases": [{"qualified": True}]}))
     gen = _bare(fixture.config)
     gen._critique = lambda *_args: pytest.fail("exhausted decomposition was critiqued")
     result = asyncio.run(gen.evolve(fixture.folder))
@@ -1046,7 +1046,7 @@ def test_validation_summary_keeps_failure_stage_without_execution_evidence():
 
 def test_exhausted_decomposition_does_not_block_a_repair(fixture, monkeypatch):
     _prior_decompose_failures(fixture)
-    (fixture.folder / "status.json").write_text('{"outcome": "completed"}')
+    (fixture.folder / "status.json").write_text(json.dumps({"outcome": "completed", "phases": [{"qualified": True}]}))
     monkeypatch.setattr(evo_module, "tool_refusals", lambda _folder: {"logs/QueryGen/tool.json": "counter_add -> bad_value x1"})
     gen = _generator(fixture, monkeypatch)
     original = gen._critique
@@ -1061,7 +1061,7 @@ def test_exhausted_decomposition_does_not_block_a_repair(fixture, monkeypatch):
 
 
 def test_a_published_decomposition_does_not_block_a_later_repair(fixture, monkeypatch):
-    (fixture.folder / "status.json").write_text('{"outcome": "completed"}')
+    (fixture.folder / "status.json").write_text(json.dumps({"outcome": "completed", "phases": [{"qualified": True}]}))
     monkeypatch.setattr(evo_module, "tool_refusals", lambda _folder: {"logs/QueryGen/tool.json": "counter_add -> bad_value x1"})
     gen = _generator(fixture, monkeypatch)
     monkeypatch.setattr(gen, "_decomposed_this_run", lambda env: env == "Counter")
@@ -1651,6 +1651,16 @@ def test_a_correction_may_fix_its_witness_but_not_its_target(fixture, change):
             parse()
 
 
+@pytest.mark.parametrize("before,after", [(True, 1), (0, False), ({"allowed": True}, {"allowed": 1})])
+def test_a_correction_cannot_replace_boolean_assertions_with_numbers(fixture, before, after):
+    prior = replace(fixture.decision, regression=asdict(fixture.decision)["regression"])
+    prior.regression["assertions"][0]["equals"] = before
+    corrected = asdict(prior)
+    corrected["regression"]["assertions"][0]["equals"] = after
+    with pytest.raises(ModelOutputValidationError, match="validation correction"):
+        parse_decision(corrected, fixture.folder, {"Counter"}, DEFECT_ACTIONS, previous=prior)
+
+
 def test_a_correction_of_a_review_may_add_the_sibling_definitions_it_names(fixture):
     raw = asdict(fixture.decision)
     raw["regression"]["scope"] = [*raw["regression"]["scope"], "Counter.get"]
@@ -1846,6 +1856,16 @@ def test_a_review_rejection_that_survives_correction_never_publishes(fixture):
     assert fixture.source_path.read_text() == SOURCE
 
 
+def test_a_review_without_findings_cannot_publish(fixture):
+    review = {"verdict": "reject", "owner": "code", "reason": "The candidate breaks the contract."}
+    gen, _prompts = _reviewed_generator(fixture, [review], [fixture.candidate])
+    gen.config = replace(gen.config, max_evolve_repairs=0, output_max_retries=0)
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "incomplete" and result.validation["failure_stage"] == "review"
+    assert fixture.source_path.read_text() == SOURCE
+    assert not (fixture.shared / "evolution/Counter.json").exists()
+
+
 def test_review_keeps_unchanged_contracts_full_diff_and_original_citations(fixture):
     # The cited construction record can be missing from the critique's size-limited packet.
     path = fixture.folder / "phase_0000/construction.json"
@@ -1890,10 +1910,11 @@ def test_review_failure_keeps_candidate_evidence_and_blocks_publication(fixture,
 @pytest.mark.parametrize("review", [
     ["not an object"],
     {"findings": []},
+    {"reason": "Correct"},
     {"reason": "wrong", "findings": REJECT["findings"]},
     {"owner": "code", "reason": "wrong", "findings": [{"claim": "wrong", "cite": "diff"}]},
     {"owner": "code", "reason": "wrong", "findings": [{"claim": "wrong", "blocking": True}]},
-], ids=["object", "reason", "owner", "blocking", "cite"])
+], ids=["object", "reason", "findings", "owner", "blocking", "cite"])
 def test_a_review_needs_a_reason_cited_findings_and_an_owner_for_a_blocking_one(review):
     with pytest.raises(ModelOutputValidationError):
         evo_module.parse_review(review)
@@ -2396,6 +2417,24 @@ class TestEvolutionEvidence:
         log.write_text(json.dumps({"ProposeAgent:0:0": [{"messages": messages}]}))
         assert tool_refusals(tmp_path) == {"logs/QueryGen/run.json": "desk_pay -> BAD_AMOUNT x1: Amount must be positive"}
 
+    def test_a_rare_refusal_is_not_dropped_after_frequent_refusal_groups(self, tmp_path):
+        messages = []
+        for index in range(13):
+            name = f"desk_refuse_{index}" if index < 12 else "desk_submit"
+            result = {"error": {"code": "NOT_READY" if index < 12 else "INVALID_PREREQUISITE",
+                                "message": "Not ready" if index < 12 else "A listed eligible record was refused"}}
+            for repeat in range(2 if index < 12 else 1):
+                call_id = f"{index}-{repeat}"
+                messages.extend([
+                    {"tool_call": {"name": name, "arguments": "{}", "call_id": call_id}},
+                    {"tool_response": json.dumps(result), "call_id": call_id},
+                ])
+        log = tmp_path / "logs/QueryGen/run.json"
+        log.parent.mkdir(parents=True)
+        log.write_text(json.dumps({"ProposeAgent:0:0": [{"messages": messages}]}))
+        packet = tool_refusals(tmp_path)
+        assert "desk_submit -> INVALID_PREREQUISITE x1:" in packet["logs/QueryGen/run.json"]
+
     @pytest.mark.parametrize("result,expected", [
         ('{"error": "UNKNOWN_TABLE", "message": "No table x."}', ("UNKNOWN_TABLE", "No table x.")),
         ('{"error": {"message": "Invalid Input Provided", "code": 2001, "errors": ["assessment_already_open: pending"]}}',
@@ -2423,7 +2462,7 @@ class TestEvolutionEvidence:
         rows = {row["result"]: row["call"] for row in json.loads(packet["logs/QueryGen/run.json"])}
         assert '"desk_get"' in rows['{"error": "Bill not found"}'] and '"desk_pay"' in rows['{"ok": true}'], rows
 
-    def test_an_unreadable_refusal_log_is_logged_not_reported_clean(self, tmp_path, monkeypatch, caplog):
+    def test_an_unreadable_refusal_log_is_reported_as_unavailable(self, tmp_path, monkeypatch):
         import src.gen.env_gen.evidence as evidence
         log = tmp_path / "logs" / "QueryGen" / "run.json"
         log.parent.mkdir(parents=True)
@@ -2432,8 +2471,10 @@ class TestEvolutionEvidence:
             {"tool_response": '{"error": "Amount must be positive"}', "call_id": "c0"}]}]}))
         assert tool_refusals(tmp_path) == {"logs/QueryGen/run.json": "desk_pay -> error x1: Amount must be positive"}
         monkeypatch.setattr(evidence, "_MAX_FILE_BYTES", 10)
-        assert tool_refusals(tmp_path) == {}
-        assert "Refusals not read from" in caplog.text
+        packet = tool_refusals(tmp_path)
+        assert "logs/QueryGen/run.json" in packet
+        assert "unavailable" in packet["logs/QueryGen/run.json"].lower()
+        assert "desk_pay ->" not in packet["logs/QueryGen/run.json"]
 
     def test_research_excerpt_keeps_the_named_tools_then_the_rules_that_fit(self):
         report = ("# Tools\n1. **`pay`** — pay a bill.\n   Params: amount must be positive.\n2. **`refund`** — refund.\n"

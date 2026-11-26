@@ -14,7 +14,7 @@ import pytest
 from src.gen.artifacts import report_root
 from src.gen.eco_gen import EcoGen, EcoGenConfig, EcoGenContext
 from src.gen.eco_gen.registry import load_ecosystems, save_ecosystems, usable_ecosystems, validate_ecosystem
-from src.gen.env_gen.library import settle_commit
+from src.tools.environment_library import settle_commit
 from src.utils.decorator import ModelOutputValidationError
 from src.utils.hashing import sha256_json
 

@@ -1,5 +1,6 @@
 import asyncio
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import hashlib
@@ -1193,3 +1194,106 @@ def test_paired_witness_compares_numbers_by_value_but_keeps_bools_apart(tmp_path
     report = _validate_paired_witness(tmp_path, _WITNESS_SOURCE, _WITNESS_FIXED, expected=expected)
     assert report["passed"] is passed, report
 
+
+@pytest.mark.parametrize("incomplete", [False, True])
+def test_complete_replay_outcomes_keep_fuse_final_state_and_cleanup(tmp_path, incomplete):
+    path = tmp_path / "Counter.py"
+    path.write_text(_WITNESS_FIXED)
+    manager = ToolManager(builtin_config_path="")
+    assert manager.register_server("Counter", str(path))
+    trajectory = []
+    for amount in (0, 0, 0, 2):
+        trajectory.extend([
+            {"role": "assistant", "tools": [{"name": "counter_add", "arguments": {"amount": amount}}]},
+            {"role": "tool", "tools": [{"result": '{"value": 999}'}]},
+        ])
+    if incomplete:
+        trajectory.pop()
+    outcomes = {"stale": "must not survive an incomplete replay"}
+    try:
+        error = replay_public_calls(manager, {"Counter": {"value": 0}}, ["Counter"], "complete",
+                                    trajectory, {"Counter": {"value": 2}}, 3, outcomes=outcomes)
+        assert not manager._clients
+        if incomplete:
+            assert error.startswith("incomplete call record:") and outcomes == {}
+        else:
+            assert error.startswith("call 0 (counter_add) returned a different result on replay")
+            assert len(outcomes["results"]) == 4
+            first, second, third, last = outcomes["results"]
+            assert json.loads(first) == {"value": 0} and second == first
+            assert third.startswith("[Repeated result]") and third.endswith(first)
+            assert json.loads(last) == {"value": 2}
+            assert outcomes["final_state"] == {"Counter": {"value": 2}}
+    finally:
+        manager.shutdown()
+
+
+def test_reference_replay_does_not_equate_boolean_and_numeric_final_state(tmp_path):
+    path = tmp_path / "Counter.py"
+    path.write_text(_WITNESS_FIXED)
+    manager = ToolManager(builtin_config_path="")
+    assert manager.register_server("Counter", str(path))
+    trajectory = [
+        {"role": "assistant", "tools": [{"name": "counter_add", "arguments": {"amount": 1}}]},
+        {"role": "tool", "tools": [{"result": '{"value": 1}'}]},
+    ]
+    try:
+        error = replay_public_calls(manager, {"Counter": {"value": 0}}, ["Counter"], "typed-state",
+                                    trajectory, {"Counter": {"value": True}}, 3)
+        assert error.startswith("final state differs on replay")
+        assert "value" in error and "true" in error
+    finally:
+        manager.shutdown()
+
+
+@pytest.mark.parametrize("case,before_call,after_call,passed", [
+    ("different-errors", 'return {"error": "baseline refusal"}', 'return {"error": "candidate refusal"}', False),
+    ("different-results", 'return {"note": "baseline result"}', 'return {"note": "candidate result"}', False),
+    ("different-final-states", 'order.note = "baseline"\nreturn {"id": order.id, "note": note}',
+     'order.note = "candidate"\nreturn {"id": order.id, "note": note}', False),
+    ("later-regression", "pass", 'return {"error": "later candidate refusal"}', False),
+    ("same-error-drift", 'return {"error": "old refusal"}', 'return {"error": "old refusal"}', True),
+    ("same-final-state-drift", 'order.note = "old"\nreturn {"id": order.id, "note": note}',
+     'order.note = "old"\nreturn {"id": order.id, "note": note}', True),
+    ("restored-reference", 'return {"error": "old refusal"}', "pass", True),
+    ("incomplete-record", "pass", "pass", False),
+])
+def test_reference_drift_compares_complete_execution(tmp_path, case, before_call, after_call, passed):
+    from tests.test_envgen_decompose import _build, BEFORE, ADD_NOTE, WORLD
+
+    w = _build(tmp_path, reference=True)
+
+    def source(branch, *, broken_witness=False):
+        body = "\n".join("            " + line for line in branch.splitlines())
+        mutation = 'note.upper() if note == "repair witness" else note' if broken_witness else "note"
+        return BEFORE.replace("        order.note = note", '        if note == "call customer":\n'
+                              + body + "\n        order.note = " + mutation).encode()
+
+    baseline = source(before_call, broken_witness=True)
+    candidate = replace(w.candidate, source=source(after_call))
+    regression = {"scope": ["Orders.add_note"], "initial_state": WORLD,
+                  "calls": [{**ADD_NOTE, "arguments": {"order_id": "o1", "note": "repair witness"}}],
+                  "assertions": [{"target": "result", "call": 0, "path": "/note", "equals": "repair witness"},
+                                 {"target": "state", "path": "/Orders/orders/0/note", "equals": "repair witness"}]}
+    decision = replace(w.decision, action="repair", decompose=None, regression=regression)
+    if case in ("later-regression", "incomplete-record"):
+        task_path = w.folder / "phase_0/task.json"
+        task = json.loads(task_path.read_text())
+        trajectory = task["best_task"]["reference"]["trajectory"]
+        if case == "later-regression":
+            # Both executions first drift at get_order, but only the candidate breaks add_note.
+            trajectory[2]["tools"][0]["result"] = '{"stale": "order result"}'
+        else:
+            trajectory.pop()
+        task_path.write_text(json.dumps(task))
+    accepted = baseline_findings(w.folder, "Orders", baseline, candidate.sketch, w.staging)
+    report = validate_candidate(w.folder, "Orders", baseline, candidate, decision, w.staging, accepted)
+    assert report["checks"]["regression"] == "passed", report
+    assert report["passed"] is passed, report
+    if not passed:
+        assert report["failure_stage"] == "references" and "Saved reference changed" in report["reason"], report
+        assert report.get("baseline_drift", 0) == 0
+    elif case == "restored-reference":
+        assert report["reference_replays"] == 1 and report.get("baseline_drift", 0) == 0, report
+    else:
+        assert report["reference_replays"] == 0 and report["baseline_drift"] == 1, report

@@ -1,10 +1,13 @@
 """Frozen training tools keep their qualified source and isolate rollout state."""
+import base64
+from concurrent.futures import ThreadPoolExecutor
 import gc
 import hashlib
 import json
 import os
 import py_compile
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -167,7 +170,8 @@ def test_bundle_verifies_all_sources_before_registration(tmp_path):
     assert not marker.exists()
 
 
-def test_bundle_import_uses_verified_bytes_even_if_disk_changes(tmp_path, monkeypatch):
+@pytest.mark.parametrize("remove", [False, True])
+def test_bundle_import_uses_verified_bytes_even_if_disk_changes(tmp_path, monkeypatch, remove):
     path = tmp_path / "envs/Desk.py"
     entry = binding(path)
     registry = tmp_path / "lifecycle.json"
@@ -177,7 +181,10 @@ def test_bundle_import_uses_verified_bytes_even_if_disk_changes(tmp_path, monkey
     register = managers.ToolManager.register_server
 
     def change_before_register(self, name=None, path=None, **kwargs):
-        Path(kwargs["server_path"]).write_bytes(SOURCE.replace(b"amount * 1", b"amount * 9"))
+        if remove:
+            Path(kwargs["server_path"]).unlink()
+        else:
+            Path(kwargs["server_path"]).write_bytes(SOURCE.replace(b"amount * 1", b"amount * 9"))
         return register(self, **kwargs)
 
     monkeypatch.setattr(managers.ToolManager, "register_server", change_before_register)
@@ -364,5 +371,272 @@ def test_constructor_owned_config_cannot_change_frozen_opening_or_other_clients(
         assert increment(manager, "first") == 19
         assert manager.get_config("Desk-second") == {"count": 18}
         assert opening == {"count": 7}
+    finally:
+        manager.shutdown()
+
+
+@pytest.mark.parametrize("rollback", [False, True])
+def test_mutable_registry_waits_for_publication_before_freezing(tmp_path, monkeypatch, rollback):
+    from src.data.task_bundle import save_environment_snapshots
+    from src.tools import environment_library as library
+
+    tools = tmp_path / "library/tools"
+    source = tools / "Desk.py"
+    original = binding(source)
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({"Desk": {"path": str(source), "code_sha256": original["sha256"]}}))
+    changed = SOURCE.replace(b"amount * 1", b"amount * 9")
+    replaced, waiting, finish = threading.Event(), threading.Event(), threading.Event()
+    write_bytes, flock = library.atomic_bytes, library.fcntl.flock
+    reader_thread = None
+
+    def pause_after_source(path, value):
+        write_bytes(path, value)
+        if path == source.resolve() and value == changed:
+            replaced.set()
+            assert finish.wait(10), "reader never reached the publication lock"
+            if rollback:
+                raise RuntimeError("publication refused after source replacement")
+
+    def observe_reader_lock(descriptor, operation):
+        if threading.get_ident() == reader_thread and not waiting.is_set():
+            # Prove the first acquisition overlaps publication; a registry refresh may lock again afterward.
+            with pytest.raises(BlockingIOError):
+                flock(descriptor, operation | library.fcntl.LOCK_NB)
+            waiting.set()
+        return flock(descriptor, operation)
+
+    def load():
+        nonlocal reader_thread
+        reader_thread = threading.get_ident()
+        return ToolManager(str(registry), builtin_config_path="", check_determinism=False)
+
+    monkeypatch.setattr(library, "atomic_bytes", pause_after_source)
+    monkeypatch.setattr(library.fcntl, "flock", observe_reader_lock)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        publication = pool.submit(library.commit, tools, registry, {source: changed}, lambda current: {
+            **current, "Desk": {"path": str(source), "code_sha256": hashlib.sha256(changed).hexdigest()},
+        })
+        try:
+            assert replaced.wait(10), "publication never replaced its source"
+            reader = pool.submit(load)
+            assert waiting.wait(10), "reader did not participate in the publication lock"
+            assert not reader.done()
+        finally:
+            finish.set()
+        if rollback:
+            with pytest.raises(RuntimeError, match="publication refused"):
+                publication.result(timeout=10)
+        else:
+            assert publication.result(timeout=10) == ""
+        manager = reader.result(timeout=10)
+    try:
+        expected = SOURCE if rollback else changed
+        assert manager._servers["Desk"]["source_code"] == expected
+        assert increment(manager, "committed") == (1 if rollback else 9)
+        frozen = tmp_path / "batch"
+        bindings = save_environment_snapshots(frozen, manager, ["Desk"])
+        assert (frozen / bindings["Desk"]["path"]).read_bytes() == expected
+        assert bindings["Desk"]["sha256"] == hashlib.sha256(expected).hexdigest()
+    finally:
+        manager.shutdown()
+
+
+def test_mutable_registry_recovers_pending_publication_before_import(tmp_path):
+    from src.tools import environment_library as library
+
+    tools = tmp_path / "library/tools"
+    source = tools / "Desk.py"
+    original = binding(source)
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({"Desk": {"path": str(source), "code_sha256": original["sha256"]}}))
+    backups = {source: source.read_bytes(), registry: registry.read_bytes()}
+    changed = SOURCE.replace(b"amount * 1", b"amount * 9")
+    source.write_bytes(changed)
+    registry.write_text(json.dumps({"Desk": {"path": str(source), "code_sha256": hashlib.sha256(changed).hexdigest()}}))
+    library.pending_receipt(tools).write_text(json.dumps({
+        "version": 2, "edit_id": "interrupted", "files": [
+            {"path": str(path), "before": base64.b64encode(value).decode(),
+             "before_sha256": hashlib.sha256(value).hexdigest()}
+            for path, value in backups.items()
+        ],
+    }))
+    manager = ToolManager(str(registry), builtin_config_path="", check_determinism=False)
+    try:
+        assert manager._servers["Desk"]["source_code"] == SOURCE
+        assert increment(manager, "recovered") == 1
+        assert not library.pending_receipt(tools).exists()
+        assert {path: path.read_bytes() for path in backups} == backups
+    finally:
+        manager.shutdown()
+
+
+def test_mutable_registry_releases_lock_before_executing_captured_sources(tmp_path, monkeypatch):
+    from src.tools import environment_library as library
+
+    source = tmp_path / "library/tools/Desk.py"
+    binding(source)
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({"Desk": {"path": str(source)}}))
+    register = ToolManager.register_server
+
+    def remove_before_register(self, **kwargs):
+        descriptor = os.open(source.parent.parent, os.O_RDONLY)
+        try:
+            library.fcntl.flock(descriptor, library.fcntl.LOCK_EX | library.fcntl.LOCK_NB)
+        finally:
+            os.close(descriptor)
+        source.unlink()
+        return register(self, **kwargs)
+
+    monkeypatch.setattr(ToolManager, "register_server", remove_before_register)
+    manager = ToolManager(str(registry), builtin_config_path="", check_determinism=False)
+    try:
+        assert increment(manager, "captured") == 1
+        assert manager._servers["Desk"]["source_code"] == SOURCE
+    finally:
+        manager.shutdown()
+
+
+def test_mutable_registry_captures_multiple_libraries_without_nested_locks(tmp_path, monkeypatch):
+    from src.tools import environment_library as library
+
+    paths = {name: tmp_path / name / "tools" / f"{name}.py" for name in ("Desk", "Other")}
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({name: binding(path) for name, path in paths.items()}))
+    recover = library._recover
+    captured = []
+
+    def observe_recovery(config, tools):
+        assert library._held_libraries.roots == (tools.parent,)
+        captured.append(tools)
+        return recover(config, tools)
+
+    monkeypatch.setattr(library, "_recover", observe_recovery)
+    manager = ToolManager(str(registry), builtin_config_path="", check_determinism=False)
+    try:
+        assert set(manager.servers) == set(paths)
+        assert set(captured) == {path.parent for path in paths.values()}
+        assert all(info["source_code"] == SOURCE for info in manager._servers.values())
+    finally:
+        manager.shutdown()
+
+
+def test_mutable_registry_capture_refuses_an_already_held_library_lock(tmp_path):
+    from src.tools import environment_library as library
+
+    source = tmp_path / "library/tools/Desk.py"
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({"Desk": binding(source)}))
+    with library.library_lock(source.parent):
+        with pytest.raises(RuntimeError, match="before taking a library publication lock"):
+            ToolManager(str(registry), builtin_config_path="", check_determinism=False)
+
+
+def test_builtin_registry_does_not_recover_an_unrelated_library(tmp_path):
+    from src.tools import environment_library as library
+
+    source = tmp_path / "library/tools/Clock.py"
+    registry = tmp_path / "builtin.json"
+    registry.write_text(json.dumps({"Clock": {**binding(source), "mode": "builtin"}}))
+    pending = library.pending_receipt(source.parent)
+    pending.write_bytes(b"an unrelated shared environment publication")
+    with library.library_lock(source.parent):
+        manager = ToolManager(builtin_config_path=str(registry), check_determinism=False)
+    try:
+        assert manager.servers == []
+        assert manager.builtin_servers == ["Clock"]
+        assert pending.read_bytes() == b"an unrelated shared environment publication"
+    finally:
+        manager.shutdown()
+
+
+@pytest.mark.parametrize("digest", [None, "0" * 64])
+def test_mutable_registry_accepts_legacy_hashless_sources_but_rejects_changed_hashes(tmp_path, digest):
+    marker = tmp_path / "imported"
+    source = tmp_path / "library/tools/Desk.py"
+    binding(source, f"from pathlib import Path\nPath({str(marker)!r}).touch()\n".encode() + SOURCE)
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({"Desk": {"path": str(source), **({"code_sha256": digest} if digest else {})}}))
+    if digest:
+        with pytest.raises(ValueError, match="differs from its published source hash"):
+            ToolManager(str(registry), builtin_config_path="", check_determinism=False)
+        assert not marker.exists()
+    else:
+        manager = ToolManager(str(registry), builtin_config_path="", check_determinism=False)
+        try:
+            assert increment(manager, "legacy") == 1
+        finally:
+            manager.shutdown()
+
+
+def test_missing_mutable_library_does_not_create_directories(tmp_path):
+    missing = tmp_path / "absent-library/tools/Missing.py"
+    registry = tmp_path / "environments.json"
+    registry.write_text(json.dumps({"Missing": {"path": str(missing)}}))
+    manager = ToolManager(str(registry), builtin_config_path="")
+    try:
+        assert not manager._servers
+        assert not missing.parent.parent.exists()
+    finally:
+        manager.shutdown()
+
+
+def test_missing_mutable_source_is_not_reread_after_capture(tmp_path, monkeypatch):
+    present, missing = (tmp_path / "library/tools" / f"{name}.py" for name in ("Desk", "Missing"))
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({"Desk": binding(present), "Missing": {"path": str(missing)}}))
+    register = ToolManager.register_server
+
+    def create_missing_before_register(self, **kwargs):
+        missing.write_bytes(SOURCE)
+        return register(self, **kwargs)
+
+    monkeypatch.setattr(ToolManager, "register_server", create_missing_before_register)
+    manager = ToolManager(str(registry), builtin_config_path="", check_determinism=False)
+    try:
+        assert manager.servers == ["Desk"]
+        assert missing.is_file()
+    finally:
+        manager.shutdown()
+
+
+def test_mutable_reader_recovers_the_publishers_registry_not_its_own(tmp_path, monkeypatch):
+    from src.tools import environment_library as library
+
+    source = tmp_path / "library/tools/Desk.py"
+    original = binding(source)
+    publisher = tmp_path / "publisher.json"
+    reader = tmp_path / "reader.json"
+    registry_bytes = json.dumps({"Desk": {"path": str(source), "code_sha256": original["sha256"]}}).encode()
+    publisher.write_bytes(registry_bytes)
+    reader.write_bytes(registry_bytes)
+    changed = SOURCE.replace(b"amount * 1", b"amount * 9")
+    write_bytes = library.atomic_bytes
+
+    def crash_before_registry(path, value):
+        if path == publisher:
+            raise SystemExit("interrupted publication")
+        write_bytes(path, value)
+
+    def interrupted_restore(*_args):
+        raise SystemExit("interrupted rollback")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(library, "atomic_bytes", crash_before_registry)
+        patch.setattr(library, "_restore", interrupted_restore)
+        with pytest.raises(SystemExit, match="interrupted rollback"):
+            library.commit(source.parent, publisher, {source: changed}, lambda current: {
+                **current, "Desk": {"path": str(source), "code_sha256": hashlib.sha256(changed).hexdigest()},
+            })
+    assert source.read_bytes() == changed
+    receipt = json.loads(library.pending_receipt(source.parent).read_bytes())
+    assert receipt["environment_registry"] == str(publisher)
+    manager = ToolManager(str(reader), builtin_config_path="", check_determinism=False)
+    try:
+        assert manager._servers["Desk"]["source_code"] == SOURCE
+        assert source.read_bytes() == SOURCE
+        assert publisher.read_bytes() == reader.read_bytes() == registry_bytes
+        assert not library.pending_receipt(source.parent).exists()
     finally:
         manager.shutdown()

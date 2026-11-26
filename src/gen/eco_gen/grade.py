@@ -16,7 +16,7 @@ from src.gen.eco_gen.registry import (
 )
 from src.gen.eco_gen.workflow_grade import assess_workflow
 from src.gen.eco_gen.workflow_runner import WorkflowRunner
-from src.gen.env_gen.library import library_lock, pending_receipt, settle_commit
+from src.tools.environment_library import library_lock, pending_receipt, settle_commit
 from src.utils.hashing import sha256_json
 
 

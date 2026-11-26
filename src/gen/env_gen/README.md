@@ -336,11 +336,14 @@ EnvGen.for_evolution(config).evolve(batch_folder)
   edits          -> in parallel, each: EnvGen.revise (private runtime, frozen interface) -> validate -> review
                     -> library.commit
 ```
+A clean batch needs at least one assessed phase; an empty or entirely deadline-skipped phase list
+does not establish qualification for complexity mode.
+
 
 | File | Role |
 |---|---|
 | `evolve.py` | Decision contract, critique, revise-and-validate, edit review, publication (`EnvEvolution` mixin on `EnvGen`) |
-| `library.py` | `commit` and `recover_pending_publication`: one flock + receipt transaction for admissions and revisions |
+| [`environment_library.py`](../../tools/environment_library.py) | Shared source capture, `commit` and recovery: one flock + receipt protocol for readers, admissions and revisions |
 | `evidence.py` | Failure evidence (`build_evidence`), the batch's blocks (`batch_blocks`), reference trajectories (`reference_evidence`), env tool refusals and exceptions Propose met (`tool_refusals`), the critique's code view |
 | `validation.py` | Interface, runtime checks, fail/pass witness, decompose chain, saved-reference replay, behavior diff |
 
@@ -384,16 +387,17 @@ functions a block's traceback frames or raise messages point to (`failure_sites`
 constants they and the state defaults use, the research report's items about those tools, and the
 environment's latest publications (`prior_publications`), so a decision does not loosen a researched
 rule or silently contradict an earlier edit. In both modes the evidence carries `tool_refusals`, a digest
-of every refusal and exception env tools returned to Propose (code, message and the valid values beside it,
-counted per tool), beside the failure excerpt; in run 134116 the excerpt alone missed 82 of 222 refusals of
-failed batches. Native results are paired with their call by `call_id`. `tool_refusals` reads both XML and native tool-call logs;
-evidence files up to 256 MiB are read (Propose logs reach ~100 MB; the former 32 MiB cap silently hid
-39% of refusals in run 224521), and a log that still cannot be read is logged, never treated as clean.
+of observed Propose refusals and exceptions, grouped by tool and error code with counts and message context.
+There is no separate per-log group cutoff: the critique's shared character budget bounds the digest, with
+explicit omission markers. Native responses are paired with their call by `call_id`; XML logs are supported too.
+Evidence files up to 256 MiB are read. An unreadable log produces both a warning and a critique-visible
+unavailable-evidence diagnostic; it is not treated as refusal-free.
 
 Every shared environment of the batch is offered, each with its current shared source as the edit
 baseline. One revised by another batch after this batch ran is marked `changed_since_batch`: the
 critique sees the current code and its prior publications, the witness preflight and validation run
-on it, and saved references the new baseline cannot reproduce are skipped (`baseline_drift`).
+on it. A saved reference the baseline cannot reproduce is skipped (`baseline_drift`) only when the
+candidate preserves the baseline's complete replay outcomes and final state.
 Excluding such environments hid them from 50 of 98 critiques in run 224521.
 
 ### Evolution configuration
@@ -540,21 +544,29 @@ reference's replay. So were new business rules: they change outcomes of old traj
   invariant. For repair, a constructor exception on a schema-valid canonical opening can also
   establish baseline failure; the candidate must initialize that same opening without changing it.
   The candidate must pass every assertion and world check, and an extension must successfully
-  call a tool it added. Decompose uses the reference-derived checks above.
-- **References.** Every saved valid reference must replay on the candidate. When one does not, the
-  baseline replays it too; a reference the baseline diverges from at the same point (the same call,
-  or the final state; a revision published since the batch ran, nondeterministic code) is skipped and
-  counted in `baseline_drift` rather than blamed on the candidate. An earlier or different candidate
-  divergence rejects, and the reason names the result keys or state that changed. No usable references means `skipped`. A checker crash rejects the edit; the evidence stays in `validation.json`.
+  call a tool it added. On the baseline, that same member-local call runs through the public
+  dispatcher and returns its native unknown-tool refusal. An unknown member is never substituted.
+  Decompose uses the reference-derived checks above.
+  An explicit member opening replaces that member's state; it is not an overlay on the saved world.
+  Omitted fields use schema defaults, so copying batch records without their referenced directory
+  rows is invalid. Prefer `"saved"` for batch records, or defaults plus public setup calls. Neither
+  form bypasses opening-state validation, and invalid openings return precise feedback before Code.
+- **References.** Every saved valid reference must replay on the candidate. On divergence, complete
+  baseline and candidate executions are compared, including later calls and final state, while retaining
+  the intentional decomposition result exemptions. Only matching executions qualify as `baseline_drift`;
+  matching error locations or diagnostic prefixes is insufficient. JSON comparisons keep booleans distinct
+  from numbers. A new divergence or incomplete replay rejects the edit. No usable references means
+  `skipped`; a checker crash rejects, with evidence retained in `validation.json`.
 - **Witness reach.** The critique-time preflight also traces the baseline: a repair witness whose calls
   never run a line of the scoped definitions (or a function line naming a scoped constant) fails for
   another reason, so it goes back to the critique before Code runs (0043, 0046 in run 235040).
 - **Published preservation.** Successful member-local public witnesses are retained in evolution history and
-  replayed on later environment repairs/extensions, with duplicate cases
+  replayed on every later revision, with duplicate cases
   checked once through the same baseline-opening witness runner. Calls, opening states and state assertion roots must all
   belong to that member; cross-member cases stay in the triggering batch rather than becoming an
   unusable standalone regression. A failed replay blocks the candidate.
-  Decomposition uses its own reconstruction checks for intentionally changed read outputs.
+  Decomposition's reconstruction checks do not waive retained witnesses: a split that breaks a prior
+  public assertion is rejected rather than leaving the library incompatible with its regression history.
   New assertion paths use literal JSON arrays; legacy pointers remain readable, with the same rule
   that a missing key never equals JSON null.
 - **Behavior diff.** After the references pass, every call the batch recorded to the environment
@@ -580,22 +592,26 @@ reference's replay. So were new business rules: they change outcomes of old traj
   judge the edit. Evidence excerpts use `max_evidence_chars`; cited artifacts absent from the critique's
   packet are read from the batch. Candidate validation and diff are saved before review; reviewer errors
   or interruption keep the edit unpublished and retain the evidence with `failure_stage: "review"`.
-  Missing critique/review output is `incomplete`, distinct from a demonstrated rejected edit.
+  Missing critique/review output is `incomplete`, distinct from a demonstrated rejected edit. A review
+  must explicitly include `findings` (possibly `[]`); an omitted list cannot approve publication.
 - **Correction.** A failed validation is returned as feedback within `max_evolve_repairs`.
   Code can correct its implementation; Critique can correct authentic witness prerequisites,
   parameters or an assertion's path, move a call index only to follow the same call past an inserted
   prerequisite, and append preserve assertions, while keeping the same action,
-  environment, intended behavior, expected values and preservation obligations. Answering a review
+  environment, intended behavior, expected JSON values/types and preservation obligations. Answering a review
   rejection, it may also add the sibling definitions a partial finding names to the repair scope.
   A correction keeps the original diagnosis as the published reason. Correction must not
   weaken assertions to make a bad candidate pass. Exhausted actions retain their failure evidence;
   parallel actions are unaffected. Stale publications and
   failed builds are not corrected.
-- **Publication.** A commit holds an exclusive `flock` on `envs/` and writes a receipt holding every
-  replaced file's previous bytes. A receipt left by a crash is restored by the next commit (under the
-  lock it can only be a dead committer's) or the next run_gen start. run_gen locks every shared
-  environment in the lifecycle's frozen scope during evolution; overlapping scopes serialize,
-  while disjoint scopes can evolve concurrently.
+- **Publication.** A commit holds an exclusive directory `flock` on the library and writes a receipt
+  holding every replaced file's previous bytes and the publishing registry path. A crash receipt is
+  restored under that lock before the next commit or mutable registry source capture.
+  Ordinary registry readers use the same lock/recovery protocol, check published hashes when present,
+  and capture source bytes before releasing the lock; module execution happens afterward. Loading a
+  missing library does not create directories. Frozen bundles and builtin loading keep their own paths.
+  run_gen also locks every shared environment in the lifecycle's frozen scope during evolution;
+  overlapping scopes serialize, while disjoint scopes can evolve concurrently.
 - **Stale check.** Recheck the edited source/metadata and affected peer sources, briefs,
   receipts and newly added dependencies under library→ecosystem locks. Frozen shared business
   contracts include every shared scope and an initially empty set; adding any shared scope during

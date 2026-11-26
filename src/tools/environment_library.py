@@ -3,16 +3,19 @@ from __future__ import annotations
 
 import base64
 import asyncio
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import threading
 from typing import Callable, Optional
 from uuid import uuid4
 
 from src.utils.run_metadata import merge_run_metadata, read_run_metadata
+
+_held_libraries = threading.local()
 
 async def settle_commit(function, *args, **kwargs):
     """Finish a started filesystem transaction before propagating cancellation."""
@@ -65,18 +68,24 @@ def _sync_directory(folder: Path) -> None:
 
 
 @contextmanager
-def library_lock(tool_folder):
-    """One committer or recovery at a time across processes, on the library directory."""
+def library_lock(tool_folder, *, create=True):
+    """Lock the parent directory of a tool folder or ecosystem registry, across processes."""
     root = Path(tool_folder).resolve().parent
-    root.mkdir(parents=True, exist_ok=True)
+    if create:
+        root.mkdir(parents=True, exist_ok=True)
+    held = getattr(_held_libraries, "roots", ())
+    if root in held:
+        raise RuntimeError(f"Environment library {root} is already locked by this thread")
     descriptor = os.open(root, os.O_RDONLY)
     try:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX)
         except OSError as exc:
             raise RuntimeError(f"Could not lock environment library {root}; refusing an unlocked transaction") from exc
+        _held_libraries.roots = (*held, root)
         yield
     finally:
+        _held_libraries.roots = held
         os.close(descriptor)
 
 
@@ -128,13 +137,12 @@ def _recover(environment_config_path, tool_folder) -> bool:
     receipt = json.loads(pending.read_text(encoding="utf-8"))
     if receipt.get("version") != 2:
         raise ValueError("Unknown library recovery receipt")
-    ecosystem = _ecosystem_path(receipt.get("ecosystem_registry"), environment_config_path, tool_folder)
-    if ecosystem:
-        from src.gen.eco_gen.registry import ecosystem_lock
-    lock = (ecosystem_lock(ecosystem) if ecosystem and Path(ecosystem).resolve().parent
+    registry_path = Path(receipt.get("environment_registry") or environment_config_path).resolve()
+    ecosystem = _ecosystem_path(receipt.get("ecosystem_registry"), registry_path, tool_folder)
+    lock = (library_lock(ecosystem) if ecosystem and Path(ecosystem).resolve().parent
             != Path(tool_folder).resolve().parent else nullcontext())
     with lock:
-        _restore(receipt, Path(environment_config_path), Path(tool_folder))
+        _restore(receipt, registry_path, Path(tool_folder))
     if receipt.get("batch_folder") and Path(receipt["batch_folder"]).is_dir():
         batch = Path(receipt["batch_folder"])
         # _restore recovered the last complete action's record along with its files.
@@ -159,6 +167,52 @@ def recover_pending_publication(environment_config_path, tool_folder="envs/tools
         return _recover(environment_config_path, tool_folder)
 
 
+def capture_sources(registry_path, registry: dict) -> tuple[dict, dict[str, bytes | OSError]]:
+    """Capture mutable registry bindings and committed source bytes before module execution.
+
+    A source's parent is its tool folder, matching ``commit``. Multiple libraries are
+    captured one at a time, then the registry is rechecked; never hold a second library
+    lock while recovery may need an ecosystem lock. Builtin bindings are immutable and
+    are not publication/recovery owners. Call before taking any generation library lock.
+    """
+    if getattr(_held_libraries, "roots", ()):
+        raise RuntimeError("Capture shared sources before taking a library publication lock")
+    registry_path = Path(registry_path)
+    while True:
+        folders = {}
+        for name, entry in registry.items():
+            folder = None if entry.get("mode") == "builtin" else Path(entry["path"]).resolve().parent
+            folders.setdefault(folder, []).append(name)
+        sources = {}
+        for folder, names in folders.items():
+            with ExitStack() as locked:
+                if folder is not None:
+                    try:
+                        locked.enter_context(library_lock(folder, create=False))
+                    except OSError as exc:
+                        sources.update((name, exc) for name in names)
+                        continue
+                    _recover(registry_path, folder)
+                current = json.loads(registry_path.read_bytes())
+                if current != registry:
+                    break
+                for name in names:
+                    try:
+                        source = Path(registry[name]["path"]).read_bytes()
+                    except OSError as exc:
+                        sources[name] = exc
+                        continue
+                    digest = registry[name].get("code_sha256")
+                    if digest and sha256_bytes(source) != digest:
+                        raise ValueError(f"Registered environment {name} differs from its published source hash")
+                    sources[name] = source
+        else:
+            current = json.loads(registry_path.read_bytes())
+            if current == registry:
+                return registry, sources
+        registry = current
+
+
 def commit(
     tool_folder, registry_path, files: dict[Path, bytes], update_registry: Callable[[dict], dict], *,
     guard: Optional[Callable[[dict], str]] = None, batch_folder: Optional[Path] = None,
@@ -174,9 +228,7 @@ def commit(
         # Under the lock a leftover receipt is a dead committer's, so every entry point heals it.
         _recover(registry_path, tool_folder)
         ecosystem_config_path = _ecosystem_path(ecosystem_config_path, registry_path, tool_folder)
-        if ecosystem_config_path is not None:
-            from src.gen.eco_gen.registry import ecosystem_lock
-        lock = (ecosystem_lock(ecosystem_config_path) if ecosystem_config_path is not None
+        lock = (library_lock(ecosystem_config_path) if ecosystem_config_path is not None
                 and Path(ecosystem_config_path).resolve().parent != tool_folder.resolve().parent else nullcontext())
         with lock:
             return _commit_locked(tool_folder, registry_path, files, update_registry,
@@ -208,6 +260,7 @@ def _commit_locked(tool_folder, registry_path, files, update_registry, *, guard,
     if pending.exists():
         raise RuntimeError("A pending publication requires recovery before another commit")
     receipt = {"version": 2, "edit_id": edit_id or uuid4().hex,
+               "environment_registry": str(registry_path),
                "batch_folder": str(batch_folder) if batch_folder else None,
                "interface_doc": str(Path(interface_doc).resolve()) if interface_doc else None,
                "ecosystem_registry": str(Path(ecosystem_config_path).resolve()) if ecosystem_config_path else None,

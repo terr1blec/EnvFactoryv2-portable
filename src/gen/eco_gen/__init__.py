@@ -26,7 +26,7 @@ from src.gen.eco_gen.registry import (
     validate_ecosystem, write_ecosystem_json,
 )
 from src.gen.env_gen import EnvGen, EnvGenConfig
-from src.gen.env_gen.library import atomic_bytes, recover_pending_publication, settle_commit
+from src.tools.environment_library import atomic_bytes, commit, json_bytes, recover_pending_publication, settle_commit
 from src.gen.evidence import last_payload
 from src.tools.tool_manager import ToolManager
 from src.tools.world_author import validate_authoring_compatibility

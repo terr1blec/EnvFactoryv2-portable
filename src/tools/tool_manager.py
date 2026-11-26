@@ -22,6 +22,7 @@ from src.utils.data_root import resolve_data_path
 
 from .tool_schema import OpenAIFunctionToolSchema
 from .tool_validation import release_module, validate_env_file
+from .environment_library import capture_sources
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
@@ -164,14 +165,22 @@ class ToolManager:
             frozen = {name: (path, source) for name, path, _, source
                       in _snapshot_sources(servers, Path(config_path).parent,
                                            require_hash=self._require_snapshot_hashes)}
+        elif not hidden:
+            servers, sources = capture_sources(config_path, servers)
+            frozen = {name: (entry["path"], sources[name]) for name, entry in servers.items()}
+        # Imports execute only after every mutable source has been captured and unlocked.
         for server_name, server_info in servers.items():
             path = server_info["path"]
+            source_code = frozen[server_name][1] if bundled or not hidden else None
+            if isinstance(source_code, OSError):
+                logger.warning(f"Fail to load server {server_name}: {source_code}")
+                continue
             if bundled:
                 path = frozen[server_name][0]
             ok = self.register_server(
                 server_name = server_name,
                 server_path = path,
-                source_code = frozen[server_name][1] if bundled else None,
+                source_code = source_code,
             )
             if ok:
                 if bundled:

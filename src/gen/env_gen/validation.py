@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from src.gen.env_gen.evidence import reach, tool_methods
 from src.gen.env_gen.checks import contract_drift, declared_effects, is_read_tool, public_contract, run_checks
-from src.gen.patch import at, resolve_arguments
+from src.gen.patch import at, resolve_arguments, same_json
 from src.gen.query_gen.execute import _decode_tool_result, replay_public_calls, unopenable_world
 from src.tools.world_author import WorldAuthor
 from src.tools.tool_manager import AUTHOR_ENV, ToolManager, _snapshot_sources
@@ -326,7 +326,12 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict, *, rep
         for call in calls:
             name = call.get("tool")
             authoring = name == "author_apply_changes"
-            env = regression["authoring_member"] if authoring else manager.resolve_server(name)
+            # Route by the bound member, not tool existence: an extension's baseline must
+            # actually return its native unknown-tool refusal before the new operation exists.
+            env = (regression["authoring_member"] if authoring else
+                   next((member for member in state if name.startswith(f"{member.lower()}_")), None))
+            if env is None:
+                raise ValueError(f"Regression tool {name!r} does not belong to a bound member")
             if env == AUTHOR_ENV:
                 raise ValueError("Regression may not use Author tools")
             if env not in clients:
@@ -1157,15 +1162,15 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
                     if task.get("validity_status") != "valid" or not reference.get("trajectory"):
                         continue
                     initial, trajectory, final = turn["init_state"], reference["trajectory"], reference["final_state"]
+                    candidate_outcomes = {}
                     if error := replay_public_calls(after, initial, list(initial), f"evo-{uuid4().hex}", trajectory,
-                                                    final, fuse_limit, ignore_results=targets):
-                        # A reference the baseline cannot reproduce at the same point (a revision published since
-                        # the batch ran, nondeterministic code) says nothing about the candidate; an earlier or
-                        # different divergence is the candidate's own
-                        drift = replay_public_calls(before, initial, list(initial), f"evo-baseline-{uuid4().hex}",
-                                                    trajectory, final, fuse_limit, ignore_results=targets)
-                        # The point, not the values: nondeterministic code differs in what it returns there
-                        if drift and drift.partition(" on replay")[0] == error.partition(" on replay")[0]:
+                                                    final, fuse_limit, ignore_results=targets, outcomes=candidate_outcomes):
+                        # A stale reference is harmless only when the candidate preserves the baseline's
+                        # complete execution, not merely the location of its first mismatch.
+                        baseline_outcomes = {}
+                        replay_public_calls(before, initial, list(initial), f"evo-baseline-{uuid4().hex}",
+                                            trajectory, final, fuse_limit, ignore_results=targets, outcomes=baseline_outcomes)
+                        if candidate_outcomes and same_json(candidate_outcomes, baseline_outcomes):
                             report["baseline_drift"] = report.get("baseline_drift", 0) + 1
                             continue
                         raise ValueError(f"Saved reference changed: {error}")

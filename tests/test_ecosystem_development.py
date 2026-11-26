@@ -15,7 +15,7 @@ from src.gen.eco_gen import EcoGen, EcoGenConfig, EcoGenContext
 from src.gen.eco_gen.registry import ecosystem_fingerprint, load_ecosystems, save_ecosystems, summarize_ecosystems, validate_ecosystem
 from src.gen.env_gen import EnvGen, EnvGenConfig, EnvGenContext, EnvGenMode, EnvGenState, REPORT_SECTIONS
 import src.gen.env_gen as env_module
-from src.gen.env_gen.library import json_bytes, pending_receipt, sha256_bytes
+from src.tools.environment_library import json_bytes, pending_receipt, sha256_bytes
 import src.gen.eco_gen as module
 
 

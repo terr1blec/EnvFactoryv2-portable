@@ -3,7 +3,7 @@ import json
 from scripts.analysis.ecosystem_quality_report import quality_rows
 from src.gen.eco_gen.grade import grade_inputs
 from src.gen.eco_gen.registry import ecosystem_fingerprint
-from src.gen.env_gen.library import sha256_bytes
+from src.tools.environment_library import sha256_bytes
 
 
 def test_report_counts_missing_members_and_expires_stale_evidence(tmp_path):

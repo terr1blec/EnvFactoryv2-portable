@@ -43,7 +43,7 @@ from src.gen.env_gen.checks import (
 )
 from src.gen.env_gen.evidence import research_excerpt
 from src.gen.env_gen.evolve import ACTIONS, MODES, PRODUCTION_ACTIONS, EnvEvolution
-from src.gen.env_gen.library import atomic_bytes, commit, json_bytes, recover_pending_publication, settle_commit
+from src.tools.environment_library import atomic_bytes, commit, json_bytes, recover_pending_publication, settle_commit
 from src.gen.env_gen.validation import out_of_scope, reusable_tool_names
 from src.gen.env_gen.state import (
     ADVANCE_TIME, JudgeEvidenceError, Verdict,

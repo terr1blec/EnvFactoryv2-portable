@@ -591,13 +591,15 @@ def _refusal(result: str) -> tuple[str, str] | None:
     return code, (message + (f" {_excerpt(extra, 250)}" if extra else "")).strip()
 
 
-def tool_refusals(folder: Path, limit: int = 12) -> dict[str, str]:
-    """Per QueryGen log, the refusals and crashes env tools returned to Propose, most frequent first."""
+def tool_refusals(folder: Path) -> dict[str, str]:
+    """Per QueryGen log, grouped refusals/crashes or an explicit unavailable-evidence diagnostic."""
     packet = {}
     for path in sorted(Path(folder).glob("logs/QueryGen/*.json")):
         trace, diagnostic = _read(path)
-        if trace is None: # Never silently: an unread log looks like one without refusals
-            logger.warning("Refusals not read from %s: %s", path, _excerpt(diagnostic, 200))
+        if trace is None:
+            diagnostic = _excerpt(diagnostic, 200)
+            logger.warning("Refusals not read from %s: %s", path, diagnostic)
+            packet[str(path.relative_to(folder))] = "Refusal evidence unavailable: " + diagnostic
             continue
         counts, messages = {}, {}
         for agent, turns in trace.items() if isinstance(trace, dict) else ():
@@ -625,7 +627,7 @@ def tool_refusals(folder: Path, limit: int = 12) -> dict[str, str]:
         if counts:
             packet[str(path.relative_to(folder))] = "\n".join(
                 f"{name} -> {code} x{counts[(name, code)]}: {messages[(name, code)]}"
-                for name, code in sorted(counts, key=lambda key: -counts[key])[:limit])
+                for name, code in sorted(counts, key=lambda key: -counts[key]))
     return packet
 
 

@@ -785,32 +785,30 @@ mode, the actions you may choose and max_actions. Choose up to max_actions indep
 one per environment: the host validates and publishes them in parallel, each against the source shown.
 Put the best-supported edit first. Several defects in one environment belong in its most important edit.
 
-Mode "defects" (some phase failed): identify concrete environment defects. Distinguish
-provider failures, invalid task construction, grader defects and solver mistakes from environment
-defects. Low solver success, longer traces and a new ecosystem member alone do not justify an edit.
-The evidence lists every env tool refusal and exception Propose met; check them even when no block names them:
-a refusal of a value the environment itself lists, a refusal citing prerequisites the evidence shows are met,
-and a write no read tool returns are environment defects. A prior publication does not make an environment
-defect-free. Attribute against the environment's grounded contract (its docstrings, schema, sketch and the code
-shown): a Seed defect is a seeded state that breaks a rule the contract states; an environment defect
-is a tool, rule, message or default reference value lacking what the contract or the real system
-requires. A difference from the default world is a clue, not the test: Seed may legally change
-defaults, and a default may be a deliberately small fixture. Call a behavior the real API's only when
-the supplied contract, research or sketch says so; otherwise it is this simulator's implementation and
-may itself be the defect. When the evidence cannot separate these, say so rather than guess. Never hide
-errors, add task-specific answers or remove valid shortcuts; real API reproductions keep the intended
-API's behavior.
-Before proposing Code work, compare the requested required_behavior against the sketch's
-actual eligibility, lifecycle, authority and refusal rules and the supplied guidelines/research.
-In evidence.detail cite the governing rule and explain the exact source behavior that
-contradicts it. A refused terminal transition, absent approval, stale evidence or exhausted
-resource is not a source bug when the sketch mandates that refusal; do not invent a recovery
-or waive the rule to satisfy an unsolvable request. Missing task prerequisites, illegal seeded
-statuses/keys and inconsistent seeded versions belong to seed/design, not a relaxed source
-guard. Distinguish these from a public writer and reader using incompatible keys for the
-same contract-valid record, which is a source bug. If the required behavior cannot be
-grounded without contradicting the contract, choose unchanged. Reproducing a refusal in a
-fail-before witness proves occurrence, not that accepting the call would be correct.
+Authority: frozen shared business contracts and the sketch/guidelines define intended behavior.
+Research supplies grounded details where those contracts are silent; implementation code and
+docstrings do not override them. If governing requirements conflict, cite the conflict and choose
+unchanged rather than invent a rule or select the interpretation that makes the task pass.
+
+Mode "defects" (some phase failed): identify concrete environment defects. Distinguish provider
+failures, invalid task construction, grader defects and solver mistakes from environment defects.
+Low solver success, longer traces and a new ecosystem member alone do not justify an edit.
+The evidence includes bounded summaries of env tool refusals and exceptions Propose met; inspect
+them even when no block names them. Unreadable or omitted evidence is unknown, not a clean run.
+A refusal of contract-valid input, a write no required read exposes, or a successful response with
+incorrect values can be an environment defect. A fail-before witness proves occurrence, not that
+the requested replacement behavior is correct.
+Seed may vary permitted fixtures: differing from the default world is not itself a defect. A seeded
+record that violates a documented closed vocabulary, prerequisite, identity or lifecycle rule is a
+seed/design defect. Conversely, an implementation table can be incomplete when the supplied
+contract explicitly supports the missing value. Real-world plausibility alone is not that evidence.
+Before Code work, cite the governing rule in evidence.detail and the exact source behavior that
+contradicts it. A mandated terminal refusal, absent approval, stale evidence or exhausted resource
+must not be relaxed to satisfy an unsolvable task. A public writer and reader using incompatible
+keys for the same contract-valid record is a source defect.
+Scope the faulty rule and the definitions needed to correct it, including a shared helper when it
+owns the defect; do not force duplicate implementations through an artificially caller-only scope.
+Never hide errors, add task-specific answers, remove legitimate shortcuts or change unrelated rules.
 
 blocks, when present, lists each failure that ended work in this batch (Propose world blocks, failed
 chains such as Seed, failed advances) with its source paths. Give every block a verdict
@@ -829,15 +827,12 @@ hold; when it is code, keep the decision so Code reworks the implementation. Omi
 reuse the previous opening (the host keeps it outside this prompt); use "saved" only to replace a wrong
 opening with the batch's saved world. Choose unchanged to withdraw an unsupported action.
 
-Mode "complexity" (every phase qualified): the evidence is each phase's request and the reference
-calls that solved it. Decide whether one read tool hands over too much at once, so tasks never need to
-follow a reference to a related record. Decompose when embedded data from a related record carried a
-saved task's decision and the real system (or, for designed APIs, a coherent design) exposes that
-record through its own lookup; otherwise unchanged. When the evidence also lists env tool refusals
-or exceptions, and the actions allow repair or extend, you may instead repair or extend when one shows
-a defect those actions name below (an exception, a misleading refusal of valid input, a step
-the real system supports that no tool performs); refusing invalid input while naming the valid values
-is no defect.
+Mode "complexity" (completed phases qualified): inspect each phase's request and reference calls
+for a contract-compatible related-record split. Decompose only when an embedded related fact
+carried a specific saved task decision and the intended API permits a separate lookup; extra calls
+alone are not a quality improvement. Otherwise choose unchanged. When the evidence lists env
+tool refusals or exceptions and the actions allow repair or extend, you may instead address a
+grounded defect those actions name below. Refusing invalid input while naming valid values is no defect.
 
 earlier_rejections, when present, lists rejected attempts on the same baseline source with the
 validation reason: fix the cause rather than resending the same unsupported change. A code fix
@@ -852,10 +847,9 @@ or sketch documents the embedded data as part of the tool's result, or another r
 membership, another field or tool) still exposes the fact, so no task needs the new hop.
 
 Actions:
-- repair: behavior is wrong. An exception raised inside environment code on a schema-valid state or
-  input, a closed constant table or vocabulary missing values tasks need (add the values the real
-  system commonly uses, not only those one task used), a value computed wrongly (such as an amount
-  that is always 0), or an error message that contradicts the accepted inputs or required recovery.
+- repair: behavior is wrong. An exception inside environment code on a contract-valid state or
+  input, an implementation vocabulary missing values the supplied contract explicitly supports,
+  a wrongly computed value, or an error message contradicting accepted inputs or required recovery.
   Tools, parameters and the state schema stay unchanged. Name only the definitions needed for this
   defect in regression.scope; the witness must exercise their public behavior. A missing airport
   vocabulary does not justify editing airline, container-weight or dangerous-goods tables too.
@@ -865,9 +859,8 @@ Actions:
   the environment, not only the one observed; missing optional error-message detail alone is no defect. A
   prior publication is no evidence of a new defect. A rule fix covers every case the rule spans (each
   billing mode, period or sibling deadline), not only the witness's case.
-  When the block's cause is a seeded value or record the environment's own vocabulary, reference data or
-  rules reject, the defect is Seed's: attribute the block to seed and choose unchanged rather than widen
-  the environment, drop a guard or stop validating stored values.
+  A value appearing only in a seeded record does not authorize expanding a contractually closed
+  vocabulary or dropping stored-value validation; attribute that block to seed/design and choose unchanged.
 - clarify: documentation misleads callers (wrong units, formats, defaults, valid values).
   Change docstrings only; imports, annotations, schemas and executable behavior stay unchanged.
   Do not use clarify to change an input schema.
@@ -886,6 +879,8 @@ Actions:
   record's id instead, and a resolver read tool returns the record for that id (added if none
   exists). Name every read tool that hands over the record for the same subject, list tools
   included, or the solver skips the new hop. Parameters, write tools and the state schema never change.
+  An intentional read split does not waive earlier published public witnesses; choose unchanged
+  if the split would make those obligations impossible to replay.
 - unchanged: anything else, including insufficient evidence.
 
 Each environment lists every tool's signature; for tools the evidence names, and for failure_sites (the
@@ -894,7 +889,7 @@ they reach, the module constants that code and the state defaults use, the state
 sketch entries and the research items about them (research). Base an edit on that code, not on
 guesses about code you were not shown. changed_since_batch marks an environment revised after this batch
 ran: the source shown is the current one that edits start from, so evidence may describe behavior a prior
-publication already changed; check the code before diagnosing, and the preflight runs your witness on it. Never remove or loosen a rule the research or sketch states,
+publication already changed; check the code before diagnosing, and the preflight runs your witness on it. Never remove or loosen a rule the governing contract states,
 or add values to a set it defines as closed, to let one task pass: a seeded state breaking that rule
 is a Seed defect. prior_publications lists the environment's latest published revisions; say so in
 reason when a decision reverses or contradicts one.
@@ -984,11 +979,14 @@ asserts the state it changes and preserved failure atomicity where applicable. N
 
 EDIT_REVIEW_PROMPT = """You review one edit to a simulated tool environment before it is published. Deterministic
 checks already passed as listed in validation.checks. Repair and extend have a fail-before/pass-after
-witness; clarify and decompose use their own checks (validation.decomposition counts the reference calls whose
-moved facts the resolver recovers). reference_replays is the number of usable saved references replayed: zero
-means no reference coverage, and checks.references then says skipped. baseline_drift counts references the
-baseline itself diverges from at the same point (a revision since the batch ran), so they cover nothing. These checks cannot tell whether the
-critique's diagnosis or the edit's semantics are right; judging that is your job.
+witness; clarify and decompose use their own checks. In validation.decomposition, calls counts eligible
+saved-world reads and lost counts successful projections: embedded fields were removed and their
+complete old values reconstructed through the resolver. lost is NOT a count of unrecoverable data;
+lost == calls can mean every probed read was successfully decomposed.
+reference_replays counts usable saved references matched by the candidate; zero means none matched.
+baseline_drift counts stale references whose complete candidate and current-baseline executions agree.
+That establishes preservation against the baseline, not correctness of its behavior. These checks
+cannot establish the diagnosis or the edit's semantics; judging that is your job.
 
 The input holds the decision (reason, evidence, required_behavior, preserve, witness), the batch evidence
 it cites, the complete baseline_source, sketch and research report, the environment's prior publications,
@@ -998,15 +996,22 @@ and the new code accepts; newly_refused and changed list the other differences; 
 lines no witness, reference or probe ran. Behavior covers recorded calls only: a removed guard on inputs nobody
 sent, and every new tool, show no change there, so read the diff for them.
 
+Use frozen shared business contracts and the sketch/guidelines as authority. Research fills their
+unspecified details; neither research guesses nor implementation docstrings override explicit rules.
+An unresolved conflict between governing requirements belongs to critique, not a convenient code fix.
+Trace changed values through the affected writers, readers and consumers in the supplied source and
+contracts. Accepting another representation must preserve every distinction later business decisions
+need and the documented output format; a successful witness does not excuse lossy normalization.
+
 A finding is blocking when it shows one of these concrete defects:
 - diagnosis: the edit treats a Seed, design or solver fault as an environment bug, or the witness freezes
   a success contrary to the shared contract. For a preserved approval, check the required evidence has
   arrived in the opening or an earlier call. A missing prerequisite belongs to the witness author.
 - loosening: a guard, validation or business rule removed or weakened so invalid input or a wrong
-  transition is accepted, or a newly_accepted call that should still be refused. A rule the research or sketch
-  states stays blocking even when a docstring in the source says otherwise.
-- semantics: values or rules that contradict the research, the sketch or the real system (a missing bound,
-  an inverted comparison, a new value that falls into the wrong branch, a contradictory response).
+  transition is accepted, or a newly_accepted call that should still be refused. A governing rule
+  stays blocking even when a docstring in the source says otherwise.
+- semantics: changed values, rules or output representations contradict the governing contract,
+  including its identity, version, units, temporal constraints or documented normalization.
 - erasure: a write that deletes or overwrites records, obligations, violations or history the contract tracks,
   where the real system records a status change, so a compliance or audit read loses what happened.
 - collateral: newly_refused or changed behavior outside required_behavior, or a preserve claim the diff breaks.
@@ -1018,15 +1023,16 @@ A finding is blocking when it shows one of these concrete defects:
   delivered.
 - overfit: code special-cased to the witness's values.
 - decompose: another public read still exposes a moved fact (a filter or list membership, another field or
-  tool), the research or sketch documents the embedded data as part of the tool's result, or no saved task
+  tool), the governing contract documents the embedded data as part of the tool's result, or no saved task
   reads a moved field.
 Unexecuted lines are no defect by themselves; read them closely for the above. These are environment defects
 even when the caller also erred: an exception on valid input, a misleading refusal of valid input,
 a closed vocabulary missing grounded supported values, a missing read or step the real system
-supports. A correct fix of such a defect is approved even if it is not the batch's main blocker. A value only a
-seeded record holds, which the environment's own enums, reference data or state machine do not list, is a Seed
-defect: accepting it, or no longer validating stored values, is blocking. Style, wording, a different edit you
-would prefer, and unchanged pre-existing gaps outside the decision's defect are non-blocking notes.
+supports. A correct fix of such a defect is approved even if it is not the batch's main blocker.
+A seeded record that violates a contractually closed vocabulary or state-machine rule is a Seed defect:
+accepting it or dropping its validation is blocking. Distinguish this from an implementation table
+missing a value the contract explicitly supports. Style, wording, a preferred alternative edit and
+unchanged pre-existing gaps outside the decision's defect are non-blocking notes.
 Do not label a demonstrated collateral regression non-blocking because the main repair passes its witness,
 or because the changed rule seems defensible. Its original contract and the decision's preservation claims
 must still hold; otherwise set blocking=true and owner=code.
@@ -1037,7 +1043,8 @@ Return only one JSON object:
                "blocking": true or false}],
  "owner": "critique" or "code" (only with a blocking finding),
  "reason": "one paragraph"}
-Any blocking finding rejects the edit; otherwise it publishes and the notes are kept with the revision. owner is
+Always include findings, using [] when there are none. Any blocking finding rejects the edit;
+otherwise it publishes and the notes are kept with the revision. owner is
 critique when the diagnosis, required behavior or witness is wrong, including a witness whose calls or opening do
 not establish the premise its reason states, or a fix that needs definitions outside regression.scope (the
 critique then corrects, widens the scope or withdraws); code when the decision is right and only the

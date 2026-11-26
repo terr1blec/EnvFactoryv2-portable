@@ -303,7 +303,7 @@ def validate_env_file(
 ) -> ToolValidationResult:
     """Validate environment file from `.py`"""
     # Load module and attributes; an import-time exception is a defect in the generated code
-    if not Path(path).is_file():
+    if source_code is None and not Path(path).is_file():
         raise ImportError(f"Cannot load module from {path}")
     source_code = Path(path).read_bytes() if source_code is None else source_code
     try:
