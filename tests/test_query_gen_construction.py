@@ -487,9 +487,12 @@ def review_verifier():
 @pytest.mark.parametrize("payload", _MALFORMED_REVIEWS)
 def test_review_retries_malformed_payload_with_a_fresh_session(review_verifier, payload):
     gen, context, task = review_verifier
+    accepted = {**_review(), "query_writing": {"decisions": [], "omissions": []}}
+    for clause in accepted["clauses"]:
+        clause["reply_obligations"] = []
     gen._run_agent.side_effect = [
         SimpleNamespace(final_output=f"<review>{payload}</review>"),
-        SimpleNamespace(final_output=f"<review>{json.dumps({**_review(), 'query_writing': {'decisions': [], 'omissions': []}})}</review>"),
+        SimpleNamespace(final_output=f"<review>{json.dumps(accepted)}</review>"),
     ]
 
     result = asyncio.run(review_stage.review(gen, context, task, sub_id="review"))

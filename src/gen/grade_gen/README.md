@@ -242,9 +242,13 @@ for a one-row summary with no `id` field), and types each requested field as `id
   two checks (`validate_binding_paths` checks the whole packet). A `null` key reads the whole
   reply, so its types may not appear in any other item. Review lists the facts
   each sentence asks for in `answer_fields`; a listed field without an `answer_facts` item
-  blocks, as does an authored answer fact absent from that inventory. An action alone cannot
-  require the reply to repeat its stored fields. Propose's reference reply must state the requested
-  facts: the host checks the executed reply before
+  blocks, as does an authored answer fact absent from that inventory. New Review responses also
+  inventory each requested reply obligation in `reply_obligations`, independently of the mapped
+  fields. An obligation classified as `facts` needs nonempty `answer_fields`. An obligation
+  classified as `unsupported` blocks the task at Design even when every state assertion passes.
+  Explanations, reasons, counts, and other untyped deliverables are unsupported, not implicitly
+  covered by a state check. An action alone cannot require the reply to repeat its stored fields.
+  Propose's reference reply must state the requested facts: the host checks the executed reply before
   Review, and GradeGen's `validate_context` refuses a reference reply that omits them.
 - **Frozen artifact.** `bind_grade_spec` injects the projected expected rows as the host literal
   `_gg_delivery`. The runtime reads that literal from the source text, not from module state, and
@@ -284,6 +288,10 @@ for a one-row summary with no `id` field), and types each requested field as `id
   Answer facts copy literal expected rows, so dynamic `expected=[]` assertions and values a
   supported route may change cannot be delivered facts. Only plain identifiers, statuses,
   amounts and instants are typed; counts and other quantities are not.
+  Review's inventory and classification remain semantic model judgments. The host enforces the
+  declared inventory, not natural-language entailment, so an incorrectly empty inventory can
+  still miss a reply requirement. Offline tests establish rejection of declared unsupported
+  obligations and delivery scoring for typed facts, not universal detection of every explanation.
 - **Compatibility.** Bindings without `answer_facts` bind and score as before, and saved
   graders, receipts and identities are not regenerated. The contract applies only to tasks
   generated after this change, recorded under GradeGen policy 13; its real effect on reward quality needs a next-generation

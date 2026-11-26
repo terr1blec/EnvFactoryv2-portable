@@ -132,7 +132,8 @@ def query_writing_feedback(value: object, request: str) -> list[dict]:
     return feedback
 
 
-def parse_review(value: object, spec, request: str, evidence: dict, *, require_query_writing: bool = False) -> dict:
+def parse_review(value: object, spec, request: str, evidence: dict, *, require_query_writing: bool = False,
+                 require_reply_obligations: bool = False) -> dict:
     """Validate frozen assertion ownership and derive blocking Review feedback."""
     value = last_payload(value)
     if isinstance(value, str):
@@ -172,8 +173,10 @@ def parse_review(value: object, spec, request: str, evidence: dict, *, require_q
     check_ids = {check.id for check in spec.checks}
     assert isinstance(clauses, list) and all(
         isinstance(item, dict)
-        and set(item) == {"sentence", "kind", "assertions", "mandatory_fields", "answer_fields",
-                          "why", "problem", "violation"}
+        and set(item) in ({"sentence", "kind", "assertions", "mandatory_fields", "answer_fields",
+                           "why", "problem", "violation"},
+                          {"sentence", "kind", "assertions", "mandatory_fields", "answer_fields",
+                           "reply_obligations", "why", "problem", "violation"})
         and type(item["sentence"]) is int
         and isinstance(item["kind"], str) and item["kind"] in {"obligation", "prohibition", "context"}
         and isinstance(item["assertions"], dict) and set(item["assertions"]) <= check_ids
@@ -188,6 +191,25 @@ def parse_review(value: object, spec, request: str, evidence: dict, *, require_q
     assert [item["sentence"] for item in clauses] == list(range(1, len(sentences) + 1)), (
         f"Review.clauses must list every numbered request sentence once, in order: 1 to {len(sentences)}."
     )
+    for item in clauses:
+        location = f"Review.clauses[{item['sentence']}].reply_obligations"
+        if "reply_obligations" not in item:
+            if require_reply_obligations:
+                raise ModelOutputValidationError(f"New reviews require {location}; use [] for action-only clauses.")
+            continue
+        inventory = item["reply_obligations"]
+        if not isinstance(inventory, list):
+            raise ModelOutputValidationError(f"{location} must be a list.")
+        for obligation in inventory:
+            if (not isinstance(obligation, dict) or set(obligation) != {"quote", "coverage"}
+                    or not isinstance(obligation["quote"], str) or not obligation["quote"].strip()
+                    or not isinstance(obligation["coverage"], str)
+                    or obligation["coverage"] not in {"facts", "unsupported"}):
+                raise ModelOutputValidationError(
+                    f"{location} items need exactly nonempty quote and coverage facts or unsupported."
+                )
+            if not quotes_request(obligation["quote"], sentences[item["sentence"] - 1]):
+                raise ModelOutputValidationError(f"{location}.quote must quote its own request sentence.")
     feedback, unquoted, review_format_errors = writing_feedback, [], []
     from src.gen.grade_gen.bindings import answer_field_problems, clause_binding_problems
     coverage_problems = [
@@ -225,6 +247,22 @@ def parse_review(value: object, spec, request: str, evidence: dict, *, require_q
         })
     for item, binding_problems in zip(clauses, coverage_problems):
         sentence = sentences[item["sentence"] - 1]
+        for obligation in item.get("reply_obligations", []):
+            if obligation["coverage"] == "unsupported":
+                feedback.append({
+                    "check_id": ",".join(item["assertions"]) or "task", "owner": "design",
+                    "problem": f"Unsupported reply delivery boundary for {obligation['quote']!r}: "
+                               "binding.answer_facts supports only typed identifiers, statuses, amounts and instants; "
+                               "state coverage does not establish delivery of this requested result.",
+                    "suggestion": "Redesign around independently checkable delivery without losing the requested "
+                                  "deliverable. Do not remove the user request, weaken state assertions, or "
+                                  "substitute a status/text proxy for explanation or reasons.",
+                })
+            elif not any(fields for linked in item["answer_fields"].values() for fields in linked.values()):
+                binding_problems.append(
+                    f"Reply obligation {obligation['quote']!r} has no answer_fields coverage; "
+                    "freeze the requested typed facts in binding.answer_facts."
+                )
         # Citation/format mistakes by Review itself (e.g. naming fields absent from frozen
         # projections) must retry ReviewAgent instead of rejecting a valid Propose candidate.
         format_issues = [p for p in binding_problems if p.startswith(("Review ", "Review."))]
@@ -344,4 +382,5 @@ async def review(gen, context, task: Task, *, sub_id: str) -> dict:
         tags=(REVIEW_TAG,),
         build_prompt=lambda: REVIEW_AGENT_USER_PROMPT,
     )
-    return parse_review(result[REVIEW_TAG], task.spec, task.query, entries, require_query_writing=True)
+    return parse_review(result[REVIEW_TAG], task.spec, task.query, entries,
+                        require_query_writing=True, require_reply_obligations=True)
