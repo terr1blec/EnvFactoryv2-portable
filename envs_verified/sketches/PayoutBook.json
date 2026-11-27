@@ -1,0 +1,2107 @@
+{
+  "name": "PayoutBook",
+  "description": "Harlow Foods' reimbursement payment ledger in Ithaca, New York: the accountant mirrors ReviewDesk determinations as the only basis for paying, checks prior payments per employee and service date, schedules USD payouts on Thursday runs, releases them to mint the payment reference and value date, and handles returns, reissues and overpayment recoveries for the claimant's view.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "DeterminationRecord",
+      "role": "PayoutBook's immutable, versioned mirror of one ReviewDesk determination. It is the only authority for paying: no payment can be scheduled or released without a current STANDING version.",
+      "visibility": "direct",
+      "lifecycle": "Created one record per determination_reference + determination_version by record_determination; the prior version is retired automatically when a higher version is recorded. Standing can also be changed by update_determination_standing (WITHDRAWN, or SUPERSEDED once a higher version exists). Retiring a version cancels any SCHEDULED payment against it. Read by list_determinations and consumed by schedule_payment, release_payment, release_run, reissue_payment, record_recovery_adjustment and get_claim_payment_standing. Never edited in place and never adjudicated here.",
+      "fields": [
+        {
+          "name": "determination_reference",
+          "type": "string",
+          "description": "ReviewDesk-minted reference, stable across versions (e.g. DET-2026-0001); mirrored, never invented by this ledger."
+        },
+        {
+          "name": "determination_version",
+          "type": "integer",
+          "description": "Monotonic version per reference; only the highest version may be STANDING."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Version this record retired, derived from the current version at record time; null for the first version."
+        },
+        {
+          "name": "superseded_by_determination_version",
+          "type": "integer",
+          "description": "Version that retired this one; null while STANDING."
+        },
+        {
+          "name": "claim_reference",
+          "type": "string",
+          "description": "ClaimDesk claim reference the determination adjudicates; the key the claimant-facing read is served by."
+        },
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "Shared employee key; 2481 for Elena Marsh."
+        },
+        {
+          "name": "employee_display_name",
+          "type": "string",
+          "description": "Employee name as issued by ReviewDesk."
+        },
+        {
+          "name": "plan_year",
+          "type": "integer",
+          "description": "Plan year of the expense; 2026."
+        },
+        {
+          "name": "plan_code",
+          "type": "string",
+          "description": "Only FSA-HLTH is accepted; any other plan code is refused at mirroring."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "America/New_York calendar date of service (2026-06-29 for the opening case); part of the duplicate check key."
+        },
+        {
+          "name": "provider_name",
+          "type": "string",
+          "description": "Provider named on the adjudicated expense (Riverbend Urgent Care)."
+        },
+        {
+          "name": "billed_amount_usd",
+          "type": "string",
+          "description": "Decimal USD string to the cent carried from the reviewer's reconciliation; used only for the ceiling guard."
+        },
+        {
+          "name": "card_total_posted_usd",
+          "type": "string",
+          "description": "Benefits-card total the reviewer netted against the bill; carried, never recomputed here."
+        },
+        {
+          "name": "prior_reimbursement_usd",
+          "type": "string",
+          "description": "Prior reimbursement the reviewer netted; carried, never recomputed here."
+        },
+        {
+          "name": "ceiling_amount_usd",
+          "type": "string",
+          "description": "Derived billed_amount_usd - card_total_posted_usd - prior_reimbursement_usd (486.00 - 148.00 - 0.00 = 338.00); the most this ledger may reimburse."
+        },
+        {
+          "name": "within_ceiling",
+          "type": "boolean",
+          "description": "True when approved_amount_usd is not greater than ceiling_amount_usd; scheduling and release refuse when false."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "APPROVED, PARTIAL or DENIED; only APPROVED and PARTIAL can be paid."
+        },
+        {
+          "name": "approved_amount_usd",
+          "type": "string",
+          "description": "USD decimal string the reviewer approved (338.00 for determination 1); the gross amount a payment may carry."
+        },
+        {
+          "name": "employee_review_deadline",
+          "type": "string",
+          "description": "Employee review deadline owned by ReviewDesk (2026-08-19); mirrored verbatim, never recomputed, never a reason to block payment."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Fixed USD; any other value is refused with CURRENCY_NOT_USD."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant ReviewDesk issued this version."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "STANDING, SUPERSEDED or WITHDRAWN. Only STANDING versions are payable."
+        },
+        {
+          "name": "standing_changed_at",
+          "type": "string",
+          "description": "Instant the standing last changed; null while STANDING."
+        },
+        {
+          "name": "standing_reason_code",
+          "type": "string",
+          "description": "Reason recorded with the standing change (REVIEW_CORRECTION, EMPLOYEE_APPEAL, DOCUMENT_WITHDRAWN, ADMIN_ERROR) or SUPERSEDED_BY_HIGHER_VERSION when retired automatically."
+        },
+        {
+          "name": "overpayment_exposure_usd",
+          "type": "string",
+          "description": "Derived when this version approves less than money already posted for the same claim and service date: the excess that record_recovery_adjustment may recover; 0.00 otherwise."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the mirror version was stored."
+        }
+      ]
+    },
+    {
+      "name": "PayeeDestination",
+      "role": "The employee's remit-to record on file; the release prerequisite that makes 'pays the employee' inspectable and blocks payout to a missing, unverified or closed account.",
+      "visibility": "direct",
+      "lifecycle": "Registered or replaced by register_payee_destination, which retires the previous current record to SUPERSEDED and mints a new destination_reference. Read by get_payee_destination; checked at schedule_payment, release_payment, release_run and reissue_payment, and snapshotted onto the payment at release.",
+      "fields": [
+        {
+          "name": "destination_reference",
+          "type": "string",
+          "description": "Minted on registration (PAYD-2026-0001 style); the value a payment snapshots as destination_reference."
+        },
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "Employee the remit record belongs to; 2481 for Elena Marsh."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "DIRECT_DEPOSIT (ACH PPD credit) or CHECK."
+        },
+        {
+          "name": "bank_name",
+          "type": "string",
+          "description": "Bank or payee institution on file."
+        },
+        {
+          "name": "account_holder_name",
+          "type": "string",
+          "description": "Name on the receiving account; must match the employee for a DIRECT_DEPOSIT destination."
+        },
+        {
+          "name": "account_last4",
+          "type": "string",
+          "description": "Last four digits of the receiving account; the only account detail ever shown to the claimant."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE (payable), UNVERIFIED or CLOSED (both block release), or SUPERSEDED (a retired record, kept readable)."
+        },
+        {
+          "name": "verified_at",
+          "type": "string",
+          "description": "Instant the record was set ACTIVE; null for UNVERIFIED and CLOSED records."
+        },
+        {
+          "name": "registered_at",
+          "type": "string",
+          "description": "Instant the record was created."
+        },
+        {
+          "name": "supersedes_destination_reference",
+          "type": "string",
+          "description": "Destination this record replaced; null for the first record."
+        }
+      ]
+    },
+    {
+      "name": "PriorPaymentRead",
+      "role": "The dated, immutable duplicate check minted for one employee_number + service_date; the record that answers whether anything has already been paid for the service the claim covers.",
+      "visibility": "direct",
+      "lifecycle": "Minted by create_prior_payment_read, pinned onto a payment as prior_payment_read_reference at schedule_payment and reissue_payment, and read back by get_prior_payment_read, which re-evaluates freshness against the live ledger without rewriting the stored snapshot.",
+      "fields": [
+        {
+          "name": "read_reference",
+          "type": "string",
+          "description": "Minted reference (PPR-2026-0001 style) pinned by scheduling."
+        },
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "Employee the read covers."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "America/New_York service date the read covers (2026-06-29 for the opening case)."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the read was taken; the boundary used to judge staleness."
+        },
+        {
+          "name": "finding",
+          "type": "string",
+          "description": "NO_PRIOR_PAYMENT or PRIOR_PAYMENT_FOUND as of read_at; the opening case must read NO_PRIOR_PAYMENT."
+        },
+        {
+          "name": "counted_count",
+          "type": "integer",
+          "description": "Number of POSTED payments counted for the employee and service date at read time."
+        },
+        {
+          "name": "counted_total_usd",
+          "type": "string",
+          "description": "Sum of net_amount_usd of those POSTED payments, decimal USD string; 0.00 for the opening case."
+        },
+        {
+          "name": "payments",
+          "type": "array",
+          "description": "Snapshot rows: objects with payment_reference, state, amount_usd, net_amount_usd, run_date and payment_date for every payment seen at read time."
+        },
+        {
+          "name": "excluded",
+          "type": "array",
+          "description": "Snapshot rows deliberately not counted: objects with payment_reference, state (SCHEDULED, CANCELLED, RETURNED or REISSUED) and reason explaining the exclusion."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Fixed USD."
+        }
+      ]
+    },
+    {
+      "name": "ReimbursementPayment",
+      "role": "The ledger entry that actually pays one determination version: scheduled onto a Thursday run, released to mint the payment reference and value date the claimant sees, then returned, reissued or cancelled.",
+      "visibility": "direct",
+      "lifecycle": "Created SCHEDULED by schedule_payment (or by reissue_payment for a returned payment). run_date moves by reschedule_payment while SCHEDULED, which never re-prices and never touches the recovery lock; cancel_payment (or a determination standing change) moves SCHEDULED to CANCELLED and returns any absorbed RecoveryAdjustment to RECOVERY_PENDING. release_payment and release_run move SCHEDULED to POSTED, mint payment_reference, and mark the returned original REISSUED with replaced_by_payment_reference when the released entry carries replaces_payment_reference. record_payment_return moves POSTED to RETURNED and re-opens an absorbed recovery offset; the returned entry is never re-released in place. Read by get_payment, list_payments and get_claim_payment_standing; counted or excluded by create_prior_payment_read.",
+      "fields": [
+        {
+          "name": "entry_reference",
+          "type": "string",
+          "description": "Ledger entry identifier minted at scheduling (PMT-2026-0001 style); the key reschedule_payment, cancel_payment, release_payment and get_payment use while no payment_reference exists yet."
+        },
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "Minted only at release (PAY-2026-0001 style); the reference ClaimDesk mirrors and the claimant reads. Null while SCHEDULED or CANCELLED."
+        },
+        {
+          "name": "determination_reference",
+          "type": "string",
+          "description": "Determination this payment pays; copied from the mirror version, never chosen freely."
+        },
+        {
+          "name": "determination_version",
+          "type": "integer",
+          "description": "Version paid; at most one live payment per reference+version."
+        },
+        {
+          "name": "claim_reference",
+          "type": "string",
+          "description": "Claim the payment reimburses; the key the claimant-facing read is served by."
+        },
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "Employee paid; 2481 for Elena Marsh."
+        },
+        {
+          "name": "employee_display_name",
+          "type": "string",
+          "description": "Name copied from the determination mirror at scheduling."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "America/New_York service date copied from the determination; the duplicate-check key."
+        },
+        {
+          "name": "plan_code",
+          "type": "string",
+          "description": "Copied plan code; always FSA-HLTH."
+        },
+        {
+          "name": "amount_usd",
+          "type": "string",
+          "description": "Gross approved amount carried from the determination version, decimal USD string (338.00); never caller-chosen and never re-priced by rescheduling."
+        },
+        {
+          "name": "prior_paid_offset_usd",
+          "type": "string",
+          "description": "Net money already POSTED for the same employee and service date under an earlier determination version, netted at scheduling for an upward supersession; 0.00 otherwise."
+        },
+        {
+          "name": "recovery_offset_usd",
+          "type": "string",
+          "description": "Portion of an absorbed open RecoveryAdjustment netted into this payment; 0.00 when none, preserved through rescheduling and re-opened to RECOVERY_PENDING on cancel or return."
+        },
+        {
+          "name": "offset_applied_usd",
+          "type": "string",
+          "description": "prior_paid_offset_usd + recovery_offset_usd, the total netted from the gross amount."
+        },
+        {
+          "name": "net_amount_usd",
+          "type": "string",
+          "description": "amount_usd minus offset_applied_usd, the amount actually disbursed and the amount a prior-payment read counts."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Fixed USD."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "DIRECT_DEPOSIT or CHECK, snapshotted from the payee destination at scheduling and refreshed to the current active destination at release."
+        },
+        {
+          "name": "destination_reference",
+          "type": "string",
+          "description": "PayeeDestination the payment was scheduled against; refreshed at release if the employee's current destination is a different ACTIVE record."
+        },
+        {
+          "name": "account_last4",
+          "type": "string",
+          "description": "Last four digits of the receiving account; the only account detail shown to the claimant."
+        },
+        {
+          "name": "prior_payment_read_reference",
+          "type": "string",
+          "description": "The dated duplicate check pinned at scheduling and re-verified at release; reschedule_payment may re-pin a fresher read."
+        },
+        {
+          "name": "recovery_reference",
+          "type": "string",
+          "description": "RecoveryAdjustment absorbed as an offset; null when none. Cleared when the payment is cancelled or returned."
+        },
+        {
+          "name": "run_date",
+          "type": "string",
+          "description": "Thursday run date the payment is placed on (2026-07-23 for the opening case); never a holiday or non-Thursday."
+        },
+        {
+          "name": "payment_date",
+          "type": "string",
+          "description": "Value date the funds settle; set equal to run_date at release, null before."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "SCHEDULED, POSTED, RETURNED, REISSUED or CANCELLED. Only SCHEDULED can be rescheduled, cancelled or released; only POSTED can be returned; only RETURNED can be reissued."
+        },
+        {
+          "name": "scheduled_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the payment was placed on a run."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the accountant released the item; null while SCHEDULED."
+        },
+        {
+          "name": "posted_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the ledger booked the entry (same call as release)."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "Instant the item was cancelled; null otherwise."
+        },
+        {
+          "name": "cancel_reason_code",
+          "type": "string",
+          "description": "ACCOUNTANT_CORRECTION, SUPERSEDED_DETERMINATION, WITHDRAWN_DETERMINATION or DUPLICATE_ENTRY."
+        },
+        {
+          "name": "return_code",
+          "type": "string",
+          "description": "NACHA return code recorded on a returned payment: R01 insufficient funds, R02 account closed, R03 no account or unable to locate."
+        },
+        {
+          "name": "returned_at",
+          "type": "string",
+          "description": "Instant the bank return was recorded; null unless RETURNED or REISSUED."
+        },
+        {
+          "name": "replaces_payment_reference",
+          "type": "string",
+          "description": "Returned payment this entry reissues; null for an original payment."
+        },
+        {
+          "name": "replaced_by_payment_reference",
+          "type": "string",
+          "description": "Payment reference of the released replacement once a returned payment has been reissued."
+        },
+        {
+          "name": "history",
+          "type": "array",
+          "description": "Derived read-only trail in occurred_at order: objects with occurred_at, local_date, event (SCHEDULED, RESCHEDULED, RELEASED, POSTED, CANCELLED, RETURNED, REISSUED, DESTINATION_REFRESHED) and detail."
+        }
+      ]
+    },
+    {
+      "name": "RecoveryAdjustment",
+      "role": "The overpayment record raised when a determination is superseded downward after money posted, and the balance that a later payment must absorb as an offset before it can pay out.",
+      "visibility": "direct",
+      "lifecycle": "Created RECOVERY_PENDING by record_recovery_adjustment. A scheduled payment for the same employee may absorb it (schedule_payment with recovery_reference), which moves it to OFFSET_APPLIED; cancelling or supersession-cancelling that payment returns it to RECOVERY_PENDING with the released offset recorded. EMPLOYEE_REPAYMENT_REQUESTED and WRITTEN_OFF are terminal dispositions set at recording. Listed by list_recovery_adjustments and shown to the claimant by get_claim_payment_standing.",
+      "fields": [
+        {
+          "name": "recovery_reference",
+          "type": "string",
+          "description": "Minted reference (REC-2026-0001 style)."
+        },
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "Employee the recovery is owed by; only a payment for the same employee may absorb it."
+        },
+        {
+          "name": "claim_reference",
+          "type": "string",
+          "description": "Claim whose posted payment overpaid."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Service date of the overpaid claim."
+        },
+        {
+          "name": "determination_reference",
+          "type": "string",
+          "description": "Determination that was reduced downward."
+        },
+        {
+          "name": "determination_version",
+          "type": "integer",
+          "description": "The reduced (current standing) version the excess is measured against."
+        },
+        {
+          "name": "overpaid_payment_reference",
+          "type": "string",
+          "description": "The POSTED payment that carried the excess; it is never edited or voided."
+        },
+        {
+          "name": "amount_usd",
+          "type": "string",
+          "description": "Excess owed back, decimal USD string; never more than the determination's overpayment_exposure_usd."
+        },
+        {
+          "name": "disposition",
+          "type": "string",
+          "description": "OFFSET_FUTURE_PAYMENT, EMPLOYEE_REPAYMENT_REQUESTED or WRITTEN_OFF."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "RECOVERY_PENDING (open, may be absorbed), OFFSET_APPLIED (absorbed by offsets_payment_reference), EMPLOYEE_REPAYMENT_REQUESTED, WRITTEN_OFF."
+        },
+        {
+          "name": "offsets_payment_reference",
+          "type": "string",
+          "description": "Scheduled payment currently absorbing the offset; cleared when that payment is cancelled."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the recovery was raised."
+        },
+        {
+          "name": "offset_applied_at",
+          "type": "string",
+          "description": "Instant the offset was attached to a payment; null while RECOVERY_PENDING."
+        },
+        {
+          "name": "offset_released_at",
+          "type": "string",
+          "description": "Instant a cancelled payment gave the offset back; set each time an absorption is undone."
+        }
+      ]
+    },
+    {
+      "name": "PaymentRun",
+      "role": "One disbursement day, derived from the payments placed on it, so the accountant can see the run's items and totals and release the whole day.",
+      "visibility": "indirect",
+      "lifecycle": "Not created directly: it exists for every valid Thursday run date (Thursday in America/New_York and not a US federal holiday) and is computed by get_run_calendar and get_payment_run from the payments whose run_date matches, then acted on by release_run. It reads OPEN before 15:00 local on the run date and CLOSED from the cut-off onward or on any later date.",
+      "fields": [
+        {
+          "name": "run_date",
+          "type": "string",
+          "description": "America/New_York calendar date of the run; Thursday only, excluding 2026-01-01 and 2026-11-26."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "OPEN before the cut-off on the run date, CLOSED at or after 15:00 local on the run date or on any later date."
+        },
+        {
+          "name": "cut_off_local",
+          "type": "string",
+          "description": "15:00 America/New_York, the last local time an item on that date can be released."
+        },
+        {
+          "name": "scheduled_count",
+          "type": "integer",
+          "description": "Payments on this run date still in SCHEDULED."
+        },
+        {
+          "name": "scheduled_total_usd",
+          "type": "string",
+          "description": "Sum of net_amount_usd of those scheduled items, decimal USD string."
+        },
+        {
+          "name": "posted_count",
+          "type": "integer",
+          "description": "Payments on this run date already released and POSTED."
+        },
+        {
+          "name": "posted_total_usd",
+          "type": "string",
+          "description": "Sum of net_amount_usd of those posted items."
+        },
+        {
+          "name": "items",
+          "type": "array",
+          "description": "Derived rows ordered by employee_number: objects with entry_reference, payment_reference (null while SCHEDULED), employee_number, claim_reference, determination_reference, determination_version, amount_usd, offset_applied_usd, net_amount_usd, recovery_reference, state."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_payment",
+      "goal": "Cancel a scheduled payment that should not go out, for example when the accountant keyed the wrong determination or the reviewer replaced it, and give back any recovery offset it was carrying.",
+      "behavior": "Requires a payment in state SCHEDULED (PAYMENT_NOT_SCHEDULED otherwise); a POSTED payment is never cancelled, only returned. reason_code accepts ACCOUNTANT_CORRECTION, SUPERSEDED_DETERMINATION, WITHDRAWN_DETERMINATION or DUPLICATE_ENTRY. On success it sets state CANCELLED, cancelled_at and cancel_reason_code; if the entry had absorbed a RecoveryAdjustment (recovery_reference set), that recovery returns to RECOVERY_PENDING with offsets_payment_reference cleared and offset_released_at stamped, so the money owed back is not lost. The determination is untouched and can be scheduled again on a later run; the cancelled entry stays readable and is excluded from paid totals. Returns the updated entry.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Scheduled ledger entry to cancel, e.g. PMT-2026-0001.",
+          "name": "entry_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCOUNTANT_CORRECTION, SUPERSEDED_DETERMINATION, WITHDRAWN_DETERMINATION or DUPLICATE_ENTRY.",
+          "enum": [
+            "ACCOUNTANT_CORRECTION",
+            "SUPERSEDED_DETERMINATION",
+            "WITHDRAWN_DETERMINATION",
+            "DUPLICATE_ENTRY"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_reference": "PMT-2026-0001",
+            "state": "CANCELLED",
+            "cancel_reason_code": "ACCOUNTANT_CORRECTION",
+            "cancelled_at": "2026-07-21T13:00:00Z",
+            "amount_usd": "338.00",
+            "recovery_reference": null,
+            "reopened_recovery_reference": null,
+            "determination_reference": "DET-2026-0001",
+            "determination_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PAYMENT_NOT_SCHEDULED",
+              "message": "PMT-2026-0001 is POSTED; record a bank return instead",
+              "field": "entry_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_prior_payment_read",
+      "goal": "Mint the dated duplicate check for one employee and service date, which answers whether anything has already been paid for that service and which schedule_payment and release_payment pin as evidence.",
+      "behavior": "Pure snapshot write: it never changes a payment. Counts every payment with state POSTED for that employee_number and service_date as paid, using net_amount_usd; lists SCHEDULED, CANCELLED, RETURNED and REISSUED payments under excluded with the reason each is not counted. Sets finding NO_PRIOR_PAYMENT or PRIOR_PAYMENT_FOUND and counted_count / counted_total_usd. service_date must be a valid America/New_York calendar date (INVALID_DATE). At the opening instant it returns NO_PRIOR_PAYMENT with 0.00 because the ledger holds no payments. Returns the stored PriorPaymentRead with its read_reference and read_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Employee the duplicate check covers; 2481 for Elena Marsh.",
+          "name": "employee_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Service date the check covers, YYYY-MM-DD; 2026-06-29 for the opening case.",
+          "name": "service_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "read_reference": "PPR-2026-0001",
+            "employee_number": "2481",
+            "service_date": "2026-06-29",
+            "read_at": "2026-07-20T14:12:00Z",
+            "finding": "NO_PRIOR_PAYMENT",
+            "counted_count": 0,
+            "counted_total_usd": "0.00",
+            "payments": [],
+            "excluded": [],
+            "currency": "USD"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_DATE",
+              "message": "service_date must be a YYYY-MM-DD calendar date",
+              "field": "service_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_claim_payment_standing",
+      "goal": "Serve the claimant-facing view of one claim's money: whether a payment is scheduled, posted, returned or reissued, the posted amount, payment date and payment reference, and any recovery, so ClaimDesk and the employee portal can show the outcome.",
+      "behavior": "Pure read by claim_reference, or by employee_number plus service_date when no claim reference is given. Returns the claim's payments newest first with state, amount_usd, net_amount_usd, payment_reference (null until release), run_date, payment_date and account_last4; the determination reference, standing version, approved amount and employee_review_deadline mirrored from ReviewDesk (never recomputed, never moved by a late payment); and open recovery balances. payment_standing is POSTED when money is posted and unrecovered, RETURNED when the only posted payment came back, REISSUED when a replacement posted, SCHEDULED when only a scheduled item exists, and NOT_PAID when the determination is standing but nothing is scheduled. It never exposes internal notes and never refuses because the review deadline has passed. Refuses CLAIM_PAYMENT_NOT_FOUND when no payment and no mirrored determination exist for the requested key.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ClaimDesk claim reference to report on, e.g. CLM-2026-0148.",
+          "nullable": true,
+          "name": "claim_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Employee number, used with service_date when claim_reference is omitted.",
+          "nullable": true,
+          "name": "employee_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Service date, YYYY-MM-DD, used with employee_number.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_reference": "CLM-2026-0148",
+            "employee_number": "2481",
+            "service_date": "2026-06-29",
+            "payment_standing": "POSTED",
+            "posted_amount_usd": "338.00",
+            "payment_date": "2026-07-23",
+            "payment_reference": "PAY-2026-0001",
+            "payments": [
+              {
+                "payment_reference": "PAY-2026-0001",
+                "state": "POSTED",
+                "amount_usd": "338.00",
+                "net_amount_usd": "338.00",
+                "run_date": "2026-07-23",
+                "payment_date": "2026-07-23",
+                "account_last4": "4417"
+              }
+            ],
+            "determination": {
+              "determination_reference": "DET-2026-0001",
+              "determination_version": 1,
+              "outcome": "APPROVED",
+              "approved_amount_usd": "338.00",
+              "employee_review_deadline": "2026-08-19"
+            },
+            "open_recoveries": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CLAIM_PAYMENT_NOT_FOUND",
+              "message": "no determination or payment on file for CLM-2026-9999",
+              "field": "claim_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_payee_destination",
+      "goal": "Read the employee's current remit record so the accountant can confirm a payout is payable before scheduling or releasing it.",
+      "behavior": "Pure read. Returns the current (non-SUPERSEDED) destination for the employee and, with include_history=true, the retired records too. Refuses DESTINATION_NOT_FOUND when the employee has no record at all. The response states whether the record is payable, i.e. status ACTIVE.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Employee whose remit record is read; 2481 for Elena Marsh.",
+          "name": "employee_number",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Also return retired (SUPERSEDED) records. Defaults to false.",
+          "name": "include_history",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "destination": {
+              "destination_reference": "PAYD-2026-0001",
+              "employee_number": "2481",
+              "payment_method": "DIRECT_DEPOSIT",
+              "bank_name": "Tompkins Community Bank",
+              "account_holder_name": "Elena Marsh",
+              "account_last4": "4417",
+              "status": "ACTIVE",
+              "verified_at": "2026-01-05T14:00:00Z",
+              "registered_at": "2026-01-05T14:00:00Z",
+              "supersedes_destination_reference": null,
+              "payable": true
+            },
+            "history": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DESTINATION_NOT_FOUND",
+              "message": "no payee destination on file for employee_number 2481",
+              "field": "employee_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_payment",
+      "goal": "Read one ledger entry and its full event history by payment reference or entry reference, so the accountant can confirm what was paid, to whom, on which run, and what happened afterwards.",
+      "behavior": "Pure read. Accepts either payment_reference (POSTED and later states) or entry_reference (any state, including SCHEDULED and CANCELLED). Returns the complete ReimbursementPayment with every amount, the determination reference and version, the snapshotted destination, run_date, payment_date, return and replacement links, and the history trail. Refuses PAYMENT_NOT_FOUND when neither identifier matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Payment reference minted at release, e.g. PAY-2026-0001.",
+          "nullable": true,
+          "name": "payment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Ledger entry reference minted at scheduling, e.g. PMT-2026-0001; accepts any state, including SCHEDULED and CANCELLED.",
+          "nullable": true,
+          "name": "entry_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_reference": "PMT-2026-0001",
+            "payment_reference": "PAY-2026-0001",
+            "determination_reference": "DET-2026-0001",
+            "determination_version": 1,
+            "claim_reference": "CLM-2026-0148",
+            "employee_number": "2481",
+            "service_date": "2026-06-29",
+            "plan_code": "FSA-HLTH",
+            "amount_usd": "338.00",
+            "offset_applied_usd": "0.00",
+            "net_amount_usd": "338.00",
+            "currency": "USD",
+            "payment_method": "DIRECT_DEPOSIT",
+            "destination_reference": "PAYD-2026-0001",
+            "account_last4": "4417",
+            "run_date": "2026-07-23",
+            "payment_date": "2026-07-23",
+            "state": "POSTED",
+            "return_code": null,
+            "replaces_payment_reference": null,
+            "replaced_by_payment_reference": null,
+            "history": [
+              {
+                "occurred_at": "2026-07-20T14:20:00Z",
+                "local_date": "2026-07-20",
+                "event": "SCHEDULED",
+                "detail": "run 2026-07-23"
+              },
+              {
+                "occurred_at": "2026-07-20T14:30:00Z",
+                "local_date": "2026-07-20",
+                "event": "POSTED",
+                "detail": "PAY-2026-0001 value date 2026-07-23"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PAYMENT_NOT_FOUND",
+              "message": "no payment matches PAY-2026-9999",
+              "field": "payment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_payment_run",
+      "goal": "Read one run date in full so the accountant can see its items, offsets, totals, posted payments and whether the cut-off has passed before releasing the day.",
+      "behavior": "Pure read derived from the payments whose run_date matches. Validates the date is a Thursday and not a US federal holiday (RUN_DATE_NOT_A_RUN_DAY). Returns run state OPEN or CLOSED computed from the current clock (CLOSED at or after 15:00 local on the run date or on any later date), the cut-off, the scheduled and posted counts and totals, and the item rows ordered by employee_number.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Thursday run date to read, YYYY-MM-DD.",
+          "name": "run_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_date": "2026-07-23",
+            "state": "OPEN",
+            "cut_off_local": "15:00",
+            "scheduled_count": 1,
+            "scheduled_total_usd": "338.00",
+            "posted_count": 0,
+            "posted_total_usd": "0.00",
+            "items": [
+              {
+                "entry_reference": "PMT-2026-0001",
+                "payment_reference": null,
+                "employee_number": "2481",
+                "claim_reference": "CLM-2026-0148",
+                "determination_reference": "DET-2026-0001",
+                "determination_version": 1,
+                "amount_usd": "338.00",
+                "offset_applied_usd": "0.00",
+                "net_amount_usd": "338.00",
+                "recovery_reference": null,
+                "state": "SCHEDULED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "RUN_DATE_NOT_A_RUN_DAY",
+              "message": "2026-07-21 is a Tuesday; payments run on Thursdays",
+              "field": "run_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_prior_payment_read",
+      "goal": "Read back a stored duplicate check so the accountant can see what was counted at the time and whether it is still current for the ledger.",
+      "behavior": "Pure read, returns the immutable snapshot (finding, counted_count, counted_total_usd, payments, excluded) unchanged plus a freshness judgement computed now: CURRENT when no counted payment has posted or changed since read_at for that employee and service date, STALE otherwise. Refuses READ_NOT_FOUND for an unknown read_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference returned by create_prior_payment_read, e.g. PPR-2026-0001.",
+          "name": "read_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "read_reference": "PPR-2026-0001",
+            "employee_number": "2481",
+            "service_date": "2026-06-29",
+            "read_at": "2026-07-20T14:12:00Z",
+            "finding": "NO_PRIOR_PAYMENT",
+            "counted_count": 0,
+            "counted_total_usd": "0.00",
+            "payments": [],
+            "excluded": [
+              {
+                "payment_reference": null,
+                "entry_reference": "PMT-2026-0001",
+                "state": "SCHEDULED",
+                "reason": "not released yet"
+              }
+            ],
+            "freshness": "CURRENT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "READ_NOT_FOUND",
+              "message": "no prior payment read PPR-2026-9999",
+              "field": "read_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_run_calendar",
+      "goal": "Tell the accountant the local date and time, whether today is a run day, the next valid Thursday run date and the cut-off, so a payment can be placed on a legitimate run.",
+      "behavior": "Pure read derived from the current clock in America/New_York. Returns the local date and local time, the run weekday THURSDAY, the cut-off 15:00 local, whether today is a run day (Thursday and not a US federal holiday), today's run state OPEN or CLOSED, the next valid run_date, and the next four run dates after it with the holiday dates skipped and their names. Holiday skips reported in the 2026 window include 2026-01-01 and 2026-11-26 (Thanksgiving). No parameters.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_local_date": "2026-07-20",
+            "current_local_time": "10:00",
+            "time_zone": "America/New_York",
+            "run_weekday": "THURSDAY",
+            "cut_off_local": "15:00",
+            "today_is_run_day": false,
+            "today_run_state": null,
+            "next_run_date": "2026-07-23",
+            "upcoming_run_dates": [
+              "2026-07-23",
+              "2026-07-30",
+              "2026-08-06",
+              "2026-08-13"
+            ],
+            "holiday_skips": [
+              {
+                "date": "2026-11-26",
+                "name": "Thanksgiving Day"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_determinations",
+      "goal": "Let the accountant find approved-but-unpaid work and read back any mirrored determination version, including ones retired or withdrawn, before scheduling a payment.",
+      "behavior": "Pure read, newest recorded first. Filters combine with AND: standing, employee_number, claim_reference, service_date (exact America/New_York date), determination_reference, and payable_only=true which keeps only STANDING versions with outcome APPROVED or PARTIAL, approved_amount_usd greater than zero, currency USD and within_ceiling true. Returns the filtered rows plus pagination metadata; an empty filter returns everything mirrored so far (nothing at the opening instant).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep only STANDING, SUPERSEDED or WITHDRAWN versions.",
+          "enum": [
+            "STANDING",
+            "SUPERSEDED",
+            "WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep only this employee, e.g. 2481.",
+          "nullable": true,
+          "name": "employee_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep only this claim reference.",
+          "nullable": true,
+          "name": "claim_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep all versions of this determination reference.",
+          "nullable": true,
+          "name": "determination_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep only this service date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Keep only versions this ledger could pay right now. Defaults to false.",
+          "name": "payable_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100. Defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determinations": [
+              {
+                "determination_reference": "DET-2026-0001",
+                "determination_version": 1,
+                "claim_reference": "CLM-2026-0148",
+                "employee_number": "2481",
+                "service_date": "2026-06-29",
+                "outcome": "APPROVED",
+                "approved_amount_usd": "338.00",
+                "employee_review_deadline": "2026-08-19",
+                "standing": "STANDING",
+                "within_ceiling": true,
+                "overpayment_exposure_usd": "0.00"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_PAGE",
+              "message": "limit must be between 1 and 100",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payments",
+      "goal": "Find and read back payments by employee, claim, service date, state or run date, so the accountant can audit a service date or confirm what is still scheduled or posted.",
+      "behavior": "Pure read, most recent run_date first. Filters combine with AND and may be omitted entirely. Returns compact rows plus pagination metadata; refunded or cancelled entries appear with their state so excluded money stays visible.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep only this employee, e.g. 2481.",
+          "nullable": true,
+          "name": "employee_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep only this claim reference.",
+          "nullable": true,
+          "name": "claim_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep only this service date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SCHEDULED, POSTED, RETURNED, REISSUED or CANCELLED.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep only this Thursday run date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "run_date",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100. Defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payments": [
+              {
+                "entry_reference": "PMT-2026-0001",
+                "payment_reference": "PAY-2026-0001",
+                "employee_number": "2481",
+                "claim_reference": "CLM-2026-0148",
+                "service_date": "2026-06-29",
+                "determination_reference": "DET-2026-0001",
+                "determination_version": 1,
+                "net_amount_usd": "338.00",
+                "run_date": "2026-07-23",
+                "payment_date": "2026-07-23",
+                "state": "POSTED"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "state must be one of SCHEDULED, POSTED, RETURNED, REISSUED, CANCELLED",
+              "field": "state"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_recovery_adjustments",
+      "goal": "List overpayment recoveries so the accountant can see which balances are still open and can be netted against a future payout, and which were repaid or written off.",
+      "behavior": "Pure read, newest recorded first. Filters combine with AND: employee_number, claim_reference, state (RECOVERY_PENDING, OFFSET_APPLIED, EMPLOYEE_REPAYMENT_REQUESTED, WRITTEN_OFF) and disposition. Returns rows with the amounts, the overpaid payment reference, the absorbing payment reference when applied, and pagination metadata. An unknown state value is refused with INVALID_STATE.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep only this employee, e.g. 2481.",
+          "nullable": true,
+          "name": "employee_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep only this claim reference.",
+          "nullable": true,
+          "name": "claim_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RECOVERY_PENDING, OFFSET_APPLIED, EMPLOYEE_REPAYMENT_REQUESTED or WRITTEN_OFF.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100. Defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recoveries": [
+              {
+                "recovery_reference": "REC-2026-0001",
+                "employee_number": "2481",
+                "claim_reference": "CLM-2026-0148",
+                "service_date": "2026-06-29",
+                "amount_usd": "38.00",
+                "disposition": "OFFSET_FUTURE_PAYMENT",
+                "state": "RECOVERY_PENDING",
+                "overpaid_payment_reference": "PAY-2026-0001",
+                "offsets_payment_reference": null,
+                "recorded_at": "2026-07-28T15:00:00Z"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "state must be one of RECOVERY_PENDING, OFFSET_APPLIED, EMPLOYEE_REPAYMENT_REQUESTED, WRITTEN_OFF",
+              "field": "state"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_determination",
+      "goal": "Mirror a numbered ReviewDesk determination version into PayoutBook so the accountant has an authoritative basis for paying; the accountant gets the reference, version, approved USD amount and review deadline from the claims reviewer's issued determination.",
+      "behavior": "Validates plan_code must be FSA-HLTH (PLAN_CODE_NOT_SUPPORTED) and currency USD (CURRENCY_NOT_USD); issued_at must not be later than the current instant (ISSUED_IN_FUTURE); amounts must be non-negative decimal strings to the cent (INVALID_AMOUNT); employee_review_deadline and service_date must be America/New_York calendar dates. Refuses DETERMINATION_ALREADY_MIRRORED when that reference+version already exists and VERSION_NOT_HIGHER when the version is not greater than the highest stored version for the reference. On success it stores the mirror version, derives ceiling_amount_usd = billed - card_total_posted - prior_reimbursement and within_ceiling, derives overpayment_exposure_usd from money already POSTED for the same claim and service date above approved_amount_usd, retires the previously standing version of the same reference to SUPERSEDED with standing_reason_code SUPERSEDED_BY_HIGHER_VERSION and superseded_by_determination_version, and cancels any SCHEDULED payment on that reference with cancel_reason_code SUPERSEDED_DETERMINATION (returning any absorbed RecoveryAdjustment to RECOVERY_PENDING). Nothing is paid by this call; a within_ceiling=false or DENIED mirror is stored faithfully and later refused at scheduling. Returns the stored DeterminationRecord.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reviewer-minted reference, stable across versions (e.g. DET-2026-0001).",
+          "name": "determination_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version issued by the reviewer; must exceed any version already mirrored for the reference.",
+          "name": "determination_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ClaimDesk claim the determination adjudicates.",
+          "name": "claim_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared employee key; 2481 for Elena Marsh.",
+          "name": "employee_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Employee name as printed on the determination.",
+          "name": "employee_display_name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Plan year of the expense (2026).",
+          "name": "plan_year",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Only FSA-HLTH is payable by this ledger.",
+          "name": "plan_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Service date, YYYY-MM-DD America/New_York.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provider named on the adjudicated expense.",
+          "name": "provider_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Billed total as reconciled, decimal USD string (\"486.00\").",
+          "name": "billed_amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Benefits-card total the reviewer netted (\"148.00\").",
+          "name": "card_total_posted_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Prior reimbursement the reviewer netted (\"0.00\").",
+          "name": "prior_reimbursement_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, PARTIAL or DENIED; only the first two are payable.",
+          "enum": [
+            "APPROVED",
+            "PARTIAL",
+            "DENIED"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Approved payout, decimal USD string (\"338.00\").",
+          "name": "approved_amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reviewer-owned deadline, YYYY-MM-DD (2026-08-19); mirrored verbatim and never recomputed here.",
+          "name": "employee_review_deadline",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant the reviewer issued this version; not in the future.",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "USD only; defaults to USD.",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination_reference": "DET-2026-0001",
+            "determination_version": 1,
+            "supersedes_version": null,
+            "claim_reference": "CLM-2026-0148",
+            "employee_number": "2481",
+            "employee_display_name": "Elena Marsh",
+            "plan_year": 2026,
+            "plan_code": "FSA-HLTH",
+            "service_date": "2026-06-29",
+            "provider_name": "Riverbend Urgent Care",
+            "billed_amount_usd": "486.00",
+            "card_total_posted_usd": "148.00",
+            "prior_reimbursement_usd": "0.00",
+            "ceiling_amount_usd": "338.00",
+            "within_ceiling": true,
+            "outcome": "APPROVED",
+            "approved_amount_usd": "338.00",
+            "employee_review_deadline": "2026-08-19",
+            "currency": "USD",
+            "issued_at": "2026-07-20T13:40:00Z",
+            "standing": "STANDING",
+            "standing_reason_code": null,
+            "superseded_by_determination_version": null,
+            "overpayment_exposure_usd": "0.00",
+            "recorded_at": "2026-07-20T14:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "VERSION_NOT_HIGHER",
+              "message": "determination_version 1 is not higher than the stored version 1 for DET-2026-0001",
+              "field": "determination_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_payment_return",
+      "goal": "Record the bank's return of a posted reimbursement so the money stops counting as paid, and give back any recovery offset the returned payment was carrying.",
+      "behavior": "Requires a payment in state POSTED, found by payment_reference (PAYMENT_NOT_SCHEDULED when it is only SCHEDULED or CANCELLED; ALREADY_RETURNED when it is RETURNED or REISSUED). return_code accepts R01 (insufficient funds), R02 (account closed) or R03 (no account or unable to locate) — any other code is refused with INVALID_RETURN_CODE. returned_at defaults to the current instant and must be on or after the payment's payment_date in America/New_York (RETURN_BEFORE_VALUE_DATE) and not after the current instant (RETURN_IN_FUTURE). On success the entry becomes RETURNED with return_code and returned_at, and its net_amount_usd stops counting as paid in later duplicate checks; if it had absorbed a RecoveryAdjustment, that recovery returns to RECOVERY_PENDING with offsets_payment_reference cleared. The determination is untouched and the returned entry stays readable; it is never re-released in place. Returns the updated payment.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Posted payment being returned, e.g. PAY-2026-0001.",
+          "name": "payment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "R01 insufficient funds, R02 account closed, R03 no account or unable to locate.",
+          "enum": [
+            "R01",
+            "R02",
+            "R03"
+          ],
+          "name": "return_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 instant the return was received; defaults to the current instant and must be on or after the payment_date.",
+          "nullable": true,
+          "name": "returned_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_reference": "PMT-2026-0001",
+            "payment_reference": "PAY-2026-0001",
+            "state": "RETURNED",
+            "return_code": "R01",
+            "returned_at": "2026-07-24T15:20:00Z",
+            "amount_usd": "338.00",
+            "net_amount_usd": "338.00",
+            "payment_date": "2026-07-23",
+            "recovery_reference": null,
+            "reopened_recovery_reference": null,
+            "replaced_by_payment_reference": null,
+            "determination_reference": "DET-2026-0001",
+            "determination_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "RETURN_BEFORE_VALUE_DATE",
+              "message": "a return cannot be recorded before the value date 2026-07-23",
+              "field": "returned_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_recovery_adjustment",
+      "goal": "Record the excess a posted payment carried when a determination is later superseded downward, so the overpayment is tracked instead of the original payment being edited, and can be netted from a future payout.",
+      "behavior": "Requires an existing POSTED (or REISSUED) payment for the same claim and service date (PAYMENT_NOT_FOUND) and a current STANDING determination version whose approved_amount_usd is below the money already posted for that claim and service date; the amount is never caller-chosen: amount_usd is derived as posted money minus the standing approved amount and must be greater than zero (NO_OVERPAYMENT_FOUND), and is also capped by the determination's overpayment_exposure_usd. disposition accepts OFFSET_FUTURE_PAYMENT, EMPLOYEE_REPAYMENT_REQUESTED or WRITTEN_OFF; only OFFSET_FUTURE_PAYMENT leaves a RECOVERY_PENDING balance that a later payment can absorb, the other two are recorded terminal. Refuses DUPLICATE_RECOVERY when an open recovery already exists for the same overpaid payment. The overpaid payment is never edited or voided. Returns the stored RecoveryAdjustment.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Posted payment reference that carried the excess, e.g. PAY-2026-0001.",
+          "name": "overpaid_payment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Determination that was superseded downward.",
+          "name": "determination_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The reduced STANDING version the excess is measured against.",
+          "name": "determination_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OFFSET_FUTURE_PAYMENT (leaves an absorbable balance), EMPLOYEE_REPAYMENT_REQUESTED or WRITTEN_OFF (recorded terminal).",
+          "enum": [
+            "OFFSET_FUTURE_PAYMENT",
+            "EMPLOYEE_REPAYMENT_REQUESTED",
+            "WRITTEN_OFF"
+          ],
+          "name": "disposition",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recovery_reference": "REC-2026-0001",
+            "employee_number": "2481",
+            "claim_reference": "CLM-2026-0148",
+            "service_date": "2026-06-29",
+            "determination_reference": "DET-2026-0001",
+            "determination_version": 2,
+            "overpaid_payment_reference": "PAY-2026-0001",
+            "amount_usd": "38.00",
+            "disposition": "OFFSET_FUTURE_PAYMENT",
+            "state": "RECOVERY_PENDING",
+            "offsets_payment_reference": null,
+            "recorded_at": "2026-07-28T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NO_OVERPAYMENT_FOUND",
+              "message": "posted money for CLM-2026-0148 equals the standing approved amount 338.00",
+              "field": "determination_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_payee_destination",
+      "goal": "Put the employee's remit-to record on file (or replace it) so a reimbursement has an inspectable, ACTIVE account to pay into; the accountant gets employee_number from the mirrored determination.",
+      "behavior": "payment_method accepts DIRECT_DEPOSIT or CHECK; for DIRECT_DEPOSIT bank_name and account_last4 are required (MISSING_DESTINATION_DETAIL) and account_holder_name must match the employee on file for that number (ACCOUNT_HOLDER_MISMATCH). status accepts ACTIVE, UNVERIFIED or CLOSED; verified_at is stamped only when status is ACTIVE and is refused as VERIFICATION_TIME_IN_FUTURE if it is after the current instant. On success any current record for the same employee is retired to SUPERSEDED with supersedes_destination_reference on the new record, and the new destination_reference is minted. Payments already SCHEDULED keep their snapshotted destination_reference and account_last4; release refreshes them to the newest ACTIVE record. Returns the stored PayeeDestination.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Employee the remit record belongs to; 2481 for Elena Marsh.",
+          "name": "employee_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DIRECT_DEPOSIT (ACH credit) or CHECK.",
+          "enum": [
+            "DIRECT_DEPOSIT",
+            "CHECK"
+          ],
+          "name": "payment_method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bank or payee institution on file.",
+          "name": "bank_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name on the receiving account; must match the employee on file for that number when paying by DIRECT_DEPOSIT.",
+          "name": "account_holder_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Last four digits of the receiving account; required for DIRECT_DEPOSIT and shown to the claimant.",
+          "nullable": true,
+          "name": "account_last4",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE (payable), UNVERIFIED or CLOSED. Defaults to UNVERIFIED.",
+          "enum": [
+            "ACTIVE",
+            "UNVERIFIED",
+            "CLOSED"
+          ],
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "destination_reference": "PAYD-2026-0002",
+            "employee_number": "2481",
+            "payment_method": "DIRECT_DEPOSIT",
+            "bank_name": "Tompkins Community Bank",
+            "account_holder_name": "Elena Marsh",
+            "account_last4": "4417",
+            "status": "ACTIVE",
+            "verified_at": "2026-07-20T14:10:00Z",
+            "registered_at": "2026-07-20T14:10:00Z",
+            "supersedes_destination_reference": "PAYD-2026-0001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ACCOUNT_HOLDER_MISMATCH",
+              "message": "account_holder_name must match the employee on file for employee_number 2481",
+              "field": "account_holder_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reissue_payment",
+      "goal": "Pay a returned reimbursement again under a new ledger entry and a new payment reference, linked to the returned original, once the employee's account or the accountant's correction is in place.",
+      "behavior": "Requires a payment in state RETURNED (PAYMENT_NOT_SCHEDULED otherwise) whose determination reference+version is still STANDING and payable (DETERMINATION_NOT_STANDING / DETERMINATION_NOT_PAYABLE), whose within_ceiling still holds (AMOUNT_EXCEEDS_RECONCILED_CEILING), and whose employee has a current ACTIVE payee destination (DESTINATION_MISSING / DESTINATION_NOT_PAYABLE). run_date must be today or later, a Thursday and not a US federal holiday (RUN_DATE_IN_PAST / RUN_DATE_NOT_A_RUN_DAY), and not past the 15:00 local cut-off when it is today (RUN_CLOSED). The gross amount is copied from the returned payment's amount_usd, never caller-chosen; prior_paid_offset_usd is re-derived from money currently POSTED for the same employee_number and service_date, and an optional recovery_reference must be RECOVERY_PENDING for that employee (RECOVERY_NOT_AVAILABLE). A fresh prior-payment read is minted and pinned. On success it creates a new SCHEDULED entry with replaces_payment_reference set to the returned payment reference and a new entry_reference; the returned original stays RETURNED until the replacement is released, at which point the original becomes REISSUED with replaced_by_payment_reference. Returns the new entry.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Returned payment reference to reissue, e.g. PAY-2026-0001.",
+          "name": "payment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Thursday run date for the replacement, YYYY-MM-DD, today or later.",
+          "name": "run_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional open RECOVERY_PENDING recovery to net against the replacement payout for the same employee.",
+          "nullable": true,
+          "name": "recovery_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_reference": "PMT-2026-0002",
+            "payment_reference": null,
+            "state": "SCHEDULED",
+            "replaces_payment_reference": "PAY-2026-0001",
+            "determination_reference": "DET-2026-0001",
+            "determination_version": 1,
+            "claim_reference": "CLM-2026-0148",
+            "employee_number": "2481",
+            "service_date": "2026-06-29",
+            "amount_usd": "338.00",
+            "prior_paid_offset_usd": "0.00",
+            "recovery_offset_usd": "0.00",
+            "net_amount_usd": "338.00",
+            "destination_reference": "PAYD-2026-0002",
+            "account_last4": "4417",
+            "run_date": "2026-07-30",
+            "payment_date": null,
+            "prior_payment_read_reference": "PPR-2026-0002",
+            "scheduled_at": "2026-07-27T14:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DESTINATION_NOT_PAYABLE",
+              "message": "payee destination PAYD-2026-0002 is UNVERIFIED; reissue requires an ACTIVE destination",
+              "field": "payment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_payment",
+      "goal": "Release one scheduled payment so the money leaves the ledger: mint the payment reference and value date the claimant sees, and book the entry as POSTED for its Thursday run date.",
+      "behavior": "Requires state SCHEDULED (PAYMENT_NOT_SCHEDULED for CANCELLED, RETURNED or REISSUED; ITEM_ALREADY_RELEASED for POSTED). Re-verifies the authorizing evidence at release: the determination reference+version must still be STANDING and payable (DETERMINATION_NOT_STANDING / DETERMINATION_NOT_PAYABLE), within_ceiling must still hold (AMOUNT_EXCEEDS_RECONCILED_CEILING), the pinned prior-payment read must still be CURRENT (PRIOR_PAYMENT_READ_STALE), no other POSTED payment may exist for the same determination reference+version (DUPLICATE_PAYMENT), and money posted for the same employee_number and service_date may not have grown past the scheduled prior_paid_offset_usd since scheduling (DUPLICATE_PAYMENT; the accountant cancels and reschedules so the new money is netted). Prior money already netted at scheduling never blocks a release. The run date must not be in the past (RUN_DATE_IN_PAST) and, when it is today, the local time must be before 15:00 America/New_York (RUN_CLOSED). The employee's current payee destination must be ACTIVE (DESTINATION_MISSING / DESTINATION_NOT_PAYABLE); on success the entry's destination_reference, payment_method and account_last4 are refreshed to that current ACTIVE record. Release and posting are one atomic step: it mints payment_reference (PAY-2026-0001 style), sets payment_date equal to run_date, state POSTED, released_at and posted_at to the current instant, and keeps any absorbed recovery at OFFSET_APPLIED. Refusals leave the entry and the money completely unchanged. Returns the posted payment.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Scheduled ledger entry to release, e.g. PMT-2026-0001.",
+          "name": "entry_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_reference": "PMT-2026-0001",
+            "payment_reference": "PAY-2026-0001",
+            "determination_reference": "DET-2026-0001",
+            "determination_version": 1,
+            "claim_reference": "CLM-2026-0148",
+            "employee_number": "2481",
+            "service_date": "2026-06-29",
+            "amount_usd": "338.00",
+            "offset_applied_usd": "0.00",
+            "net_amount_usd": "338.00",
+            "currency": "USD",
+            "payment_method": "DIRECT_DEPOSIT",
+            "destination_reference": "PAYD-2026-0001",
+            "account_last4": "4417",
+            "run_date": "2026-07-23",
+            "payment_date": "2026-07-23",
+            "state": "POSTED",
+            "released_at": "2026-07-20T14:30:00Z",
+            "posted_at": "2026-07-20T14:30:00Z",
+            "recovery_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "RUN_CLOSED",
+              "message": "run 2026-07-23 closed at 15:00 America/New_York; reschedule the item to 2026-07-30",
+              "field": "entry_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_run",
+      "goal": "Release every scheduled item on one Thursday run date in a single action, the way the accountant clears a disbursement day, with a per-item coded result for anything that cannot go out.",
+      "behavior": "Requires a valid Thursday run_date that is not a US federal holiday (RUN_DATE_NOT_A_RUN_DAY) and is not before today in America/New_York (RUN_DATE_IN_PAST); a run whose date is today must be before the 15:00 local cut-off (RUN_CLOSED). It applies exactly the release_payment checks to each SCHEDULED item on that date and never silently skips: items that fail keep state SCHEDULED and are returned under refused with their reason_code, entry_reference and detail, while passing items are released in the same call. POSTED items on the date are reported as already released. Returns the run summary with released and refused rows and the resulting totals; when the date holds no SCHEDULED items the call returns an empty released list and RUN_HAS_NO_ITEMS_REFUSED is not raised — it succeeds with zeros.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Thursday run date to clear, YYYY-MM-DD; 2026-07-23 for the opening case.",
+          "name": "run_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_date": "2026-07-23",
+            "released": [
+              {
+                "entry_reference": "PMT-2026-0001",
+                "payment_reference": "PAY-2026-0001",
+                "employee_number": "2481",
+                "claim_reference": "CLM-2026-0148",
+                "net_amount_usd": "338.00",
+                "state": "POSTED",
+                "payment_date": "2026-07-23"
+              }
+            ],
+            "refused": [
+              {
+                "entry_reference": "PMT-2026-0002",
+                "employee_number": "3107",
+                "reason_code": "DESTINATION_NOT_PAYABLE",
+                "detail": "payee destination PAYD-2026-0004 is UNVERIFIED"
+              }
+            ],
+            "released_count": 1,
+            "released_total_usd": "338.00",
+            "refused_count": 1,
+            "posted_total_usd": "338.00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "RUN_DATE_NOT_A_RUN_DAY",
+              "message": "2026-11-26 is a US federal holiday; payments do not run that day",
+              "field": "run_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reschedule_payment",
+      "goal": "Move a scheduled payment to a later Thursday run when it missed the cut-off or the accountant needs another date, without re-pricing or re-authorizing it.",
+      "behavior": "Requires a payment in state SCHEDULED (PAYMENT_NOT_SCHEDULED for CANCELLED, POSTED, RETURNED or REISSUED). It never re-prices and never re-authorizes: amount_usd, prior_paid_offset_usd, recovery_offset_usd, offset_applied_usd, net_amount_usd, determination_reference+version, recovery_reference and the pinned duplicate read stay exactly as scheduled, and an item whose recovery offset is already OFFSET_APPLIED is movable like any other — the offset lock only blocks cancellation. It does not re-check determination standing, the ceiling or destination. Only the new date is validated: RUN_DATE_IN_PAST when it is before today in America/New_York, RUN_DATE_NOT_A_RUN_DAY when it is not a Thursday or is a US federal holiday, RUN_CLOSED when it is today and the local time is at or after 15:00, and RESCHEDULE_DATE_UNCHANGED when it equals the current run_date. A fresher prior_payment_read_reference may optionally replace the pinned read and must cover the same employee and service date (PRIOR_PAYMENT_READ_MISMATCH otherwise). Returns the updated entry with its history and the prior run_date.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Ledger entry from schedule_payment, e.g. PMT-2026-0001.",
+          "name": "entry_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New Thursday run date, YYYY-MM-DD, today or later.",
+          "name": "run_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional fresher read_reference to pin in place of the current one; it must cover the same employee and service date.",
+          "nullable": true,
+          "name": "prior_payment_read_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_reference": "PMT-2026-0001",
+            "state": "SCHEDULED",
+            "previous_run_date": "2026-07-23",
+            "run_date": "2026-07-30",
+            "amount_usd": "338.00",
+            "recovery_offset_usd": "0.00",
+            "net_amount_usd": "338.00",
+            "recovery_reference": null,
+            "prior_payment_read_reference": "PPR-2026-0001",
+            "payment_date": null,
+            "history": [
+              {
+                "occurred_at": "2026-07-20T14:20:00Z",
+                "local_date": "2026-07-20",
+                "event": "SCHEDULED",
+                "detail": "run 2026-07-23"
+              },
+              {
+                "occurred_at": "2026-07-23T19:35:00Z",
+                "local_date": "2026-07-23",
+                "event": "RESCHEDULED",
+                "detail": "run 2026-07-30"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "RUN_DATE_NOT_A_RUN_DAY",
+              "message": "2026-07-25 is a Saturday; payments run on Thursdays",
+              "field": "run_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_payment",
+      "goal": "Place a standing determination version's approved USD amount on a Thursday payment run, pinning the duplicate check, the payee destination and any open recovery offset, so it can later be released and the claimant can be paid.",
+      "behavior": "Refuses DETERMINATION_NOT_FOUND when the reference+version is not mirrored; DETERMINATION_NOT_STANDING when its standing is SUPERSEDED or WITHDRAWN; DETERMINATION_NOT_PAYABLE when outcome is DENIED or approved_amount_usd is not greater than zero; AMOUNT_EXCEEDS_RECONCILED_CEILING when within_ceiling is false; CURRENCY_NOT_USD; RUN_DATE_IN_PAST when run_date is before today in America/New_York; RUN_DATE_NOT_A_RUN_DAY when it is not a Thursday or is a US federal holiday (2026-01-01, 2026-11-26); RUN_CLOSED when run_date is today and the local time is at or after 15:00; DESTINATION_MISSING / DESTINATION_NOT_PAYABLE when the employee's current payee destination is absent, UNVERIFIED or CLOSED; DUPLICATE_PAYMENT when a live (SCHEDULED or POSTED) payment already exists for that determination reference+version. The gross amount is always the determination's approved_amount_usd, never a caller value. prior_paid_offset_usd is derived from net_amount_usd of POSTED payments for the same employee_number and service_date, which is how an upward supersession pays only the difference; recovery_offset_usd comes from an open RECOVERY_PENDING RecoveryAdjustment for the same employee when recovery_reference is supplied (RECOVERY_NOT_AVAILABLE when the reference is not RECOVERY_PENDING for that employee, or RECOVERY_EXCEEDS_PAYMENT when the offset would leave nothing to disburse); ALREADY_PAID_IN_FULL is refused when net_amount_usd would be zero or less. A PRIOR_PAYMENT_FOUND read does not by itself block scheduling — the prior money is netted as prior_paid_offset_usd. When prior_payment_read_reference is omitted the tool mints a fresh read; a supplied read must cover the same employee and service date and still be CURRENT (PRIOR_PAYMENT_READ_STALE otherwise). On success it stores a SCHEDULED entry with entry_reference, run_date, snapshotted destination and payment method, and an absorbed recovery becomes OFFSET_APPLIED with offsets_payment_reference set. Returns the entry.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored determination to pay, from list_determinations.",
+          "name": "determination_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to pay; must be the STANDING, payable version.",
+          "name": "determination_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Thursday run date, YYYY-MM-DD; 2026-07-23 is the next run after the opening instant.",
+          "name": "run_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional read_reference to pin as the duplicate evidence; a fresh read is minted when omitted and must cover the same employee and service date and still be CURRENT.",
+          "nullable": true,
+          "name": "prior_payment_read_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional open RECOVERY_PENDING recovery to net against this payout for the same employee.",
+          "nullable": true,
+          "name": "recovery_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_reference": "PMT-2026-0001",
+            "payment_reference": null,
+            "determination_reference": "DET-2026-0001",
+            "determination_version": 1,
+            "claim_reference": "CLM-2026-0148",
+            "employee_number": "2481",
+            "employee_display_name": "Elena Marsh",
+            "service_date": "2026-06-29",
+            "plan_code": "FSA-HLTH",
+            "amount_usd": "338.00",
+            "prior_paid_offset_usd": "0.00",
+            "recovery_offset_usd": "0.00",
+            "offset_applied_usd": "0.00",
+            "net_amount_usd": "338.00",
+            "currency": "USD",
+            "payment_method": "DIRECT_DEPOSIT",
+            "destination_reference": "PAYD-2026-0001",
+            "account_last4": "4417",
+            "prior_payment_read_reference": "PPR-2026-0001",
+            "recovery_reference": null,
+            "run_date": "2026-07-23",
+            "payment_date": null,
+            "state": "SCHEDULED",
+            "scheduled_at": "2026-07-20T14:20:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "RUN_CLOSED",
+              "message": "run 2026-07-23 closed at 15:00 America/New_York; reschedule to 2026-07-30",
+              "field": "run_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_determination_standing",
+      "goal": "Record a standing change reported by ReviewDesk (withdrawal, or supersession that is already backed by a higher mirrored version) so a stale determination can no longer be paid.",
+      "behavior": "Requires an existing mirror version (DETERMINATION_NOT_FOUND) currently STANDING (DETERMINATION_NOT_STANDING). standing accepts WITHDRAWN or SUPERSEDED; SUPERSEDED is refused with VERSION_NOT_HIGHER when no higher version of the same reference is already mirrored. reason_code accepts REVIEW_CORRECTION, EMPLOYEE_APPEAL, DOCUMENT_WITHDRAWN or ADMIN_ERROR. On success it sets standing, standing_reason_code and standing_changed_at, and cancels any SCHEDULED payment for that reference with cancel_reason_code WITHDRAWN_DETERMINATION or SUPERSEDED_DETERMINATION, returning any absorbed RecoveryAdjustment to RECOVERY_PENDING. POSTED payments are never changed or voided. Returns the updated DeterminationRecord.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the mirrored determination to change.",
+          "name": "determination_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact version whose standing changes.",
+          "name": "determination_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WITHDRAWN, or SUPERSEDED when a higher version is already mirrored.",
+          "enum": [
+            "WITHDRAWN",
+            "SUPERSEDED"
+          ],
+          "name": "standing",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REVIEW_CORRECTION, EMPLOYEE_APPEAL, DOCUMENT_WITHDRAWN or ADMIN_ERROR.",
+          "enum": [
+            "REVIEW_CORRECTION",
+            "EMPLOYEE_APPEAL",
+            "DOCUMENT_WITHDRAWN",
+            "ADMIN_ERROR"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination_reference": "DET-2026-0001",
+            "determination_version": 1,
+            "standing": "WITHDRAWN",
+            "standing_reason_code": "REVIEW_CORRECTION",
+            "standing_changed_at": "2026-07-21T13:10:00Z",
+            "cancelled_payments": [
+              "PMT-2026-0001"
+            ],
+            "reopened_recovery_references": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DETERMINATION_NOT_STANDING",
+              "message": "DET-2026-0001 version 1 is already WITHDRAWN",
+              "field": "determination_version"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

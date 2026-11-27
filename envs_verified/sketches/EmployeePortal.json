@@ -1,0 +1,1464 @@
+{
+  "name": "EmployeePortal",
+  "description": "Harlow Foods' signed-in employee self-service view for a plan-year-2026 health-FSA reimbursement claim: the claimant Elena Marsh reads her own claim's state label, any document request with its due date, the numbered determination with its approved USD amount and review deadline, and the posted payment with its date and reference. Staff-desk facts are mirrored in through ingest tools she cannot use to set a claim fact.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "PortalAccount",
+      "role": "The signed-in employee and the authorization scope of every read and every mirrored record; it supplies the employee_number against which all ingestion is checked.",
+      "visibility": "direct",
+      "lifecycle": "Created with the environment and never changed by any tool; read by get_my_profile and consulted internally by every other tool to scope reads and to refuse a notice for any other employee. Opening record: employee_number 2481, display_name Elena Marsh, plan_year_scope 2026, account_status ACTIVE, preferred_timezone America/New_York.",
+      "fields": [
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "Harlow Foods employee number of the signed-in claimant; fixed at 2481 and the only employee number any read or notice may carry."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Employee-facing name shown in the portal header; fixed at \"Elena Marsh\"."
+        },
+        {
+          "name": "plan_year_scope",
+          "type": "integer",
+          "description": "Plan year the portal view covers; fixed at 2026."
+        },
+        {
+          "name": "account_status",
+          "type": "string",
+          "description": "ACTIVE while the account may read; a non-ACTIVE value would refuse all reads (only ACTIVE occurs in this environment)."
+        },
+        {
+          "name": "preferred_timezone",
+          "type": "string",
+          "description": "IANA zone used for every local date the portal displays and stamps; America/New_York (EDT, UTC-4)."
+        }
+      ]
+    },
+    {
+      "name": "ClaimNotice",
+      "role": "The portal's mirror of one ClaimDesk reimbursement claim: the case identity, filing facts, the current state label the employee reads, and whether the notice is still a live case.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_claim_notice at state RECEIVED with header version 1; its state label advances only through record_claim_state; a mistyped or wrong-employee mirror is retired (never deleted) by withdraw_claim_notice, which frees its claim_reference for a later live notice; read by list_my_claims, get_my_claim and every other tool as the case anchor. Opening record: claim_reference CLM-2026-00481 (simulator value, the shared facts fix no claim reference), employee 2481, plan year 2026, filed 2026-07-14T15:20:00-04:00, filing_deadline 2026-09-27, state RECEIVED, state_changed_at 2026-07-14T15:20:00-04:00, standing ACTIVE, header version 1 for FSA-HLTH, service date 2026-06-29, Riverbend Urgent Care, USD 486.00; no document request, determination or payment exists.",
+      "fields": [
+        {
+          "name": "claim_reference",
+          "description": "The shared claim reference ClaimDesk publishes and every other record cites; unique among live notices, and reusable only after the prior notice is withdrawn.",
+          "type": "string"
+        },
+        {
+          "name": "employee_number",
+          "description": "Employee the claim belongs to; must equal the signed-in account's 2481 at ingestion, otherwise the notice is refused.",
+          "type": "string"
+        },
+        {
+          "name": "plan_year",
+          "description": "Plan year stated at intake, 2026; the current header version is authoritative for the header facts.",
+          "type": "integer"
+        },
+        {
+          "name": "filed_at",
+          "description": "Instant ClaimDesk recorded the filing, as supplied; no later state change, request or determination may predate it.",
+          "type": "string"
+        },
+        {
+          "name": "filing_deadline",
+          "description": "Last date to file for this service date, supplied by ClaimDesk (2026-09-27 for the 2026-06-29 service); displayed, never computed.",
+          "type": "string"
+        },
+        {
+          "name": "current_claim_version",
+          "description": "version_number of the ClaimHeaderVersion the portal presents as the claim header; replaced, never edited, when a version is minted.",
+          "type": "integer"
+        },
+        {
+          "name": "current_state",
+          "description": "Claim state label mirrored from ClaimDesk; one of RECEIVED, AWAITING-DOCS, IN-REVIEW, DETERMINED, PAID, RETURNED.",
+          "type": "string"
+        },
+        {
+          "name": "state_changed_at",
+          "description": "Instant the current state label was published; every later state change must be at or after it.",
+          "type": "string"
+        },
+        {
+          "name": "last_mirrored_at",
+          "description": "Instant the portal last recorded anything for this claim; stamped from the environment clock on every accepted mutation.",
+          "type": "string"
+        },
+        {
+          "name": "standing",
+          "description": "ACTIVE while the notice is a live case; WITHDRAWN when the mirror itself was retired, after which it leaves list_my_claims and refuses further mirroring.",
+          "type": "string"
+        },
+        {
+          "name": "withdrawn_reason_code",
+          "description": "Why the notice was retired (WRONG_EMPLOYEE, DUPLICATE_MIRROR, SOURCE_WITHDRAWN); null while standing is ACTIVE.",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "ClaimHeaderVersion",
+      "role": "Immutable numbered snapshot of the claim header, so a corrected mirror never overwrites what the employee already saw and a peer correction and a portal transcription fix stay distinguishable.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 is created with the claim by record_claim_notice; later versions are minted by record_claim_header_version (a version ClaimDesk published, source PEER, carrying its source_version_number) or by correct_claim_notice (a portal transcription fix, source LOCAL_CORRECTION, no source_version_number); each new version names the portal version it supersedes and becomes current_claim_version; all earlier versions stay readable with their reason codes.",
+      "fields": [
+        {
+          "name": "version_number",
+          "description": "Portal-side sequence per claim, starting at 1 and incremented by one per minted version.",
+          "type": "integer"
+        },
+        {
+          "name": "source",
+          "description": "PEER when the version mirrors a header ClaimDesk published; LOCAL_CORRECTION when it repairs a mistyped mirror inside the portal.",
+          "type": "string"
+        },
+        {
+          "name": "source_version_number",
+          "description": "ClaimDesk's version number for a PEER version, strictly increasing per claim; null for a LOCAL_CORRECTION so a transcription fix never forges a peer revision.",
+          "type": "integer"
+        },
+        {
+          "name": "supersedes_version",
+          "description": "version_number this version replaced; null for version 1.",
+          "type": "integer"
+        },
+        {
+          "name": "plan_year",
+          "description": "Plan year of the corrected header facts; 2026.",
+          "type": "integer"
+        },
+        {
+          "name": "plan_code",
+          "description": "Plan the claim is filed under; one of MED-CHOICE, FSA-HLTH, FSA-DEP (FSA-HLTH for the opening claim).",
+          "type": "string"
+        },
+        {
+          "name": "service_date",
+          "description": "America/New_York calendar date the service was incurred; must fall inside the plan year 2026-01-01 to 2026-12-31.",
+          "type": "string"
+        },
+        {
+          "name": "provider_name",
+          "description": "Provider the employee named, as supplied (Riverbend Urgent Care on the opening claim).",
+          "type": "string"
+        },
+        {
+          "name": "billed_amount_usd",
+          "description": "Billed total in USD to the cent (486.00 on the opening claim); always greater than zero.",
+          "type": "number"
+        },
+        {
+          "name": "service_type",
+          "description": "Free-text category label supplied by ClaimDesk (e.g. URGENT_CARE); null when not supplied.",
+          "type": "string"
+        },
+        {
+          "name": "reason_code",
+          "description": "Why the version was minted (peer correction reason or transcription-fix reason); null for version 1.",
+          "type": "string"
+        },
+        {
+          "name": "recorded_at",
+          "description": "Instant the version was recorded in the portal; a determination may not cite a version recorded after it.",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "DocumentRequest",
+      "role": "The employee-visible document request and the only place a documents-due date exists; it is what the claimant must act on while a claim waits at AWAITING-DOCS.",
+      "visibility": "direct",
+      "lifecycle": "Opened by record_document_request, which auto-closes any request still OPEN for the same claim as superseded; closed by close_document_request as satisfied or withdrawn; the employee may mark it seen with acknowledge_document_request, which changes no claim fact; read in get_my_claim (open request first) and summarised in list_my_claims; a closed request keeps its due date and close reason.",
+      "fields": [
+        {
+          "name": "request_reference",
+          "description": "Identifier the coordinator published for the request; unique across open and closed requests.",
+          "type": "string"
+        },
+        {
+          "name": "claim_reference",
+          "description": "Claim the request belongs to; the claim must be held and live and must be at AWAITING-DOCS when the request is recorded.",
+          "type": "string"
+        },
+        {
+          "name": "outstanding_documents",
+          "description": "Items the coordinator named, one non-empty string each (for example \"Page 2 of the itemized statement\").",
+          "type": "array"
+        },
+        {
+          "name": "documents_due_date",
+          "description": "Date the documents are due, supplied by ClaimDesk (2026-08-03 on the document-request path); on or after the request date and never after the claim's filing_deadline.",
+          "type": "string"
+        },
+        {
+          "name": "reason_code",
+          "description": "Why the documents were requested: MISSING_PAGE, UNREADABLE_TOTAL, PROVIDER_MISMATCH, SERVICE_DATE_MISMATCH or BILLED_TOTAL_MISMATCH.",
+          "type": "string"
+        },
+        {
+          "name": "requested_at",
+          "description": "Instant the request was published; at or after the claim's filed_at.",
+          "type": "string"
+        },
+        {
+          "name": "status",
+          "description": "OPEN while the employee still owes documents; CLOSED once satisfied, withdrawn or superseded.",
+          "type": "string"
+        },
+        {
+          "name": "closed_at",
+          "description": "Instant the request closed; null while OPEN.",
+          "type": "string"
+        },
+        {
+          "name": "close_reason_code",
+          "description": "satisfied, withdrawn or superseded; null while OPEN.",
+          "type": "string"
+        },
+        {
+          "name": "superseded_by_request_reference",
+          "description": "request_reference that replaced this one when close_reason_code is superseded; null otherwise.",
+          "type": "string"
+        },
+        {
+          "name": "acknowledged_by_employee_at",
+          "description": "Instant the claimant marked the open request as seen; null until she does; carries no effect on any claim, determination or payment fact.",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "DeterminationNotice",
+      "role": "The portal's mirror of a numbered ReviewDesk determination version: the office's decision, the approved payout and the employee's review deadline as she reads them.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 is recorded by record_determination_notice; a later version must name and supersede the CURRENT version, which becomes SUPERSEDED with a supersession reason; withdraw_determination_notice retires the current version as WITHDRAWN so no payable amount is presented; every version stays readable in determination_history. The portal never advances a claim state from a determination.",
+      "fields": [
+        {
+          "name": "determination_reference",
+          "description": "Numbered determination the reviewer issued (determination 1 for the opening claim); one chain per claim, so later versions reuse it.",
+          "type": "string"
+        },
+        {
+          "name": "version_number",
+          "description": "Version of that determination, starting at 1; ordering key, never edited in place.",
+          "type": "integer"
+        },
+        {
+          "name": "claim_reference",
+          "description": "Claim the determination decides; must already be held and live in the portal.",
+          "type": "string"
+        },
+        {
+          "name": "claim_version_basis",
+          "description": "version_number of the ClaimHeaderVersion the decision rests on; must be a version held for that claim and recorded no later than issued_at.",
+          "type": "integer"
+        },
+        {
+          "name": "outcome",
+          "description": "Outcome label exactly as ReviewDesk supplied it; the portal displays it and maps it into no catalogue of its own.",
+          "type": "string"
+        },
+        {
+          "name": "approved_amount_usd",
+          "description": "USD payout approved, to the cent, present even when 0.00 (shown as no payout approved); 338.00 on determination 1 of the opening claim.",
+          "type": "number"
+        },
+        {
+          "name": "employee_review_deadline",
+          "description": "Last date the employee may ask for a review, supplied by ReviewDesk (2026-08-19 for determination 1); displayed, never computed.",
+          "type": "string"
+        },
+        {
+          "name": "issued_at",
+          "description": "Instant the reviewer issued the version; at or after the cited header version and the claim filing, never after the portal clock.",
+          "type": "string"
+        },
+        {
+          "name": "mirrored_at",
+          "description": "Instant the portal recorded the version.",
+          "type": "string"
+        },
+        {
+          "name": "standing",
+          "description": "CURRENT for the version presented as the decision; SUPERSEDED for an earlier version a later one replaced; WITHDRAWN when the reviewer withdrew the chain.",
+          "type": "string"
+        },
+        {
+          "name": "supersedes_version",
+          "description": "version_number this version replaced; null for version 1.",
+          "type": "integer"
+        },
+        {
+          "name": "supersession_reason_code",
+          "description": "Why the version was superseded or withdrawn; null while CURRENT.",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "PaymentNotice",
+      "role": "The portal's mirror of the accountant's posted reimbursement: the money-received record the claimant reads, with its payment date, run date and payment reference.",
+      "visibility": "direct",
+      "lifecycle": "Recorded by record_payment_notice only against a CURRENT determination version held for the same claim and for exactly that version's approved amount; void_payment_notice retires it as VOIDED, after which it stays readable but is never presented as money received and no longer blocks a corrected payment for the same determination version.",
+      "fields": [
+        {
+          "name": "payment_reference",
+          "description": "The accountant's payment reference; unique for good, including after a void, because it identifies money that moved.",
+          "type": "string"
+        },
+        {
+          "name": "claim_reference",
+          "description": "Claim the payment reimburses; must be held and live.",
+          "type": "string"
+        },
+        {
+          "name": "determination_reference",
+          "description": "Determination chain the payment is paid against.",
+          "type": "string"
+        },
+        {
+          "name": "determination_version",
+          "description": "Version of that determination paid; must be the CURRENT version and must match the chain, so a superseded approval cannot be paid or revived.",
+          "type": "integer"
+        },
+        {
+          "name": "paid_amount_usd",
+          "description": "USD posted, to the cent; must equal the cited determination version's approved_amount_usd (338.00 on determination 1).",
+          "type": "number"
+        },
+        {
+          "name": "payment_date",
+          "description": "America/New_York date the reimbursement is dated; must equal run_date (2026-07-23 for the opening claim).",
+          "type": "string"
+        },
+        {
+          "name": "run_date",
+          "description": "Thursday payment-run date, America/New_York; not earlier than the determination's issue date.",
+          "type": "string"
+        },
+        {
+          "name": "posted_at",
+          "description": "Instant the accountant posted the payment; at or after the determination's issued_at and never after the portal clock.",
+          "type": "string"
+        },
+        {
+          "name": "mirrored_at",
+          "description": "Instant the portal recorded the payment.",
+          "type": "string"
+        },
+        {
+          "name": "standing",
+          "description": "POSTED while it reads as money received; VOIDED once the accountant voided it.",
+          "type": "string"
+        },
+        {
+          "name": "void_reason_code",
+          "description": "POSTING_ERROR, DUPLICATE_PAYMENT or PAYMENT_RETURNED when standing is VOIDED; null otherwise.",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "PortalEvent",
+      "role": "Append-only trail of everything the portal recorded, so the claimant can see what changed on her case and when, including notices later withdrawn.",
+      "visibility": "direct",
+      "lifecycle": "One entry appended by each accepted mutating tool and by the opening intake; never edited, reordered or deleted; read newest-first by list_portal_events and filterable by claim, event type and local date.",
+      "fields": [
+        {
+          "name": "event_id",
+          "description": "Portal-local identifier, sequential (PEV-000001 upward).",
+          "type": "string"
+        },
+        {
+          "name": "employee_number",
+          "description": "Signed-in employee the event belongs to; always 2481.",
+          "type": "string"
+        },
+        {
+          "name": "claim_reference",
+          "description": "Claim the event concerns; present on every event so the trail can be filtered per case.",
+          "type": "string"
+        },
+        {
+          "name": "event_type",
+          "description": "CLAIM_MIRRORED, CLAIM_WITHDRAWN, HEADER_VERSION_MIRRORED, HEADER_CORRECTED, STATE_CHANGED, DOCUMENT_REQUEST_OPENED, DOCUMENT_REQUEST_CLOSED, DETERMINATION_RECORDED, DETERMINATION_SUPERSEDED, DETERMINATION_WITHDRAWN, PAYMENT_RECORDED or PAYMENT_VOIDED.",
+          "type": "string"
+        },
+        {
+          "name": "subject_reference",
+          "description": "Reference of the record the event is about (claim, request, determination or payment reference).",
+          "type": "string"
+        },
+        {
+          "name": "occurred_at",
+          "description": "Instant the mirrored fact happened, as supplied by the peer desk.",
+          "type": "string"
+        },
+        {
+          "name": "local_date",
+          "description": "America/New_York calendar date of occurred_at, derived for display.",
+          "type": "string"
+        },
+        {
+          "name": "reason_code",
+          "description": "Reason code carried by the underlying record, when it has one; null otherwise.",
+          "type": "string"
+        },
+        {
+          "name": "summary",
+          "description": "One employee-facing sentence describing the change, e.g. \"Claim state is now Documents needed\".",
+          "type": "string"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "acknowledge_document_request",
+      "goal": "Let the claimant mark an open document request as seen, so she can track which request she has already read without changing any claim, determination or payment fact.",
+      "behavior": "Preconditions: request_reference names an OPEN DocumentRequest belonging to the signed-in employee that has not been acknowledged. Sets acknowledged_by_employee_at to the environment clock and appends a DOCUMENT_REQUEST_ACKNOWLEDGED PortalEvent; the due date, the outstanding items, the claim state and any amount are untouched. Refusals store nothing: REQUEST_NOT_FOUND, REQUEST_NOT_OPEN, ALREADY_ACKNOWLEDGED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open request the claimant has read, from get_my_claim.",
+          "name": "request_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_reference": "DOCREQ-2026-0031",
+            "status": "OPEN",
+            "documents_due_date": "2026-08-03",
+            "acknowledged_by_employee_at": "2026-07-20T11:20:00-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_document_request",
+      "goal": "Close a document request once ClaimDesk reports it satisfied or withdrawn, so the claimant stops seeing an outstanding obligation and keeps the due date and close reason for her records.",
+      "behavior": "Preconditions: request_reference names an OPEN DocumentRequest on a live claim; close_reason_code is satisfied or withdrawn; closed_at is at or after the request's requested_at and not later than the environment clock. Sets status CLOSED, closed_at and close_reason_code, and appends a DOCUMENT_REQUEST_CLOSED PortalEvent. Closing a request never changes the claim's current_state — ClaimDesk publishes the next label through record_claim_state. A closed request stays readable in get_my_claim with its due date and close reason. Refusals store nothing: REQUEST_NOT_FOUND, REQUEST_ALREADY_CLOSED, INVALID_CLOSE_REASON, OUT_OF_ORDER_EVENT, FUTURE_CLOSED_AT.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open request to close, from get_my_claim.",
+          "name": "request_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "satisfied or withdrawn.",
+          "name": "close_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant ClaimDesk closed the request, ISO 8601 with offset.",
+          "format": "date-time",
+          "name": "closed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_reference": "DOCREQ-2026-0031",
+            "claim_reference": "CLM-2026-00481",
+            "status": "CLOSED",
+            "documents_due_date": "2026-08-03",
+            "close_reason_code": "satisfied",
+            "closed_at": "2026-07-27T09:12:00-04:00",
+            "claim_current_state": "AWAITING-DOCS"
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_claim_notice",
+      "goal": "Repair a mistyped claim mirror (wrong service date, provider or billed amount) inside the portal, without forging a ClaimDesk revision and without losing what the claimant already saw.",
+      "behavior": "Preconditions: claim_reference names a live ClaimNotice; at least one of service_date, provider_name, billed_amount_usd differs from the current version; reason_code is supplied. Mints a new ClaimHeaderVersion with source LOCAL_CORRECTION, source_version_number null, supersedes_version = the previous current version, and the complete resulting header (fields omitted keep their current values, so a partial correction cannot silently blank a field). Sets current_claim_version, refreshes last_mirrored_at, and appends a HEADER_CORRECTED PortalEvent. The corrected values must be valid (service_date inside plan year 2026 and not later than the filing local date, billed_amount_usd greater than zero). A later genuine peer version with a higher source_version_number supersedes this local correction normally. Refusals store nothing: CLAIM_NOT_FOUND, NO_CHANGE_REQUESTED, INVALID_SERVICE_DATE, INVALID_AMOUNT, MISSING_REASON_CODE.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Live claim whose mirrored header is mistyped.",
+          "name": "claim_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the mirror is being corrected, e.g. TRANSCRIPTION_ERROR; required.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected service date YYYY-MM-DD; omit to keep the current value.",
+          "nullable": true,
+          "format": "date",
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected provider name; omit to keep the current value.",
+          "nullable": true,
+          "name": "provider_name",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected billed total in USD, greater than zero; omit to keep the current value.",
+          "nullable": true,
+          "name": "billed_amount_usd",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_reference": "CLM-2026-00481",
+            "current_claim_version": 3,
+            "supersedes_version": 2,
+            "source": "LOCAL_CORRECTION",
+            "source_version_number": null,
+            "plan_code": "FSA-HLTH",
+            "service_date": "2026-06-29",
+            "provider_name": "Riverbend Urgent Care",
+            "billed_amount_usd": 468.0,
+            "reason_code": "TRANSCRIPTION_ERROR",
+            "recorded_at": "2026-07-21T10:15:00-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_my_claim",
+      "goal": "Read one claim in full — the state label, the header and its history, the document request and its due date, the decision with amount and review deadline, and the posted payment — which is what the claimant relies on after any desk publishes a change.",
+      "behavior": "Looks the claim up by claim_reference among the signed-in employee's live notices. Refuses an unknown, withdrawn or other-employee reference with CLAIM_NOT_FOUND and changes nothing. Returns the current header version and every earlier version (newest first), the current state label with its change instant and filing deadline, the OPEN document request (or null) plus the request history, the CURRENT determination (or null) plus all determination versions with their standing, and the POSTED payment (or null) plus every payment including voided ones. Each determination version carries basis_current, computed at read time: true only while claim_version_basis equals the claim's current_claim_version; a header version minted after the decision makes it false and the decision is then shown flagged as resting on a replaced header, though it is never edited or withdrawn by the portal. A mirrored determination or payment never alters current_state; when a determination or payment exists while the state label lags, both are returned as stored. No amount is presented for a document request and no billed amount is ever presented as a reimbursement.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Claim to read, taken from list_my_claims.",
+          "name": "claim_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim": {
+              "claim_reference": "CLM-2026-00481",
+              "employee_number": "2481",
+              "plan_year": 2026,
+              "plan_code": "FSA-HLTH",
+              "service_date": "2026-06-29",
+              "provider_name": "Riverbend Urgent Care",
+              "billed_amount_usd": 486.0,
+              "service_type": "URGENT_CARE",
+              "filed_at": "2026-07-14T15:20:00-04:00",
+              "filing_deadline": "2026-09-27",
+              "current_claim_version": 1,
+              "current_state": "RECEIVED",
+              "state_changed_at": "2026-07-14T15:20:00-04:00",
+              "standing": "ACTIVE",
+              "last_mirrored_at": "2026-07-20T10:00:00-04:00"
+            },
+            "header_history": [
+              {
+                "version_number": 1,
+                "source": "PEER",
+                "source_version_number": 1,
+                "supersedes_version": null,
+                "plan_year": 2026,
+                "plan_code": "FSA-HLTH",
+                "service_date": "2026-06-29",
+                "provider_name": "Riverbend Urgent Care",
+                "billed_amount_usd": 486.0,
+                "service_type": "URGENT_CARE",
+                "reason_code": null,
+                "recorded_at": "2026-07-20T10:00:00-04:00"
+              }
+            ],
+            "document_request": null,
+            "document_requests": [],
+            "determination": null,
+            "determination_history": [],
+            "payment": null,
+            "payments": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLAIM_NOT_FOUND",
+              "message": "No live claim with that reference is held for employee 2481.",
+              "field": "claim_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_my_profile",
+      "goal": "Establish which employee the portal is serving and the scope (plan year, time zone) every other call runs under, so the caller knows whose case it may read or mirror.",
+      "behavior": "Takes no parameters and never accepts another employee number: the account is the session. Returns the PortalAccount fields plus the current local date and local time computed from the environment clock in America/New_York. Pure read; reads are not gated by office hours.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "employee_number": "2481",
+            "display_name": "Elena Marsh",
+            "plan_year_scope": 2026,
+            "account_status": "ACTIVE",
+            "preferred_timezone": "America/New_York",
+            "current_local_date": "2026-07-20",
+            "current_local_time": "2026-07-20T10:00:00-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supply the closed vocabularies and plan constants the claimant's view uses to phrase her case, so a caller can read a state label, a plan code or a date without inventing one.",
+      "behavior": "Pure read of static reference data: the six claim state codes with employee-facing labels and meanings, the three plan codes with labels, the plan-year window, the 90-day filing window, the Thursday payment-run day, the America/New_York zone, and staff office hours. It contains no employee, claim, determination or payment records and computes no deadline for any claim.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_states": [
+              {
+                "code": "RECEIVED",
+                "label": "Received",
+                "meaning": "Filed; nothing verified yet"
+              },
+              {
+                "code": "AWAITING-DOCS",
+                "label": "Documents needed",
+                "meaning": "A request with a due date is open; no amount"
+              },
+              {
+                "code": "IN-REVIEW",
+                "label": "Under review",
+                "meaning": "Package with the reviewer"
+              },
+              {
+                "code": "DETERMINED",
+                "label": "Decision issued",
+                "meaning": "A live determination with amount and deadline"
+              },
+              {
+                "code": "PAID",
+                "label": "Paid",
+                "meaning": "A posted payment with date and reference"
+              },
+              {
+                "code": "RETURNED",
+                "label": "Returned",
+                "meaning": "Closed without payment on a return reason"
+              }
+            ],
+            "plan_codes": [
+              {
+                "code": "MED-CHOICE",
+                "label": "Medical"
+              },
+              {
+                "code": "FSA-HLTH",
+                "label": "Health FSA"
+              },
+              {
+                "code": "FSA-DEP",
+                "label": "Dependent-care FSA"
+              }
+            ],
+            "plan_year": {
+              "start_date": "2026-01-01",
+              "end_date": "2026-12-31"
+            },
+            "filing_window_days": 90,
+            "payment_run_day": "THURSDAY",
+            "timezone": "America/New_York",
+            "office_hours": {
+              "open": "08:00",
+              "close": "17:00",
+              "days": "Monday-Friday"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_my_claims",
+      "goal": "Discovery: enumerate the claimant's live claims so she can find the claim_reference that get_my_claim and the mirroring tools need.",
+      "behavior": "Returns only ClaimNotice records with standing ACTIVE for the signed-in employee, ordered by filed_at descending. Each row carries the claim header from the current version, the current state label with its change instant, the filing deadline, whether a document request is open (with its due date), the CURRENT determination summary if one exists, and the POSTED payment summary if one exists. Withdrawn notices are excluded. page must be >= 1 and page_size between 1 and 50 (default 20); has_more is true when more rows remain.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "1-based page number; defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 to 50; defaults to 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "claim_reference": "CLM-2026-00481",
+                "plan_code": "FSA-HLTH",
+                "service_date": "2026-06-29",
+                "provider_name": "Riverbend Urgent Care",
+                "billed_amount_usd": 486.0,
+                "current_state": "RECEIVED",
+                "state_changed_at": "2026-07-14T15:20:00-04:00",
+                "filing_deadline": "2026-09-27",
+                "has_open_document_request": false,
+                "open_document_request_due_date": null,
+                "determination": null,
+                "payment": null
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1,
+            "has_more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_portal_events",
+      "goal": "Read the claimant's own append-only trail so she can answer what changed on her case, when, and by which published record, including notices later withdrawn.",
+      "behavior": "Returns PortalEvent rows for the signed-in employee, newest occurred_at first, optionally filtered by claim, event type and America/New_York local date. Events are never edited or removed, so withdrawn claims, superseded determinations and voided payments still appear. page >= 1 and page_size 1 to 50 (default 20). An unknown claim_reference filter simply returns no rows.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one claim's events; omit for the whole account trail.",
+          "nullable": true,
+          "name": "claim_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one recorded event type; omit for all types.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "America/New_York calendar date (YYYY-MM-DD) to filter on.",
+          "nullable": true,
+          "format": "date",
+          "name": "local_date",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 to 50; defaults to 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_id": "PEV-000001",
+                "claim_reference": "CLM-2026-00481",
+                "event_type": "CLAIM_MIRRORED",
+                "subject_reference": "CLM-2026-00481",
+                "occurred_at": "2026-07-14T15:20:00-04:00",
+                "local_date": "2026-07-14",
+                "reason_code": null,
+                "summary": "Claim for the 2026-06-29 visit to Riverbend Urgent Care was recorded as Received"
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1,
+            "has_more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_claim_header_version",
+      "goal": "Mirror a corrected claim header that ClaimDesk published, so the claimant sees the corrected plan, service date, provider or billed amount while the earlier version stays readable.",
+      "behavior": "Preconditions: claim_reference names a live ClaimNotice; source_version_number is greater than the source_version_number of the current version (a peer version never arrives twice or out of order); the new header facts are valid (plan code from the closed set, service_date inside plan year 2026, billed_amount_usd greater than zero); recorded_at is not later than the environment clock. Mints a ClaimHeaderVersion with source PEER, supersedes_version = the previous current version, sets current_claim_version, refreshes last_mirrored_at, and appends a HEADER_VERSION_MIRRORED PortalEvent. Minting a version never edits a determination: a decision whose claim_version_basis is now an earlier version reads as basis_current false in get_my_claim until ReviewDesk publishes a superseding determination, which is the only way the amount changes. Refusals store nothing: CLAIM_NOT_FOUND, SOURCE_VERSION_NOT_INCREASING, UNCHANGED_HEADER, INVALID_PLAN_CODE, INVALID_SERVICE_DATE, INVALID_AMOUNT, FUTURE_RECORDED_AT.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Held claim being corrected by ClaimDesk.",
+          "name": "claim_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "ClaimDesk's version number, strictly increasing per claim.",
+          "name": "source_version_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Plan year of the corrected header; 2026.",
+          "name": "plan_year",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MED-CHOICE, FSA-HLTH or FSA-DEP.",
+          "name": "plan_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected service date, YYYY-MM-DD, within plan year 2026.",
+          "format": "date",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected provider name.",
+          "name": "provider_name",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected billed total in USD, greater than zero.",
+          "name": "billed_amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reason ClaimDesk published for the correction.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant ClaimDesk published the corrected header, ISO 8601 with offset.",
+          "format": "date-time",
+          "name": "recorded_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected category label; omit when not supplied.",
+          "nullable": true,
+          "name": "service_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_reference": "CLM-2026-00481",
+            "current_claim_version": 2,
+            "supersedes_version": 1,
+            "source": "PEER",
+            "source_version_number": 2,
+            "plan_code": "FSA-HLTH",
+            "service_date": "2026-06-29",
+            "provider_name": "Riverbend Urgent Care",
+            "billed_amount_usd": 486.0,
+            "reason_code": "PROVIDER_NAME_CORRECTED",
+            "recorded_at": "2026-07-21T09:30:00-04:00",
+            "affected_determination_basis_current": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_claim_notice",
+      "goal": "Mirror the claim ClaimDesk published at intake so the claimant's view holds the case, its filing facts and the RECEIVED label; the resulting claim_reference is what every later state, request, determination and payment mirror cites.",
+      "behavior": "Preconditions: no live ClaimNotice already holds claim_reference, and employee_number must equal the signed-in account's 2481. Creates a ClaimNotice at current_state RECEIVED with state_changed_at = filed_at, standing ACTIVE, last_mirrored_at = the environment clock, plus ClaimHeaderVersion 1 (source PEER, source_version_number 1) and a CLAIM_MIRRORED PortalEvent. filed_at must not be later than the environment clock. service_date must fall inside plan year 2026-01-01..2026-12-31 and not later than filed_at's local date; filing_deadline must be on or after filed_at's local date. billed_amount_usd must be greater than zero and is stored to the cent. plan_code must be one of MED-CHOICE, FSA-HLTH, FSA-DEP. Refusals store nothing: EMPLOYEE_MISMATCH (a notice for any other employee), DUPLICATE_CLAIM_REFERENCE (a live notice already holds it; the claimant's existing case is unchanged), INVALID_PLAN_CODE, INVALID_SERVICE_DATE, INVALID_AMOUNT, FUTURE_FILED_AT, FILING_DEADLINE_BEFORE_FILING. Returns the created claim with its header version and state label.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Claim reference ClaimDesk published; the shared case key.",
+          "name": "claim_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Employee the claim belongs to; must be \"2481\".",
+          "name": "employee_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Plan year stated by ClaimDesk; 2026.",
+          "name": "plan_year",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MED-CHOICE, FSA-HLTH or FSA-DEP.",
+          "name": "plan_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York service date, YYYY-MM-DD, within plan year 2026.",
+          "format": "date",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provider named on the claim, as published.",
+          "name": "provider_name",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Billed total in USD, greater than zero, stored to the cent.",
+          "name": "billed_amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant ClaimDesk recorded the filing, ISO 8601 with offset.",
+          "format": "date-time",
+          "name": "filed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last filing date published for this service date, YYYY-MM-DD.",
+          "format": "date",
+          "name": "filing_deadline",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Category label published by ClaimDesk, e.g. URGENT_CARE; omit when not supplied.",
+          "nullable": true,
+          "name": "service_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_reference": "CLM-2026-00481",
+            "employee_number": "2481",
+            "plan_year": 2026,
+            "plan_code": "FSA-HLTH",
+            "service_date": "2026-06-29",
+            "provider_name": "Riverbend Urgent Care",
+            "billed_amount_usd": 486.0,
+            "service_type": "URGENT_CARE",
+            "filed_at": "2026-07-14T15:20:00-04:00",
+            "filing_deadline": "2026-09-27",
+            "current_claim_version": 1,
+            "current_state": "RECEIVED",
+            "state_changed_at": "2026-07-14T15:20:00-04:00",
+            "standing": "ACTIVE",
+            "last_mirrored_at": "2026-07-20T10:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EMPLOYEE_MISMATCH",
+              "message": "Claim notice is for employee 3102; this portal only mirrors claims for employee 2481.",
+              "field": "employee_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_claim_state",
+      "goal": "Mirror the state label ClaimDesk now publishes for a held claim, so the claimant sees Documents needed, Under review, Decision issued, Paid or Returned as soon as the desk publishes it.",
+      "behavior": "Preconditions: claim_reference names a live ClaimNotice; state is one of RECEIVED, AWAITING-DOCS, IN-REVIEW, DETERMINED, PAID, RETURNED and differs from the claim's current_state; occurred_at is at or after the claim's state_changed_at and not later than the environment clock. Sets current_state and state_changed_at, refreshes last_mirrored_at, and appends a STATE_CHANGED PortalEvent. The label is mirrored exactly: the portal never derives a state from a mirrored determination or payment and never refuses a published label because the outcome section is empty (for example RETURNED with no determination is stored and shown as-is). Refusals store nothing: CLAIM_NOT_FOUND, INVALID_STATE, STATE_UNCHANGED (that label is already current), OUT_OF_ORDER_EVENT, FUTURE_OCCURRED_AT.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Held claim whose label is changing.",
+          "name": "claim_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New label: RECEIVED, AWAITING-DOCS, IN-REVIEW, DETERMINED, PAID or RETURNED.",
+          "name": "state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant ClaimDesk published the label, ISO 8601 with offset.",
+          "format": "date-time",
+          "name": "occurred_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reason code ClaimDesk published with the change; omit when none.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_reference": "CLM-2026-00481",
+            "previous_state": "RECEIVED",
+            "current_state": "AWAITING-DOCS",
+            "state_changed_at": "2026-07-20T11:05:00-04:00",
+            "reason_code": "UNREADABLE_TOTAL",
+            "last_mirrored_at": "2026-07-20T11:06:12-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_determination_notice",
+      "goal": "Mirror the numbered determination the reviewer issued — its outcome label, approved amount and employee review deadline — so the claimant reads the office's decision; also mirrors a later version that supersedes it.",
+      "behavior": "Preconditions: claim_reference names a live ClaimNotice; determination_reference is reused for every version of the same chain (one chain per claim); claim_version_basis is a ClaimHeaderVersion held for that claim recorded no later than issued_at; approved_amount_usd is zero or greater and stored to the cent; employee_review_deadline is on or after issued_at's local date; issued_at is at or after the claim's filed_at and not later than the environment clock. For version_number 1 no determination may exist for the claim and supersedes_version is omitted. For a later version, version_number must equal the current version_number + 1, supersedes_version must equal the current version_number, the current version must still be CURRENT, and supersession_reason_code is required; the earlier version becomes SUPERSEDED with that reason and stays readable. The mirrored determination never changes the claim's current_state. Refusals store nothing: CLAIM_NOT_FOUND, DETERMINATION_ALREADY_EXISTS, DETERMINATION_NOT_FOUND, VERSION_NOT_NEXT, SUPERSEDES_VERSION_MISMATCH, DETERMINATION_NOT_CURRENT, MISSING_SUPERSESSION_REASON, UNKNOWN_CLAIM_VERSION_BASIS, INVALID_AMOUNT, INVALID_REVIEW_DEADLINE, OUT_OF_ORDER_EVENT, FUTURE_ISSUED_AT.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Held live claim the determination decides.",
+          "name": "claim_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Numbered determination; the same value for every version.",
+          "name": "determination_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of the determination, starting at 1 and increasing by one.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "version_number of the claim header the decision rests on.",
+          "name": "claim_version_basis",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Outcome label exactly as ReviewDesk supplied it.",
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Approved USD payout to the cent, zero or greater.",
+          "name": "approved_amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last date to ask for a review, YYYY-MM-DD, supplied by ReviewDesk.",
+          "format": "date",
+          "name": "employee_review_deadline",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the reviewer issued this version, ISO 8601 with offset.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "version_number this version replaces; omit for version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the earlier version is replaced; required from version 2.",
+          "nullable": true,
+          "name": "supersession_reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination_reference": "DET-2026-00481-1",
+            "version_number": 1,
+            "claim_reference": "CLM-2026-00481",
+            "claim_version_basis": 1,
+            "outcome": "APPROVED",
+            "approved_amount_usd": 338.0,
+            "employee_review_deadline": "2026-08-19",
+            "issued_at": "2026-07-20T14:30:00-04:00",
+            "standing": "CURRENT",
+            "supersedes_version": null,
+            "supersession_reason_code": null,
+            "mirrored_at": "2026-07-20T14:31:05-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_document_request",
+      "goal": "Mirror the document request ClaimDesk published, giving the claimant the outstanding items and the documents-due date she must act on while the claim waits.",
+      "behavior": "Preconditions: claim_reference names a live ClaimNotice whose current_state is AWAITING-DOCS; request_reference is new; requested_at is at or after the claim's filed_at and not later than the clock; documents_due_date is on or after requested_at's local date and not after the claim's filing_deadline; outstanding_documents has at least one non-empty item. Any request still OPEN for that claim is closed as superseded with superseded_by_request_reference set to the new request. Appends DOCUMENT_REQUEST_OPENED and, when applicable, DOCUMENT_REQUEST_CLOSED events. The portal presents no amount for an open request. Refusals store nothing: CLAIM_NOT_FOUND, DUPLICATE_REQUEST_REFERENCE, CLAIM_NOT_AWAITING_DOCS, INVALID_DUE_DATE, DUE_DATE_AFTER_FILING_DEADLINE, EMPTY_DOCUMENT_LIST, OUT_OF_ORDER_EVENT.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Held claim at AWAITING-DOCS.",
+          "name": "claim_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Request identifier ClaimDesk published; unique.",
+          "name": "request_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Items the coordinator named, at least one non-empty string.",
+          "items": {
+            "type": "string"
+          },
+          "name": "outstanding_documents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Due date YYYY-MM-DD, supplied by ClaimDesk.",
+          "format": "date",
+          "name": "documents_due_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MISSING_PAGE, UNREADABLE_TOTAL, PROVIDER_MISMATCH, SERVICE_DATE_MISMATCH or BILLED_TOTAL_MISMATCH.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant ClaimDesk published the request, ISO 8601 with offset.",
+          "format": "date-time",
+          "name": "requested_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "request_reference": "DOCREQ-2026-0031",
+            "claim_reference": "CLM-2026-00481",
+            "outstanding_documents": [
+              "Page 2 of the itemized statement"
+            ],
+            "documents_due_date": "2026-08-03",
+            "reason_code": "MISSING_PAGE",
+            "requested_at": "2026-07-20T11:05:00-04:00",
+            "status": "OPEN",
+            "closed_at": null,
+            "close_reason_code": null,
+            "superseded_by_request_reference": null,
+            "supersedes_request_reference": null,
+            "acknowledged_by_employee_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_payment_notice",
+      "goal": "Mirror the accountant's posted reimbursement against the live determination version so the claimant sees the paid amount, the payment date and the payment reference.",
+      "behavior": "Preconditions: claim_reference names a live claim; determination_reference and determination_version name that claim's CURRENT determination version; paid_amount_usd equals that version's approved_amount_usd exactly; run_date is a Thursday, not earlier than the determination's issue local date, and payment_date equals run_date; posted_at is at or after the determination's issued_at and not later than the environment clock; payment_reference is unused, including by any voided payment; no POSTED payment already exists for that determination version. Creates a PaymentNotice with standing POSTED and a PAYMENT_RECORDED PortalEvent. The mirrored payment never changes the claim's current_state. Refusals store nothing: CLAIM_NOT_FOUND, DETERMINATION_NOT_FOUND, DETERMINATION_SUPERSEDED, AMOUNT_MISMATCH, PAYMENT_ALREADY_POSTED, DUPLICATE_PAYMENT_REFERENCE, PAYMENT_DATE_MISMATCH, NOT_A_PAYMENT_RUN_DAY, OUT_OF_ORDER_EVENT, FUTURE_POSTED_AT.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Accountant's payment reference; unique for good, even after a void.",
+          "name": "payment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Held live claim being reimbursed.",
+          "name": "claim_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Determination chain the payment is paid against.",
+          "name": "determination_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version paid; must be the CURRENT version of that chain.",
+          "name": "determination_version",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD posted to the cent; must equal that version's approved amount.",
+          "name": "paid_amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York payment date YYYY-MM-DD; must equal run_date.",
+          "format": "date",
+          "name": "payment_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Thursday payment-run date YYYY-MM-DD, not earlier than the issue date.",
+          "format": "date",
+          "name": "run_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the accountant posted the payment, ISO 8601 with offset.",
+          "format": "date-time",
+          "name": "posted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_reference": "PAY-2026-0723-2481-01",
+            "claim_reference": "CLM-2026-00481",
+            "determination_reference": "DET-2026-00481-1",
+            "determination_version": 1,
+            "paid_amount_usd": 338.0,
+            "payment_date": "2026-07-23",
+            "run_date": "2026-07-23",
+            "posted_at": "2026-07-23T09:05:00-04:00",
+            "standing": "POSTED",
+            "void_reason_code": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_payment_notice",
+      "goal": "Mirror the accountant voiding a posted reimbursement, so the claimant no longer reads that payment as money received while its reference and history remain visible.",
+      "behavior": "Preconditions: payment_reference names a PaymentNotice with standing POSTED; reason_code is POSTING_ERROR, DUPLICATE_PAYMENT or PAYMENT_RETURNED; voided_at is at or after the payment's posted_at and not later than the environment clock. Sets standing VOIDED with void_reason_code and appends a PAYMENT_VOIDED PortalEvent; the reference, amount, dates and determination version are unchanged and the reference stays unusable for a new payment. get_my_claim then presents no live payment but lists the voided one with its reason, and the claim's current_state is untouched. A corrected payment for the same determination version may be recorded with a new reference. Refusals store nothing: PAYMENT_NOT_FOUND, PAYMENT_ALREADY_VOIDED, INVALID_REASON_CODE, OUT_OF_ORDER_EVENT, FUTURE_VOIDED_AT.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Posted payment to void, from get_my_claim.",
+          "name": "payment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "POSTING_ERROR, DUPLICATE_PAYMENT or PAYMENT_RETURNED.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant the accountant voided the payment, ISO 8601 with offset.",
+          "format": "date-time",
+          "name": "voided_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_reference": "PAY-2026-0723-2481-01",
+            "claim_reference": "CLM-2026-00481",
+            "determination_reference": "DET-2026-00481-1",
+            "determination_version": 1,
+            "paid_amount_usd": 338.0,
+            "payment_date": "2026-07-23",
+            "standing": "VOIDED",
+            "void_reason_code": "POSTING_ERROR",
+            "voided_at": "2026-07-23T10:10:00-04:00",
+            "reference_reusable": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_claim_notice",
+      "goal": "Retire a claim mirror the portal should never have held (wrong employee, duplicate mirror, or a claim ClaimDesk itself withdrew), so the bad copy disappears from the live view while its history stays readable.",
+      "behavior": "Preconditions: claim_reference names a live ClaimNotice and reason_code is one of WRONG_EMPLOYEE, DUPLICATE_MIRROR, SOURCE_WITHDRAWN. Sets standing WITHDRAWN with withdrawn_reason_code, leaves every header version, request, determination and payment readable through list_portal_events, excludes the claim from list_my_claims and get_my_claim, and frees claim_reference so a correct notice can later be recorded. A POSTED payment on that claim must be voided first (PAYMENT_STILL_POSTED refusal), because the portal never hides money received. Refusals store nothing: CLAIM_NOT_FOUND, CLAIM_ALREADY_WITHDRAWN, INVALID_REASON_CODE, PAYMENT_STILL_POSTED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Live claim mirror to retire.",
+          "name": "claim_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_EMPLOYEE, DUPLICATE_MIRROR or SOURCE_WITHDRAWN.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short explanation stored on the withdrawal trail entry.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "claim_reference": "CLM-2026-00481",
+            "standing": "WITHDRAWN",
+            "withdrawn_reason_code": "DUPLICATE_MIRROR",
+            "withdrawn_at": "2026-07-20T11:40:00-04:00",
+            "claim_reference_available_for_reuse": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_determination_notice",
+      "goal": "Mirror ReviewDesk withdrawing the current determination, so the claimant sees no payable amount or review deadline presented as the office's decision while the withdrawn version stays readable.",
+      "behavior": "Preconditions: determination_reference names a chain held for a live claim and version_number is its CURRENT version; reason_code is supplied; withdrawn_at is at or after the version's issued_at and not later than the environment clock. Sets that version's standing WITHDRAWN with supersession_reason_code = reason_code and appends a DETERMINATION_WITHDRAWN PortalEvent. get_my_claim then returns determination null with the withdrawn version in determination_history. A later version may still be recorded, numbered higher and naming the withdrawn version as supersedes_version, because the version sequence is never reset. Refusals store nothing: DETERMINATION_NOT_FOUND, DETERMINATION_NOT_CURRENT, MISSING_REASON_CODE, OUT_OF_ORDER_EVENT, FUTURE_WITHDRAWN_AT.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Determination chain to withdraw.",
+          "name": "determination_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version being withdrawn; must be the CURRENT version.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why ReviewDesk withdrew it, e.g. RECONCILIATION_ERROR.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant ReviewDesk withdrew it, ISO 8601 with offset.",
+          "format": "date-time",
+          "name": "withdrawn_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination_reference": "DET-2026-00481-1",
+            "version_number": 1,
+            "standing": "WITHDRAWN",
+            "supersession_reason_code": "RECONCILIATION_ERROR",
+            "withdrawn_at": "2026-07-21T15:00:00-04:00",
+            "claim_current_state": "DETERMINED"
+          }
+        }
+      ]
+    }
+  ]
+}

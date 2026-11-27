@@ -1,0 +1,1944 @@
+{
+  "name": "QueryBench",
+  "description": "The analyst's query desk at Bellwether Data Workshop: mirrors DataShelf dataset versions, runs filtered row queries and grouped aggregations pinned to exactly one version, and saves each execution as an immutable numbered query version with result rows, grouping labels, row counts and a citeable SHA-256 checksum.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "DatasetVersionMirror",
+      "role": "The analyst's read-only mirror of one DataShelf-published dataset version: its table and column documentation plus the rows queries actually execute over. It is the only thing a query version may be pinned to, and it preserves DataShelf's names, types, units and blank semantics verbatim.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_dataset_version and never edited afterwards - a documentation change can only arrive as a new superseding version. Listed by list_dataset_versions, read in full by get_dataset_version, and flipped to SUPERSEDED when a later version names it in supersedes_version_reference; that flip also sets every query version pinned to it to standing SUPERSEDED and clears the owning queries' current_version_number until rerun_query creates successors.",
+      "fields": [
+        {
+          "name": "dataset_version_reference",
+          "type": "string",
+          "description": "Opaque DataShelf-issued key (e.g. DSV-0001); cited verbatim by every query version pinned to it and never minted here."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "BriefDesk case reference the publication belongs to (e.g. CASE-HAL-2026-Q2); a run passing a different case is refused with CASE_MISMATCH."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1, 2, ... within the case; a superseding version must be exactly one higher than the version it supersedes, so the replacement chain is acyclic and increasing."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC instant DataShelf published the version, ISO 8601 with Z; may not be later than the current clock at recording."
+        },
+        {
+          "name": "published_at_local",
+          "type": "string",
+          "description": "America/Chicago rendering of published_at, e.g. 2026-07-20T08:55:00-05:00."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "CURRENT while queries may be pinned to it; SUPERSEDED once a later version names it as supersedes_version_reference. No other value is reachable."
+        },
+        {
+          "name": "supersedes_version_reference",
+          "type": "string",
+          "description": "The earlier dataset version this publication replaces, or null for version 1 of a case."
+        },
+        {
+          "name": "superseded_by_version_reference",
+          "type": "string",
+          "description": "The version that replaced this one; set only when state becomes SUPERSEDED, otherwise null."
+        },
+        {
+          "name": "supersedes_reason",
+          "type": "string",
+          "description": "The stated reason for replacement (e.g. Superior shipments were coded DUL), readable on both the old and the new version."
+        },
+        {
+          "name": "source_folder_reference",
+          "type": "string",
+          "description": "DataShelf folder reference the client files were delivered in."
+        },
+        {
+          "name": "source_file_checksums",
+          "type": "object",
+          "description": "Map of source file name to SHA-256 hex digest exactly as the steward recorded it."
+        },
+        {
+          "name": "tables",
+          "type": "array",
+          "description": "Table snapshots: {table_name, source_files[], row_count, columns[], rows[]}. columns[] items are {name, data_type (string|varchar|int|bigint|double|decimal|date|timestamp|boolean), unit (minutes, pounds, miles or null), nullable, description, documented_values[], blank_handling (NULL|EMPTY_STRING|UNSPECIFIED)}. rows[] are the JSON row objects with null and \"\" preserved as distinct values; they are consumed by query execution and are not returned by get_dataset_version."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the analyst mirrored the version (the current clock when record_dataset_version was called)."
+        }
+      ]
+    },
+    {
+      "name": "Query",
+      "role": "The stable, citeable definition of one analytical question inside a case; a rerun against a corrected dataset version adds a version to the same query reference rather than creating a new question.",
+      "visibility": "direct",
+      "lifecycle": "Created by run_filtered_query or run_grouped_aggregation (each also stores version 1, possibly FAILED), advanced by rerun_query with the next version number, and its versions retired individually by void_query_version. Read by get_query and discovered by list_queries; ReportDesk cites query_reference together with a version number and that version's checksum.",
+      "fields": [
+        {
+          "name": "query_reference",
+          "type": "string",
+          "description": "Minted here as QRY-0001, QRY-0002, ... in creation order; the identifier downstream cites with a version number."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "BriefDesk case the question belongs to; inherited from the dataset version it was first run against and never changed."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "The analyst's one-line statement of the question, e.g. window-filtered shipments or dwell by terminal and reason."
+        },
+        {
+          "name": "query_kind",
+          "type": "string",
+          "description": "FILTERED_ROWS or GROUPED_AGGREGATION, fixed by the tool that created the query and constraining which spec fields rerun_query accepts."
+        },
+        {
+          "name": "table_name",
+          "type": "string",
+          "description": "Table inside the pinned dataset version this query reads."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Highest version that is SUCCEEDED, not voided and standing CURRENT, or null when no version is currently citeable (after voiding, or while its dataset version is superseded and no rerun has succeeded)."
+        },
+        {
+          "name": "latest_version_number",
+          "type": "integer",
+          "description": "Highest version number attempted, including FAILED and VOID ones."
+        },
+        {
+          "name": "latest_dataset_version_reference",
+          "type": "string",
+          "description": "Dataset version pinned by latest_version_number."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the query was created."
+        }
+      ]
+    },
+    {
+      "name": "QueryVersion",
+      "role": "One immutable execution of a Query against one pinned dataset version; it carries the compiled statement, the result metadata, grouping labels, row count and checksum that CalcDesk, Workbench and ReportDesk cite.",
+      "visibility": "direct",
+      "lifecycle": "Created only by run_filtered_query, run_grouped_aggregation or rerun_query - one version per execution, never edited afterwards. Standing becomes SUPERSEDED when a later version of the same query succeeds, or when its pinned dataset version is superseded; it becomes VOID only through void_query_version, which keeps rows, labels and checksum readable. Read by get_query, paged by read_query_rows, re-checked by verify_result_checksum and listed by list_queries. A FAILED version stores an error and no rows, has null standing, and is never citeable.",
+      "fields": [
+        {
+          "name": "query_reference",
+          "type": "string",
+          "description": "The Query this version belongs to."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1, 2, ... within the query reference; each new execution takes exactly latest_version_number + 1."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "The version number that was standing CURRENT and citeable before this execution and is replaced by it, or null when nothing was being replaced (a first run, or a rerun after a failed attempt with no current predecessor)."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "SUCCEEDED, FAILED or VOID. FAILED records an execution error and no rows; VOID is set only by void_query_version."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED or VOID - the citation standing a delivery lead reads; only SUCCEEDED + CURRENT is citeable as current evidence, and a FAILED version has null standing."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "The version that replaced this one, otherwise null."
+        },
+        {
+          "name": "superseded_reason",
+          "type": "string",
+          "description": "Stated reason for replacement, e.g. rerun against dataset version DSV-0002, or dataset version DSV-0001 superseded by DSV-0002."
+        },
+        {
+          "name": "purpose",
+          "type": "string",
+          "description": "The query's purpose as recorded for this execution."
+        },
+        {
+          "name": "query_kind",
+          "type": "string",
+          "description": "FILTERED_ROWS or GROUPED_AGGREGATION."
+        },
+        {
+          "name": "table_name",
+          "type": "string",
+          "description": "Table read inside the pinned dataset version."
+        },
+        {
+          "name": "dataset_version_reference",
+          "type": "string",
+          "description": "The DataShelf dataset version this execution was pinned to."
+        },
+        {
+          "name": "dataset_version_number",
+          "type": "integer",
+          "description": "The mirrored version_number of that dataset version, for human reading."
+        },
+        {
+          "name": "executed_statement",
+          "type": "string",
+          "description": "The exact SQL text compiled from the spec and run, stored for audit."
+        },
+        {
+          "name": "spec",
+          "type": "object",
+          "description": "The recorded spec: {select_columns[], filters[{column, operator, values[]}], group_by[], aggregates[{function, column, alias}], order_by[{column, direction}], row_limit}."
+        },
+        {
+          "name": "effective_order_by",
+          "type": "array",
+          "description": "The ordering actually applied: the spec's order_by when supplied, otherwise grouping columns ascending for aggregations or all selected columns ascending for row queries; recorded so the checksum is reproducible."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "UTC instant execution was accepted (the current clock)."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "UTC instant execution finished, with America/Chicago rendering available alongside."
+        },
+        {
+          "name": "elapsed_ms",
+          "type": "integer",
+          "description": "Engine execution time in milliseconds, mirroring Athena Statistics.EngineExecutionTimeInMillis."
+        },
+        {
+          "name": "rows_scanned",
+          "type": "integer",
+          "description": "Rows of the pinned table read to produce the result (adaptation of DataScannedInBytes)."
+        },
+        {
+          "name": "columns",
+          "type": "array",
+          "description": "Result column metadata aligned to row positions: {name, label, data_type, unit, nullable}. unit comes from the pinned dataset version's column documentation and is never converted here."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Total stored result rows over the whole result, not the page."
+        },
+        {
+          "name": "matched_row_count",
+          "type": "integer",
+          "description": "For FILTERED_ROWS, rows satisfying the predicates before row_limit; null for aggregations."
+        },
+        {
+          "name": "group_count",
+          "type": "integer",
+          "description": "For GROUPED_AGGREGATION, number of distinct groups (= row_count); null for filtered rows."
+        },
+        {
+          "name": "grouping_labels",
+          "type": "array",
+          "description": "One entry per stored result row: the ordered group-by values as {column: value} with null preserved for a blank group; empty array for filtered rows."
+        },
+        {
+          "name": "truncated",
+          "type": "boolean",
+          "description": "True when row_limit cut the result, so it must not be presented as a full result."
+        },
+        {
+          "name": "checksum_algorithm",
+          "type": "string",
+          "description": "Always SHA-256."
+        },
+        {
+          "name": "checksum_value",
+          "type": "string",
+          "description": "SHA-256 hex digest over the canonical serialisation of result columns in order then rows in effective order, with NULL rendered as \\N and the empty string as \"\"; null only for FAILED versions."
+        },
+        {
+          "name": "rows",
+          "type": "array",
+          "description": "Stored result rows as arrays of values aligned to columns[], pageable by read_query_rows; NULL and empty string stay distinct; absent for FAILED versions."
+        },
+        {
+          "name": "error",
+          "type": "object",
+          "description": "For FAILED versions: {code, message, offending_column?, offending_value?} using the reference error_code catalogue; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "QueryEvent",
+      "role": "Append-only audit trail of everything the analyst did on the query desk, so a later reader can see which dataset version was recorded, which executions failed and which versions were replaced or voided.",
+      "visibility": "indirect",
+      "lifecycle": "Written as a side effect of record_dataset_version, run_filtered_query, run_grouped_aggregation, rerun_query and void_query_version; never updated or deleted. Read only through list_query_events.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Minted as EVT-0001, EVT-0002, ... in occurrence order."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "DATASET_VERSION_RECORDED, DATASET_VERSION_SUPERSEDED, QUERY_CREATED, VERSION_SUCCEEDED, VERSION_FAILED, VERSION_SUPERSEDED or VERSION_VOIDED."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant of the event (the current clock), with America/Chicago rendering alongside."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case the event belongs to."
+        },
+        {
+          "name": "query_reference",
+          "type": "string",
+          "description": "Query involved, or null for dataset-version events."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Query version involved, or null for dataset-version events."
+        },
+        {
+          "name": "dataset_version_reference",
+          "type": "string",
+          "description": "Dataset version involved, or null."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "One-line description, e.g. version 2 FAILED COLUMN_NOT_FOUND reason_code, or version 1 SUPERSEDED by version 2."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_dataset_version",
+      "goal": "Read the full column documentation of one pinned dataset version — names, types, units, documented values, blank handling and per-table row counts — which is what the analyst needs before writing a spec and what proves dwell_minutes is in minutes.",
+      "behavior": "Pure read by dataset version reference. Returns the mirror record with every table's columns and source files but never the stored rows (those are only consumed by query execution). Refuses with DATASET_VERSION_NOT_FOUND for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DataShelf dataset version reference, e.g. DSV-0001, from list_dataset_versions.",
+          "name": "dataset_version_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dataset_version_reference": "DSV-0001",
+            "case_reference": "CASE-HAL-2026-Q2",
+            "version_number": 1,
+            "state": "CURRENT",
+            "published_at": "2026-07-20T13:40:00Z",
+            "published_at_local": "2026-07-20T08:40:00-05:00",
+            "supersedes_version_reference": null,
+            "superseded_by_version_reference": null,
+            "supersedes_reason": null,
+            "source_folder_reference": "FLD-0001",
+            "source_file_checksums": {
+              "shipments.csv": "9f2c…"
+            },
+            "tables": [
+              {
+                "table_name": "shipments",
+                "row_count": 4120,
+                "source_files": [
+                  "shipments.csv"
+                ],
+                "columns": [
+                  {
+                    "name": "reason_code",
+                    "data_type": "string",
+                    "unit": null,
+                    "nullable": true,
+                    "description": "Client exception reason code; blank when the client left it empty",
+                    "documented_values": [
+                      "WX",
+                      "DRV",
+                      "DOCK",
+                      "MECH",
+                      "CUST"
+                    ],
+                    "blank_handling": "EMPTY_STRING"
+                  },
+                  {
+                    "name": "dwell_minutes",
+                    "data_type": "bigint",
+                    "unit": "minutes",
+                    "nullable": false,
+                    "description": "Crossdock dwell, source unit minutes",
+                    "documented_values": null,
+                    "blank_handling": "NULL"
+                  }
+                ]
+              }
+            ],
+            "recorded_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DATASET_VERSION_NOT_FOUND",
+              "message": "No dataset version DSV-0009 is mirrored.",
+              "field": "dataset_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_query",
+      "goal": "Read one saved query version in full - its spec, dataset-version pin, result columns with units, grouping labels, counts, checksum, standing and any error - so the analyst and the delivery lead can confirm exactly what a cited query reference and version number contain.",
+      "behavior": "Pure read. Requires the query reference and, optionally, a version number; omitting the version number reads the latest version (highest version_number, including a FAILED one). Returns the complete version record with `citeable` true only when state is SUCCEEDED and standing is CURRENT. Rows are not returned here (use read_query_rows). Refuses QUERY_NOT_FOUND for an unknown query reference and VERSION_NOT_FOUND for an unknown version of a known query.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Query reference to read, e.g. QRY-0002.",
+          "name": "query_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version within that query, e.g. 2; omit for the latest.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query_reference": "QRY-0002",
+            "version_number": 2,
+            "supersedes_version_number": 1,
+            "state": "SUCCEEDED",
+            "standing": "CURRENT",
+            "superseded_by_version_number": null,
+            "superseded_reason": null,
+            "case_reference": "CASE-HAL-2026-Q2",
+            "purpose": "dwell by terminal and reason code",
+            "query_kind": "GROUPED_AGGREGATION",
+            "table_name": "shipments",
+            "dataset_version_reference": "DSV-0002",
+            "dataset_version_number": 2,
+            "executed_statement": "SELECT terminal_code, reason_code, count(*) AS shipment_count FROM shipments WHERE ship_date BETWEEN '2026-04-01' AND '2026-06-30' GROUP BY 1, 2 ORDER BY 1 ASC, 2 ASC LIMIT 10000",
+            "spec": {
+              "select_columns": [],
+              "filters": [
+                {
+                  "column": "ship_date",
+                  "operator": "BETWEEN",
+                  "values": [
+                    "2026-04-01",
+                    "2026-06-30"
+                  ]
+                }
+              ],
+              "group_by": [
+                "terminal_code",
+                "reason_code"
+              ],
+              "aggregates": [
+                {
+                  "function": "COUNT",
+                  "column": "*",
+                  "alias": "shipment_count"
+                }
+              ],
+              "order_by": [],
+              "row_limit": 10000
+            },
+            "effective_order_by": [
+              {
+                "column": "terminal_code",
+                "direction": "ASC"
+              },
+              {
+                "column": "reason_code",
+                "direction": "ASC"
+              }
+            ],
+            "columns": [
+              {
+                "name": "terminal_code",
+                "label": "terminal_code",
+                "data_type": "string",
+                "unit": null,
+                "nullable": false
+              },
+              {
+                "name": "reason_code",
+                "label": "reason_code",
+                "data_type": "string",
+                "unit": null,
+                "nullable": true
+              },
+              {
+                "name": "shipment_count",
+                "label": "shipment_count",
+                "data_type": "bigint",
+                "unit": null,
+                "nullable": false
+              }
+            ],
+            "row_count": 19,
+            "matched_row_count": null,
+            "group_count": 19,
+            "grouping_labels": [
+              {
+                "terminal_code": "SUP",
+                "reason_code": "WX"
+              }
+            ],
+            "truncated": false,
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": "d02e8b3c9f14a765b0c2e9d81f3a6b45c7e0912d4f8a3b6c5d9e0f17a2b4c6d8",
+            "rows_scanned": 4120,
+            "elapsed_ms": 7,
+            "submitted_at": "2026-07-21T15:22:03Z",
+            "completed_at": "2026-07-21T15:22:03Z",
+            "completed_at_local": "2026-07-21T10:22:03-05:00",
+            "error": null,
+            "citeable": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_FOUND",
+              "message": "Query QRY-0002 has no version 7; latest version is 2.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give the analyst the closed vocabularies and fixed limits before any query is written: query kinds, filter operators, aggregate functions, sort directions, version/standing states, void reason codes, paging limits, the checksum rendering rules and the error codes a refused or failed request can carry.",
+      "behavior": "Pure read of static catalogues; no case data is involved and no state changes. Returns every catalogue in one object. The terminal codes (DUL, SUP, CLQ) and reason codes (WX, DRV, DOCK, MECH, CUST, blank) are deliberately absent because they are read from the pinned dataset version's column documentation, not held here.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query_kind": [
+              "FILTERED_ROWS",
+              "GROUPED_AGGREGATION"
+            ],
+            "filter_operator": [
+              "EQ",
+              "NE",
+              "LT",
+              "LTE",
+              "GT",
+              "GTE",
+              "IN",
+              "NOT_IN",
+              "BETWEEN",
+              "IS_NULL",
+              "IS_NOT_NULL"
+            ],
+            "aggregate_function": [
+              "COUNT",
+              "COUNT_DISTINCT",
+              "SUM",
+              "AVG",
+              "MIN",
+              "MAX"
+            ],
+            "sort_direction": [
+              "ASC",
+              "DESC"
+            ],
+            "version_state": [
+              "SUCCEEDED",
+              "FAILED",
+              "VOID"
+            ],
+            "standing": [
+              "CURRENT",
+              "SUPERSEDED",
+              "VOID"
+            ],
+            "dataset_version_state": [
+              "CURRENT",
+              "SUPERSEDED"
+            ],
+            "void_reason_code": [
+              "WRONG_DATASET_VERSION",
+              "WRONG_CASE",
+              "WRONG_FILTER",
+              "DUPLICATE_QUERY",
+              "OTHER"
+            ],
+            "paging": {
+              "page_size_min": 1,
+              "page_size_max": 1000,
+              "page_size_default": 1000,
+              "row_limit_max": 10000
+            },
+            "checksum": {
+              "algorithm": "SHA-256",
+              "null_token": "\\N",
+              "empty_string_token": "\"\"",
+              "field_separator": "U+001F",
+              "row_separator": "U+000A"
+            },
+            "execution_error_code": [
+              "SYNTAX_ERROR",
+              "COLUMN_NOT_FOUND",
+              "TYPE_MISMATCH",
+              "INVALID_FUNCTION_ARGUMENT",
+              "NOT_SUPPORTED"
+            ],
+            "refusal_code": [
+              "VALIDATION_ERROR",
+              "CASE_MISMATCH",
+              "DATASET_VERSION_NOT_FOUND",
+              "DATASET_VERSION_SUPERSEDED",
+              "DATASET_VERSION_ALREADY_RECORDED",
+              "TABLE_NOT_FOUND",
+              "QUERY_NOT_FOUND",
+              "VERSION_NOT_FOUND",
+              "QUERY_VOIDED",
+              "RESULT_NOT_AVAILABLE",
+              "LIMIT_EXCEEDED"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_dataset_versions",
+      "goal": "Find which dataset versions exist for a case and which one is currently queryable, so the analyst pins new queries and reruns to the right reference.",
+      "behavior": "Pure read. Requires the case reference and returns every mirrored version for it, newest first, each with its state, numbers, supersession links and per-table row counts (no column documentation and no rows). Optional state filter narrows to CURRENT or SUPERSEDED. An unknown case returns an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "BriefDesk case reference to list versions for.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, CURRENT or SUPERSEDED; omit for all versions.",
+          "enum": [
+            "CURRENT",
+            "SUPERSEDED",
+            null
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CASE-HAL-2026-Q2",
+            "dataset_versions": [
+              {
+                "dataset_version_reference": "DSV-0002",
+                "version_number": 2,
+                "state": "CURRENT",
+                "published_at": "2026-07-21T15:10:00Z",
+                "published_at_local": "2026-07-21T10:10:00-05:00",
+                "supersedes_version_reference": "DSV-0001",
+                "superseded_by_version_reference": null,
+                "supersedes_reason": "Superior shipments were coded DUL",
+                "tables": [
+                  {
+                    "table_name": "shipments",
+                    "row_count": 4120
+                  }
+                ]
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_queries",
+      "goal": "Find the query reference and version number to cite, filter or rerun - by case, kind, standing or dataset-version pin - so the analyst can pick up the engagement's two queries and see which version is currently citeable.",
+      "behavior": "Pure read. Requires case_reference and returns every query in it, newest first, each with its kind, purpose, table, latest version number and latest dataset pin, plus the current citeable version's number, checksum and standing. Optional filters narrow by query_kind, by standing of the current version (CURRENT, SUPERSEDED or VOID) or by dataset_version_reference (queries whose latest version pins it). An unknown case returns an empty list. Rows are never returned here.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "BriefDesk case reference to list queries for.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, FILTERED_ROWS or GROUPED_AGGREGATION.",
+          "enum": [
+            "FILTERED_ROWS",
+            "GROUPED_AGGREGATION",
+            null
+          ],
+          "nullable": true,
+          "name": "query_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on the standing of the current/latest version: CURRENT, SUPERSEDED or VOID.",
+          "enum": [
+            "CURRENT",
+            "SUPERSEDED",
+            "VOID",
+            null
+          ],
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter keeping only queries whose latest version is pinned to this dataset version.",
+          "nullable": true,
+          "name": "dataset_version_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CASE-HAL-2026-Q2",
+            "queries": [
+              {
+                "query_reference": "QRY-0002",
+                "query_kind": "GROUPED_AGGREGATION",
+                "purpose": "dwell by terminal and reason code",
+                "table_name": "shipments",
+                "current_version_number": 2,
+                "latest_version_number": 3,
+                "latest_version_state": "FAILED",
+                "latest_dataset_version_reference": "DSV-0002",
+                "current_checksum_value": "d02e8b3c9f14a765b0c2e9d81f3a6b45c7e0912d4f8a3b6c5d9e0f17a2b4c6d8",
+                "current_standing": "CURRENT",
+                "created_at": "2026-07-20T14:06:40Z"
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_query_events",
+      "goal": "Read the audit trail of the query desk for a case - dataset versions recorded and superseded, queries created, versions that succeeded, failed, were superseded or were voided - so a later reader can explain how a cited figure came to be.",
+      "behavior": "Pure read, newest first. Requires case_reference; optional query_reference narrows to one query and limit caps the returned events (1-500, default 100). Returns event reference, type, occurred_at with America/Chicago rendering, case, query and version, dataset version and a one-line detail. An unknown case returns an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "BriefDesk case reference whose events to read.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter keeping only one query's events.",
+          "nullable": true,
+          "name": "query_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum events to return, 1-500; default 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CASE-HAL-2026-Q2",
+            "events": [
+              {
+                "event_reference": "EVT-0007",
+                "event_type": "VERSION_FAILED",
+                "occurred_at": "2026-07-21T15:20:41Z",
+                "occurred_at_local": "2026-07-21T10:20:41-05:00",
+                "query_reference": "QRY-0002",
+                "version_number": 3,
+                "dataset_version_reference": "DSV-0002",
+                "detail": "version 3 FAILED COLUMN_NOT_FOUND reason_code"
+              },
+              {
+                "event_reference": "EVT-0006",
+                "event_type": "DATASET_VERSION_SUPERSEDED",
+                "occurred_at": "2026-07-21T15:11:00Z",
+                "occurred_at_local": "2026-07-21T10:11:00-05:00",
+                "query_reference": null,
+                "version_number": null,
+                "dataset_version_reference": "DSV-0001",
+                "detail": "DSV-0001 superseded by DSV-0002: Superior shipments were coded DUL"
+              }
+            ],
+            "count": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_query_rows",
+      "goal": "Page the stored result rows of a succeeded query version so the analyst can move the actual numbers into the case's working directory and CalcDesk, and so a delivery lead can confirm the figures behind a cited checksum.",
+      "behavior": "Pure read; never changes the checksum, row count or standing. Requires the query reference and version number; page_index is 0-based (default 0) and page_size is 1-1000 (default 1000). Returns the page's rows as arrays of values aligned to `columns`, the column metadata with units, the total `row_count` and `next_page_index` (null on the last page). NULL values are returned as JSON null and empty strings as \"\", so a blank reason-code group is distinguishable. Refuses RESULT_NOT_AVAILABLE for a FAILED version (a failed execution stores no rows), VERSION_NOT_FOUND for an unknown version, QUERY_NOT_FOUND for an unknown query, and VALIDATION_ERROR when page_index is beyond the last page or page_size is outside 1-1000.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Query reference whose stored result to page.",
+          "name": "query_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version within that query whose rows to read.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Zero-based page to read; default 0.",
+          "nullable": true,
+          "name": "page_index",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-1000; default 1000.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query_reference": "QRY-0002",
+            "version_number": 2,
+            "dataset_version_reference": "DSV-0002",
+            "columns": [
+              {
+                "name": "terminal_code",
+                "label": "terminal_code",
+                "data_type": "string",
+                "unit": null,
+                "nullable": false
+              },
+              {
+                "name": "reason_code",
+                "label": "reason_code",
+                "data_type": "string",
+                "unit": null,
+                "nullable": true
+              },
+              {
+                "name": "shipment_count",
+                "label": "shipment_count",
+                "data_type": "bigint",
+                "unit": null,
+                "nullable": false
+              }
+            ],
+            "rows": [
+              [
+                "CLQ",
+                "DOCK",
+                "268"
+              ],
+              [
+                "DUL",
+                null,
+                "37"
+              ],
+              [
+                "SUP",
+                "WX",
+                "412"
+              ]
+            ],
+            "page_index": 0,
+            "page_size": 1000,
+            "row_count": 19,
+            "next_page_index": null,
+            "checksum_value": "d02e8b3c9f14a765b0c2e9d81f3a6b45c7e0912d4f8a3b6c5d9e0f17a2b4c6d8"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RESULT_NOT_AVAILABLE",
+              "message": "Version 3 of QRY-0002 FAILED with COLUMN_NOT_FOUND and stores no rows.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_dataset_version",
+      "goal": "Mirror the dataset version the data steward published in DataShelf so queries have something to pin to: the case, the DataShelf version reference and number, the folder and file checksums, and the three tables with their columns, types, units, documented values, blank handling and rows. The reference it stores is what run_filtered_query, run_grouped_aggregation and rerun_query cite.",
+      "behavior": "Preconditions: case_reference, dataset_version_reference, published_at and tables come from the DataShelf publication read the steward produced; published_at may not be later than the current clock; every table needs at least one column and each column's unit must match the steward's documentation (dwell_minutes/minutes, weight_lb/pounds, distance_mi/miles). Creates the mirror with state CURRENT and records a DATASET_VERSION_RECORDED event. If supersedes_version_reference is supplied, that version must already exist in the same case with state CURRENT and its version_number must be exactly one lower than this version_number; the older mirror then becomes SUPERSEDED with superseded_by_version_reference and the stated supersedes_reason, a DATASET_VERSION_SUPERSEDED event is recorded, and every query version pinned to the older version is set standing SUPERSEDED with superseded_reason naming the replacement, while each affected query's current_version_number becomes null until a rerun succeeds. Without supersedes_version_reference the version_number must be 1 and the case must have no earlier version. Refuses with DATASET_VERSION_ALREADY_RECORDED a duplicate reference, CASE_MISMATCH when the reference belongs to a different case already on file, and VALIDATION_ERROR for a broken version chain, a future published_at or a malformed table/column definition. The mirror is immutable afterwards: a documentation or data correction can only arrive as a new superseding version. Returns the stored mirror without row data; get_dataset_version reads the same record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "BriefDesk case reference, e.g. CASE-HAL-2026-Q2.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DataShelf's own reference, e.g. DSV-0001.",
+          "name": "dataset_version_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "DataShelf version number within the case; 1 for the first publication, exactly one higher than the version it supersedes.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant DataShelf published it, ISO 8601 with Z; it may not be later than the current clock.",
+          "name": "published_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DataShelf folder the client files arrived in.",
+          "name": "source_folder_reference",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Map of source file name to SHA-256 hex digest.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "source_file_checksums",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Table snapshots, each {table_name, source_files, columns, rows}; a column is {name, data_type, unit, nullable, description, documented_values, blank_handling} and rows keep null and \"\" apart.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  }
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "nullable": true
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "name": "tables",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The CURRENT version this publication corrects; omit for a first publication.",
+          "nullable": true,
+          "name": "supersedes_version_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the earlier version is replaced; required when supersedes_version_reference is supplied.",
+          "nullable": true,
+          "name": "supersedes_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dataset_version_reference": "DSV-0001",
+            "case_reference": "CASE-HAL-2026-Q2",
+            "version_number": 1,
+            "state": "CURRENT",
+            "published_at": "2026-07-20T13:40:00Z",
+            "published_at_local": "2026-07-20T08:40:00-05:00",
+            "supersedes_version_reference": null,
+            "superseded_by_version_reference": null,
+            "supersedes_reason": null,
+            "source_folder_reference": "FLD-0001",
+            "source_file_checksums": {
+              "shipments.csv": "9f2c…"
+            },
+            "tables": [
+              {
+                "table_name": "shipments",
+                "row_count": 4120,
+                "source_files": [
+                  "shipments.csv"
+                ],
+                "columns": [
+                  {
+                    "name": "terminal_code",
+                    "data_type": "string",
+                    "unit": null,
+                    "nullable": false,
+                    "description": "Crossdock terminal code",
+                    "documented_values": [
+                      "DUL",
+                      "SUP",
+                      "CLQ"
+                    ],
+                    "blank_handling": "UNSPECIFIED"
+                  },
+                  {
+                    "name": "dwell_minutes",
+                    "data_type": "bigint",
+                    "unit": "minutes",
+                    "nullable": false,
+                    "description": "Crossdock dwell, source unit minutes",
+                    "documented_values": null,
+                    "blank_handling": "NULL"
+                  }
+                ]
+              }
+            ],
+            "recorded_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DATASET_VERSION_ALREADY_RECORDED",
+              "message": "Dataset version DSV-0001 is already mirrored with different content; a correction must arrive as a new DataShelf version.",
+              "field": "dataset_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "rerun_query",
+      "goal": "Rerun the same analytical question after a corrected input arrives: pin an existing query_reference to the case's current dataset version (optionally with a corrected spec such as a renamed column), store the next version number, and supersede the previous citeable version with a stated reason so ReportDesk can issue a new deliverable version.",
+      "behavior": "Preconditions: query_reference must exist (else QUERY_NOT_FOUND); the dataset version must exist and belong to the query's case (else CASE_MISMATCH) and be CURRENT (else DATASET_VERSION_SUPERSEDED); row_limit override must be 1-10000 (else LIMIT_EXCEEDED). Refusals store nothing. Otherwise the new spec is the most recent version's spec (including a FAILED one) overridden by any supplied select_columns, filters, group_by, aggregates, order_by, row_limit or purpose; fields not applicable to the query's kind are refused with VALIDATION_ERROR. Executes exactly like the creating tool, storing version latest_version_number + 1 with all the same result metadata, and records VERSION_SUCCEEDED or VERSION_FAILED. On success the version that was standing CURRENT (if any) becomes SUPERSEDED with superseded_reason set to the supplied text plus the new version and dataset version, supersedes_version_number is recorded, the query's current_version_number advances, and VERSION_SUPERSEDED is audited. A FAILED rerun supersedes nothing, so the previous citeable version keeps standing CURRENT while the failure text stays readable - fix the spec and rerun again. Rerunning against the same dataset version with a corrected spec (e.g. WRONG_FILTER) is allowed and follows the same supersession rule.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The query to advance, e.g. QRY-0002, from list_queries.",
+          "name": "query_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The CURRENT dataset version to pin the new version to, normally the case's current version.",
+          "name": "dataset_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stated reason the earlier citeable version is replaced.",
+          "name": "supersedes_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement purpose text; omit to keep the previous purpose.",
+          "nullable": true,
+          "name": "purpose",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement selected columns for a FILTERED_ROWS query.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "select_columns",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement group-by columns for a GROUPED_AGGREGATION query.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "group_by",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement {function, column, alias} list for an aggregation.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "aggregates",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement predicates, e.g. to fix a mistaken filter.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "filters",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement ordering; omit for the previous spec's ordering.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "order_by",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement row limit 1-10000; omit to keep the previous limit.",
+          "nullable": true,
+          "name": "row_limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query_reference": "QRY-0002",
+            "version_number": 2,
+            "supersedes_version_number": 1,
+            "state": "SUCCEEDED",
+            "standing": "CURRENT",
+            "case_reference": "CASE-HAL-2026-Q2",
+            "query_kind": "GROUPED_AGGREGATION",
+            "table_name": "shipments",
+            "dataset_version_reference": "DSV-0002",
+            "dataset_version_number": 2,
+            "executed_statement": "SELECT terminal_code, exception_reason_code, count(*) AS shipment_count FROM shipments WHERE ship_date BETWEEN '2026-04-01' AND '2026-06-30' GROUP BY 1, 2 ORDER BY 1 ASC, 2 ASC LIMIT 10000",
+            "columns": [
+              {
+                "name": "terminal_code",
+                "label": "terminal_code",
+                "data_type": "string",
+                "unit": null,
+                "nullable": false
+              },
+              {
+                "name": "shipment_count",
+                "label": "shipment_count",
+                "data_type": "bigint",
+                "unit": null,
+                "nullable": false
+              }
+            ],
+            "row_count": 19,
+            "group_count": 19,
+            "matched_row_count": null,
+            "grouping_labels": [
+              {
+                "terminal_code": "SUP",
+                "reason_code": "WX"
+              }
+            ],
+            "truncated": false,
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": "d02e8b3c9f14a765b0c2e9d81f3a6b45c7e0912d4f8a3b6c5d9e0f17a2b4c6d8",
+            "superseded_version": {
+              "version_number": 1,
+              "state": "SUCCEEDED",
+              "standing": "SUPERSEDED",
+              "superseded_by_version_number": 2,
+              "superseded_reason": "rerun after dataset version 2 corrected Superior shipments coded DUL"
+            },
+            "rows_scanned": 4120,
+            "elapsed_ms": 7,
+            "submitted_at": "2026-07-21T15:22:03Z",
+            "completed_at": "2026-07-21T15:22:03Z",
+            "completed_at_local": "2026-07-21T10:22:03-05:00",
+            "error": null,
+            "citeable": true
+          }
+        },
+        {
+          "label": "failed_version",
+          "return": {
+            "query_reference": "QRY-0002",
+            "version_number": 3,
+            "supersedes_version_number": null,
+            "state": "FAILED",
+            "standing": null,
+            "dataset_version_reference": "DSV-0002",
+            "row_count": 0,
+            "grouping_labels": [],
+            "checksum_value": null,
+            "error": {
+              "code": "COLUMN_NOT_FOUND",
+              "message": "Column reason_code does not exist in shipments of dataset version DSV-0002; available columns: shipment_id, terminal_code, exception_reason_code, dwell_minutes, weight_lb, distance_mi, ship_date.",
+              "offending_column": "reason_code"
+            },
+            "previous_current_version_number": 2,
+            "citeable": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DATASET_VERSION_SUPERSEDED",
+              "message": "Dataset version DSV-0001 is SUPERSEDED by DSV-0002; pin the rerun to the case's current version.",
+              "field": "dataset_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_filtered_query",
+      "goal": "Answer the analyst's first question - which shipment rows fall in the analysis window - by executing a filtered row query over exactly one pinned dataset version and saving it as query version 1 with rows, row counts and a citeable checksum. Its query_reference and checksum are what Workbench and ReportDesk later cite.",
+      "behavior": "Preconditions: dataset_version_reference must be a mirrored version whose case_reference equals the supplied case (else CASE_MISMATCH), in state CURRENT (else DATASET_VERSION_SUPERSEDED), containing table_name (else TABLE_NOT_FOUND); row_limit must be 1-10000 (else LIMIT_EXCEEDED). These refusals store nothing. Otherwise mints a new query_reference, executes version 1 pinned to that exact dataset version over its stored rows, and records QUERY_CREATED plus VERSION_SUCCEEDED or VERSION_FAILED. Engine failures are stored, not refused: an unknown select or filter column stores a FAILED version with error.code COLUMN_NOT_FOUND naming offending_column and the columns the pinned version has; a malformed spec (empty select_columns, duplicate column, BETWEEN without exactly two values, IS_NULL with values, IN with no values) stores FAILED SYNTAX_ERROR; a comparison whose literal type cannot match the column type stores FAILED TYPE_MISMATCH. Filter operators: EQ/NE/LT/LTE/GT/GTE take one value, IN/NOT_IN one or more, BETWEEN [low, high], IS_NULL/IS_NOT_NULL none; IS_NULL matches only null and EQ \"\" only the empty string, so a blank reason code is found by whichever the pinned documentation says. A filter value absent from the data matches nothing (row_count 0, no error). Rows are ordered by order_by when given, otherwise by all selected columns ascending; that effective ordering is stored. Stores rows, result columns with unit taken from the pinned column documentation (never converted), row_count = stored rows, matched_row_count = rows passing the filters before row_limit, truncated, SHA-256 checksum and timings. Returns the version record without rows; read_query_rows pages rows, get_query re-reads the record, verify_result_checksum re-checks the checksum.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "BriefDesk case reference, e.g. CASE-HAL-2026-Q2.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CURRENT version to pin to, from list_dataset_versions.",
+          "name": "dataset_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Table inside that version, normally shipments.",
+          "name": "table_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One-line statement of the question, e.g. Q2 2026 shipments in window.",
+          "name": "purpose",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Column names of the pinned table to return, in result order.",
+          "items": {
+            "type": "string"
+          },
+          "name": "select_columns",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Predicates ANDed together, each {column, operator, values} with operator EQ, NE, LT, LTE, GT, GTE, IN, NOT_IN, BETWEEN (two values), IS_NULL or IS_NOT_NULL (no values). Omit for no predicate; values are recorded verbatim.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "filters",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional [{column, direction}] over selected columns, direction ASC or DESC; omit for all selected columns ascending.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "order_by",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum stored rows, 1-10000; default 10000. A smaller limit sets truncated true when more rows matched.",
+          "nullable": true,
+          "name": "row_limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query_reference": "QRY-0001",
+            "version_number": 1,
+            "state": "SUCCEEDED",
+            "standing": "CURRENT",
+            "case_reference": "CASE-HAL-2026-Q2",
+            "purpose": "Q2 2026 shipments in window",
+            "query_kind": "FILTERED_ROWS",
+            "table_name": "shipments",
+            "dataset_version_reference": "DSV-0001",
+            "dataset_version_number": 1,
+            "executed_statement": "SELECT shipment_id, terminal_code, reason_code, dwell_minutes FROM shipments WHERE ship_date >= '2026-04-01' AND ship_date <= '2026-06-30' ORDER BY dwell_minutes, reason_code, shipment_id, terminal_code LIMIT 10000",
+            "spec": {
+              "select_columns": [
+                "shipment_id",
+                "terminal_code",
+                "reason_code",
+                "dwell_minutes"
+              ],
+              "filters": [
+                {
+                  "column": "ship_date",
+                  "operator": "BETWEEN",
+                  "values": [
+                    "2026-04-01",
+                    "2026-06-30"
+                  ]
+                }
+              ],
+              "group_by": [],
+              "aggregates": [],
+              "order_by": [],
+              "row_limit": 10000
+            },
+            "effective_order_by": [
+              {
+                "column": "dwell_minutes",
+                "direction": "ASC"
+              },
+              {
+                "column": "reason_code",
+                "direction": "ASC"
+              },
+              {
+                "column": "shipment_id",
+                "direction": "ASC"
+              },
+              {
+                "column": "terminal_code",
+                "direction": "ASC"
+              }
+            ],
+            "columns": [
+              {
+                "name": "shipment_id",
+                "label": "shipment_id",
+                "data_type": "string",
+                "unit": null,
+                "nullable": false
+              },
+              {
+                "name": "dwell_minutes",
+                "label": "dwell_minutes",
+                "data_type": "bigint",
+                "unit": "minutes",
+                "nullable": false
+              }
+            ],
+            "row_count": 4120,
+            "matched_row_count": 4120,
+            "group_count": null,
+            "grouping_labels": [],
+            "truncated": false,
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": "3f9a1c0e7b24d5a8c1e0f6b93d47a2c5e8b01d7f4a6c29e3b5d8017fa4c6e29b",
+            "rows_scanned": 4120,
+            "elapsed_ms": 8,
+            "submitted_at": "2026-07-20T14:05:12Z",
+            "completed_at": "2026-07-20T14:05:12Z",
+            "completed_at_local": "2026-07-20T09:05:12-05:00",
+            "error": null,
+            "citeable": true
+          }
+        },
+        {
+          "label": "failed_version",
+          "return": {
+            "query_reference": "QRY-0001",
+            "version_number": 1,
+            "state": "FAILED",
+            "standing": null,
+            "query_kind": "FILTERED_ROWS",
+            "dataset_version_reference": "DSV-0001",
+            "row_count": 0,
+            "matched_row_count": null,
+            "group_count": null,
+            "grouping_labels": [],
+            "truncated": false,
+            "checksum_value": null,
+            "error": {
+              "code": "COLUMN_NOT_FOUND",
+              "message": "Column reason_code does not exist in shipments of dataset version DSV-0002; available columns: shipment_id, terminal_code, exception_reason_code, dwell_minutes, weight_lb, distance_mi, ship_date.",
+              "offending_column": "reason_code"
+            },
+            "citeable": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DATASET_VERSION_SUPERSEDED",
+              "message": "Dataset version DSV-0001 is SUPERSEDED by DSV-0002; rerun against the case's current version.",
+              "field": "dataset_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run_grouped_aggregation",
+      "goal": "Answer the analyst's second question - how dwell breaks down by terminal and reason code - by grouping the pinned dataset version's shipment rows and saving the result as query version 1 with grouping labels, group count and a citeable checksum for CalcDesk and ReportDesk.",
+      "behavior": "Preconditions and refusal behavior are identical to run_filtered_query (CASE_MISMATCH, DATASET_VERSION_SUPERSEDED, TABLE_NOT_FOUND, LIMIT_EXCEEDED store nothing). Produces one result row per distinct combination of group_by values over the filtered rows, including the blank group as its own row: a null reason code appears in grouping_labels as null and an empty string as \"\", and no coalescing is applied. Result columns are the group_by columns in order followed by the aggregates in the supplied order, each labelled by its alias; aggregates may reference group-by columns, table columns or \"*\" (COUNT only). COUNT(column) counts non-null values, COUNT(\"*\") counts all rows, COUNT_DISTINCT counts distinct non-null values, SUM/AVG/MIN/MAX are numeric-only and ignore null inputs. A function outside COUNT, COUNT_DISTINCT, SUM, AVG, MIN, MAX - for example MEDIAN or P90, which belong to CalcDesk - stores a FAILED version with NOT_SUPPORTED; a bad argument such as COUNT_DISTINCT(\"*\") stores FAILED INVALID_FUNCTION_ARGUMENT; unknown columns store FAILED COLUMN_NOT_FOUND; non-numeric SUM/AVG/MIN/MAX stores FAILED TYPE_MISMATCH. group_count is the number of distinct groups found before row_limit, row_count the stored group rows, and truncated is true when row_limit cut the groups. group_by columns are the default ordering (ascending, nulls last), else order_by. Stores rows, columns with unit from the pinned documentation (dwell_minutes stays minutes), labels, SHA-256 checksum and timings, and records the audit events. Returns the version record without rows.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "BriefDesk case reference, e.g. CASE-HAL-2026-Q2.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CURRENT version to pin to, from list_dataset_versions.",
+          "name": "dataset_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Table inside that version, normally shipments.",
+          "name": "table_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One-line statement, e.g. dwell by terminal and reason code.",
+          "name": "purpose",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or more column names to group by, e.g. [\"terminal_code\", \"reason_code\"].",
+          "items": {
+            "type": "string"
+          },
+          "name": "group_by",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or more {function, column, alias}: function is COUNT, COUNT_DISTINCT, SUM, AVG, MIN or MAX; column is a table column or \"*\" for COUNT; alias is the result column label.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "aggregates",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Predicates ANDed before grouping, same shape and operators as run_filtered_query. Omit for all rows.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "filters",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional [{column, direction}] over group-by columns or aggregate aliases; omit for group-by columns ascending with nulls last.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "order_by",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum stored group rows, 1-10000; default 10000. A smaller limit sets truncated true when more groups exist.",
+          "nullable": true,
+          "name": "row_limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query_reference": "QRY-0002",
+            "version_number": 1,
+            "state": "SUCCEEDED",
+            "standing": "CURRENT",
+            "case_reference": "CASE-HAL-2026-Q2",
+            "purpose": "dwell by terminal and reason code",
+            "query_kind": "GROUPED_AGGREGATION",
+            "table_name": "shipments",
+            "dataset_version_reference": "DSV-0001",
+            "dataset_version_number": 1,
+            "executed_statement": "SELECT terminal_code, reason_code, count(*) AS shipment_count, avg(dwell_minutes) AS avg_dwell_minutes FROM shipments WHERE ship_date BETWEEN '2026-04-01' AND '2026-06-30' GROUP BY 1, 2 ORDER BY 1 ASC, 2 ASC LIMIT 10000",
+            "spec": {
+              "select_columns": [],
+              "filters": [
+                {
+                  "column": "ship_date",
+                  "operator": "BETWEEN",
+                  "values": [
+                    "2026-04-01",
+                    "2026-06-30"
+                  ]
+                }
+              ],
+              "group_by": [
+                "terminal_code",
+                "reason_code"
+              ],
+              "aggregates": [
+                {
+                  "function": "COUNT",
+                  "column": "*",
+                  "alias": "shipment_count"
+                },
+                {
+                  "function": "AVG",
+                  "column": "dwell_minutes",
+                  "alias": "avg_dwell_minutes"
+                }
+              ],
+              "order_by": [],
+              "row_limit": 10000
+            },
+            "effective_order_by": [
+              {
+                "column": "terminal_code",
+                "direction": "ASC"
+              },
+              {
+                "column": "reason_code",
+                "direction": "ASC"
+              }
+            ],
+            "columns": [
+              {
+                "name": "terminal_code",
+                "label": "terminal_code",
+                "data_type": "string",
+                "unit": null,
+                "nullable": false
+              },
+              {
+                "name": "reason_code",
+                "label": "reason_code",
+                "data_type": "string",
+                "unit": null,
+                "nullable": true
+              },
+              {
+                "name": "shipment_count",
+                "label": "shipment_count",
+                "data_type": "bigint",
+                "unit": null,
+                "nullable": false
+              },
+              {
+                "name": "avg_dwell_minutes",
+                "label": "avg_dwell_minutes",
+                "data_type": "double",
+                "unit": "minutes",
+                "nullable": true
+              }
+            ],
+            "row_count": 18,
+            "matched_row_count": null,
+            "group_count": 18,
+            "grouping_labels": [
+              {
+                "terminal_code": "CLQ",
+                "reason_code": "DOCK"
+              },
+              {
+                "terminal_code": "DUL",
+                "reason_code": null
+              },
+              {
+                "terminal_code": "SUP",
+                "reason_code": "WX"
+              }
+            ],
+            "truncated": false,
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": "b71c04e9a2d6f8135c7e90b4a1d2f685e3c0974ab15d2e6f80439c7b1ea5d206",
+            "rows_scanned": 4120,
+            "elapsed_ms": 6,
+            "submitted_at": "2026-07-20T14:06:40Z",
+            "completed_at": "2026-07-20T14:06:40Z",
+            "completed_at_local": "2026-07-20T09:06:40-05:00",
+            "error": null,
+            "citeable": true
+          }
+        },
+        {
+          "label": "failed_version",
+          "return": {
+            "query_reference": "QRY-0002",
+            "version_number": 1,
+            "state": "FAILED",
+            "standing": null,
+            "query_kind": "GROUPED_AGGREGATION",
+            "dataset_version_reference": "DSV-0001",
+            "row_count": 0,
+            "group_count": null,
+            "grouping_labels": [],
+            "truncated": false,
+            "checksum_value": null,
+            "error": {
+              "code": "NOT_SUPPORTED",
+              "message": "Aggregate function MEDIAN is not supported by QueryBench; supported functions are COUNT, COUNT_DISTINCT, SUM, AVG, MIN, MAX. Medians and percentiles are computed in CalcDesk.",
+              "offending_value": "MEDIAN"
+            },
+            "citeable": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_result_checksum",
+      "goal": "Recompute the SHA-256 of a stored result and compare it with the recorded value, so the delivery lead can prove the figures cited beside a deliverable are exactly the ones the query produced.",
+      "behavior": "Pure read. Requires the query reference and version number, recomputes the checksum over the stored result (result columns in order, then rows in effective order, NULL as \\N, empty string as \"\", never including paging, page boundaries or timestamps) and returns match plus the recorded and recomputed digests and the row count. Works for SUPERSEDED and VOID versions too, since their rows and checksums stay readable. Refuses RESULT_NOT_AVAILABLE for a FAILED version (no rows, no checksum), VERSION_NOT_FOUND and QUERY_NOT_FOUND for unknown references.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Query reference whose stored result to verify.",
+          "name": "query_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version within that query to verify.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query_reference": "QRY-0002",
+            "version_number": 2,
+            "dataset_version_reference": "DSV-0002",
+            "checksum_algorithm": "SHA-256",
+            "recorded_checksum_value": "d02e8b3c9f14a765b0c2e9d81f3a6b45c7e0912d4f8a3b6c5d9e0f17a2b4c6d8",
+            "recomputed_checksum_value": "d02e8b3c9f14a765b0c2e9d81f3a6b45c7e0912d4f8a3b6c5d9e0f17a2b4c6d8",
+            "match": true,
+            "row_count": 19,
+            "verified_at": "2026-07-22T16:40:11Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RESULT_NOT_AVAILABLE",
+              "message": "Version 3 of QRY-0002 FAILED and has no stored result to verify.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_query_version",
+      "goal": "Retire a mistaken or wrongly pinned saved result - for example a version recorded against the wrong dataset version, the wrong case or a mistaken filter - so it stops being citeable while its rows, labels and checksum stay readable for audit.",
+      "behavior": "Preconditions: the query and version must exist (else QUERY_NOT_FOUND or VERSION_NOT_FOUND) and the version must be SUCCEEDED (a FAILED version is already unciteable and is refused with VALIDATION_ERROR). Sets the version's state and standing to VOID and records the void_reason_code (WRONG_DATASET_VERSION, WRONG_CASE, WRONG_FILTER, DUPLICATE_QUERY or OTHER) and optional void_note, keeping rows, grouping labels, counts and checksum readable through read_query_rows and verify_result_checksum. If the voided version was the query's current citeable version, the query's current_version_number moves to the highest remaining version that is SUCCEEDED, not voided and standing CURRENT, or becomes null. Voiding does not consume the query reference: a later rerun_query on the same reference still creates the next version number, which is the correction path for a mistaken filter. Records a VERSION_VOIDED event. Returns the retired version record with its standing VOID and `citeable` false.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Query owning the version to retire.",
+          "name": "query_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The SUCCEEDED version to retire.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_DATASET_VERSION, WRONG_CASE, WRONG_FILTER, DUPLICATE_QUERY or OTHER.",
+          "enum": [
+            "WRONG_DATASET_VERSION",
+            "WRONG_CASE",
+            "WRONG_FILTER",
+            "DUPLICATE_QUERY",
+            "OTHER"
+          ],
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional stated detail, stored and readable with the version.",
+          "nullable": true,
+          "name": "void_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query_reference": "QRY-0001",
+            "version_number": 1,
+            "state": "VOID",
+            "standing": "VOID",
+            "superseded_by_version_number": null,
+            "void_reason_code": "WRONG_FILTER",
+            "void_note": "filtered CLQ instead of SUP",
+            "voided_at": "2026-07-20T15:02:44Z",
+            "dataset_version_reference": "DSV-0001",
+            "row_count": 96,
+            "group_count": null,
+            "checksum_value": "7c1e9a2b4d6f8031a5c7e9b2d4f60718a9c3e5b7d9f10243a6c8e0b2d4f60718",
+            "query_current_version_number": null,
+            "citeable": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "Version 3 of QRY-0002 is FAILED and already unciteable; only a SUCCEEDED version can be voided.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

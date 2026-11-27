@@ -1,0 +1,2029 @@
+{
+  "name": "SessionBoard",
+  "description": "SessionBoard is the program manager's schedule of record for the 2026 Watershed Practice Forum at Kettler Hall, Bloomington, Indiana. The operator pins SpeakerDesk visit references and VenueBook room booking references to the keynote and roundtable meetings, then publishes numbered, immutable public schedule versions and moves, corrects, cancels or reinstates meetings without erasing any earlier version.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Meeting",
+      "role": "The stable schedule-of-record identity for one scheduled forum meeting; its session_reference is the citable identifier GuestList mirrors, VenueBook's session mirror names, and AttendeePortal reads in the published schedule.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_session; the opening world already holds two (the KEYNOTE at watershed-2026-keynote@kettler.example.edu and the ROUNDTABLE at watershed-2026-roundtable@kettler.example.edu) with revision 1 published in schedule version 1. Every pin_session_references, move_session, correct_session, cancel_session and reinstate_session appends a SessionRevision and advances current_revision_number; the reference is never reissued for a different meeting and is never deleted. Read by list_sessions, get_session and get_published_schedule.",
+      "fields": [
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "Stable opaque identifier in UID form, e.g. 'watershed-2026-keynote@kettler.example.edu'; assigned once at creation and unchanged across every revision, cancellation and reinstatement."
+        },
+        {
+          "name": "session_status",
+          "type": "string",
+          "description": "Current status carried by the latest revision: SCHEDULED or CANCELLED."
+        },
+        {
+          "name": "current_revision_number",
+          "type": "integer",
+          "description": "Number of the latest SessionRevision, starting at 1 and increasing by exactly 1 per recorded revision; callers pass it back as expected_revision_number."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp of creation, taken from the environment clock."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp of the most recent revision, taken from the environment clock."
+        }
+      ]
+    },
+    {
+      "name": "SessionRevision",
+      "role": "The immutable numbered snapshot that carries all schedule detail (time, room pin, speaker pin, places); the only place schedule detail lives, so a correction never edits history.",
+      "visibility": "direct",
+      "lifecycle": "Appended by create_session (CREATION), pin_session_references (PIN), move_session (MOVE), correct_session (CORRECTION or PLACES_CHANGE), cancel_session (CANCELLATION) and reinstate_session (REINSTATEMENT); never edited or deleted. Read by get_session (summary list and current revision) and get_session_revision (exact frozen revision), and snapshotted into ScheduleEntry by publish_schedule_version. A revision recorded after a publication stays invisible to the public read until the next publication.",
+      "fields": [
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "The Meeting this revision belongs to."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Monotonic per session, starting at 1."
+        },
+        {
+          "name": "supersedes_revision_number",
+          "type": "integer",
+          "description": "The revision this one replaces; null on revision 1."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp taken from the environment clock when the revision was recorded."
+        },
+        {
+          "name": "session_status",
+          "type": "string",
+          "description": "SCHEDULED or CANCELLED as carried by this revision; a cancellation revision keeps the meeting's time, room and speaker detail readable."
+        },
+        {
+          "name": "change_type",
+          "type": "string",
+          "description": "CREATION, PIN, MOVE, CORRECTION, PLACES_CHANGE, CANCELLATION or REINSTATEMENT."
+        },
+        {
+          "name": "change_reason_code",
+          "type": "string",
+          "description": "Reason code supplied by the caller for every revision except CREATION: SPEAKER_REQUEST, PROGRAMME_REVISION, ROOM_CHANGE, VISIT_WITHDRAWN, ROOM_BOOKING_RELEASED, MIS_KEYED or RAIL_TIMETABLE_CHANGE."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional free-text note supplied on the revision (for example a late-arrival note); null when omitted."
+        },
+        {
+          "name": "meeting_kind",
+          "type": "string",
+          "description": "KEYNOTE, ROUNDTABLE or BRIEFING."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Public title shown in the published schedule entry."
+        },
+        {
+          "name": "public_summary",
+          "type": "string",
+          "description": "Optional public blurb; null when not supplied."
+        },
+        {
+          "name": "local_date",
+          "type": "string",
+          "description": "Local date YYYY-MM-DD, inside the forum window 2026-08-06..2026-08-07."
+        },
+        {
+          "name": "start_local_time",
+          "type": "string",
+          "description": "Local start HH:MM (24h) in the forum time zone."
+        },
+        {
+          "name": "end_local_time",
+          "type": "string",
+          "description": "Local non-inclusive end HH:MM on the same local date; must be later than start."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Always America/Indiana/Indianapolis (EDT, UTC-4 across 6-8 August 2026)."
+        },
+        {
+          "name": "start_at_utc",
+          "type": "string",
+          "description": "Derived ISO-8601 UTC instant of the start (local time plus the zone offset)."
+        },
+        {
+          "name": "end_at_utc",
+          "type": "string",
+          "description": "Derived ISO-8601 UTC instant of the non-inclusive end."
+        },
+        {
+          "name": "room_booking_reference",
+          "type": "string",
+          "description": "Pinned VenueBook room booking reference; null before the room is pinned. The room itself is never changed here."
+        },
+        {
+          "name": "room_name",
+          "type": "string",
+          "description": "Display copy of the pinned booking's room name at the time the revision was recorded, e.g. 'Kettler Auditorium' or 'Kettler Hall, Room 214'; null when no room is pinned."
+        },
+        {
+          "name": "visit_reference",
+          "type": "string",
+          "description": "Pinned SpeakerDesk visit reference; null before the speaker is pinned."
+        },
+        {
+          "name": "speaker_display_name",
+          "type": "string",
+          "description": "Display copy of the pinned visit's speaker name at the time the revision was recorded; null when no visit is pinned."
+        },
+        {
+          "name": "places",
+          "type": "integer",
+          "description": "Program-side published place count (opening case: 40 for the keynote, 20 for the roundtable); null when no count is published. Never the registered participant count."
+        },
+        {
+          "name": "previous_local_date",
+          "type": "string",
+          "description": "On a MOVE revision, the local date before the move; null on other change types."
+        },
+        {
+          "name": "previous_start_local_time",
+          "type": "string",
+          "description": "On a MOVE revision, the start time before the move; null otherwise."
+        },
+        {
+          "name": "previous_end_local_time",
+          "type": "string",
+          "description": "On a MOVE revision, the end time before the move; null otherwise."
+        },
+        {
+          "name": "previous_room_booking_reference",
+          "type": "string",
+          "description": "On a MOVE revision, the room booking reference before the move; null otherwise."
+        },
+        {
+          "name": "previous_room_name",
+          "type": "string",
+          "description": "On a MOVE revision, the room display name before the move; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "VisitMirror",
+      "role": "The operator's recorded read of a SpeakerDesk visit reference: evidence of what SpeakerDesk issued, not a lock, so a later visit revision (for example a 22:15 rail arrival) never forces the schedule to be republished.",
+      "visibility": "direct",
+      "lifecycle": "Created or re-read by record_visit_reference (one row per visit_reference; a re-read must carry a strictly higher visit_version_number and pushes the previous read onto prior_reads), retired by void_peer_reference while staying readable. Pinned into SessionRevision.visit_reference by pin_session_references and read by list_peer_references, get_session and preview_schedule_version.",
+      "fields": [
+        {
+          "name": "visit_reference",
+          "type": "string",
+          "description": "Opaque identifier issued by SpeakerDesk for this speaker visit, e.g. 'SD-VISIT-2026-0007'."
+        },
+        {
+          "name": "speaker_display_name",
+          "type": "string",
+          "description": "Speaker name as read from SpeakerDesk, e.g. 'Dr. Lena Kowalski'."
+        },
+        {
+          "name": "visit_version_number",
+          "type": "integer",
+          "description": "Version of the SpeakerDesk record that was read; must strictly increase on every re-read."
+        },
+        {
+          "name": "visit_standing",
+          "type": "string",
+          "description": "ACTIVE or WITHDRAWN as read from SpeakerDesk; a WITHDRAWN mirror blocks new publications that would name it."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp from the environment clock when this read was recorded."
+        },
+        {
+          "name": "is_voided",
+          "type": "boolean",
+          "description": "True once void_peer_reference retires this row; the row stays readable and a fresh read of the same reference clears the flag."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "Reason code of the void (typically MIS_KEYED); null while not voided."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp of the void; null while not voided."
+        },
+        {
+          "name": "prior_reads",
+          "type": "array",
+          "description": "Append-only trail of earlier reads and voids, each an object with visit_version_number, speaker_display_name, visit_standing, received_at, voided_at and void_reason_code."
+        }
+      ]
+    },
+    {
+      "name": "RoomBookingMirror",
+      "role": "The operator's recorded read of a VenueBook room booking reference: the authoritative pointer a session pins, with the room name, capacity, delivery address and booked window lines kept only as display copy.",
+      "visibility": "direct",
+      "lifecycle": "Created or re-read by record_room_booking_reference (one row per room_booking_reference; a re-read must carry a strictly higher booking_version_number and pushes the previous read onto prior_reads), retired by void_peer_reference while staying readable. Pinned into SessionRevision.room_booking_reference by pin_session_references or move_session; its booked window lines drive the containment check and its capacity caps published places. Read by list_peer_references, get_session and preview_schedule_version. SessionBoard never changes a room.",
+      "fields": [
+        {
+          "name": "room_booking_reference",
+          "type": "string",
+          "description": "Opaque identifier issued by VenueBook, e.g. 'VB-2026-0814'."
+        },
+        {
+          "name": "room_code",
+          "type": "string",
+          "description": "VenueBook's short room code, e.g. 'AUD' or 'R214'; two bookings with the same room_code are the same physical room for the overlap rule."
+        },
+        {
+          "name": "room_name",
+          "type": "string",
+          "description": "Display room name as read, e.g. 'Kettler Auditorium' or 'Kettler Hall, Room 214'."
+        },
+        {
+          "name": "capacity",
+          "type": "integer",
+          "description": "Seat capacity of the booked room as read from VenueBook; the published places count may not exceed it."
+        },
+        {
+          "name": "delivery_address",
+          "type": "string",
+          "description": "Delivery address carried by the booking, e.g. 'Kettler Hall, Room 214, 2750 E Campus Mall, Bloomington, IN 47405'; display copy for downstream peers."
+        },
+        {
+          "name": "booking_status",
+          "type": "string",
+          "description": "PROVISIONAL, CONFIRMED or RELEASED as read from VenueBook; RELEASED blocks pinning and publication, PROVISIONAL is a warning finding."
+        },
+        {
+          "name": "booking_version_number",
+          "type": "integer",
+          "description": "Version of the VenueBook record that was read; must strictly increase on every re-read."
+        },
+        {
+          "name": "booked_window_lines",
+          "type": "array",
+          "description": "Booked window lines as read, each an object with local_date (YYYY-MM-DD), start_local_time (HH:MM) and end_local_time (HH:MM); a session's window must lie inside the line for its local date."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp from the environment clock when this read was recorded."
+        },
+        {
+          "name": "is_voided",
+          "type": "boolean",
+          "description": "True once void_peer_reference retires this row; the row stays readable and a re-read with a higher booking_version_number revives it."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "Reason code of the void (typically MIS_KEYED); null while not voided."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp of the void; null while not voided."
+        },
+        {
+          "name": "prior_reads",
+          "type": "array",
+          "description": "Append-only trail of earlier reads and voids, each an object with booking_version_number, booking_status, capacity, room_name, booked_window_lines, received_at, voided_at and void_reason_code."
+        }
+      ]
+    },
+    {
+      "name": "ScheduleVersion",
+      "role": "The immutable numbered public snapshot of the whole schedule: what peers and invitees cite as 'schedule version n', with a supersession pointer so a reader holding an older number can see a newer one exists.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 is part of the opening world: it was published at 2026-07-20T14:00:00Z carrying both meetings at revision 1 with planned times and places but no room or visit pin, and it is CURRENT until publish_schedule_version allocates version 2. Every later publication allocates the next number, snapshots each meeting's current revision into ScheduleEntry rows and marks the previous version SUPERSEDED with superseded_by_schedule_version_number. Never edited, never withdrawn, never deleted. Read by list_schedule_versions, get_schedule_version and get_published_schedule.",
+      "fields": [
+        {
+          "name": "schedule_version_number",
+          "type": "integer",
+          "description": "Monotonic version number starting at 1; a reader cites the number it read."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "ISO-8601 UTC timestamp from the environment clock when the version was published."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT for the newest published version, SUPERSEDED for every earlier one."
+        },
+        {
+          "name": "supersedes_schedule_version_number",
+          "type": "integer",
+          "description": "The version this one replaced; null for version 1."
+        },
+        {
+          "name": "superseded_by_schedule_version_number",
+          "type": "integer",
+          "description": "The version that replaced this one; null while CURRENT."
+        },
+        {
+          "name": "publication_note",
+          "type": "string",
+          "description": "Optional note supplied by the publisher at publication; null when omitted."
+        },
+        {
+          "name": "entry_count",
+          "type": "integer",
+          "description": "Number of ScheduleEntry rows frozen into this version."
+        }
+      ]
+    },
+    {
+      "name": "ScheduleEntry",
+      "role": "The frozen per-session row of one published version, so the public schedule, registration mirroring and the venue's session read all resolve from a numbered snapshot rather than from live state.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by publish_schedule_version, one row per meeting, copying the meeting's current revision. Never edited: a later correction produces entries in a new version. Read through get_schedule_version (operator view, includes peer references) and get_published_schedule (public projection, excludes peer references and internal notes).",
+      "fields": [
+        {
+          "name": "schedule_version_number",
+          "type": "integer",
+          "description": "The ScheduleVersion this entry belongs to."
+        },
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "The meeting this entry snapshots."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "The session revision that was current when this version was published."
+        },
+        {
+          "name": "meeting_kind",
+          "type": "string",
+          "description": "KEYNOTE, ROUNDTABLE or BRIEFING as published."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Public title as published."
+        },
+        {
+          "name": "public_summary",
+          "type": "string",
+          "description": "Public blurb as published; null when the revision had none."
+        },
+        {
+          "name": "local_date",
+          "type": "string",
+          "description": "Local date YYYY-MM-DD as published."
+        },
+        {
+          "name": "start_local_time",
+          "type": "string",
+          "description": "Local start HH:MM as published."
+        },
+        {
+          "name": "end_local_time",
+          "type": "string",
+          "description": "Local non-inclusive end HH:MM as published."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/Indiana/Indianapolis."
+        },
+        {
+          "name": "start_at_utc",
+          "type": "string",
+          "description": "Derived UTC start instant as published."
+        },
+        {
+          "name": "end_at_utc",
+          "type": "string",
+          "description": "Derived UTC end instant as published."
+        },
+        {
+          "name": "room_booking_reference",
+          "type": "string",
+          "description": "Room pin as published; null when no room was pinned. Shown only in the operator view."
+        },
+        {
+          "name": "room_name",
+          "type": "string",
+          "description": "Room display name as published; null when no room was pinned."
+        },
+        {
+          "name": "visit_reference",
+          "type": "string",
+          "description": "Speaker visit pin as published; null when no speaker was pinned. Shown only in the operator view."
+        },
+        {
+          "name": "speaker_display_name",
+          "type": "string",
+          "description": "Speaker display name as published; null when no speaker was pinned."
+        },
+        {
+          "name": "places",
+          "type": "integer",
+          "description": "Published place count as published; null when none was published. Never the registered participant count."
+        },
+        {
+          "name": "entry_status",
+          "type": "string",
+          "description": "SCHEDULED or CANCELLED as published; a cancelled entry keeps its time, room and speaker readable."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_session",
+      "goal": "Cancels a meeting as a CANCELLATION revision that keeps the reference, time, room and speaker readable, so the next published version can show the meeting as cancelled rather than silently dropping it.",
+      "behavior": "Preconditions: expected_revision_number matches; the meeting is not already CANCELLED (ALREADY_CANCELLED). Appends one revision with change_type CANCELLATION, session_status CANCELLED, the supplied reason code and note, copying the current time, room and speaker detail unchanged. The session reference stays resolvable and the meeting still appears in the next published version with entry_status CANCELLED; the cancelled session releases its room window and its visit for the overlap rules, so a move of another meeting into that room may then be valid. Publication is a separate act. Returns the meeting in the get_session shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The meeting to cancel.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The revision number last read; a mismatch is refused with REVISION_CONFLICT and nothing is written.",
+          "name": "expected_revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPEAKER_REQUEST, PROGRAMME_REVISION, VISIT_WITHDRAWN or ROOM_BOOKING_RELEASED.",
+          "enum": [
+            "SPEAKER_REQUEST",
+            "PROGRAMME_REVISION",
+            "ROOM_CHANGE",
+            "VISIT_WITHDRAWN",
+            "ROOM_BOOKING_RELEASED",
+            "MIS_KEYED",
+            "RAIL_TIMETABLE_CHANGE"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional internal note; never published.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_reference": "watershed-2026-roundtable@kettler.example.edu",
+            "session_status": "CANCELLED",
+            "current_revision_number": 4,
+            "current_revision": {
+              "revision_number": 4,
+              "supersedes_revision_number": 3,
+              "change_type": "CANCELLATION",
+              "change_reason_code": "VISIT_WITHDRAWN",
+              "session_status": "CANCELLED",
+              "local_date": "2026-08-07",
+              "start_local_time": "12:30",
+              "end_local_time": "13:30",
+              "room_booking_reference": "VB-2026-0814",
+              "room_name": "Kettler Hall, Room 214",
+              "visit_reference": "SD-VISIT-2026-0007",
+              "speaker_display_name": "Dr. Lena Kowalski"
+            },
+            "published_in": {
+              "schedule_version_number": 2,
+              "revision_number": 3
+            },
+            "has_unpublished_changes": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_session",
+      "goal": "Repairs a mis-keyed detail (wrong kind, date, time, title, places, or a wrong speaker/room pin) as a CORRECTION or PLACES_CHANGE revision, explicitly distinct from a deliberate programme move.",
+      "behavior": "Preconditions: expected_revision_number matches; the meeting is not CANCELLED (reinstate first). Applies the supplied fields over the current revision and re-validates the complete resulting record — forum window, end after start, containment inside the pinned booking window, places versus capacity, room overlap and visit double-booking — refusing with the conflicting session named and writing nothing. change_type is CORRECTION, or PLACES_CHANGE when only places changes. A wrong pin is repaired by passing the correct visit_reference or room_booking_reference (already recorded and not voided); the wrong mirror is retired separately with void_peer_reference. No previous_* fields are set, so a correction does not read as a move. Unsent corrections need no wrong publication first: the corrected revision simply becomes current and is published by the next publish_schedule_version. Returns the meeting in the get_session shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The meeting whose current revision is mis-keyed.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The revision number last read; a mismatch is refused with REVISION_CONFLICT and nothing is written.",
+          "name": "expected_revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MIS_KEYED, PROGRAMME_REVISION, SPEAKER_REQUEST, ROOM_CHANGE or RAIL_TIMETABLE_CHANGE.",
+          "enum": [
+            "SPEAKER_REQUEST",
+            "PROGRAMME_REVISION",
+            "ROOM_CHANGE",
+            "VISIT_WITHDRAWN",
+            "ROOM_BOOKING_RELEASED",
+            "MIS_KEYED",
+            "RAIL_TIMETABLE_CHANGE"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected kind: KEYNOTE, ROUNDTABLE or BRIEFING; omit to keep it.",
+          "enum": [
+            "KEYNOTE",
+            "ROUNDTABLE",
+            "BRIEFING",
+            null
+          ],
+          "nullable": true,
+          "name": "meeting_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected public title; omit to keep the current title.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected public blurb; omit to keep the current summary.",
+          "nullable": true,
+          "name": "public_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local date YYYY-MM-DD; omit to keep the current date.",
+          "nullable": true,
+          "name": "local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local start HH:MM; omit to keep the current start.",
+          "nullable": true,
+          "name": "start_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local non-inclusive end HH:MM; omit to keep it.",
+          "nullable": true,
+          "name": "end_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected place count; may not exceed the pinned room's capacity.",
+          "nullable": true,
+          "name": "places",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected visit reference, already recorded and not voided.",
+          "nullable": true,
+          "name": "visit_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected room booking reference, already recorded and not voided.",
+          "nullable": true,
+          "name": "room_booking_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional internal note describing what was wrong; never published.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_reference": "watershed-2026-roundtable@kettler.example.edu",
+            "session_status": "SCHEDULED",
+            "current_revision_number": 2,
+            "current_revision": {
+              "revision_number": 2,
+              "supersedes_revision_number": 1,
+              "change_type": "CORRECTION",
+              "change_reason_code": "MIS_KEYED",
+              "note": "start time was entered as 12:00",
+              "local_date": "2026-08-07",
+              "start_local_time": "12:30",
+              "end_local_time": "13:30",
+              "places": 20,
+              "previous_local_date": null,
+              "previous_start_local_time": null
+            },
+            "published_in": {
+              "schedule_version_number": 1,
+              "revision_number": 1
+            },
+            "has_unpublished_changes": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_session",
+      "goal": "Adds a further forum meeting (for example the BRIEFING kind) to the schedule of record, assigning its stable session reference and revision 1; the two opening meetings already exist and need no creation.",
+      "behavior": "Validates meeting_kind, local_date inside 2026-08-06..2026-08-07, end later than start, places not exceeding the capacity of a room pinned at creation, and no room or visit overlap against live sessions (ROOM_OVERLAP or VISIT_DOUBLE_BOOKED naming the conflicting session_reference). Allocates a new unique session_reference in UID form and appends revision 1 with change_type CREATION. Optional room_booking_reference and visit_reference must already be recorded, non-voided mirrors; a RELEASED booking or WITHDRAWN visit is refused. Creates no published version, so the new meeting is invisible publicly until publish_schedule_version. Returns the created session in the get_session shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "KEYNOTE, ROUNDTABLE or BRIEFING.",
+          "enum": [
+            "KEYNOTE",
+            "ROUNDTABLE",
+            "BRIEFING"
+          ],
+          "name": "meeting_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Public title, e.g. 'Watershed Practice Forum - Methods Briefing'.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date YYYY-MM-DD inside the forum window 2026-08-06..2026-08-07.",
+          "name": "local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local start HH:MM, 24-hour.",
+          "name": "start_local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local non-inclusive end HH:MM on the same date, later than start.",
+          "name": "end_local_time",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional public blurb; omitted means null.",
+          "nullable": true,
+          "name": "public_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Program-side place count; may not exceed the pinned room's capacity.",
+          "nullable": true,
+          "name": "places",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional already-recorded room booking reference; the session window must lie inside that booking's window line for the date.",
+          "nullable": true,
+          "name": "room_booking_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional already-recorded, non-voided, ACTIVE visit reference.",
+          "nullable": true,
+          "name": "visit_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_reference": "watershed-2026-briefing@kettler.example.edu",
+            "session_status": "SCHEDULED",
+            "current_revision_number": 1,
+            "created_at": "2026-07-20T14:05:00Z",
+            "updated_at": "2026-07-20T14:05:00Z",
+            "current_revision": {
+              "revision_number": 1,
+              "change_type": "CREATION",
+              "session_status": "SCHEDULED",
+              "meeting_kind": "BRIEFING",
+              "local_date": "2026-08-06",
+              "start_local_time": "16:00",
+              "end_local_time": "17:00",
+              "room_booking_reference": null,
+              "visit_reference": null,
+              "places": 25
+            },
+            "published_in": null,
+            "has_unpublished_changes": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_published_schedule",
+      "goal": "Public-safe schedule read that invitees, registration and catering cite by version number: meeting kind, local time with offset, room name, places and entry status, with no internal notes and no peer references.",
+      "behavior": "Pure read. With no version number it serves the CURRENT published version; with a number it serves that frozen version, so an invitee can re-read what she saw. Returns the version number to cite, the superseded_by pointer (null when current) so an older reader learns a newer version exists, and one entry per meeting ordered by local_date then start time. Each entry exposes session_reference, meeting_kind, title, public_summary, local_date, start/end local time, time_zone, utc_offset, start_at_utc, end_at_utc, room_name, speaker_display_name, places and entry_status; cancelled entries remain listed with entry_status CANCELLED and their retained time and room. visit_reference, room_booking_reference and internal notes are never exposed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional version to read; omitted serves the CURRENT published version.",
+          "nullable": true,
+          "name": "schedule_version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schedule_version_number": 2,
+            "published_at": "2026-07-20T14:10:00Z",
+            "is_current": true,
+            "superseded_by_schedule_version_number": null,
+            "time_zone": "America/Indiana/Indianapolis",
+            "utc_offset": "-04:00",
+            "entries": [
+              {
+                "session_reference": "watershed-2026-keynote@kettler.example.edu",
+                "meeting_kind": "KEYNOTE",
+                "title": "Watershed Practice Forum - Keynote",
+                "public_summary": null,
+                "local_date": "2026-08-07",
+                "start_local_time": "09:00",
+                "end_local_time": "10:00",
+                "start_at_utc": "2026-08-07T13:00:00Z",
+                "end_at_utc": "2026-08-07T14:00:00Z",
+                "room_name": "Kettler Auditorium",
+                "speaker_display_name": "Dr. Lena Kowalski",
+                "places": 40,
+                "entry_status": "SCHEDULED"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the program manager the closed code sets and calendar constants every write validates against, so no revision or publication is attempted from a guessed code.",
+      "behavior": "Pure read, no state change. Returns the shared meeting kinds, session statuses, entry statuses, change types, reason codes, the forum window, the schedule time zone with its UTC offset for 6-8 August 2026, the revision/publication ordering rule and the list of blocking finding codes used by preview_schedule_version.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_kinds": [
+              "KEYNOTE",
+              "ROUNDTABLE",
+              "BRIEFING"
+            ],
+            "session_statuses": [
+              "SCHEDULED",
+              "CANCELLED"
+            ],
+            "entry_statuses": [
+              "SCHEDULED",
+              "CANCELLED"
+            ],
+            "change_types": [
+              "CREATION",
+              "PIN",
+              "MOVE",
+              "CORRECTION",
+              "PLACES_CHANGE",
+              "CANCELLATION",
+              "REINSTATEMENT"
+            ],
+            "reason_codes": [
+              "SPEAKER_REQUEST",
+              "PROGRAMME_REVISION",
+              "ROOM_CHANGE",
+              "VISIT_WITHDRAWN",
+              "ROOM_BOOKING_RELEASED",
+              "MIS_KEYED",
+              "RAIL_TIMETABLE_CHANGE"
+            ],
+            "time_zone": "America/Indiana/Indianapolis",
+            "utc_offset": "-04:00",
+            "forum_window": {
+              "start_date": "2026-08-06",
+              "end_date": "2026-08-07"
+            },
+            "ordering_rule": "revision_number and schedule_version_number increase by exactly 1; published versions are never edited",
+            "blocking_finding_codes": [
+              "UNPINNED_ROOM",
+              "UNPINNED_VISIT",
+              "VISIT_NOT_ACTIVE",
+              "PINNED_REFERENCE_VOIDED",
+              "ROOM_BOOKING_RELEASED",
+              "SESSION_OUTSIDE_BOOKED_WINDOW",
+              "PLACES_EXCEED_CAPACITY",
+              "ROOM_OVERLAP",
+              "VISIT_DOUBLE_BOOKED",
+              "OUTSIDE_FORUM_WINDOW",
+              "NO_CHANGE_SINCE_VERSION"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STRING_CODE",
+              "message": "Human-readable reason the request was refused; nothing was stored.",
+              "field": "offending_parameter_or_null"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_schedule_version",
+      "goal": "Operator view of one numbered published version, including the peer references behind each entry, for proving what a version carried and what superseded it.",
+      "behavior": "Pure read. Returns the version header plus every frozen ScheduleEntry of that number, including visit_reference and room_booking_reference, public_summary and entry_status. An unpublished number is refused with SCHEDULE_VERSION_NOT_FOUND. Entries are returned exactly as published; later corrections appear only in a later version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "The version number to read, e.g. 2.",
+          "name": "schedule_version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schedule_version_number": 2,
+            "published_at": "2026-07-20T14:10:00Z",
+            "status": "CURRENT",
+            "supersedes_schedule_version_number": 1,
+            "superseded_by_schedule_version_number": null,
+            "publication_note": "speaker and room pinned",
+            "entries": [
+              {
+                "session_reference": "watershed-2026-roundtable@kettler.example.edu",
+                "revision_number": 3,
+                "meeting_kind": "ROUNDTABLE",
+                "title": "Watershed Practice Forum - Practitioner Roundtable",
+                "public_summary": "Practitioners and researchers on watershed monitoring practice.",
+                "local_date": "2026-08-07",
+                "start_local_time": "12:30",
+                "end_local_time": "13:30",
+                "time_zone": "America/Indiana/Indianapolis",
+                "start_at_utc": "2026-08-07T16:30:00Z",
+                "end_at_utc": "2026-08-07T17:30:00Z",
+                "room_booking_reference": "VB-2026-0814",
+                "room_name": "Kettler Hall, Room 214",
+                "visit_reference": "SD-VISIT-2026-0007",
+                "speaker_display_name": "Dr. Lena Kowalski",
+                "places": 20,
+                "entry_status": "SCHEDULED"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_session",
+      "goal": "Full session record by reference — the read VenueBook's coordinator uses for an affected room booking, because it names the meeting kind, speaker, room, local start/end and the schedule version the meeting is published in.",
+      "behavior": "Pure read. Resolves the meeting by its stable session_reference (unknown reference is refused, not an empty object) and returns the identity, status, the complete current revision, a summary of every earlier revision with its supersession link, the non-voided peer mirrors currently recorded for the pinned references, the schedule version and revision number this meeting is published in under the CURRENT version (null if never published), and whether the current revision is newer than what is published. Cancelled meetings remain fully readable, including their retained time, room and speaker detail.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The meeting's stable identifier, e.g. 'watershed-2026-roundtable@kettler.example.edu', from list_sessions or get_published_schedule.",
+          "name": "session_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_reference": "watershed-2026-roundtable@kettler.example.edu",
+            "session_status": "SCHEDULED",
+            "current_revision_number": 3,
+            "created_at": "2026-07-14T15:00:00Z",
+            "updated_at": "2026-07-20T13:40:00Z",
+            "current_revision": {
+              "revision_number": 3,
+              "supersedes_revision_number": 2,
+              "recorded_at": "2026-07-20T13:40:00Z",
+              "change_type": "PIN",
+              "change_reason_code": "PROGRAMME_REVISION",
+              "note": null,
+              "meeting_kind": "ROUNDTABLE",
+              "title": "Watershed Practice Forum - Practitioner Roundtable",
+              "public_summary": "Practitioners and researchers on watershed monitoring practice.",
+              "local_date": "2026-08-07",
+              "start_local_time": "12:30",
+              "end_local_time": "13:30",
+              "time_zone": "America/Indiana/Indianapolis",
+              "start_at_utc": "2026-08-07T16:30:00Z",
+              "end_at_utc": "2026-08-07T17:30:00Z",
+              "room_booking_reference": "VB-2026-0814",
+              "room_name": "Kettler Hall, Room 214",
+              "visit_reference": "SD-VISIT-2026-0007",
+              "speaker_display_name": "Dr. Lena Kowalski",
+              "places": 20,
+              "previous_local_date": null,
+              "previous_start_local_time": null,
+              "previous_end_local_time": null,
+              "previous_room_booking_reference": null,
+              "previous_room_name": null
+            },
+            "revision_chain": [
+              {
+                "revision_number": 1,
+                "change_type": "CREATION",
+                "session_status": "SCHEDULED",
+                "recorded_at": "2026-07-14T15:00:00Z",
+                "supersedes_revision_number": null
+              },
+              {
+                "revision_number": 2,
+                "change_type": "CORRECTION",
+                "session_status": "SCHEDULED",
+                "recorded_at": "2026-07-20T13:10:00Z",
+                "supersedes_revision_number": 1
+              }
+            ],
+            "peer_mirrors": {
+              "visit": {
+                "visit_reference": "SD-VISIT-2026-0007",
+                "speaker_display_name": "Dr. Lena Kowalski",
+                "visit_version_number": 2,
+                "visit_standing": "ACTIVE",
+                "is_voided": false
+              },
+              "room_booking": {
+                "room_booking_reference": "VB-2026-0814",
+                "room_code": "R214",
+                "room_name": "Kettler Hall, Room 214",
+                "capacity": 24,
+                "delivery_address": "Kettler Hall, Room 214, 2750 E Campus Mall, Bloomington, IN 47405",
+                "booking_status": "CONFIRMED",
+                "booking_version_number": 1,
+                "is_voided": false,
+                "booked_window_lines": [
+                  {
+                    "local_date": "2026-08-07",
+                    "start_local_time": "12:00",
+                    "end_local_time": "14:00"
+                  }
+                ]
+              }
+            },
+            "published_in": {
+              "schedule_version_number": 2,
+              "revision_number": 3
+            },
+            "has_unpublished_changes": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_session_revision",
+      "goal": "Proves what a session said at an exact numbered revision, so a correction, move or cancellation can be explained against the frozen predecessor instead of live state.",
+      "behavior": "Pure read. Returns the single revision addressed by session_reference plus revision_number, exactly as recorded, including change type, reason code, note, derived UTC instants and any previous_* fields from a move. An unknown reference is refused; a revision number above the current one is refused with REVISION_NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The meeting's stable identifier.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The exact revision to read, 1..current_revision_number.",
+          "name": "revision_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_reference": "watershed-2026-keynote@kettler.example.edu",
+            "revision_number": 1,
+            "supersedes_revision_number": null,
+            "recorded_at": "2026-07-14T15:00:00Z",
+            "change_type": "CREATION",
+            "change_reason_code": null,
+            "note": null,
+            "session_status": "SCHEDULED",
+            "meeting_kind": "KEYNOTE",
+            "title": "Watershed Practice Forum - Keynote",
+            "public_summary": null,
+            "local_date": "2026-08-07",
+            "start_local_time": "09:00",
+            "end_local_time": "10:00",
+            "time_zone": "America/Indiana/Indianapolis",
+            "start_at_utc": "2026-08-07T13:00:00Z",
+            "end_at_utc": "2026-08-07T14:00:00Z",
+            "room_booking_reference": null,
+            "room_name": null,
+            "visit_reference": null,
+            "speaker_display_name": null,
+            "places": 40,
+            "previous_local_date": null,
+            "previous_start_local_time": null,
+            "previous_end_local_time": null,
+            "previous_room_booking_reference": null,
+            "previous_room_name": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_peer_references",
+      "goal": "Discovery route for the recorded SpeakerDesk visit mirrors and VenueBook room booking mirrors, so the operator can find the reference to pin or to void before any session write.",
+      "behavior": "Pure read over recorded mirrors. kind selects which mirror table to list; include_voided (default false) reveals retired rows. Each row carries the reference, the version read, the display facts, is_voided, void_reason_code and, for room bookings, room_code, capacity and booked window lines. Ordered by received_at then reference; limit/offset paginate with total the unpaged count. An unknown kind is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Which mirrors to list: VISIT or ROOM_BOOKING.",
+          "enum": [
+            "VISIT",
+            "ROOM_BOOKING"
+          ],
+          "name": "kind",
+          "required": true
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Include rows retired by void_peer_reference; default false.",
+          "nullable": true,
+          "name": "include_voided",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-200; default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "kind": "ROOM_BOOKING",
+            "items": [
+              {
+                "room_booking_reference": "VB-2026-0814",
+                "room_code": "R214",
+                "room_name": "Kettler Hall, Room 214",
+                "capacity": 24,
+                "delivery_address": "Kettler Hall, Room 214, 2750 E Campus Mall, Bloomington, IN 47405",
+                "booking_status": "CONFIRMED",
+                "booking_version_number": 1,
+                "booked_window_lines": [
+                  {
+                    "local_date": "2026-08-07",
+                    "start_local_time": "12:00",
+                    "end_local_time": "14:00"
+                  }
+                ],
+                "received_at": "2026-07-20T13:30:00Z",
+                "is_voided": false,
+                "void_reason_code": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_schedule_versions",
+      "goal": "Lists every published schedule version with its supersession links, so a reader that holds an older number can detect that a newer version exists and cite the one it read.",
+      "behavior": "Pure read over published versions, newest first. Each row reports number, published_at, status, supersedes/superseded_by pointers, note and entry count. Withdrawals do not exist: a version is only ever CURRENT or SUPERSEDED and stays readable forever. limit/offset paginate.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-200; default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "schedule_version_number": 2,
+                "published_at": "2026-07-20T14:10:00Z",
+                "status": "CURRENT",
+                "supersedes_schedule_version_number": 1,
+                "superseded_by_schedule_version_number": null,
+                "publication_note": "speaker and room pinned",
+                "entry_count": 2
+              },
+              {
+                "schedule_version_number": 1,
+                "published_at": "2026-07-20T14:00:00Z",
+                "status": "SUPERSEDED",
+                "supersedes_schedule_version_number": null,
+                "superseded_by_schedule_version_number": 2,
+                "publication_note": null,
+                "entry_count": 2
+              }
+            ],
+            "total": 2,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sessions",
+      "goal": "Discovery route for the forum's meetings by kind, date, status, pinned visit reference, pinned room booking reference or publication state, so the operator can find the meeting a peer reference belongs to.",
+      "behavior": "Pure read over live meetings. Filters combine with AND; an unknown filter value returns an empty items array rather than an error. Each row reports the meeting identity plus the current revision's public detail and whether that revision is already published. Ordered by local_date, start_local_time, session_reference. limit/offset paginate; total is the unpaged count.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, one of KEYNOTE, ROUNDTABLE, BRIEFING.",
+          "enum": [
+            "KEYNOTE",
+            "ROUNDTABLE",
+            "BRIEFING",
+            null
+          ],
+          "nullable": true,
+          "name": "meeting_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on the current revision's local date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, SCHEDULED or CANCELLED.",
+          "enum": [
+            "SCHEDULED",
+            "CANCELLED",
+            null
+          ],
+          "nullable": true,
+          "name": "session_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on the visit reference pinned now.",
+          "nullable": true,
+          "name": "visit_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on the room booking reference pinned now.",
+          "nullable": true,
+          "name": "room_booking_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True keeps only meetings whose current revision is in the CURRENT published version.",
+          "nullable": true,
+          "name": "published_only",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-200; default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "session_reference": "watershed-2026-roundtable@kettler.example.edu",
+                "session_status": "SCHEDULED",
+                "current_revision_number": 3,
+                "meeting_kind": "ROUNDTABLE",
+                "title": "Watershed Practice Forum - Practitioner Roundtable",
+                "local_date": "2026-08-07",
+                "start_local_time": "12:30",
+                "end_local_time": "13:30",
+                "time_zone": "America/Indiana/Indianapolis",
+                "room_name": "Kettler Hall, Room 214",
+                "visit_reference": "SD-VISIT-2026-0007",
+                "speaker_display_name": "Dr. Lena Kowalski",
+                "places": 20,
+                "published_in_schedule_version": 2
+              }
+            ],
+            "total": 2,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "move_session",
+      "goal": "Moves a meeting to a new local date, time or pinned room as a MOVE revision that retains the previous date, time and room, so a programme change reads distinctly from a mis-keying correction.",
+      "behavior": "Preconditions: expected_revision_number matches; the meeting is not CANCELLED; a supplied room_booking_reference has a recorded, non-voided mirror and, if the meeting already pins that same reference, its capacity and window are re-read from the current mirror row. Applies the supplied fields over the current revision, validates forum window, end after start, room containment for the new date, places versus capacity and room/visit conflicts against other live sessions (refusals name the conflicting session_reference and write nothing). Appends one revision with change_type MOVE, the supplied reason_code, and previous_local_date, previous_start_local_time, previous_end_local_time, previous_room_booking_reference and previous_room_name set from the revision it replaces. Publication is a separate act. Returns the meeting in the get_session shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The meeting to move.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The revision number last read; a mismatch is refused with REVISION_CONFLICT and nothing is written.",
+          "name": "expected_revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPEAKER_REQUEST, PROGRAMME_REVISION, ROOM_CHANGE, RAIL_TIMETABLE_CHANGE, VISIT_WITHDRAWN or ROOM_BOOKING_RELEASED.",
+          "enum": [
+            "SPEAKER_REQUEST",
+            "PROGRAMME_REVISION",
+            "ROOM_CHANGE",
+            "VISIT_WITHDRAWN",
+            "ROOM_BOOKING_RELEASED",
+            "MIS_KEYED",
+            "RAIL_TIMETABLE_CHANGE"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New local date YYYY-MM-DD inside the forum window; omit to keep it.",
+          "nullable": true,
+          "name": "local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New local start HH:MM; omit to keep the current start.",
+          "nullable": true,
+          "name": "start_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New local non-inclusive end HH:MM; omit to keep the current end.",
+          "nullable": true,
+          "name": "end_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Room booking reference to move into, already recorded and not voided; a room can only be changed in VenueBook first.",
+          "nullable": true,
+          "name": "room_booking_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional internal note, e.g. a late-arrival remark; never published.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_reference": "watershed-2026-keynote@kettler.example.edu",
+            "session_status": "SCHEDULED",
+            "current_revision_number": 3,
+            "current_revision": {
+              "revision_number": 3,
+              "supersedes_revision_number": 2,
+              "change_type": "MOVE",
+              "change_reason_code": "SPEAKER_REQUEST",
+              "local_date": "2026-08-07",
+              "start_local_time": "10:00",
+              "end_local_time": "11:00",
+              "start_at_utc": "2026-08-07T14:00:00Z",
+              "previous_local_date": "2026-08-07",
+              "previous_start_local_time": "09:00",
+              "previous_end_local_time": "10:00",
+              "previous_room_booking_reference": "VB-2026-0812",
+              "previous_room_name": "Kettler Auditorium",
+              "room_booking_reference": "VB-2026-0812",
+              "room_name": "Kettler Auditorium"
+            },
+            "published_in": {
+              "schedule_version_number": 2,
+              "revision_number": 2
+            },
+            "has_unpublished_changes": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "pin_session_references",
+      "goal": "Pins the recorded SpeakerDesk visit reference and VenueBook room booking reference to one meeting as the next revision, which is how the ecosystem's step 4 attaches speaker and room before schedule version 2 exists.",
+      "behavior": "Preconditions: expected_revision_number equals the meeting's current revision; each supplied reference has a recorded, non-voided mirror; the meeting is not CANCELLED (reinstate first). Validates room containment — the session window must lie inside the pinned booking's booked window line for the session local_date — places not exceeding the mirror capacity, and no room overlap or visit double-booking against other live sessions, each refusal naming the conflicting session. Appends one revision with change_type PIN and the supplied reason code, copying room_name and speaker_display_name from the mirrors and leaving the meeting's times unchanged. Only the supplied parameters change; an omitted reference keeps its existing pin. No published version changes, so the pin is invisible publicly until publish_schedule_version. Returns the meeting in the get_session shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The meeting to pin, from list_sessions.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The revision number last read; a mismatch is refused with REVISION_CONFLICT and nothing is written.",
+          "name": "expected_revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PROGRAMME_REVISION, ROOM_CHANGE, SPEAKER_REQUEST, RAIL_TIMETABLE_CHANGE, VISIT_WITHDRAWN, ROOM_BOOKING_RELEASED or MIS_KEYED.",
+          "enum": [
+            "SPEAKER_REQUEST",
+            "PROGRAMME_REVISION",
+            "ROOM_CHANGE",
+            "VISIT_WITHDRAWN",
+            "ROOM_BOOKING_RELEASED",
+            "MIS_KEYED",
+            "RAIL_TIMETABLE_CHANGE"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Visit reference to pin, already recorded and not voided; omit to leave the speaker pin unchanged.",
+          "nullable": true,
+          "name": "visit_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Room booking reference to pin, already recorded, not voided and not RELEASED; omit to leave the room pin unchanged.",
+          "nullable": true,
+          "name": "room_booking_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional internal note on the revision; never published.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_reference": "watershed-2026-keynote@kettler.example.edu",
+            "session_status": "SCHEDULED",
+            "current_revision_number": 2,
+            "current_revision": {
+              "revision_number": 2,
+              "supersedes_revision_number": 1,
+              "change_type": "PIN",
+              "change_reason_code": "PROGRAMME_REVISION",
+              "room_booking_reference": "VB-2026-0812",
+              "room_name": "Kettler Auditorium",
+              "visit_reference": "SD-VISIT-2026-0007",
+              "speaker_display_name": "Dr. Lena Kowalski",
+              "local_date": "2026-08-07",
+              "start_local_time": "09:00",
+              "end_local_time": "10:00",
+              "places": 40
+            },
+            "published_in": {
+              "schedule_version_number": 1,
+              "revision_number": 1
+            },
+            "has_unpublished_changes": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_schedule_version",
+      "goal": "Read-only validation of what publishing would produce, returning coded blocking findings and warnings so the operator fixes pins, windows, capacity or conflicts before consuming a schedule version number.",
+      "behavior": "Pure read; no version is allocated and no state changes. Evaluates every meeting's current revision against the recorded peer mirrors: UNPINNED_ROOM, UNPINNED_VISIT, VISIT_NOT_ACTIVE (standing WITHDRAWN), PINNED_REFERENCE_VOIDED, ROOM_BOOKING_RELEASED, SESSION_OUTSIDE_BOOKED_WINDOW, PLACES_EXCEED_CAPACITY, ROOM_OVERLAP, VISIT_DOUBLE_BOOKED and OUTSIDE_FORUM_WINDOW are blocking; PROVISIONAL_ROOM_BOOKING is a warning; NO_CHANGE_SINCE_VERSION is blocking when no meeting's current revision or pin differs from the CURRENT published version. Overlap uses half-open [start, end) intervals in local time, cancelled meetings are excluded from conflict checks but still reported as entries, and each finding names the session_reference (and the conflicting session_reference where applicable). Returns publishable true only when there are no blocking findings.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "publishable": false,
+            "current_schedule_version_number": 1,
+            "entries_that_would_be_published": 2,
+            "findings": [
+              {
+                "code": "UNPINNED_ROOM",
+                "severity": "BLOCKING",
+                "session_reference": "watershed-2026-keynote@kettler.example.edu",
+                "detail": "no room booking reference pinned"
+              },
+              {
+                "code": "UNPINNED_VISIT",
+                "severity": "BLOCKING",
+                "session_reference": "watershed-2026-roundtable@kettler.example.edu",
+                "detail": "no visit reference pinned"
+              }
+            ],
+            "warnings": [
+              {
+                "code": "PROVISIONAL_ROOM_BOOKING",
+                "severity": "WARNING",
+                "session_reference": "watershed-2026-roundtable@kettler.example.edu",
+                "detail": "booking status PROVISIONAL"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_schedule_version",
+      "goal": "Allocates the next schedule version number and freezes every meeting's current revision into immutable public entries, marking the previous version superseded so readers holding an older number can see a newer one exists.",
+      "behavior": "Preconditions: expected_schedule_version_number equals the CURRENT published version number (mismatch refused with SCHEDULE_VERSION_CONFLICT); preview_schedule_version reports no blocking findings — in particular no unchanged schedule (NO_CHANGE_SINCE_VERSION) and no meeting naming a voided, released or withdrawn peer reference. Allocates current+1, snapshots one ScheduleEntry per meeting from its current revision (including cancelled meetings as entry_status CANCELLED, retaining their time, room and speaker), sets supersedes_schedule_version_number to the previous number, marks the previous version SUPERSEDED with superseded_by_schedule_version_number and the new one CURRENT, and stamps published_at from the clock. Earlier versions are never edited or removed. Returns the new version in the get_schedule_version shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "The CURRENT version number last read, from list_schedule_versions or get_published_schedule; a mismatch is refused with SCHEDULE_VERSION_CONFLICT and nothing is written.",
+          "name": "expected_schedule_version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note recorded on the version; omitted means null.",
+          "nullable": true,
+          "name": "publication_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "schedule_version_number": 2,
+            "published_at": "2026-07-20T14:10:00Z",
+            "status": "CURRENT",
+            "supersedes_schedule_version_number": 1,
+            "superseded_by_schedule_version_number": null,
+            "publication_note": "speaker and room pinned",
+            "entry_count": 2,
+            "entries": [
+              {
+                "session_reference": "watershed-2026-keynote@kettler.example.edu",
+                "revision_number": 2,
+                "meeting_kind": "KEYNOTE",
+                "title": "Watershed Practice Forum - Keynote",
+                "local_date": "2026-08-07",
+                "start_local_time": "09:00",
+                "end_local_time": "10:00",
+                "start_at_utc": "2026-08-07T13:00:00Z",
+                "room_name": "Kettler Auditorium",
+                "speaker_display_name": "Dr. Lena Kowalski",
+                "places": 40,
+                "entry_status": "SCHEDULED"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_room_booking_reference",
+      "goal": "Records the operator's read of a VenueBook room booking reference with room name, capacity, delivery address, status and booked window lines, which is the prerequisite for pinning a room and for the containment and capacity checks.",
+      "behavior": "Upserts one mirror row per room_booking_reference. A first read stores the display facts; a re-read is accepted only with a strictly greater booking_version_number (the earlier read is pushed onto prior_reads and a void of the same reference is cleared); equal or lower is refused with STALE_VERSION. room_code, capacity and booked_window_lines are validated as present and well formed; end_local_time must be later than start_local_time on each line. booking_status must be PROVISIONAL, CONFIRMED or RELEASED. Creates no session revision and touches no published version. Returns the stored mirror row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The reference VenueBook issued, e.g. 'VB-2026-0814'.",
+          "name": "room_booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "VenueBook's short room code; equal codes denote the same room.",
+          "name": "room_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display room name as read, e.g. 'Kettler Hall, Room 214'.",
+          "name": "room_name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Seat capacity as read; published places may not exceed it.",
+          "name": "capacity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery address carried by the booking, as read.",
+          "name": "delivery_address",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The status read: PROVISIONAL, CONFIRMED or RELEASED.",
+          "enum": [
+            "PROVISIONAL",
+            "CONFIRMED",
+            "RELEASED"
+          ],
+          "name": "booking_status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The VenueBook record version read; it must exceed any version already recorded for this reference, otherwise STALE_VERSION.",
+          "name": "booking_version_number",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "List of objects each with local_date (YYYY-MM-DD), start_local_time (HH:MM) and end_local_time (HH:MM), end after start.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "booked_window_lines",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "room_booking_reference": "VB-2026-0814",
+            "room_code": "R214",
+            "room_name": "Kettler Hall, Room 214",
+            "capacity": 24,
+            "delivery_address": "Kettler Hall, Room 214, 2750 E Campus Mall, Bloomington, IN 47405",
+            "booking_status": "CONFIRMED",
+            "booking_version_number": 1,
+            "booked_window_lines": [
+              {
+                "local_date": "2026-08-07",
+                "start_local_time": "12:00",
+                "end_local_time": "14:00"
+              }
+            ],
+            "received_at": "2026-07-20T13:30:00Z",
+            "is_voided": false,
+            "void_reason_code": null,
+            "voided_at": null,
+            "prior_reads": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_visit_reference",
+      "goal": "Records the operator's read of a SpeakerDesk visit reference with the speaker display name and version read, which is the prerequisite for pinning the speaker to a meeting.",
+      "behavior": "Upserts one mirror row per visit_reference. A first read stores version, name and standing. A re-read is accepted only with a visit_version_number strictly greater than the stored one (the earlier read is pushed onto prior_reads and a re-read clears a previous void of the same reference); an equal or lower version is refused with STALE_VERSION. visit_standing must be ACTIVE or WITHDRAWN. Creates no session revision and touches no published version. Returns the stored mirror row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The reference SpeakerDesk issued, e.g. 'SD-VISIT-2026-0007'.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Speaker name exactly as read, e.g. 'Dr. Lena Kowalski'.",
+          "name": "speaker_display_name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The SpeakerDesk record version read; it must exceed any version already recorded for this reference, otherwise STALE_VERSION.",
+          "name": "visit_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The visit standing read: ACTIVE or WITHDRAWN.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN"
+          ],
+          "name": "visit_standing",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "visit_reference": "SD-VISIT-2026-0007",
+            "speaker_display_name": "Dr. Lena Kowalski",
+            "visit_version_number": 1,
+            "visit_standing": "ACTIVE",
+            "received_at": "2026-07-20T13:20:00Z",
+            "is_voided": false,
+            "void_reason_code": null,
+            "voided_at": null,
+            "prior_reads": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_VERSION",
+              "message": "visit_version_number must be greater than the version already recorded for this visit reference.",
+              "field": "visit_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reinstate_session",
+      "goal": "Restores a cancelled meeting to SCHEDULED with an optional new time and room as a further revision, which is how a cancellation is recovered without erasing it.",
+      "behavior": "Preconditions: expected_revision_number matches; the meeting is currently CANCELLED (NOT_CANCELLED otherwise). Applies any supplied time or room over the cancelled revision and re-validates the complete resulting record, including room containment and room/visit conflicts against other live sessions. Appends one revision with change_type REINSTATEMENT and session_status SCHEDULED, keeping the supplied reason code; the prior CANCELLATION revision and any published version showing the meeting as cancelled remain readable, and the meeting is SCHEDULED publicly only once a later version is published. Returns the meeting in the get_session shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The cancelled meeting to reinstate.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The revision number last read; a mismatch is refused with REVISION_CONFLICT and nothing is written.",
+          "name": "expected_revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PROGRAMME_REVISION, SPEAKER_REQUEST, ROOM_CHANGE or MIS_KEYED.",
+          "enum": [
+            "SPEAKER_REQUEST",
+            "PROGRAMME_REVISION",
+            "ROOM_CHANGE",
+            "VISIT_WITHDRAWN",
+            "ROOM_BOOKING_RELEASED",
+            "MIS_KEYED",
+            "RAIL_TIMETABLE_CHANGE"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional new local date YYYY-MM-DD; omit to keep the cancelled one.",
+          "nullable": true,
+          "name": "local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional new local start HH:MM; omit to keep the existing one.",
+          "nullable": true,
+          "name": "start_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional new local non-inclusive end HH:MM; omit to keep it.",
+          "nullable": true,
+          "name": "end_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional room booking reference to pin, already recorded and not voided; omit to keep the existing room pin.",
+          "nullable": true,
+          "name": "room_booking_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional internal note; never published.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_reference": "watershed-2026-roundtable@kettler.example.edu",
+            "session_status": "SCHEDULED",
+            "current_revision_number": 5,
+            "current_revision": {
+              "revision_number": 5,
+              "supersedes_revision_number": 4,
+              "change_type": "REINSTATEMENT",
+              "change_reason_code": "PROGRAMME_REVISION",
+              "session_status": "SCHEDULED",
+              "local_date": "2026-08-07",
+              "start_local_time": "12:30",
+              "end_local_time": "13:30",
+              "room_booking_reference": "VB-2026-0814",
+              "room_name": "Kettler Hall, Room 214",
+              "visit_reference": "SD-VISIT-2026-0007",
+              "speaker_display_name": "Dr. Lena Kowalski",
+              "places": 20
+            },
+            "published_in": {
+              "schedule_version_number": 2,
+              "revision_number": 3
+            },
+            "has_unpublished_changes": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_peer_reference",
+      "goal": "Retires a mis-keyed or withdrawn peer mirror so a corrected reference can be recorded in its place, while the retired row stays readable as evidence of the bad read.",
+      "behavior": "Marks the addressed mirror row is_voided with the reason code and the clock time and appends the void to prior_reads; the row and its facts remain readable through list_peer_references with include_voided. Does not by itself change any session: a meeting still pinned to the voided reference keeps that pin and preview_schedule_version reports PINNED_REFERENCE_VOIDED until the operator repins with pin_session_references or move_session. Voiding an already voided row is refused. Recording a higher version of the same reference later clears the void. Returns the voided mirror row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Which mirror to retire: VISIT or ROOM_BOOKING.",
+          "enum": [
+            "VISIT",
+            "ROOM_BOOKING"
+          ],
+          "name": "kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The visit reference or room booking reference to retire.",
+          "name": "reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the read is retired: MIS_KEYED, VISIT_WITHDRAWN, ROOM_BOOKING_RELEASED or another code from get_reference_data.",
+          "enum": [
+            "SPEAKER_REQUEST",
+            "PROGRAMME_REVISION",
+            "ROOM_CHANGE",
+            "VISIT_WITHDRAWN",
+            "ROOM_BOOKING_RELEASED",
+            "MIS_KEYED",
+            "RAIL_TIMETABLE_CHANGE"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "kind": "ROOM_BOOKING",
+            "reference": "VB-2026-0813",
+            "is_voided": true,
+            "void_reason_code": "MIS_KEYED",
+            "voided_at": "2026-07-20T13:35:00Z",
+            "prior_reads": [
+              {
+                "booking_version_number": 1,
+                "booking_status": "CONFIRMED",
+                "room_code": "R216",
+                "received_at": "2026-07-20T13:25:00Z",
+                "voided_at": "2026-07-20T13:35:00Z",
+                "void_reason_code": "MIS_KEYED"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

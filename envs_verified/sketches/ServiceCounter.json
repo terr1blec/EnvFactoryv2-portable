@@ -1,0 +1,1818 @@
+{
+  "name": "ServiceCounter",
+  "description": "The front-counter clerk's hold-and-notify desk at the Larkspur College Bookshop in Wilton, Vermont. It keeps one first-come queue of FA26 textbook order lines, reserves only copies posted on a current StockRoom stock position version, issues holds with local-date pickup windows, notifies readers, and closes holds as picked up, expired, released or cancelled. It never prices, refunds or receives deliveries.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "QueueLine",
+      "role": "The counter's mirror of one outstanding order line and the unit of the single first-come queue: it carries the reader's commercial facts handed over by WebStore or taken at the till and is the subject of every hold.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_order_line for a paid online order or a counter prepaid request; amended by correct_order_line, which appends prior values to its correction trail and re-sorts the queue when placed_at changes; WAITING becomes HELD when issue_holds_from_stock reserves copies; HELD becomes FILLED, EXPIRED, WITHDRAWN or back to WAITING through close_hold and withdraw_order_line, where RELEASED and WRONG_LINE/WRONG_VARIANT closes return the line to WAITING at its original placed_at. Read through get_order_line, list_order_lines and read_counter_board.",
+      "fields": [
+        {
+          "name": "line_reference",
+          "type": "string",
+          "description": "Counter-minted identifier (QL-0001 style) assigned by record_order_line and stable for the line's life."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "Where the line came from: WEB_ORDER (paid online order handed over by the storefront) or COUNTER_PREPAID (request taken at the till). Both share one queue."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "WebStore's order reference for WEB_ORDER, or the till's prepaid-request reference for COUNTER_PREPAID; the key the storefront and the counter both recognise. Correctable under MIS_KEYED_LINE/DUPLICATE_LINE; source itself is not correctable."
+        },
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "The storefront line number within the order, 1 for COUNTER_PREPAID; part of the duplicate key with source and source_reference."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "Term the line was sold against; FA26 for the opening queue. Scopes allocation runs."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course the reader is buying for, e.g. BIOL 201; carried from the handover and used to scope allocation runs and alternate-edition eligibility."
+        },
+        {
+          "name": "edition_id",
+          "type": "string",
+          "description": "CourseShelf's edition identity as handed over with the order; the counter never mints or guesses it. Correctable under WRONG_EDITION."
+        },
+        {
+          "name": "isbn13",
+          "type": "string",
+          "description": "Printed ISBN-13 of the ordered edition, 13 digits, carried from the handover and matching the stock version mirror."
+        },
+        {
+          "name": "variant_code",
+          "type": "string",
+          "description": "Variant ordered: NEW, USED or RENTAL (shared sellable variants). Correctable under WRONG_VARIANT while the line is not terminally closed."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Whole copies ordered, at least 1. A line is filled only when its whole quantity is allocatable in one run."
+        },
+        {
+          "name": "captured_amount_usd",
+          "type": "number",
+          "description": "USD amount captured by the storefront or the till, carried verbatim for display; the counter never recomputes, discounts or adjusts it."
+        },
+        {
+          "name": "customer_name",
+          "type": "string",
+          "description": "Reader the line belongs to; shown on the board and on every hold and notice."
+        },
+        {
+          "name": "contact_channel",
+          "type": "string",
+          "description": "EMAIL or SMS, or null when the handover carried none; used as the default channel for HOLD_READY notices."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Email address or phone number for the hold notice, or null when absent; absence never blocks a hold, only its notice. Correctable under WRONG_DESTINATION."
+        },
+        {
+          "name": "placed_at",
+          "type": "string",
+          "description": "UTC instant the paid order was placed or the prepaid request taken; the queue sort key. Cannot be later than the current clock and is correctable under WRONG_PLACED_TIME."
+        },
+        {
+          "name": "variant_substitute_allowed",
+          "type": "boolean",
+          "description": "True when the handed-over order records that this reader accepts a different sellable variant; the only ground for holding a variant other than the one ordered."
+        },
+        {
+          "name": "alternate_edition_allowed",
+          "type": "boolean",
+          "description": "True when the handed-over order records that this reader accepts an approved alternate edition; the only ground for holding an edition other than the one ordered."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "WAITING, HELD, FILLED, EXPIRED, WITHDRAWN or VOID. FILLED, EXPIRED, WITHDRAWN and VOID are terminal and refuse further correction or withdrawal."
+        },
+        {
+          "name": "hold_reference",
+          "type": "string",
+          "description": "Reference of the line's current or most recent hold, or null before any hold exists."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the counter recorded the line."
+        },
+        {
+          "name": "corrections",
+          "type": "array",
+          "description": "Append-only correction trail: each entry holds reason_code, changed_fields, prior_values (the replaced values) and corrected_at, so a repaired line still shows what was originally keyed."
+        }
+      ]
+    },
+    {
+      "name": "StockPositionVersionMirror",
+      "role": "The counter's immutable copy of one numbered StockRoom stock position version; the only evidence from which copies may be reserved, and the version number every hold cites.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_stock_position_version, which refuses a version number that does not advance for the edition and marks the edition's earlier mirrors SUPERSEDED; never edited afterwards. Read through list_stock_position_versions, read_counter_board and get_hold; consumed by issue_holds_from_stock and correct_hold.",
+      "fields": [
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "StockRoom's own sequence number for the edition, strictly increasing per edition_id; the number a hold cites as its evidence."
+        },
+        {
+          "name": "edition_id",
+          "type": "string",
+          "description": "Edition this version counts; must match the edition_id carried on order lines."
+        },
+        {
+          "name": "isbn13",
+          "type": "string",
+          "description": "Printed ISBN-13 of the edition being counted, as published by StockRoom."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC instant StockRoom issued the version; cannot be later than the current clock."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "CURRENT while it is the edition's latest recorded version, SUPERSEDED once a higher number is recorded. Only CURRENT versions may be cited by a new hold."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "One entry per variant: variant_code (NEW/USED/RENTAL), on_hand, reserved and available, all whole copies, with available + reserved <= on_hand. Mirrored verbatim; the counter never edits these figures."
+        },
+        {
+          "name": "mirrored_at",
+          "type": "string",
+          "description": "UTC instant the counter recorded the mirror."
+        }
+      ]
+    },
+    {
+      "name": "Hold",
+      "role": "One reservation of posted copies against one order line; its hold_reference is the shared key StockRoom mirrors as the reserved copies, and it carries the pickup window the reader sees.",
+      "visibility": "direct",
+      "lifecycle": "Created only by issue_holds_from_stock (OPEN) or replaced by a fresh hold after a mis-keyed one is closed; repaired while OPEN by correct_hold, which keeps prior values in its correction trail; closed exactly once by close_hold or expire_due_holds into FILLED, EXPIRED, RELEASED or CANCELLED, never reopened. Read through get_hold, list_holds and read_counter_board.",
+      "fields": [
+        {
+          "name": "hold_reference",
+          "type": "string",
+          "description": "Counter-minted reservation key (HOLD-0001 style) that StockRoom mirrors; unique for the life of the record and never reused after a close."
+        },
+        {
+          "name": "line_reference",
+          "type": "string",
+          "description": "The QueueLine the copies are reserved for; correctable under WRONG_LINE while the hold is OPEN."
+        },
+        {
+          "name": "edition_id",
+          "type": "string",
+          "description": "Edition actually held; differs from the ordered edition only for an approved alternate-edition hold."
+        },
+        {
+          "name": "isbn13",
+          "type": "string",
+          "description": "Printed ISBN-13 of the edition actually held, matching the cited stock position version."
+        },
+        {
+          "name": "variant_code",
+          "type": "string",
+          "description": "Variant actually held: NEW, USED or RENTAL. Differs from the ordered variant only when the line records variant_substitute_allowed."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Whole copies reserved; equal to the line's quantity at issue and correctable under WRONG_QUANTITY within the version's allocatable balance."
+        },
+        {
+          "name": "stock_position_version_number",
+          "type": "integer",
+          "description": "The CURRENT stock position version the copies were posted on; mandatory evidence of every hold and correctable under WRONG_VERSION."
+        },
+        {
+          "name": "alternate_adoption_reference",
+          "type": "string",
+          "description": "The merchandising coordinator's recorded adoption-revision reference, present only when the held edition differs from the ordered edition; the counter never invents it."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC instant the hold was issued; the local date of this instant is the pickup window start."
+        },
+        {
+          "name": "pickup_window_start_local",
+          "type": "string",
+          "description": "America/New_York calendar date the window opens, equal to the local date of issued_at (2026-07-20 for a hold issued on 20 July 2026)."
+        },
+        {
+          "name": "pickup_window_end_local",
+          "type": "string",
+          "description": "America/New_York calendar date the window closes, seven calendar days after the start date by policy (2026-07-27); shown to the reader as 'through <date>'."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "UTC instant derived from the window end date at the counter's 17:00 local close (2026-07-27T21:00:00+00:00); the hold stands until then and is expired only at or after it."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN, FILLED, EXPIRED, RELEASED or CANCELLED. OPEN is the only status that can be corrected, notified or closed; the rest are terminal."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "UTC instant the hold closed, null while OPEN."
+        },
+        {
+          "name": "close_reason_code",
+          "type": "string",
+          "description": "Why the hold closed: PICKED_UP, WINDOW_ELAPSED, CUSTOMER_CANCELLED, ORDER_WITHDRAWN, WRONG_LINE, WRONG_VARIANT, STOCK_POSTING_WITHDRAWN or READER_DECLINED; null while OPEN."
+        },
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "The single HOLD_READY notice attached to this hold, created with the hold."
+        },
+        {
+          "name": "corrections",
+          "type": "array",
+          "description": "Append-only correction trail of reason_code, changed_fields, prior_values and corrected_at, so an extended window or a re-pointed line still shows the original values."
+        }
+      ]
+    },
+    {
+      "name": "HoldNotice",
+      "role": "The reader notification attached to a hold, whose attempts record what the counter sent and what the messaging provider reported back.",
+      "visibility": "direct",
+      "lifecycle": "Created with the hold by issue_holds_from_stock as a QUEUED notice with its first attempt, or as SUPPRESSED with NO_DESTINATION when the line has no destination; notify_reader adds further attempts to the same notice; record_notice_receipt records each attempt's provider outcome. Read through get_hold.",
+      "fields": [
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "Counter-minted notice key (NOTE-0001 style); exactly one notice exists per hold."
+        },
+        {
+          "name": "hold_reference",
+          "type": "string",
+          "description": "The hold this notice announces."
+        },
+        {
+          "name": "notice_kind",
+          "type": "string",
+          "description": "Always HOLD_READY; the only notice kind in scope."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "EMAIL or SMS used on the most recent attempt, or null when no destination was available."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Address or number used on the most recent attempt, taken from the line at send time; null for a NO_DESTINATION suppression."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Outcome of the most recent attempt: QUEUED, SENT, DELIVERED, FAILED or SUPPRESSED. A failure or suppression never changes the hold."
+        },
+        {
+          "name": "attempts",
+          "type": "array",
+          "description": "Append-only send attempts, each with attempt_number, channel, destination, outcome (QUEUED/SENT/DELIVERED/FAILED/SUPPRESSED), provider_message_reference, failure_code (NO_DESTINATION, INVALID_DESTINATION, PROVIDER_REJECTED or MAILBOX_FULL) and recorded_at."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "close_hold",
+      "goal": "Records the outcome of one open hold — collected, released without a sale, or cancelled for a withdrawn line or a mis-keyed hold — applying the matching line status so StockRoom mirrors the close and the copies become allocatable for the next waiting line.",
+      "behavior": "Preconditions: the hold exists and is OPEN. close_reason_code maps to the hold and line outcome: PICKED_UP closes the hold FILLED and the line FILLED; READER_DECLINED or STOCK_POSTING_WITHDRAWN closes it RELEASED and returns the line to WAITING at its original placed_at; CUSTOMER_CANCELLED or ORDER_WITHDRAWN closes it CANCELLED and sets the line WITHDRAWN; WRONG_LINE or WRONG_VARIANT closes it CANCELLED and returns the line to WAITING. On success it sets closed_at to the current instant, stores the reason code, leaves the notice untouched and returns the hold with its close trail plus the line's resulting status; the released copies become allocatable again for the cited version. FILLED is refused unless the current clock is inside the counter's open hours on the line's pickup window dates, so a collection is never recorded before the counter opens or after the window closes. EXPIRED is refused here and only happens through expire_due_holds once expires_at has passed. Refused (409) on an already-closed hold, on a reason code that does not match a permitted close, and on PICKED_UP outside the window.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The open hold being closed, e.g. HOLD-0009.",
+          "name": "hold_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PICKED_UP, READER_DECLINED, STOCK_POSTING_WITHDRAWN, CUSTOMER_CANCELLED, ORDER_WITHDRAWN, WRONG_LINE or WRONG_VARIANT.",
+          "name": "close_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hold_reference": "HOLD-0009",
+            "line_reference": "QL-0031",
+            "status": "FILLED",
+            "close_reason_code": "PICKED_UP",
+            "closed_at": "2026-07-21T15:40:00+00:00",
+            "variant_code": "NEW",
+            "quantity": 1,
+            "stock_position_version_number": 13,
+            "line_status": "FILLED",
+            "allocatable_after_close": [
+              {
+                "variant_code": "NEW",
+                "version_number": 13,
+                "allocatable": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "HOLD_NOT_OPEN",
+              "message": "The hold is already closed as EXPIRED.",
+              "field": "hold_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_hold",
+      "goal": "Repairs an open hold issued wrongly (mistaken reader, wrong variant, quantity, pickup window or cited version) under a reason code, keeping the prior values readable so StockRoom's mirrored key still describes what the counter holds.",
+      "behavior": "Preconditions: the hold exists and is OPEN (a closed hold is refused, 409, and is never reopened — issue a fresh hold instead); reason_code is one of WRONG_LINE, WRONG_VARIANT, WRONG_QUANTITY, WRONG_VERSION or READER_REQUEST; at least one field is supplied. A new line_reference must exist, must not be terminal, must carry no other open hold, and must order the same edition as the hold unless it records alternate_edition_allowed; when the line changes, the previously held line returns to WAITING at its original placed_at and the new line becomes HELD. A new variant_code must be NEW/USED/RENTAL, must equal the line's ordered variant unless that line records variant_substitute_allowed, and must have allocatable copies; a new quantity must be at least 1 and, with the other OPEN holds on the same cited version, must not overdraw that version's available; a new version number must be a recorded CURRENT version of the held edition; a new pickup_window_end_local must be on or after the start date and no earlier than the current local date. On success it appends a correction entry with reason_code, changed_fields, prior_values and corrected_at, re-derives expires_at from the new end date at 17:00 America/New_York, and returns the hold with both line statuses. When the reader changes, the existing notice is kept and notify_reader must be run to reach the corrected destination; the hold is not reissued.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The open hold to repair, e.g. HOLD-0011.",
+          "name": "hold_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_LINE, WRONG_VARIANT, WRONG_QUANTITY, WRONG_VERSION or READER_REQUEST.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement queue line.",
+          "nullable": true,
+          "name": "line_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement held variant NEW, USED or RENTAL.",
+          "nullable": true,
+          "name": "variant_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement whole-copy quantity, at least 1.",
+          "nullable": true,
+          "name": "quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement cited version, the edition's CURRENT one.",
+          "nullable": true,
+          "name": "stock_position_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement window end as YYYY-MM-DD in America/New_York.",
+          "nullable": true,
+          "name": "pickup_window_end_local",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hold_reference": "HOLD-0011",
+            "line_reference": "QL-0033",
+            "customer_name": "Priya Raman",
+            "edition_id": "EDN-BIOL201-4E",
+            "variant_code": "NEW",
+            "quantity": 1,
+            "stock_position_version_number": 13,
+            "status": "OPEN",
+            "pickup_window_start_local": "2026-07-20",
+            "pickup_window_end_local": "2026-07-29",
+            "expires_at": "2026-07-29T21:00:00+00:00",
+            "line_status": "HELD",
+            "previous_line": {
+              "line_reference": "QL-0029",
+              "status": "WAITING"
+            },
+            "notice_reference": "NOTE-0011",
+            "corrections": [
+              {
+                "reason_code": "WRONG_LINE",
+                "changed_fields": [
+                  "line_reference"
+                ],
+                "prior_values": {
+                  "line_reference": "QL-0029"
+                },
+                "corrected_at": "2026-07-20T16:02:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "HOLD_NOT_OPEN",
+              "message": "A hold in status FILLED cannot be corrected; issue a new hold instead.",
+              "field": "hold_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_order_line",
+      "goal": "Repairs a mis-keyed queue line (wrong reader, source reference, edition, ISBN, variant, quantity, placed time or destination) under a reason code while keeping the prior values readable, and re-sorts the queue when the placed time changes.",
+      "behavior": "Preconditions: the line exists and is not terminal (FILLED, EXPIRED, WITHDRAWN and VOID are refused, 409); reason_code is one of MIS_KEYED_LINE, WRONG_CUSTOMER, WRONG_EDITION, WRONG_VARIANT, WRONG_QUANTITY, WRONG_PLACED_TIME, WRONG_DESTINATION; at least one field is supplied; a new source_reference/line_number combination must not duplicate another live line; a new variant_code must be NEW/USED/RENTAL; a new quantity must be at least 1; a new placed_at may not be later than the current clock. It appends a correction entry holding reason_code, changed_fields, prior_values and corrected_at, applies the new values, and returns the line with its recomputed queue position. A changed placed_at moves the line in the oldest-first order, including into or out of the band of lines a run would fill; a changed variant or edition re-scopes the line to that variant's or edition's queue. It never rewrites an existing hold: when the line's variant or edition no longer matches its OPEN hold, the response sets hold_mismatch true and names the hold_reference so the clerk can correct or cancel that hold. captured_amount_usd is not correctable here.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The line to repair, e.g. QL-0014.",
+          "name": "line_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MIS_KEYED_LINE, WRONG_CUSTOMER, WRONG_EDITION, WRONG_VARIANT, WRONG_QUANTITY, WRONG_PLACED_TIME or WRONG_DESTINATION.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement reader name.",
+          "nullable": true,
+          "name": "customer_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement storefront or till reference.",
+          "nullable": true,
+          "name": "source_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement storefront line number, at least 1.",
+          "nullable": true,
+          "name": "line_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement edition identity.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement printed ISBN-13.",
+          "nullable": true,
+          "name": "isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement ordered variant NEW, USED or RENTAL.",
+          "nullable": true,
+          "name": "variant_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement whole-copy quantity, at least 1.",
+          "nullable": true,
+          "name": "quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement channel EMAIL or SMS.",
+          "nullable": true,
+          "name": "contact_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement email address or phone number.",
+          "nullable": true,
+          "name": "destination",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement ISO 8601 instant, not later than the current clock.",
+          "nullable": true,
+          "name": "placed_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "line_reference": "QL-0014",
+            "status": "WAITING",
+            "edition_id": "EDN-BIOL201-4E",
+            "variant_code": "NEW",
+            "quantity": 1,
+            "placed_at": "2026-07-15T16:05:00+00:00",
+            "queue_position": 3,
+            "hold_mismatch": false,
+            "hold_reference": null,
+            "corrections": [
+              {
+                "reason_code": "WRONG_PLACED_TIME",
+                "changed_fields": [
+                  "placed_at"
+                ],
+                "prior_values": {
+                  "placed_at": "2026-07-19T16:05:00+00:00"
+                },
+                "corrected_at": "2026-07-20T14:20:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "LINE_NOT_CORRECTABLE",
+              "message": "A line in status FILLED cannot be corrected.",
+              "field": "line_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "expire_due_holds",
+      "goal": "Sweeps open holds whose pickup window has elapsed at the current clock, closing them EXPIRED with WINDOW_ELAPSED and marking their lines terminally EXPIRED so the copies return to the allocatable pool for the next waiting line.",
+      "behavior": "Selects every OPEN hold whose expires_at is at or before the current instant and has not been closed; a hold whose window still stands is never touched, with no tolerance. Each is closed EXPIRED with close_reason_code WINDOW_ELAPSED and closed_at of the current instant, and its line becomes EXPIRED, which is terminal: a reader who missed the window must place a new order. Copies on the cited version become allocatable again. Returns the count and the closed holds; when nothing is due it succeeds with expired_count 0 and an empty list, changing nothing. Optional edition_id limits the sweep to one edition. Callers should run issue_holds_from_stock afterwards to refill the freed lines.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional restriction to one edition; omitted sweeps every edition.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "expired_count": 1,
+            "expired_holds": [
+              {
+                "hold_reference": "HOLD-0012",
+                "line_reference": "QL-0035",
+                "status": "EXPIRED",
+                "close_reason_code": "WINDOW_ELAPSED",
+                "closed_at": "2026-07-28T13:05:00+00:00",
+                "pickup_window_end_local": "2026-07-27",
+                "expires_at": "2026-07-27T21:00:00+00:00",
+                "line_status": "EXPIRED"
+              }
+            ],
+            "allocatable_after_sweep": [
+              {
+                "variant_code": "NEW",
+                "version_number": 13,
+                "allocatable": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_counter_reference",
+      "goal": "The clerk's first read before any write: the closed code sets, the counter's hours and time zone, the pickup-window policy, the current instant and the editions and variants currently in the queue, so every later argument can be chosen from real values.",
+      "behavior": "Pure read with no state change. Returns the shared sellable variants NEW/USED/RENTAL; line sources WEB_ORDER and COUNTER_PREPAID; line statuses WAITING, HELD, FILLED, EXPIRED, WITHDRAWN, VOID; hold statuses OPEN, FILLED, EXPIRED, RELEASED, CANCELLED; close reason codes PICKED_UP, WINDOW_ELAPSED, CUSTOMER_CANCELLED, ORDER_WITHDRAWN, WRONG_LINE, WRONG_VARIANT, STOCK_POSTING_WITHDRAWN, READER_DECLINED; correction reason codes MIS_KEYED_LINE, WRONG_CUSTOMER, WRONG_EDITION, WRONG_VARIANT, WRONG_QUANTITY, WRONG_PLACED_TIME, DUPLICATE_LINE, WRONG_DESTINATION, WRONG_VERSION, READER_REQUEST; notice statuses QUEUED, SENT, DELIVERED, FAILED, SUPPRESSED; failure codes NO_DESTINATION, INVALID_DESTINATION, PROVIDER_REJECTED, MAILBOX_FULL; counter hours 09:00-17:00 local Monday-Friday; time zone America/New_York; the pickup-window policy (seven calendar days from the issue date, expiring at 17:00 local on the end date); the current instant in UTC and local renderings; and one row per edition present in the queue with its edition_id, isbn13, course codes, waiting and held line counts and the standing stock position version number. It never returns prices, stock figures owned by StockRoom, or refund status.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_time": {
+              "utc": "2026-07-20T14:00:00+00:00",
+              "local": "2026-07-20T10:00:00-04:00",
+              "time_zone": "America/New_York"
+            },
+            "counter_hours": {
+              "open_local": "09:00",
+              "close_local": "17:00",
+              "days": "MON-FRI"
+            },
+            "pickup_window_policy": {
+              "days": 7,
+              "expires_at_local": "17:00"
+            },
+            "term_code": "FA26",
+            "variants": [
+              "NEW",
+              "USED",
+              "RENTAL"
+            ],
+            "line_sources": [
+              "WEB_ORDER",
+              "COUNTER_PREPAID"
+            ],
+            "line_statuses": [
+              "WAITING",
+              "HELD",
+              "FILLED",
+              "EXPIRED",
+              "WITHDRAWN",
+              "VOID"
+            ],
+            "hold_statuses": [
+              "OPEN",
+              "FILLED",
+              "EXPIRED",
+              "RELEASED",
+              "CANCELLED"
+            ],
+            "close_reason_codes": [
+              "PICKED_UP",
+              "WINDOW_ELAPSED",
+              "CUSTOMER_CANCELLED",
+              "ORDER_WITHDRAWN",
+              "WRONG_LINE",
+              "WRONG_VARIANT",
+              "STOCK_POSTING_WITHDRAWN",
+              "READER_DECLINED"
+            ],
+            "correction_reason_codes": [
+              "MIS_KEYED_LINE",
+              "WRONG_CUSTOMER",
+              "WRONG_EDITION",
+              "WRONG_VARIANT",
+              "WRONG_QUANTITY",
+              "WRONG_PLACED_TIME",
+              "DUPLICATE_LINE",
+              "WRONG_DESTINATION",
+              "WRONG_VERSION",
+              "READER_REQUEST"
+            ],
+            "notice_statuses": [
+              "QUEUED",
+              "SENT",
+              "DELIVERED",
+              "FAILED",
+              "SUPPRESSED"
+            ],
+            "notice_failure_codes": [
+              "NO_DESTINATION",
+              "INVALID_DESTINATION",
+              "PROVIDER_REJECTED",
+              "MAILBOX_FULL"
+            ],
+            "editions_in_queue": [
+              {
+                "edition_id": "EDN-BIOL201-4E",
+                "isbn13": "9780123456789",
+                "course_codes": [
+                  "BIOL 201"
+                ],
+                "waiting_lines": 41,
+                "held_lines": 0,
+                "current_stock_position_version": 12
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_hold",
+      "goal": "Reads one hold with the copies, cited stock position version, local pickup window and derived expiry, its notice attempts and its correction and close trail, so the clerk and the desks that mirror hold_reference see the same facts.",
+      "behavior": "Pure read. Returns hold_reference, line_reference, reader name and source reference, edition_id, isbn13, variant_code, quantity, stock_position_version_number, alternate_adoption_reference when the held edition differs from the ordered edition, issued_at, pickup_window_start_local, pickup_window_end_local, expires_at, status, closed_at, close_reason_code, the attached notice with every attempt, the append-only corrections, and the ordered line's current status. An overdue flag reports whether an OPEN hold's expires_at has passed at the current clock. Refused with 404 when the hold_reference is unknown.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Hold to read, e.g. HOLD-0009.",
+          "name": "hold_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hold_reference": "HOLD-0009",
+            "line_reference": "QL-0031",
+            "customer_name": "Marisol Quintero",
+            "source_reference": "WS-2026-0717-0142",
+            "edition_id": "EDN-BIOL201-4E",
+            "isbn13": "9780123456789",
+            "variant_code": "NEW",
+            "quantity": 1,
+            "stock_position_version_number": 13,
+            "alternate_adoption_reference": null,
+            "issued_at": "2026-07-20T14:30:00+00:00",
+            "pickup_window_start_local": "2026-07-20",
+            "pickup_window_end_local": "2026-07-27",
+            "expires_at": "2026-07-27T21:00:00+00:00",
+            "status": "OPEN",
+            "overdue": false,
+            "closed_at": null,
+            "close_reason_code": null,
+            "line_status": "HELD",
+            "notice": {
+              "notice_reference": "NOTE-0009",
+              "status": "DELIVERED",
+              "channel": "EMAIL",
+              "destination": "m.quintero@larkspur.edu",
+              "attempts": [
+                {
+                  "attempt_number": 1,
+                  "channel": "EMAIL",
+                  "destination": "m.quintero@larkspur.edu",
+                  "outcome": "DELIVERED",
+                  "provider_message_reference": "MSG-88213",
+                  "failure_code": null,
+                  "recorded_at": "2026-07-20T14:35:00+00:00"
+                }
+              ]
+            },
+            "corrections": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "HOLD_NOT_FOUND",
+              "message": "No hold with that reference.",
+              "field": "hold_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_order_line",
+      "goal": "Reads one queue line with its queue position, its current and past holds, its notice attempts and its correction trail, so the clerk can identify the same case the storefront and StockRoom cite.",
+      "behavior": "Pure read. Returns the line's carried commercial facts (source, source_reference, line_number, term, course, edition, ISBN, variant, quantity, captured_amount_usd, reader, contact, placed_at, substitution flags), its status, its queue position among WAITING lines of its edition and ordered variant (null when it is not WAITING), its current hold_reference, every hold on the line newest first with status, pickup window local dates and expires_at, each hold's notice with its attempts, and the append-only corrections. Refused with 404 when the line_reference is unknown.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Line to read, e.g. QL-0031.",
+          "name": "line_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "line_reference": "QL-0031",
+            "source": "WEB_ORDER",
+            "source_reference": "WS-2026-0717-0142",
+            "line_number": 1,
+            "term_code": "FA26",
+            "course_code": "BIOL 201",
+            "edition_id": "EDN-BIOL201-4E",
+            "isbn13": "9780123456789",
+            "variant_code": "NEW",
+            "quantity": 1,
+            "captured_amount_usd": 148.5,
+            "customer_name": "Marisol Quintero",
+            "contact_channel": "EMAIL",
+            "destination": "m.quintero@larkspur.edu",
+            "placed_at": "2026-07-17T19:24:00+00:00",
+            "variant_substitute_allowed": false,
+            "alternate_edition_allowed": false,
+            "status": "HELD",
+            "queue_position": null,
+            "hold_reference": "HOLD-0009",
+            "holds": [
+              {
+                "hold_reference": "HOLD-0009",
+                "status": "OPEN",
+                "variant_code": "NEW",
+                "quantity": 1,
+                "stock_position_version_number": 13,
+                "pickup_window_start_local": "2026-07-20",
+                "pickup_window_end_local": "2026-07-27",
+                "expires_at": "2026-07-27T21:00:00+00:00",
+                "notice": {
+                  "notice_reference": "NOTE-0009",
+                  "status": "QUEUED",
+                  "channel": "EMAIL",
+                  "attempts": [
+                    {
+                      "attempt_number": 1,
+                      "outcome": "QUEUED",
+                      "recorded_at": "2026-07-20T14:30:00+00:00"
+                    }
+                  ]
+                }
+              }
+            ],
+            "corrections": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "LINE_NOT_FOUND",
+              "message": "No queue line with that reference.",
+              "field": "line_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_holds_from_stock",
+      "goal": "Runs allocation: reserves only copies posted on the edition's CURRENT stock position version against WAITING lines oldest-first, mints one hold per line citing that version, and queues the reader's HOLD_READY notice.",
+      "behavior": "Preconditions: a CURRENT mirrored version exists for edition_id; at least one WAITING line exists for the edition. Pass 1 takes, for each variant with allocatable copies, the WAITING lines whose ordered variant matches, in ascending placed_at with ties by line_reference, issuing one hold per line up to the line's quantity until allocatable copies run out. Pass 2 then allocates any copies still allocatable to the remaining WAITING lines whose variant_substitute_allowed is true, again oldest-first, recording the variant actually held. Allocatable is the version's available minus the quantity of OPEN holds already citing that same version number, so holds citing an earlier version never subtract twice and a newly recorded version resets the counter's commitment to zero. An edition other than the one a line ordered is held only when the line's alternate_edition_allowed is true and alternate_adoption_reference (the merchandising coordinator's recorded adoption revision) is supplied; the run never decides sellability. Each hold mints hold_reference, sets the line to HELD, records pickup_window_start_local as the local date of issue, pickup_window_end_local seven calendar days later, and expires_at at 17:00 America/New_York on the end date (a 2026-07-20 issue gives 2026-07-27 local and 2026-07-27T21:00:00+00:00), and creates exactly one QUEUED HOLD_READY notice naming the held variant, or a SUPPRESSED notice with failure code NO_DESTINATION when the line has no destination. max_lines caps how many lines the run fills. There is no per-line targeting: the run always follows the oldest-first rule. Returns the run summary, the holds issued and every waiting line it skipped with a reason. Refused (409) when no CURRENT version exists for the edition or when allocatable is zero for every variant.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Edition whose posted copies to allocate, e.g. EDN-BIOL201-4E.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional restriction to NEW, USED or RENTAL.",
+          "nullable": true,
+          "name": "variant_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional cap on how many lines this run fills.",
+          "nullable": true,
+          "name": "max_lines",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CourseShelf adoption-revision reference, required only to hold copies of an edition other than the one a line ordered.",
+          "nullable": true,
+          "name": "alternate_adoption_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "edition_id": "EDN-BIOL201-4E",
+            "stock_position_version_number": 13,
+            "lines_held": 34,
+            "copies_held": 34,
+            "lines_still_waiting": 7,
+            "allocation_after_run": [
+              {
+                "variant_code": "NEW",
+                "available": 34,
+                "committed": 34,
+                "allocatable": 0
+              }
+            ],
+            "holds": [
+              {
+                "hold_reference": "HOLD-0009",
+                "line_reference": "QL-0031",
+                "customer_name": "Marisol Quintero",
+                "variant_code": "NEW",
+                "edition_id": "EDN-BIOL201-4E",
+                "quantity": 1,
+                "stock_position_version_number": 13,
+                "status": "OPEN",
+                "pickup_window_start_local": "2026-07-20",
+                "pickup_window_end_local": "2026-07-27",
+                "expires_at": "2026-07-27T21:00:00+00:00",
+                "notice_reference": "NOTE-0009",
+                "notice_status": "QUEUED"
+              }
+            ],
+            "skipped_lines": [
+              {
+                "line_reference": "QL-0040",
+                "reason": "VARIANT_EXHAUSTED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NO_ALLOCATABLE_COPIES",
+              "message": "The current stock position version has no allocatable copies for this edition.",
+              "field": "edition_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_holds",
+      "goal": "Discovers holds by edition, variant, status, queue line or pickup-window end date, so the clerk can work the shelf, find a reader's reservation and review the day's closes.",
+      "behavior": "Pure read returning holds newest first, each with hold_reference, line_reference, customer_name, edition_id, variant_code, quantity, stock_position_version_number, pickup window start and end local dates, expires_at, status and close_reason_code. Optional filters: edition_id, variant_code, status (OPEN, FILLED, EXPIRED, RELEASED, CANCELLED), line_reference and pickup_window_end_local (exact America/New_York date). Pagination uses limit (default 20, maximum 100) and offset (default 0); the response echoes limit, offset and total.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one edition; omitted returns all editions.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one held variant NEW, USED or RENTAL.",
+          "nullable": true,
+          "name": "variant_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one hold status: OPEN, FILLED, EXPIRED, RELEASED or CANCELLED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to holds on one queue line.",
+          "nullable": true,
+          "name": "line_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to a window ending on this America/New_York calendar date (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "pickup_window_end_local",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 20, maximum 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 34,
+            "limit": 20,
+            "offset": 0,
+            "holds": [
+              {
+                "hold_reference": "HOLD-0001",
+                "line_reference": "QL-0001",
+                "customer_name": "Devon Ashby",
+                "edition_id": "EDN-BIOL201-4E",
+                "variant_code": "NEW",
+                "quantity": 1,
+                "stock_position_version_number": 13,
+                "pickup_window_start_local": "2026-07-20",
+                "pickup_window_end_local": "2026-07-27",
+                "expires_at": "2026-07-27T21:00:00+00:00",
+                "status": "OPEN",
+                "close_reason_code": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_order_lines",
+      "goal": "Discovers queue lines by edition, variant, status or reader so the clerk can find the line a reader names at the counter and see the whole outstanding backlog.",
+      "behavior": "Pure read returning lines sorted by placed_at ascending then line_reference, each with line_reference, source, source_reference, customer_name, edition_id, variant_code, quantity, placed_at, status, hold_reference and queue_position. Optional filters: edition_id, variant_code, status (one of WAITING, HELD, FILLED, EXPIRED, WITHDRAWN, VOID) and customer_name (case-insensitive substring). Pagination uses limit (default 20, maximum 100) and offset (default 0); the response echoes limit, offset and total.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one edition; omitted returns all editions.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one ordered variant NEW, USED or RENTAL.",
+          "nullable": true,
+          "name": "variant_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one line status: WAITING, HELD, FILLED, EXPIRED, WITHDRAWN, VOID.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring match on the reader's name.",
+          "nullable": true,
+          "name": "customer_name",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 20, maximum 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 41,
+            "limit": 20,
+            "offset": 0,
+            "lines": [
+              {
+                "line_reference": "QL-0001",
+                "source": "WEB_ORDER",
+                "source_reference": "WS-2026-0714-0003",
+                "customer_name": "Devon Ashby",
+                "edition_id": "EDN-BIOL201-4E",
+                "variant_code": "NEW",
+                "quantity": 1,
+                "placed_at": "2026-07-14T14:12:00+00:00",
+                "status": "WAITING",
+                "hold_reference": null,
+                "queue_position": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_stock_position_versions",
+      "goal": "Shows which mirrored stock position version is CURRENT for an edition and which are superseded, so a hold cites the right number and a stale version is never used as evidence.",
+      "behavior": "Pure read. Returns every mirrored version, newest first, filtered by the optional edition_id, each with its standing, issued_at, mirrored_at and per-variant lines. Pagination uses limit (default 20, maximum 100) and offset (default 0); the response echoes limit, offset and total.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one edition; omitted returns versions across all editions.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 20, maximum 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 20,
+            "offset": 0,
+            "versions": [
+              {
+                "version_number": 13,
+                "edition_id": "EDN-BIOL201-4E",
+                "isbn13": "9780123456789",
+                "issued_at": "2026-07-20T13:40:00+00:00",
+                "standing": "CURRENT",
+                "mirrored_at": "2026-07-20T14:02:00+00:00",
+                "lines": [
+                  {
+                    "variant_code": "NEW",
+                    "on_hand": 34,
+                    "reserved": 0,
+                    "available": 34
+                  }
+                ]
+              },
+              {
+                "version_number": 12,
+                "edition_id": "EDN-BIOL201-4E",
+                "isbn13": "9780123456789",
+                "issued_at": "2026-07-20T09:10:00+00:00",
+                "standing": "SUPERSEDED",
+                "mirrored_at": "2026-07-20T09:30:00+00:00",
+                "lines": [
+                  {
+                    "variant_code": "NEW",
+                    "on_hand": 0,
+                    "reserved": 0,
+                    "available": 0
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "notify_reader",
+      "goal": "Issues or resends the HOLD_READY notice for a hold, stating the held variant (and edition, when substituted) and the pickup window as a local date, so the reader knows a copy is waiting on the shelf.",
+      "behavior": "Preconditions: the hold exists and is OPEN (a closed hold is refused, 409). When the hold has no notice, one is created with notice_kind HOLD_READY; otherwise the existing notice gains another attempt. The attempt uses the line's current destination and contact channel, or the channel and destination supplied here to override them for this attempt, and its body states the held variant, the edition when it differs from the ordered edition, and the window end local date. With no destination the attempt is recorded SUPPRESSED with failure code NO_DESTINATION and the hold is unchanged; an attempt is never silently dropped. Returns the notice with its status and all attempts, newest last. Refused when the line is terminal, when the hold is closed, or when a supplied contact_channel is not EMAIL or SMS.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The open hold whose reader should be notified, e.g. HOLD-0009.",
+          "name": "hold_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional EMAIL or SMS overriding the line's channel for this attempt.",
+          "nullable": true,
+          "name": "contact_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional email address or phone number overriding the line's for this attempt.",
+          "nullable": true,
+          "name": "destination",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NOTE-0009",
+            "hold_reference": "HOLD-0009",
+            "notice_kind": "HOLD_READY",
+            "status": "QUEUED",
+            "channel": "EMAIL",
+            "destination": "m.quintero@larkspur.edu",
+            "message_summary": "HOLD_READY NEW copy of EDN-BIOL201-4E held; pick up through 2026-07-27",
+            "attempts": [
+              {
+                "attempt_number": 1,
+                "channel": "EMAIL",
+                "destination": "m.quintero@larkspur.edu",
+                "outcome": "QUEUED",
+                "provider_message_reference": null,
+                "failure_code": null,
+                "recorded_at": "2026-07-20T14:31:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "HOLD_NOT_OPEN",
+              "message": "The hold is closed, so no notice can be issued.",
+              "field": "hold_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_counter_board",
+      "goal": "The clerk's working read for one edition: the waiting queue in order, every open hold with its local pickup window and derived expiry, closed holds for the day, and for each variant the current version's available figure beside how much the counter has already committed, so the clerk knows how many lines a run can fill.",
+      "behavior": "Pure read and never changes state. For the given edition it returns the CURRENT stock position version (or null) with per-variant available figures; the WAITING queue in oldest-first order with queue_position, line_reference, reader, source, variant, quantity, placed_at, local placed date and age in hours; for each variant an allocation block giving version available, committed (the summed quantity of OPEN holds citing that same version number), allocatable (available minus committed) and the number of waiting lines that could be filled; every OPEN hold with hold_reference, line_reference, reader, variant held, quantity, cited version number, pickup window start and end local dates, expires_at UTC, overdue flag (expires_at already passed at the current clock) and notice status; and the holds closed since local midnight with their close reason codes. Local dates are rendered in America/New_York beside their UTC instants.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Edition whose board to read, e.g. EDN-BIOL201-4E.",
+          "name": "edition_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "edition_id": "EDN-BIOL201-4E",
+            "isbn13": "9780123456789",
+            "current_time": {
+              "utc": "2026-07-20T14:00:00+00:00",
+              "local": "2026-07-20T10:00:00-04:00"
+            },
+            "current_version": {
+              "version_number": 13,
+              "issued_at": "2026-07-20T13:40:00+00:00"
+            },
+            "allocation": [
+              {
+                "variant_code": "NEW",
+                "available": 34,
+                "committed": 0,
+                "allocatable": 34,
+                "waiting_lines": 41
+              },
+              {
+                "variant_code": "USED",
+                "available": 6,
+                "committed": 0,
+                "allocatable": 6,
+                "waiting_lines": 0
+              }
+            ],
+            "waiting_queue": [
+              {
+                "queue_position": 1,
+                "line_reference": "QL-0001",
+                "customer_name": "Devon Ashby",
+                "source": "WEB_ORDER",
+                "variant_code": "NEW",
+                "quantity": 1,
+                "placed_at": "2026-07-14T14:12:00+00:00",
+                "placed_local_date": "2026-07-14",
+                "age_hours": 143
+              }
+            ],
+            "open_holds": [],
+            "closed_holds_today": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_notice_receipt",
+      "goal": "Records what the messaging provider reported for one notice attempt (sent, delivered, failed or suppressed with a failure code), so the counter knows whether the reader actually received the hold notice.",
+      "behavior": "Preconditions: the notice exists and the hold is not in a state that forbids notice bookkeeping; attempt_number names an existing attempt, or is omitted to target the latest attempt; outcome is SENT, DELIVERED, FAILED or SUPPRESSED; failure_code is required for FAILED and SUPPRESSED and must be NO_DESTINATION, INVALID_DESTINATION, PROVIDER_REJECTED or MAILBOX_FULL, and must be omitted for SENT and DELIVERED. On success the attempt's outcome, provider_message_reference and failure_code are set, the notice status becomes the attempt's outcome, and the hold status is unchanged because a failure never closes a hold. Re-recording an attempt that already has a terminal outcome is a correction: the prior outcome is kept in that attempt's corrections array and the newest value stands. Returns the notice with all attempts. Refused (404) when the notice or attempt number is unknown, and (422) when a failure code is missing or supplied for a non-failure outcome.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The notice to record against, e.g. NOTE-0009.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provider result SENT, DELIVERED, FAILED or SUPPRESSED.",
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Which attempt to record; omit for the latest attempt.",
+          "nullable": true,
+          "name": "attempt_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "NO_DESTINATION, INVALID_DESTINATION, PROVIDER_REJECTED or MAILBOX_FULL; required for FAILED and SUPPRESSED.",
+          "nullable": true,
+          "name": "failure_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The provider's message identifier, if one was returned.",
+          "nullable": true,
+          "name": "provider_message_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NOTE-0009",
+            "hold_reference": "HOLD-0009",
+            "status": "DELIVERED",
+            "channel": "EMAIL",
+            "destination": "m.quintero@larkspur.edu",
+            "attempts": [
+              {
+                "attempt_number": 1,
+                "channel": "EMAIL",
+                "destination": "m.quintero@larkspur.edu",
+                "outcome": "DELIVERED",
+                "provider_message_reference": "MSG-88213",
+                "failure_code": null,
+                "recorded_at": "2026-07-20T14:35:00+00:00",
+                "corrections": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "FAILURE_CODE_REQUIRED",
+              "message": "A failure_code is required when outcome is FAILED.",
+              "field": "failure_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_order_line",
+      "goal": "Mirrors one outstanding order line into the single first-come queue, either a paid online order handed over by WebStore with the storefront's order reference and captured amount or a prepaid request taken at the till, so the reader can later be held a copy.",
+      "behavior": "Preconditions: source is WEB_ORDER or COUNTER_PREPAID; source_reference, customer_name, edition_id, isbn13 and term_code are non-blank; variant_code is NEW, USED or RENTAL; quantity is at least 1; captured_amount_usd is at least 0 and is stored verbatim; placed_at is not later than the current clock; no line that is still live (WAITING, HELD, FILLED or EXPIRED) already uses the same source, source_reference and line_number. On success it mints line_reference, stores status WAITING, leaves hold_reference null and returns the line with its queue position among WAITING lines of its edition and ordered variant (ties broken by line_reference). variant_substitute_allowed and alternate_edition_allowed record what the handed-over order permits and default to false; they are the only ground for holding a different variant or edition. A missing destination or contact channel is accepted and does not block a later hold.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "WEB_ORDER or COUNTER_PREPAID.",
+          "name": "source",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Storefront order reference, or the till's prepaid-request reference.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Line number within the order; use 1 for COUNTER_PREPAID.",
+          "name": "line_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term sold against, e.g. FA26.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Course the reader is buying for, e.g. BIOL 201.",
+          "name": "course_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CourseShelf edition identity carried with the order.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Printed 13-digit ISBN carried with the order.",
+          "name": "isbn13",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Ordered variant NEW, USED or RENTAL.",
+          "name": "variant_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole copies ordered, at least 1.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD amount captured upstream, stored verbatim.",
+          "name": "captured_amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reader the line belongs to.",
+          "name": "customer_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant the order was placed or the request taken.",
+          "name": "placed_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "EMAIL or SMS for the hold notice; omit or null when absent.",
+          "nullable": true,
+          "name": "contact_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Email address or phone number; omit or null when absent.",
+          "nullable": true,
+          "name": "destination",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True when the order accepts another sellable variant.",
+          "nullable": true,
+          "name": "variant_substitute_allowed",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True when the order accepts an approved alternate edition.",
+          "nullable": true,
+          "name": "alternate_edition_allowed",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "line_reference": "QL-0031",
+            "source": "WEB_ORDER",
+            "source_reference": "WS-2026-0717-0142",
+            "line_number": 1,
+            "term_code": "FA26",
+            "course_code": "BIOL 201",
+            "edition_id": "EDN-BIOL201-4E",
+            "isbn13": "9780123456789",
+            "variant_code": "NEW",
+            "quantity": 1,
+            "captured_amount_usd": 148.5,
+            "customer_name": "Marisol Quintero",
+            "contact_channel": "EMAIL",
+            "destination": "m.quintero@larkspur.edu",
+            "placed_at": "2026-07-17T19:24:00+00:00",
+            "variant_substitute_allowed": false,
+            "alternate_edition_allowed": false,
+            "status": "WAITING",
+            "hold_reference": null,
+            "queue_position": 9,
+            "recorded_at": "2026-07-20T14:05:00+00:00",
+            "corrections": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_LINE",
+              "message": "A live line already exists for this source reference and line number.",
+              "field": "source_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_stock_position_version",
+      "goal": "Mirrors one numbered StockRoom stock position version so that posted copies become reservable; the version number it records is the evidence every hold cites and the only source of the counter's available figures.",
+      "behavior": "Preconditions: version_number is greater than every version already recorded for edition_id (the first version for an edition is accepted at any positive number); issued_at is not later than the current clock; every line has a variant_code in NEW/USED/RENTAL with whole-copy on_hand, reserved and available of at least 0 and available + reserved <= on_hand, no variant repeated. On success it stores the mirror as CURRENT, flips the edition's previously CURRENT mirror to SUPERSEDED, and returns the stored record. It changes no queue line or hold: copies become usable only when issue_holds_from_stock is run afterwards. Refused when the version number does not advance for the edition (409), when a line is arithmetically impossible or a variant is unknown, when issued_at is in the future, or when the edition_id/isbn13 is blank. The counter never edits a mirrored figure; a newer version must be recorded instead.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "StockRoom's sequence number for this edition.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Edition identity as published by StockRoom, e.g. EDN-BIOL201-4E.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Printed 13-digit ISBN of the counted edition.",
+          "name": "isbn13",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant StockRoom issued the version, not later than now.",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One object per variant with variant_code, on_hand, reserved and available.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "lines",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_number": 13,
+            "edition_id": "EDN-BIOL201-4E",
+            "isbn13": "9780123456789",
+            "issued_at": "2026-07-20T13:40:00+00:00",
+            "standing": "CURRENT",
+            "lines": [
+              {
+                "variant_code": "NEW",
+                "on_hand": 34,
+                "reserved": 0,
+                "available": 34
+              },
+              {
+                "variant_code": "USED",
+                "on_hand": 6,
+                "reserved": 0,
+                "available": 6
+              }
+            ],
+            "mirrored_at": "2026-07-20T14:02:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "VERSION_NOT_ADVANCING",
+              "message": "Version 12 is not newer than the latest recorded version 12 for this edition.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_order_line",
+      "goal": "Ends a queue line a reader no longer needs (customer cancellation, order withdrawal, duplicate or mis-keyed line) and closes any open hold on it as CANCELLED so the reserved copies return to the allocatable pool for the next waiting line.",
+      "behavior": "Preconditions: the line exists and is WAITING or HELD; reason_code is CUSTOMER_CANCELLED or ORDER_WITHDRAWN (line becomes WITHDRAWN) or DUPLICATE_LINE or MIS_KEYED (line becomes VOID). On success it sets the line's terminal status, closes its OPEN hold as CANCELLED with the same reason code and a closed_at of the current instant, keeps the hold readable, and returns the line with the closed hold_reference. The copies the hold reserved become allocatable to other WAITING lines on the line's edition and cited version, so the clerk can immediately run issue_holds_from_stock to fill the next line. Refused when the line is already FILLED, EXPIRED, WITHDRAWN or VOID (409).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The queue line to end, e.g. QL-0007.",
+          "name": "line_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CUSTOMER_CANCELLED, ORDER_WITHDRAWN, DUPLICATE_LINE or MIS_KEYED.",
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "line_reference": "QL-0007",
+            "status": "WITHDRAWN",
+            "hold_reference": "HOLD-0004",
+            "closed_hold": {
+              "hold_reference": "HOLD-0004",
+              "status": "CANCELLED",
+              "close_reason_code": "CUSTOMER_CANCELLED",
+              "closed_at": "2026-07-20T15:10:00+00:00",
+              "stock_position_version_number": 13,
+              "variant_code": "NEW",
+              "quantity": 1
+            },
+            "allocatable_after_close": [
+              {
+                "variant_code": "NEW",
+                "version_number": 13,
+                "allocatable": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "LINE_TERMINAL",
+              "message": "A line in status FILLED cannot be withdrawn.",
+              "field": "line_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

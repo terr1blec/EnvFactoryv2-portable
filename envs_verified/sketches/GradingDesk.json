@@ -1,0 +1,2174 @@
+{
+  "name": "GradingDesk",
+  "description": "The assigned tutor's assessment console at Northbridge Evening School: it mirrors roster, published assignment, extension and submission facts, then records numbered rubric-marked PASS/FAIL/INCOMPLETE decisions for adult learners in his evening sections and reopens, supersedes or withdraws them when replacement or corrected work arrives.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "TutorProfile",
+      "role": "The signed-in assessor and owner of every decision; supplies the authority that recording, reopening and withdrawing are checked against.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at the opening instant as Daniel Ortiz (TUT-0042) for term SUM-2026, section DATA-110-EN-01; read by get_desk_context and never created or edited by any tool.",
+      "fields": [
+        {
+          "name": "tutor_reference",
+          "type": "string",
+          "description": "TUT-0042; stamped on every decision as recorded_by_tutor_ref and on every decision event."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Daniel Ortiz."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "SUM-2026, the summer evening term 2026-07-06 to 2026-08-28."
+        },
+        {
+          "name": "section_references",
+          "type": "array",
+          "description": "Sections this tutor is assigned to (DATA-110-EN-01); the grading queue is scoped to these."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York; used to render every local date and time."
+        }
+      ]
+    },
+    {
+      "name": "RosterFactMirror",
+      "role": "Read-only copy of one RosterDesk roster version for a learner and term; the authority that lets this tutor assess this learner in this section.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with Maya Chen (NS-2026-00417) version 1, ACTIVE, DATA-110-EN-01, tutor of record TUT-0042; appended only by record_roster_version, where the highest version_number for a learner and term becomes governing and older versions stay readable; read by get_grading_case, list_grading_queue, check_assessment_readiness and get_assessment_standing. Never edited.",
+      "fields": [
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "Roster reference such as NS-2026-00417; the key the whole case hangs from."
+        },
+        {
+          "name": "learner_display_name",
+          "type": "string",
+          "description": "Maya Chen; shown in the queue."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Roster version, 1 at opening; the highest for a learner and term is governing."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "SUM-2026."
+        },
+        {
+          "name": "section_reference",
+          "type": "string",
+          "description": "DATA-110-EN-01."
+        },
+        {
+          "name": "enrollment_status",
+          "type": "string",
+          "description": "ACTIVE, WITHDRAWN or COMPLETED; only ACTIVE lets a new decision be recorded."
+        },
+        {
+          "name": "tutor_reference",
+          "type": "string",
+          "description": "Tutor of record at this version; must equal TUT-0042 for a new decision or a reopen."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "UTC instant this version takes effect, as issued by RosterDesk."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC instant RosterDesk issued the version."
+        },
+        {
+          "name": "identity_status",
+          "type": "string",
+          "description": "ACTIVE or MERGED; MERGED means the reference was superseded and the case read flags LEARNER_REFERENCE_SUPERSEDED."
+        },
+        {
+          "name": "merged_into_learner_reference",
+          "type": "string",
+          "description": "Surviving roster reference when identity_status is MERGED, otherwise null."
+        },
+        {
+          "name": "is_governing",
+          "type": "boolean",
+          "description": "True for the highest version_number of that learner and term; exactly one per learner."
+        }
+      ]
+    },
+    {
+      "name": "AssignmentBasisMirror",
+      "role": "Read-only copy of one AssignmentBoard published version; supplies the marking basis, the rubric and the assignment due instant.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with A3 version 1 (label A3-v1), PUBLISHED, due 2026-07-25T03:59:00Z, rubric C1 Missing-value handling 5, C2 Data-type normalization 5, C3 Outlier treatment and documented decisions 5, C4 Reproducible cleaning log 5, max_points 20; appended only by record_assignment_version, where the newest version_number becomes CURRENT and older versions become SUPERSEDED_BY_VERSION; read by get_grading_case, check_assessment_readiness, record_assessment_decision and get_assessment_standing. Never edited.",
+      "fields": [
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "A3; the assignment identity shared with HandInBox and ResultBook."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1 for A3-v1; a decision cites exactly one."
+        },
+        {
+          "name": "version_label",
+          "type": "string",
+          "description": "A3-v1."
+        },
+        {
+          "name": "assignment_status",
+          "type": "string",
+          "description": "DRAFT, PUBLISHED or CLOSED; DRAFT and any non-CURRENT mirror_standing block a new decision."
+        },
+        {
+          "name": "section_reference",
+          "type": "string",
+          "description": "DATA-110-EN-01."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Cleaning a Public Dataset."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "UTC due instant 2026-07-25T03:59:00Z (2026-07-24 23:59 America/New_York); the fallback due basis when no APPROVED extension governs."
+        },
+        {
+          "name": "due_time_zone",
+          "type": "string",
+          "description": "America/New_York; all deadline rendering and comparison uses this zone."
+        },
+        {
+          "name": "submission_window_open_at",
+          "type": "string",
+          "description": "UTC instant the submission window opened."
+        },
+        {
+          "name": "submission_window_close_at",
+          "type": "string",
+          "description": "UTC instant the submission window closes."
+        },
+        {
+          "name": "max_points",
+          "type": "number",
+          "description": "20; the sum of the rubric criteria points and the denominator stored on each decision."
+        },
+        {
+          "name": "grading_scheme",
+          "type": "string",
+          "description": "PASS_FAIL or POINTS, copied from AssignmentBoard; PASS_FAIL pairs with the PASS/FAIL/INCOMPLETE outcome vocabulary."
+        },
+        {
+          "name": "rubric_criteria",
+          "type": "array",
+          "description": "Ordered lines [{criterion_ref, position, description, points}]; this exact set is the only valid mark set for a decision citing the version."
+        },
+        {
+          "name": "attachments",
+          "type": "array",
+          "description": "Published files [{file_name, content_type, byte_size, sha256}]."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC instant the version was published."
+        },
+        {
+          "name": "mirror_standing",
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED_BY_VERSION, recomputed on every ingest of the same assignment_ref."
+        }
+      ]
+    },
+    {
+      "name": "ExtensionStandingMirror",
+      "role": "Read-only copy of an ExtensionDesk decision; decides which due instant the lateness verdict uses.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with EXT-2026-0311 APPROVED to 2026-07-28T03:59:00Z for NS-2026-00417 on A3; appended only by record_extension_decision, where the newest decided_at for a learner and assignment becomes is_governing and earlier ones stop governing; read by get_grading_case, check_assessment_readiness, record_assessment_decision and get_assessment_standing. GradingDesk never approves, declines or withdraws an extension.",
+      "fields": [
+        {
+          "name": "extension_ref",
+          "type": "string",
+          "description": "EXT-2026-0311; cited on a decision as extension_ref_used when it moved the due basis."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "Roster reference the extension was granted to."
+        },
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "A3."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REQUESTED, APPROVED, DECLINED or WITHDRAWN; only APPROVED moves the due basis."
+        },
+        {
+          "name": "original_due_at",
+          "type": "string",
+          "description": "UTC due instant before the extension."
+        },
+        {
+          "name": "new_due_at",
+          "type": "string",
+          "description": "UTC extended due instant 2026-07-28T03:59:00Z (2026-07-27 23:59 local); null unless APPROVED."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "UTC instant the course administrator decided."
+        },
+        {
+          "name": "decided_by_staff_ref",
+          "type": "string",
+          "description": "Staff reference of the deciding course administrator."
+        },
+        {
+          "name": "is_governing",
+          "type": "boolean",
+          "description": "True for the newest decision of that learner and assignment; exactly one per learner/assignment pair."
+        }
+      ]
+    },
+    {
+      "name": "SubmissionReadMirror",
+      "role": "Read-only copy of one HandInBox submission version; the work a decision assesses, with its receipt instant and attachment digest.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded with S-2026-0719-v2 version 2 received 2026-07-20T21:42:00Z as the current version, and S-2026-0719-v1 version 1 as an earlier inspectable version; appended only by record_submission_version, where the highest version_number without a withdrawal becomes is_current and the earlier ones lose it; read by get_grading_case, list_grading_queue, check_assessment_readiness, record_assessment_decision and get_assessment_standing. A withdrawal mirrored from HandInBox sets withdrawn_at and clears is_current.",
+      "fields": [
+        {
+          "name": "submission_version_ref",
+          "type": "string",
+          "description": "S-2026-0719-v2; the exact version a decision cites."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "2 for the seeded current version, 1 for the earlier one."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "NS-2026-00417."
+        },
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "A3."
+        },
+        {
+          "name": "assignment_version_number",
+          "type": "integer",
+          "description": "Assignment version the learner handed in against; a mismatch with the cited basis is surfaced on the case read."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "UTC receipt instant server-stamped by HandInBox, 2026-07-20T21:42:00Z for v2; never caller-supplied at grading time."
+        },
+        {
+          "name": "received_at_local",
+          "type": "string",
+          "description": "Receipt instant rendered in America/New_York, 2026-07-20 17:42."
+        },
+        {
+          "name": "late_status_at_receipt",
+          "type": "string",
+          "description": "RECEIVED or LATE as labelled by HandInBox against the extension standing at receipt."
+        },
+        {
+          "name": "attachment",
+          "type": "object",
+          "description": "{file_name, content_type, byte_size, sha256}; the digest is GradingDesk's own evidence that the inspected file is the filed one."
+        },
+        {
+          "name": "note_to_tutor",
+          "type": "string",
+          "description": "Learner note handed in with the version, or null."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest non-withdrawn version_number of that learner and assignment."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant HandInBox withdrew the version, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "GradingCase",
+      "role": "One learner × assignment case in the tutor's section; the anchor that holds the case reference and the decision chain.",
+      "visibility": "direct",
+      "lifecycle": "case_ref is derived deterministically as CASE-<assignment_ref>-<learner_reference>, so reads can address a case before any decision exists; the stored case is created on the first record_assessment_decision and never duplicated. case_status is computed on every read: DECISION_RECORDED when the chain head is RECORDED and still stands, REOPENED when the head is REOPENED, AWAITING_ASSESSMENT when there is no decision, the head is WITHDRAWN, or a newer current submission, roster change or withdrawn assignment basis invalidates the head.",
+      "fields": [
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "CASE-A3-NS-2026-00417, derived from the assignment reference and the learner reference."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "NS-2026-00417."
+        },
+        {
+          "name": "section_reference",
+          "type": "string",
+          "description": "DATA-110-EN-01, taken from the governing roster version."
+        },
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "A3."
+        },
+        {
+          "name": "roster_version_cited",
+          "type": "integer",
+          "description": "Governing roster version number at the last decision write."
+        },
+        {
+          "name": "latest_decision_version",
+          "type": "integer",
+          "description": "Highest decision version_number in the chain, 0 before any decision."
+        },
+        {
+          "name": "standing_decision_ref",
+          "type": "string",
+          "description": "Decision ref that currently stands for the case, or null when none does; recomputed on every read."
+        },
+        {
+          "name": "case_status",
+          "type": "string",
+          "description": "AWAITING_ASSESSMENT, DECISION_RECORDED or REOPENED; recomputed from the chain and current mirrors on every read."
+        }
+      ]
+    },
+    {
+      "name": "AssessmentDecision",
+      "role": "The tutor's immutable, numbered assessment decision with rubric marks and feedback; the record ResultBook cites for the official result.",
+      "visibility": "direct",
+      "lifecycle": "Created only by record_assessment_decision (version_number increments per case, recorded_at server-stamped); becomes SUPERSEDED when a later decision cites it in supersedes_decision_ref; becomes REOPENED via reopen_assessment and is then normally superseded by a new decision; becomes WITHDRAWN via withdraw_assessment_decision and never stands again. Decisions with status SUPERSEDED, REOPENED or WITHDRAWN stay readable with their marks and chain links forever; no tool edits a stored decision except to set these status and link fields.",
+      "fields": [
+        {
+          "name": "decision_ref",
+          "type": "string",
+          "description": "DEC-2026-0007; minted per recorded version and cited by ResultBook."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Increasing per case starting at 1; the highest version of the case is the chain head."
+        },
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Owning case."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "Learner the decision was recorded for."
+        },
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "Assignment the decision was recorded for."
+        },
+        {
+          "name": "assignment_version_number",
+          "type": "integer",
+          "description": "Published assignment version used as the marking basis."
+        },
+        {
+          "name": "roster_version_number",
+          "type": "integer",
+          "description": "Roster version that authorized the assessment."
+        },
+        {
+          "name": "extension_ref_used",
+          "type": "string",
+          "description": "Governing APPROVED extension that moved the due basis, or null when the assignment due instant governed."
+        },
+        {
+          "name": "due_basis_at",
+          "type": "string",
+          "description": "UTC instant the lateness verdict was measured against: the extension new_due_at when an APPROVED extension governs, otherwise the assignment due_at."
+        },
+        {
+          "name": "submission_version_ref",
+          "type": "string",
+          "description": "The one submission version assessed."
+        },
+        {
+          "name": "submission_received_at",
+          "type": "string",
+          "description": "Receipt instant copied from the submission mirror, never caller-supplied."
+        },
+        {
+          "name": "attachment_sha256",
+          "type": "string",
+          "description": "Digest of the attachment the tutor inspected, copied from the submission mirror."
+        },
+        {
+          "name": "within_approved_window",
+          "type": "boolean",
+          "description": "True when submission_received_at is at or before due_basis_at; late work is still recordable with false."
+        },
+        {
+          "name": "outcome_code",
+          "type": "string",
+          "description": "PASS, FAIL or INCOMPLETE — the tutor's judgement, never derived from a points threshold."
+        },
+        {
+          "name": "marks",
+          "type": "array",
+          "description": "RubricMark lines [{criterion_ref, position, description, points_possible, points_awarded, comment}] exactly matching the cited version's rubric set."
+        },
+        {
+          "name": "total_points_awarded",
+          "type": "number",
+          "description": "Sum of the marks' points_awarded, computed by the desk."
+        },
+        {
+          "name": "max_points",
+          "type": "number",
+          "description": "Sum of the cited version's rubric points, stored as the denominator."
+        },
+        {
+          "name": "feedback",
+          "type": "string",
+          "description": "Tutor feedback for the learner, surfaced through ResultBook."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RECORDED, REOPENED, SUPERSEDED or WITHDRAWN."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant stamped from the desk clock; never caller-supplied."
+        },
+        {
+          "name": "recorded_by_tutor_ref",
+          "type": "string",
+          "description": "TUT-0042."
+        },
+        {
+          "name": "supersedes_decision_ref",
+          "type": "string",
+          "description": "Earlier decision this version replaces, or null for a first decision."
+        },
+        {
+          "name": "superseded_by_decision_ref",
+          "type": "string",
+          "description": "Later decision that replaced this one, or null."
+        },
+        {
+          "name": "supersede_reason_code",
+          "type": "string",
+          "description": "Set on the replacing decision by record_assessment_decision: REPLACEMENT_SUBMISSION_RECEIVED, RUBRIC_MARK_ERROR, UPSTREAM_BASIS_CORRECTED or APPEAL_REVIEW; null otherwise."
+        },
+        {
+          "name": "reopen_reason_code",
+          "type": "string",
+          "description": "Set by reopen_assessment: REPLACEMENT_SUBMISSION_RECEIVED, RUBRIC_MARK_ERROR, UPSTREAM_BASIS_CORRECTED or APPEAL_REVIEW; null otherwise."
+        },
+        {
+          "name": "withdraw_reason_code",
+          "type": "string",
+          "description": "Set by withdraw_assessment_decision: WRONG_LEARNER, WRONG_SUBMISSION_VERSION, WRONG_ASSIGNMENT_VERSION, DUPLICATE_DECISION or RECORDED_IN_ERROR; null otherwise."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Tutor's internal note on a reopen or withdraw, or null."
+        }
+      ]
+    },
+    {
+      "name": "DecisionDraft",
+      "role": "The tutor's unsent working copy for one case; keeps a mistaken mark or wrong pinned submission out of the record and never consumes a decision version.",
+      "visibility": "internal",
+      "lifecycle": "Created or replaced by save_decision_draft, deleted by discard_decision_draft or consumed and deleted by a successful record_assessment_decision; never visible to ResultBook, NoticeDesk or the learner, and not returned by any standing read.",
+      "fields": [
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Case the draft belongs to; one draft per case."
+        },
+        {
+          "name": "submission_version_ref",
+          "type": "string",
+          "description": "Submission version the tutor pinned."
+        },
+        {
+          "name": "outcome_code",
+          "type": "string",
+          "description": "PASS, FAIL or INCOMPLETE."
+        },
+        {
+          "name": "marks",
+          "type": "array",
+          "description": "RubricMark-style working lines as last saved."
+        },
+        {
+          "name": "feedback",
+          "type": "string",
+          "description": "Feedback as last saved."
+        },
+        {
+          "name": "saved_at",
+          "type": "string",
+          "description": "UTC instant the draft was last written."
+        }
+      ]
+    },
+    {
+      "name": "DecisionEvent",
+      "role": "Append-only audit trail so every ingest, decision version, reopen, withdrawal and draft discard stays traceable.",
+      "visibility": "direct",
+      "lifecycle": "Appended by record_roster_version, record_assignment_version, record_extension_decision, record_submission_version, record_assessment_decision, reopen_assessment, withdraw_assessment_decision and discard_decision_draft; read by list_decision_events; never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_ref",
+          "type": "string",
+          "description": "EVT-000123, increasing."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "MIRROR_INGESTED, DECISION_RECORDED, DECISION_REOPENED, DECISION_WITHDRAWN or DRAFT_DISCARDED."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant from the desk clock."
+        },
+        {
+          "name": "actor_tutor_ref",
+          "type": "string",
+          "description": "TUT-0042."
+        },
+        {
+          "name": "subject_ref",
+          "type": "string",
+          "description": "The decision_ref, case_ref or mirror record ref the event is about."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "Learner the event concerns, or null for an ingest not tied to one."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "Short machine-readable summary such as the version consumed or the reason code."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_assessment_readiness",
+      "goal": "Let the tutor validate a proposed submission version, outcome and mark set before writing, so a wrong version or a mis-keyed mark never consumes a decision version.",
+      "behavior": "Pure read; validates without writing. Checks: the tutor is of record at the governing roster version and enrollment is ACTIVE (else TUTOR_NOT_OF_RECORD / ENROLLMENT_NOT_ACTIVE); submission_version_ref exists for the learner and assignment and is the current version and not withdrawn (else SUBMISSION_NOT_CURRENT); the assignment version is CURRENT and PUBLISHED (else ASSIGNMENT_NOT_CITABLE); the marks carry exactly the cited version's criterion_ref set with no duplicates and each points_awarded between 0 and that criterion's points (else MARK_SET_MISMATCH / MARK_OUT_OF_RANGE); total_points_awarded, computed by the desk, equals the caller's stated total when one is supplied (else TOTAL_MISMATCH); outcome_code is PASS, FAIL or INCOMPLETE. Returns ready (boolean), the blockers list, the computed due_basis_at and within_approved_window for that submission, the computed total_points_awarded and max_points, the standing decision ref that would be superseded (or null), and the next version_number that would be consumed. Readiness is advisory only; record_assessment_decision re-checks every condition at write time.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster reference of the learner.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment reference.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Submission version the tutor intends to assess.",
+          "name": "submission_version_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS, FAIL or INCOMPLETE.",
+          "enum": [
+            "PASS",
+            "FAIL",
+            "INCOMPLETE"
+          ],
+          "name": "outcome_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Proposed marks {criterion_ref, points_awarded, comment}; the criterion set must equal the cited version's rubric and each award must lie within 0..points_possible.",
+          "items": {
+            "type": "object"
+          },
+          "name": "marks",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Total the tutor believes he awarded; compared with the sum when supplied.",
+          "nullable": true,
+          "name": "stated_total_points",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ready": false,
+            "blockers": [
+              "SUBMISSION_NOT_CURRENT"
+            ],
+            "submission_version_ref": "S-2026-0719-v1",
+            "current_submission_version_ref": "S-2026-0719-v2",
+            "due_basis_at": "2026-07-28T03:59:00Z",
+            "within_approved_window": true,
+            "computed_total_points_awarded": 17,
+            "max_points": 20,
+            "would_supersede_decision_ref": "DEC-2026-0007",
+            "next_decision_version": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_LEARNER",
+              "message": "No governing roster version for NS-2026-00999 is mirrored in this tutor's sections.",
+              "field": "learner_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_decision_draft",
+      "goal": "Throw away an unsent draft so a wrong pinned submission version or mis-keyed marks leave no trace in the record and no decision version is consumed.",
+      "behavior": "Deletes the DecisionDraft for the case. Precondition: a draft exists for that learner and assignment (else NO_DRAFT). Effect: the draft is removed, a DRAFT_DISCARDED DecisionEvent is appended for traceability, and the call returns draft_status DISCARDED with the case_ref and the discarded_at instant. No decision, mark or peer-visible state changes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster reference of the learner.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment reference.",
+          "name": "assignment_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_status": "DISCARDED",
+            "case_ref": "CASE-A3-NS-2026-00417",
+            "discarded_at": "2026-07-20T22:34:00Z",
+            "event_ref": "EVT-000011"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_DRAFT",
+              "message": "No decision draft exists for NS-2026-00417 on A3.",
+              "field": "learner_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_assessment_decision",
+      "goal": "Read one exact decision version with its rubric marks, chain links and reason codes, so a tutor or the course office can inspect a superseded or withdrawn decision.",
+      "behavior": "Pure read. Returns the decision fields (decision_ref, version_number, case_ref, learner_reference, assignment_ref, assignment_version_number, roster_version_number, extension_ref_used, due_basis_at, submission_version_ref, submission_received_at, attachment_sha256, within_approved_window, outcome_code, marks[], total_points_awarded, max_points, feedback, status, recorded_at, recorded_by_tutor_ref, supersedes_decision_ref, superseded_by_decision_ref, reopen_reason_code, withdraw_reason_code, note) plus chain_context with chain_head_decision_ref and the list of all decision_refs and statuses in the case. An unknown reference is refused with UNKNOWN_DECISION.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Decision reference to read, e.g. DEC-2026-0007.",
+          "name": "decision_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_ref": "DEC-2026-0007",
+            "version_number": 1,
+            "case_ref": "CASE-A3-NS-2026-00417",
+            "learner_reference": "NS-2026-00417",
+            "assignment_ref": "A3",
+            "assignment_version_number": 1,
+            "roster_version_number": 1,
+            "extension_ref_used": "EXT-2026-0311",
+            "due_basis_at": "2026-07-28T03:59:00Z",
+            "submission_version_ref": "S-2026-0719-v2",
+            "submission_received_at": "2026-07-20T21:42:00Z",
+            "attachment_sha256": "3b1f9a2c5d7e40b8c9a1f6d2e3b704c58a9d1e6f2b3c4d5e6f708192a3b4c5d6",
+            "within_approved_window": true,
+            "outcome_code": "PASS",
+            "marks": [
+              {
+                "criterion_ref": "C1",
+                "position": 1,
+                "description": "Missing-value handling",
+                "points_possible": 5,
+                "points_awarded": 5,
+                "comment": "Values coerced, log kept."
+              }
+            ],
+            "total_points_awarded": 17,
+            "max_points": 20,
+            "feedback": "Strong cleaning log; two outlier decisions undocumented.",
+            "status": "SUPERSEDED",
+            "recorded_at": "2026-07-20T22:40:00Z",
+            "recorded_by_tutor_ref": "TUT-0042",
+            "supersedes_decision_ref": null,
+            "superseded_by_decision_ref": "DEC-2026-0011",
+            "reopen_reason_code": null,
+            "withdraw_reason_code": null,
+            "note": null,
+            "chain_context": {
+              "chain_head_decision_ref": "DEC-2026-0011",
+              "chain": [
+                {
+                  "decision_ref": "DEC-2026-0007",
+                  "version_number": 1,
+                  "status": "SUPERSEDED"
+                },
+                {
+                  "decision_ref": "DEC-2026-0011",
+                  "version_number": 2,
+                  "status": "RECORDED"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_DECISION",
+              "message": "No decision with reference DEC-2026-9999.",
+              "field": "decision_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_assessment_standing",
+      "goal": "The handoff read ResultBook and the course office use: the decision that currently stands for a learner and assignment, or the exact reason none does, computed from current mirrors.",
+      "behavior": "Pure read; mints the case if needed. Computes standing fresh on every call from the chain and the current mirrors. A decision stands only while its status is RECORDED, it is the chain head, its submission version is still the current non-withdrawn version, its assignment version is still CURRENT and PUBLISHED, its roster citation still matches the governing roster version with enrollment ACTIVE and the same tutor of record, and no reopen or withdraw occurred. Returns stands (boolean), standing_code from STANDING, SUPERSEDED_BY_NEW_DECISION, REPLACED_BY_NEW_SUBMISSION, ASSIGNMENT_BASIS_WITHDRAWN, ROSTER_CHANGED, REOPENED or WITHDRAWN, and standing_explanation as one readable sentence. When a decision stands it also returns decision_ref, version_number, outcome_code, submission_version_ref, submission_received_at, within_approved_window, total_points_awarded, max_points, extension_ref_used, due_basis_at and recorded_at; otherwise those fields are null and chain_head_decision_ref names the latest decision for context. An unknown learner is refused with UNKNOWN_LEARNER.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster reference of the learner, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment reference, e.g. A3.",
+          "name": "assignment_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_ref": "CASE-A3-NS-2026-00417",
+            "stands": false,
+            "standing_code": "REPLACED_BY_NEW_SUBMISSION",
+            "standing_explanation": "DEC-2026-0007 cites S-2026-0719-v2 but S-2026-0719-v3 is now the current submission version.",
+            "chain_head_decision_ref": "DEC-2026-0007",
+            "decision_ref": null,
+            "version_number": null,
+            "outcome_code": null,
+            "submission_version_ref": null,
+            "submission_received_at": null,
+            "within_approved_window": null,
+            "total_points_awarded": null,
+            "max_points": null,
+            "extension_ref_used": null,
+            "due_basis_at": null,
+            "recorded_at": null,
+            "current_submission_version_ref": "S-2026-0719-v3",
+            "as_of": "2026-07-24T01:16:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_LEARNER",
+              "message": "No governing roster version for NS-2026-00999 is mirrored in this tutor's sections.",
+              "field": "learner_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_desk_context",
+      "goal": "Read the signed-in tutor, his term and sections, the current desk clock in both UTC and America/New_York, and the closed code sets, before any write or queue read.",
+      "behavior": "Pure read, no parameters. Returns the single TutorProfile (tutor_reference TUT-0042, display_name Daniel Ortiz, term_code SUM-2026, section_references [DATA-110-EN-01], time_zone America/New_York), current_time as an ISO-8601 UTC instant, current_time_local as 'YYYY-MM-DD HH:MM TZ', and the closed code catalogs the operator needs: assignment_statuses, extension_statuses, submission_statuses, outcome_codes, decision_statuses, reopen_reason_codes, withdraw_reason_codes, standing_codes. It never takes a tutor identity from the caller and never changes state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tutor": {
+              "tutor_reference": "TUT-0042",
+              "display_name": "Daniel Ortiz",
+              "term_code": "SUM-2026",
+              "section_references": [
+                "DATA-110-EN-01"
+              ],
+              "time_zone": "America/New_York"
+            },
+            "current_time": "2026-07-20T22:00:00Z",
+            "current_time_local": "2026-07-20 18:00 EDT",
+            "outcome_codes": [
+              "PASS",
+              "FAIL",
+              "INCOMPLETE"
+            ],
+            "decision_statuses": [
+              "RECORDED",
+              "REOPENED",
+              "SUPERSEDED",
+              "WITHDRAWN"
+            ],
+            "reopen_reason_codes": [
+              "REPLACEMENT_SUBMISSION_RECEIVED",
+              "RUBRIC_MARK_ERROR",
+              "UPSTREAM_BASIS_CORRECTED",
+              "APPEAL_REVIEW"
+            ],
+            "withdraw_reason_codes": [
+              "WRONG_LEARNER",
+              "WRONG_SUBMISSION_VERSION",
+              "WRONG_ASSIGNMENT_VERSION",
+              "DUPLICATE_DECISION",
+              "RECORDED_IN_ERROR"
+            ],
+            "standing_codes": [
+              "STANDING",
+              "SUPERSEDED_BY_NEW_DECISION",
+              "REPLACED_BY_NEW_SUBMISSION",
+              "ASSIGNMENT_BASIS_WITHDRAWN",
+              "ROSTER_CHANGED",
+              "REOPENED",
+              "WITHDRAWN"
+            ],
+            "assignment_statuses": [
+              "DRAFT",
+              "PUBLISHED",
+              "CLOSED"
+            ],
+            "extension_statuses": [
+              "REQUESTED",
+              "APPROVED",
+              "DECLINED",
+              "WITHDRAWN"
+            ],
+            "submission_statuses": [
+              "RECEIVED",
+              "LATE",
+              "WITHDRAWN"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INTERNAL_ERROR",
+              "message": "The desk context could not be read.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_grading_case",
+      "goal": "The one read that assembles everything the tutor must inspect before assessing: the roster authority, the published marking basis with its rubric, the governing extension, the current submission version with its attachment digest, the decision chain and any blockers.",
+      "behavior": "Pure read, no writes; addresses the case by its derived case_ref CASE-<assignment_ref>-<learner_reference>. Returns: case (case_ref, case_status, roster_version_cited, latest_decision_version, standing_decision_ref); learner (roster version number, display name, enrollment_status, section_reference, tutor_reference, identity_status, merged_into_learner_reference); assignment_basis (assignment_ref, version_number, version_label, assignment_status, mirror_standing, title, due_at, due_at_local, max_points, grading_scheme, rubric_criteria[]); extension_standing (governing extension_ref, status, original_due_at, new_due_at, decided_at, or null when none governs); due_basis (due_basis_at, due_basis_source ASSIGNMENT_DUE or APPROVED_EXTENSION, due_basis_local); current_submission (submission_version_ref, version_number, received_at, received_at_local, late_status_at_receipt, attachment{file_name, content_type, byte_size, sha256}, note_to_tutor, within_approved_window) or null; submission_history as [{submission_version_ref, version_number, received_at, withdrawn_at, is_current}]; decisions as the chain [{decision_ref, version_number, status, outcome_code, submission_version_ref, recorded_at}]; blockers as a list of codes from TUTOR_NOT_OF_RECORD, ENROLLMENT_NOT_ACTIVE, NO_CURRENT_SUBMISSION, ASSIGNMENT_NOT_CITABLE, SUBMISSION_ASSIGNMENT_VERSION_MISMATCH, LEARNER_REFERENCE_SUPERSEDED; and can_record_new_decision (true only when blockers is empty). A learner with no governing roster version in the tutor's sections is refused with UNKNOWN_LEARNER.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster reference of the learner, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment reference, e.g. A3.",
+          "name": "assignment_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_ref": "CASE-A3-NS-2026-00417",
+              "case_status": "AWAITING_ASSESSMENT",
+              "roster_version_cited": 1,
+              "latest_decision_version": 0,
+              "standing_decision_ref": null
+            },
+            "learner": {
+              "learner_reference": "NS-2026-00417",
+              "learner_display_name": "Maya Chen",
+              "roster_version_number": 1,
+              "enrollment_status": "ACTIVE",
+              "section_reference": "DATA-110-EN-01",
+              "tutor_reference": "TUT-0042",
+              "identity_status": "ACTIVE",
+              "merged_into_learner_reference": null
+            },
+            "assignment_basis": {
+              "assignment_ref": "A3",
+              "version_number": 1,
+              "version_label": "A3-v1",
+              "assignment_status": "PUBLISHED",
+              "mirror_standing": "CURRENT",
+              "title": "Cleaning a Public Dataset",
+              "due_at": "2026-07-25T03:59:00Z",
+              "due_at_local": "2026-07-24 23:59",
+              "max_points": 20,
+              "grading_scheme": "PASS_FAIL",
+              "rubric_criteria": [
+                {
+                  "criterion_ref": "C1",
+                  "position": 1,
+                  "description": "Missing-value handling",
+                  "points": 5
+                }
+              ]
+            },
+            "extension_standing": {
+              "extension_ref": "EXT-2026-0311",
+              "status": "APPROVED",
+              "original_due_at": "2026-07-25T03:59:00Z",
+              "new_due_at": "2026-07-28T03:59:00Z",
+              "decided_at": "2026-07-17T18:20:00Z"
+            },
+            "due_basis": {
+              "due_basis_at": "2026-07-28T03:59:00Z",
+              "due_basis_source": "APPROVED_EXTENSION",
+              "due_basis_local": "2026-07-27 23:59"
+            },
+            "current_submission": {
+              "submission_version_ref": "S-2026-0719-v2",
+              "version_number": 2,
+              "received_at": "2026-07-20T21:42:00Z",
+              "received_at_local": "2026-07-20 17:42",
+              "late_status_at_receipt": "RECEIVED",
+              "attachment": {
+                "file_name": "maya_chen_a3_v2.xlsx",
+                "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "byte_size": 184320,
+                "sha256": "3b1f9a2c5d7e40b8c9a1f6d2e3b704c58a9d1e6f2b3c4d5e6f708192a3b4c5d6"
+              },
+              "note_to_tutor": null,
+              "within_approved_window": true
+            },
+            "submission_history": [
+              {
+                "submission_version_ref": "S-2026-0719-v1",
+                "version_number": 1,
+                "received_at": "2026-07-19T20:10:00Z",
+                "withdrawn_at": null,
+                "is_current": false
+              }
+            ],
+            "decisions": [],
+            "blockers": [],
+            "can_record_new_decision": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_LEARNER",
+              "message": "No governing roster version for NS-2026-00999 is mirrored in this tutor's sections.",
+              "field": "learner_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_assessment_decisions",
+      "goal": "List decisions across the tutor's cases — including superseded and withdrawn ones — so an operator can find a decision reference without already knowing it.",
+      "behavior": "Pure read over decisions in the tutor's sections, newest first by recorded_at then decision_ref. Filters: learner_reference, assignment_ref, status (RECORDED, REOPENED, SUPERSEDED, WITHDRAWN), submission_version_ref; all optional. Each row returns decision_ref, version_number, case_ref, learner_reference, assignment_ref, assignment_version_number, submission_version_ref, outcome_code, total_points_awarded, max_points, within_approved_window, status, recorded_at, supersedes_decision_ref, superseded_by_decision_ref. Paginated with page (1-based, default 1) and per_page (default 25, max 100). Empty result returns an empty rows list, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one learner; omit for all learners in this tutor's sections.",
+          "nullable": true,
+          "name": "learner_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one assignment; omit for all.",
+          "nullable": true,
+          "name": "assignment_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RECORDED, REOPENED, SUPERSEDED or WITHDRAWN; omit for all statuses.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to decisions citing one submission version.",
+          "nullable": true,
+          "name": "submission_version_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1 to 100, default 25.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "per_page": 25,
+            "total": 1,
+            "rows": [
+              {
+                "decision_ref": "DEC-2026-0007",
+                "version_number": 1,
+                "case_ref": "CASE-A3-NS-2026-00417",
+                "learner_reference": "NS-2026-00417",
+                "assignment_ref": "A3",
+                "assignment_version_number": 1,
+                "submission_version_ref": "S-2026-0719-v2",
+                "outcome_code": "PASS",
+                "total_points_awarded": 17,
+                "max_points": 20,
+                "within_approved_window": true,
+                "status": "SUPERSEDED",
+                "recorded_at": "2026-07-20T22:40:00Z",
+                "supersedes_decision_ref": null,
+                "superseded_by_decision_ref": "DEC-2026-0011"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PARAMETER",
+              "message": "per_page must be between 1 and 100.",
+              "field": "per_page"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_decision_events",
+      "goal": "Read the append-only audit trail so a superseded mark, a discarded draft, a withdrawn decision or a corrected mirror receipt stays traceable.",
+      "behavior": "Pure read over DecisionEvents, newest first. Filters: learner_reference, case_ref, subject_ref, event_type (MIRROR_INGESTED, DECISION_RECORDED, DECISION_REOPENED, DECISION_WITHDRAWN, DRAFT_DISCARDED); all optional. Each row returns event_ref, event_type, occurred_at, actor_tutor_ref, subject_ref, learner_reference, detail. Paginated with page (1-based, default 1) and per_page (default 25, max 100). Events are never edited or deleted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to events for one learner; omit for all.",
+          "nullable": true,
+          "name": "learner_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to events for one case, e.g. CASE-A3-NS-2026-00417.",
+          "nullable": true,
+          "name": "case_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to events about one decision, case or mirror record reference.",
+          "nullable": true,
+          "name": "subject_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "MIRROR_INGESTED, DECISION_RECORDED, DECISION_REOPENED, DECISION_WITHDRAWN or DRAFT_DISCARDED; omit for all.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1 to 100, default 25.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "per_page": 25,
+            "total": 1,
+            "rows": [
+              {
+                "event_ref": "EVT-000012",
+                "event_type": "DECISION_REOPENED",
+                "occurred_at": "2026-07-24T01:20:00Z",
+                "actor_tutor_ref": "TUT-0042",
+                "subject_ref": "DEC-2026-0007",
+                "learner_reference": "NS-2026-00417",
+                "detail": "REPLACEMENT_SUBMISSION_RECEIVED S-2026-0719-v3"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PARAMETER",
+              "message": "event_type must be one of MIRROR_INGESTED, DECISION_RECORDED, DECISION_REOPENED, DECISION_WITHDRAWN, DRAFT_DISCARDED.",
+              "field": "event_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_grading_queue",
+      "goal": "Discover which learners in a section still need assessment and which have a standing or stale decision, so the tutor can pick the next case without knowing references in advance.",
+      "behavior": "Pure read over the tutor's own section. Rows are the learners with an ACTIVE governing roster version in section_reference whose tutor_reference is TUT-0042 and who have at least one mirrored submission version for assignment_ref (or, when assignment_ref is omitted, for any assignment mirrored to the section). Each row reports the current submission version ref or null, its receipt instant and local rendering, its late label, the computed due_basis_at and within_approved_window, and the standing decision ref, version, outcome and standing code. status filters to AWAITING_ASSESSMENT, DECISION_RECORDED, REOPENED, WITHDRAWN or STANDING; the standing decision is computed fresh from current mirrors on every call, so a replacement submission or a roster/basis change is visible immediately. Results are ordered by learner_reference then assignment_ref and paginated with page (1-based, default 1) and per_page (default 25, max 100). A section that is not the tutor's is refused with OUT_OF_SCOPE_SECTION.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Section to list, e.g. DATA-110-EN-01; must be one of this tutor's sections.",
+          "name": "section_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one assignment; omit for every assignment mirrored to the section.",
+          "nullable": true,
+          "name": "assignment_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "AWAITING_ASSESSMENT, DECISION_RECORDED, REOPENED, WITHDRAWN or STANDING; omit for all.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1 to 100, default 25.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "section_reference": "DATA-110-EN-01",
+            "page": 1,
+            "per_page": 25,
+            "total": 1,
+            "rows": [
+              {
+                "case_ref": "CASE-A3-NS-2026-00417",
+                "learner_reference": "NS-2026-00417",
+                "learner_display_name": "Maya Chen",
+                "assignment_ref": "A3",
+                "case_status": "DECISION_RECORDED",
+                "submission_version_ref": "S-2026-0719-v2",
+                "received_at": "2026-07-20T21:42:00Z",
+                "received_at_local": "2026-07-20 17:42",
+                "late_status_at_receipt": "RECEIVED",
+                "due_basis_at": "2026-07-28T03:59:00Z",
+                "within_approved_window": true,
+                "standing_decision_ref": "DEC-2026-0007",
+                "standing_decision_version": 1,
+                "outcome_code": "PASS",
+                "standing_code": "STANDING"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OUT_OF_SCOPE_SECTION",
+              "message": "Section DATA-110-EN-02 is not assigned to this tutor.",
+              "field": "section_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_assessment_decision",
+      "goal": "Record the tutor's numbered assessment decision with rubric marks, outcome and feedback against the current submission version and the published marking basis; this is the record ResultBook cites.",
+      "behavior": "Preconditions, all re-checked at write time: a governing roster version for the learner in the tutor's sections with tutor_reference TUT-0042 (else TUTOR_NOT_OF_RECORD), enrollment_status ACTIVE (else ENROLLMENT_NOT_ACTIVE) and identity_status ACTIVE (else LEARNER_REFERENCE_SUPERSEDED — withdraw and re-record against the survivor); the assignment version is CURRENT and PUBLISHED (else ASSIGNMENT_NOT_CITABLE); submission_version_ref is the current, non-withdrawn version for that learner and assignment and its assignment_version_number matches the cited basis (else SUBMISSION_NOT_CURRENT); marks carry exactly the cited rubric's criterion set with each points_awarded between 0 and that criterion's points (else MARK_SET_MISMATCH / MARK_OUT_OF_RANGE); outcome_code is PASS, FAIL or INCOMPLETE. Chain rule: when the chain head has status RECORDED or REOPENED, supersedes_decision_ref must name that head together with a reason_code from REPLACEMENT_SUBMISSION_RECEIVED, RUBRIC_MARK_ERROR, UPSTREAM_BASIS_CORRECTED or APPEAL_REVIEW (else SUPERSESSION_REQUIRED); when the head is WITHDRAWN or there is no decision yet, supersedes_decision_ref must be omitted. Effect: consumes the next version_number for the case, stamps recorded_at from the desk clock and recorded_by_tutor_ref TUT-0042, copies submission_received_at and attachment_sha256 from the submission mirror, computes due_basis_at (governing APPROVED extension new_due_at, else assignment due_at), within_approved_window, total_points_awarded and max_points, stores status RECORDED, marks the superseded head SUPERSEDED with superseded_by_decision_ref, deletes any draft for the case, appends a DECISION_RECORDED DecisionEvent and returns the full decision with its marks and chain links. Late work is recorded normally with within_approved_window false; the outcome is the tutor's judgement and is never derived from the points total.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster reference of the learner, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment reference, e.g. A3; its current published version is the marking basis.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The one current submission version being assessed, e.g. S-2026-0719-v2.",
+          "name": "submission_version_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS, FAIL or INCOMPLETE; the tutor's judgement, never derived from the total.",
+          "enum": [
+            "PASS",
+            "FAIL",
+            "INCOMPLETE"
+          ],
+          "name": "outcome_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One entry per rubric criterion: {criterion_ref, points_awarded (0..criterion points), comment}. The criterion set must equal the cited version's rubric exactly.",
+          "items": {
+            "type": "object"
+          },
+          "name": "marks",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Feedback for the learner, surfaced through ResultBook.",
+          "name": "feedback",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The chain-head decision this version replaces; required when the head is RECORDED or REOPENED and must be omitted when the head is WITHDRAWN or none exists.",
+          "nullable": true,
+          "name": "supersedes_decision_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "REPLACEMENT_SUBMISSION_RECEIVED, RUBRIC_MARK_ERROR, UPSTREAM_BASIS_CORRECTED or APPEAL_REVIEW; required with supersedes_decision_ref.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_ref": "DEC-2026-0011",
+            "version_number": 2,
+            "case_ref": "CASE-A3-NS-2026-00417",
+            "learner_reference": "NS-2026-00417",
+            "assignment_ref": "A3",
+            "assignment_version_number": 1,
+            "roster_version_number": 1,
+            "extension_ref_used": "EXT-2026-0311",
+            "due_basis_at": "2026-07-28T03:59:00Z",
+            "submission_version_ref": "S-2026-0719-v3",
+            "submission_received_at": "2026-07-24T01:15:00Z",
+            "attachment_sha256": "9f2c0d4b6e7a1c58a03f5d9e7b2140c6ff18ab3d52e0c47d91b6a8e0c3f7125d",
+            "within_approved_window": true,
+            "outcome_code": "PASS",
+            "marks": [
+              {
+                "criterion_ref": "C1",
+                "position": 1,
+                "description": "Missing-value handling",
+                "points_possible": 5,
+                "points_awarded": 5,
+                "comment": "Values coerced, log kept."
+              }
+            ],
+            "total_points_awarded": 19,
+            "max_points": 20,
+            "feedback": "Replacement work documents every outlier decision.",
+            "status": "RECORDED",
+            "recorded_at": "2026-07-24T02:05:00Z",
+            "recorded_by_tutor_ref": "TUT-0042",
+            "supersedes_decision_ref": "DEC-2026-0007",
+            "superseded_by_decision_ref": null,
+            "supersede_reason_code": "REPLACEMENT_SUBMISSION_RECEIVED",
+            "reopen_reason_code": null,
+            "withdraw_reason_code": null,
+            "note": null,
+            "superseded_decision_status": "SUPERSEDED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUBMISSION_NOT_CURRENT",
+              "message": "S-2026-0719-v2 is not the current submission version for NS-2026-00417 on A3.",
+              "field": "submission_version_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_assignment_version",
+      "goal": "Mirror one AssignmentBoard published version with its rubric and due instant, so a decision can cite the exact marking basis the learner handed in against.",
+      "behavior": "Preconditions: section_reference must be one of the tutor's sections (else OUT_OF_SCOPE_SECTION); version_number >= 1; assignment_status must be DRAFT, PUBLISHED or CLOSED; due_time_zone must be America/New_York; published_at must not be after current_time (else FUTURE_EVIDENCE); rubric_criteria must be non-empty, each with a unique criterion_ref, integer position and points > 0, and their points must sum exactly to max_points (else RUBRIC_TOTAL_MISMATCH). Effect: stores the version as a read-only mirror, stamps recorded_at, recomputes mirror_standing so only the highest version_number of that assignment_ref is CURRENT and all lower ones become SUPERSEDED_BY_VERSION, appends a MIRROR_INGESTED DecisionEvent and returns the stored record including the rubric. Identical re-send is a no-op; a contradicting payload for the same assignment_ref and version_number is refused with MIRROR_CONFLICT. A superseded or non-PUBLISHED version can never be the basis of a new decision, but decisions already recorded against it stay readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. A3.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Assignment version number, 1 or greater.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Label such as A3-v1.",
+          "name": "version_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DRAFT, PUBLISHED or CLOSED as held by AssignmentBoard.",
+          "enum": [
+            "DRAFT",
+            "PUBLISHED",
+            "CLOSED"
+          ],
+          "name": "assignment_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Section such as DATA-110-EN-01; must be one of this tutor's sections.",
+          "name": "section_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment title, e.g. Cleaning a Public Dataset.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC due instant, e.g. 2026-07-25T03:59:00Z.",
+          "name": "due_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IANA zone the due date was authored in; must be America/New_York.",
+          "name": "due_time_zone",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the submission window opens.",
+          "name": "submission_window_open_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the submission window closes.",
+          "name": "submission_window_close_at",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Total rubric points; must equal the sum of rubric_criteria points.",
+          "name": "max_points",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS_FAIL or POINTS as set by AssignmentBoard.",
+          "enum": [
+            "PASS_FAIL",
+            "POINTS"
+          ],
+          "name": "grading_scheme",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered lines {criterion_ref, position, description, points}; unique criterion_ref, integer position, points greater than zero.",
+          "items": {
+            "type": "object"
+          },
+          "name": "rubric_criteria",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Published files {file_name, content_type, byte_size, sha256}; may be empty.",
+          "items": {
+            "type": "object"
+          },
+          "name": "attachments",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the version was published; not after the desk clock.",
+          "name": "published_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "version_number": 1,
+            "version_label": "A3-v1",
+            "assignment_status": "PUBLISHED",
+            "section_reference": "DATA-110-EN-01",
+            "title": "Cleaning a Public Dataset",
+            "due_at": "2026-07-25T03:59:00Z",
+            "due_time_zone": "America/New_York",
+            "max_points": 20,
+            "grading_scheme": "PASS_FAIL",
+            "rubric_criteria": [
+              {
+                "criterion_ref": "C1",
+                "position": 1,
+                "description": "Missing-value handling",
+                "points": 5
+              }
+            ],
+            "mirror_standing": "CURRENT",
+            "published_at": "2026-07-13T15:00:00Z",
+            "recorded_at": "2026-07-20T22:06:00Z",
+            "event_ref": "EVT-000002"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RUBRIC_TOTAL_MISMATCH",
+              "message": "Rubric criteria points sum to 18 but max_points is 20.",
+              "field": "rubric_criteria"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_extension_decision",
+      "goal": "Mirror one ExtensionDesk decision so the lateness verdict and replacement eligibility use the course administrator's governing due basis; GradingDesk never decides an extension itself.",
+      "behavior": "Preconditions: assignment_ref must already be mirrored and learner_reference must already have a governing roster version in one of the tutor's sections (else UNKNOWN_SUBJECT); status must be REQUESTED, APPROVED, DECLINED or WITHDRAWN; decided_at must not be after current_time (else FUTURE_EVIDENCE); new_due_at is required and must be later than original_due_at when status is APPROVED, and must be null for every other status (else INVALID_EXTENSION_DECISION). Effect: stores the decision, stamps recorded_at, recomputes is_governing so only the newest decided_at for that learner_reference and assignment_ref is true (ties broken by extension_ref ordering so exactly one governs), appends a MIRROR_INGESTED DecisionEvent and returns the record. Identical re-send is a no-op; a contradicting payload for the same extension_ref is refused with MIRROR_CONFLICT. Any change of governing standing moves the due basis used by later decisions and by get_assessment_standing; a non-APPROVED governing extension leaves the assignment due_at as the basis.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ExtensionDesk reference, e.g. EXT-2026-0311.",
+          "name": "extension_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Roster reference the extension applies to; must already be mirrored.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment reference the extension applies to; must already be mirrored.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUESTED, APPROVED, DECLINED or WITHDRAWN; only APPROVED moves the due basis.",
+          "enum": [
+            "REQUESTED",
+            "APPROVED",
+            "DECLINED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC due instant before the extension.",
+          "name": "original_due_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the course administrator decided; not after the desk clock.",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Staff reference of the deciding course administrator.",
+          "name": "decided_by_staff_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC extended due instant, required for APPROVED and null otherwise.",
+          "nullable": true,
+          "name": "new_due_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "extension_ref": "EXT-2026-0311",
+            "learner_reference": "NS-2026-00417",
+            "assignment_ref": "A3",
+            "status": "APPROVED",
+            "original_due_at": "2026-07-25T03:59:00Z",
+            "new_due_at": "2026-07-28T03:59:00Z",
+            "decided_at": "2026-07-17T18:20:00Z",
+            "decided_by_staff_ref": "STF-0117",
+            "is_governing": true,
+            "recorded_at": "2026-07-20T22:07:00Z",
+            "event_ref": "EVT-000003"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_EXTENSION_DECISION",
+              "message": "new_due_at must be supplied for an APPROVED extension and must be later than original_due_at.",
+              "field": "new_due_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_roster_version",
+      "goal": "Mirror one RosterDesk roster version so the tutor can be confirmed as assessor for a learner in his section; the mirrored version is the authority for every later decision.",
+      "behavior": "Preconditions: section_reference must be one of the signed-in tutor's sections (else OUT_OF_SCOPE_SECTION); version_number >= 1; effective_from and issued_at must not be after current_time (else FUTURE_EVIDENCE). Effect: stores the version as a read-only mirror, stamps recorded_at, recomputes is_governing so only the highest version_number for that learner_reference and term_code is true, appends a MIRROR_INGESTED DecisionEvent, and returns the stored record. Re-sending an identical payload for the same learner_reference and version_number is a no-op that returns the stored record. A payload that contradicts an already stored version of the same key (different enrollment_status, tutor_reference, section_reference, effective_from, issued_at, identity_status or merged_into_learner_reference) is refused with MIRROR_CONFLICT — corrections must arrive as RosterDesk's own new version_number. An older version may be ingested for history but never becomes governing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RosterDesk learner reference, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Learner display name as issued by RosterDesk.",
+          "name": "learner_display_name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Roster version number, 1 or greater.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term code such as SUM-2026.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Section such as DATA-110-EN-01; must be one of this tutor's sections.",
+          "name": "section_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, WITHDRAWN or COMPLETED; only ACTIVE permits a new decision.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN",
+            "COMPLETED"
+          ],
+          "name": "enrollment_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tutor of record at this version; TUT-0042 authorizes this tutor.",
+          "name": "tutor_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the version takes effect, e.g. 2026-07-06T04:00:00Z.",
+          "name": "effective_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant RosterDesk issued the version; not after the desk clock.",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, or MERGED when the reference was superseded.",
+          "enum": [
+            "ACTIVE",
+            "MERGED"
+          ],
+          "name": "identity_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Surviving reference when MERGED, otherwise null.",
+          "nullable": true,
+          "name": "merged_into_learner_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "learner_reference": "NS-2026-00417",
+            "learner_display_name": "Maya Chen",
+            "version_number": 1,
+            "term_code": "SUM-2026",
+            "section_reference": "DATA-110-EN-01",
+            "enrollment_status": "ACTIVE",
+            "tutor_reference": "TUT-0042",
+            "effective_from": "2026-07-06T04:00:00Z",
+            "issued_at": "2026-07-06T13:10:00Z",
+            "identity_status": "ACTIVE",
+            "merged_into_learner_reference": null,
+            "is_governing": true,
+            "recorded_at": "2026-07-20T22:05:00Z",
+            "event_ref": "EVT-000001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MIRROR_CONFLICT",
+              "message": "Roster version 1 for NS-2026-00417 is already mirrored with different content.",
+              "field": "tutor_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_submission_version",
+      "goal": "Mirror one HandInBox submission version, including a replacement version, so the tutor assesses the learner's actual current work and the earlier versions stay inspectable.",
+      "behavior": "Preconditions: assignment_ref and learner_reference must already be mirrored (else UNKNOWN_SUBJECT); version_number >= 1; received_at must not be after current_time (else FUTURE_EVIDENCE); attachment requires file_name and a 64-character lowercase hex sha256; late_status_at_receipt must be RECEIVED or LATE; a non-null withdrawn_at must not be after current_time. Effect: stores the version, stamps recorded_at, recomputes is_current so only the highest version_number without a withdrawal is current for that learner_reference and assignment_ref, appends a MIRROR_INGESTED DecisionEvent and returns the record. A withdrawal mirrored for the current version clears is_current and promotes nothing; it leaves the case without a current submission. Identical re-send is a no-op; a contradicting payload for the same submission_version_ref (different received_at, sha256, byte_size or version_number) is refused with MIRROR_CONFLICT. Ingesting a newer current version does not edit any decision: it makes the case's standing decision stop standing with REPLACED_BY_NEW_SUBMISSION and returns the case to AWAITING_ASSESSMENT.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "HandInBox submission version reference, e.g. S-2026-0719-v3.",
+          "name": "submission_version_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Submission version number, 1 or greater.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Roster reference of the submitting learner; must already be mirrored.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment the work was handed in against; must already be mirrored.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Assignment version the learner handed in against.",
+          "name": "assignment_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC receipt instant server-stamped by HandInBox; not after the desk clock.",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receipt instant as HandInBox renders it in America/New_York.",
+          "name": "received_at_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RECEIVED or LATE as labelled by HandInBox at receipt.",
+          "enum": [
+            "RECEIVED",
+            "LATE"
+          ],
+          "name": "late_status_at_receipt",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "{file_name, content_type, byte_size, sha256}; sha256 is 64 lowercase hex characters.",
+          "name": "attachment",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Learner note handed in with the version, or null.",
+          "nullable": true,
+          "name": "note_to_tutor",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC instant HandInBox withdrew this version, or null when it stands. Withdrawing the highest version promotes nothing, leaving the case without a current submission.",
+          "nullable": true,
+          "name": "withdrawn_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_version_ref": "S-2026-0719-v3",
+            "version_number": 3,
+            "learner_reference": "NS-2026-00417",
+            "assignment_ref": "A3",
+            "assignment_version_number": 1,
+            "received_at": "2026-07-24T01:15:00Z",
+            "received_at_local": "2026-07-23 21:15",
+            "late_status_at_receipt": "RECEIVED",
+            "attachment": {
+              "file_name": "maya_chen_a3_v3.xlsx",
+              "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              "byte_size": 190112,
+              "sha256": "9f2c0d4b6e7a1c58a03f5d9e7b2140c6ff18ab3d52e0c47d91b6a8e0c3f7125d"
+            },
+            "note_to_tutor": null,
+            "is_current": true,
+            "withdrawn_at": null,
+            "recorded_at": "2026-07-24T01:16:00Z",
+            "event_ref": "EVT-000010",
+            "case_status": "AWAITING_ASSESSMENT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MIRROR_CONFLICT",
+              "message": "S-2026-0719-v2 is already mirrored with a different received_at or attachment digest.",
+              "field": "received_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reopen_assessment",
+      "goal": "Stop a recorded decision from standing when replacement work has arrived or the basis was corrected, so the case returns to assessment and the earlier version stays intact for inspection.",
+      "behavior": "Preconditions: decision_ref exists (else UNKNOWN_DECISION) and belongs to a case in the tutor's sections (else OUT_OF_SCOPE_CASE); its status is RECORDED and it is the chain head — not superseded or withdrawn (else DECISION_NOT_REOPENABLE); reason_code is REPLACEMENT_SUBMISSION_RECEIVED, RUBRIC_MARK_ERROR, UPSTREAM_BASIS_CORRECTED or APPEAL_REVIEW. replacement_submission_version_ref is optional and, when supplied, must be a mirrored version of that learner and assignment that is currently current (else SUBMISSION_NOT_CURRENT) so the tutor is reopening against the work he will re-mark. Effect: the decision keeps its marks and links but its status becomes REOPENED with reopen_reason_code and note stored; the case's standing_decision_ref is cleared and case_status becomes REOPENED; get_assessment_standing reports stands=false with code REOPENED for it; a DECISION_REOPENED DecisionEvent is appended. The record is never edited and ResultBook must treat the reopened decision as no longer standing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The recorded decision to reopen, e.g. DEC-2026-0007.",
+          "name": "decision_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REPLACEMENT_SUBMISSION_RECEIVED, RUBRIC_MARK_ERROR, UPSTREAM_BASIS_CORRECTED or APPEAL_REVIEW.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The current replacement submission version the tutor will re-mark; omit when the basis, not the work, changed.",
+          "nullable": true,
+          "name": "replacement_submission_version_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Tutor's note explaining the reopen, or null.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_ref": "DEC-2026-0007",
+            "version_number": 1,
+            "case_ref": "CASE-A3-NS-2026-00417",
+            "status": "REOPENED",
+            "reopen_reason_code": "REPLACEMENT_SUBMISSION_RECEIVED",
+            "note": "v3 received 23 Jul; re-marking against v3.",
+            "replacement_submission_version_ref": "S-2026-0719-v3",
+            "reopened_at": "2026-07-24T01:20:00Z",
+            "case_status": "REOPENED",
+            "standing_decision_ref": null,
+            "event_ref": "EVT-000012"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DECISION_NOT_REOPENABLE",
+              "message": "DEC-2026-0007 is already SUPERSEDED and cannot be reopened.",
+              "field": "decision_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_decision_draft",
+      "goal": "Keep the tutor's in-progress marks, outcome, feedback and pinned submission version out of the record until he is sure, so a mistaken mark or wrong submission never reaches ResultBook.",
+      "behavior": "Writes the one DecisionDraft for the case, replacing any previous draft. Preconditions: a governing roster version exists for the learner in the tutor's sections (else UNKNOWN_LEARNER); outcome_code is PASS, FAIL or INCOMPLETE; submission_version_ref, when supplied, must be a mirrored version of that learner and assignment (else UNKNOWN_SUBMISSION_VERSION). The draft is not validated against the rubric and consumes no decision version; it is never returned by get_assessment_standing, get_grading_case or any peer read. Returns the stored draft with saved_at from the desk clock and a draft_status of SAVED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Roster reference of the learner.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment reference.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mirrored submission version the tutor pinned for this draft.",
+          "name": "submission_version_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS, FAIL or INCOMPLETE.",
+          "enum": [
+            "PASS",
+            "FAIL",
+            "INCOMPLETE"
+          ],
+          "name": "outcome_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Working marks {criterion_ref, points_awarded, comment}; not validated against the rubric.",
+          "items": {
+            "type": "object"
+          },
+          "name": "marks",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Feedback text as drafted, or null.",
+          "nullable": true,
+          "name": "feedback",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_status": "SAVED",
+            "case_ref": "CASE-A3-NS-2026-00417",
+            "submission_version_ref": "S-2026-0719-v2",
+            "outcome_code": "PASS",
+            "marks": [
+              {
+                "criterion_ref": "C1",
+                "points_awarded": 5,
+                "comment": "Values coerced, log kept."
+              }
+            ],
+            "feedback": "Strong cleaning log.",
+            "saved_at": "2026-07-20T22:31:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_SUBMISSION_VERSION",
+              "message": "S-2026-0719-v9 is not a mirrored submission version for NS-2026-00417 on A3.",
+              "field": "submission_version_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_assessment_decision",
+      "goal": "Retire a decision recorded against the wrong learner, wrong assignment or submission version, or a duplicate, without erasing it, so a corrected decision can be recorded.",
+      "behavior": "Preconditions: decision_ref exists (else UNKNOWN_DECISION) and belongs to a case in the tutor's sections (else OUT_OF_SCOPE_CASE); its status is RECORDED or REOPENED — a SUPERSEDED or already WITHDRAWN decision is refused with DECISION_NOT_WITHDRAWABLE; reason_code is WRONG_LEARNER, WRONG_SUBMISSION_VERSION, WRONG_ASSIGNMENT_VERSION, DUPLICATE_DECISION or RECORDED_IN_ERROR. Effect: status becomes WITHDRAWN with withdraw_reason_code and note stored; the decision and its marks stay readable forever with status WITHDRAWN and standing code WITHDRAWN; if it was the chain head the case's standing_decision_ref is cleared and case_status returns to AWAITING_ASSESSMENT so a corrected decision can be recorded as a new version; a DECISION_WITHDRAWN DecisionEvent is appended. Nothing is deleted and no upstream mirror changes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The decision to withdraw, e.g. DEC-2026-0007.",
+          "name": "decision_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_LEARNER, WRONG_SUBMISSION_VERSION, WRONG_ASSIGNMENT_VERSION, DUPLICATE_DECISION or RECORDED_IN_ERROR.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Tutor's note explaining the withdrawal, or null.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_ref": "DEC-2026-0007",
+            "version_number": 1,
+            "case_ref": "CASE-A3-NS-2026-00417",
+            "status": "WITHDRAWN",
+            "withdraw_reason_code": "WRONG_SUBMISSION_VERSION",
+            "note": "Recorded against v1 by mistake.",
+            "withdrawn_at": "2026-07-20T22:52:00Z",
+            "case_status": "AWAITING_ASSESSMENT",
+            "standing_decision_ref": null,
+            "event_ref": "EVT-000013"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DECISION_NOT_WITHDRAWABLE",
+              "message": "DEC-2026-0007 is already WITHDRAWN.",
+              "field": "decision_ref"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

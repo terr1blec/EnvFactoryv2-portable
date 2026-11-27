@@ -1,0 +1,1285 @@
+{
+  "name": "MerchantIndex",
+  "description": "The West Asheville dining guide editor's merchant-and-review index. The editor keeps published merchant profiles with cuisine, neighbourhood and delivery coverage, compares shortlisted merchants on visit-dated reviews, and gates diner submissions — draft, correct, discard, publish and withdraw — so published reviews set each merchant's rating, review count and latest visit date.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "MerchantProfile",
+      "role": "The guide's published merchant record: the thing the supper club coordinator compares (cuisine, neighbourhood, delivery coverage, published-review standing) and the merchant every review attaches to; merchant_ref is the identifier a dinner case copies.",
+      "visibility": "direct",
+      "lifecycle": "Created already published by register_merchant; amended by update_merchant (each amendment appends an EditorEvent and leaves status and review aggregates untouched); moved published->retired by retire_merchant and retired->published by reinstate_merchant. aggregate_rating, review_count and latest_visit_date are recomputed only from published reviews by publish_review and withdraw_review. Seeded at opening (2026-07-20T14:00:00+00:00) with three published West Asheville profiles: Bellwether Kitchen, 743 Haywood Road, newamerican+southern, price_band 3, delivery true 5.0 km from 743 Haywood Road, published reviews rated 5 (visit 2026-06-12), 4 (2026-06-26), 5 (2026-07-10) -> aggregate 4.7, count 3, latest 2026-07-10; Hominy & Rye, 410 Haywood Road, southern, price_band 3, delivery true 3.0 km, reviews 4 (2026-06-05), 4 (2026-06-19) -> 4.0, count 2, latest 2026-06-19; Creekside Cantina, 12 Craven Street, mexican, price_band 2, no delivery, reviews 4 (2026-06-20), 3 (2026-07-03) -> 3.5, count 2, latest 2026-07-03. No review with visit date 2026-07-24 exists at opening.",
+      "fields": [
+        {
+          "name": "merchant_ref",
+          "type": "string",
+          "description": "Stable opaque merchant identifier (e.g. mrc_bellwether) assigned at registration and never reused; the reference the coordinator copies onto a dinner case."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Published merchant name, e.g. Bellwether Kitchen."
+        },
+        {
+          "name": "street_address",
+          "type": "string",
+          "description": "Street line of the merchant's location, e.g. 743 Haywood Road."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "City name; Asheville for every seeded profile."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Two-letter US state code; NC for every seeded profile."
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "US postal code, e.g. 28806."
+        },
+        {
+          "name": "neighborhood",
+          "type": "string",
+          "description": "Local guide neighbourhood name used for comparison scoping, e.g. West Asheville, Downtown Asheville, River Arts District; open list."
+        },
+        {
+          "name": "cuisine_categories",
+          "type": "array",
+          "description": "Non-empty list of {alias, title} pairs from the guide's cuisine catalog, e.g. [{\"alias\":\"newamerican\",\"title\":\"New American\"},{\"alias\":\"southern\",\"title\":\"Southern\"}]."
+        },
+        {
+          "name": "price_band",
+          "type": "integer",
+          "description": "Price band 1-4, rendered $ to $$$$; Bellwether Kitchen is 3."
+        },
+        {
+          "name": "coordinates",
+          "type": "object",
+          "description": "{latitude, longitude} decimal degrees for the merchant's location."
+        },
+        {
+          "name": "delivery_coverage",
+          "type": "object",
+          "description": "{offers_delivery: boolean, radius_km: number|null, origin_address: string|null, note: string|null}; Bellwether Kitchen is offers_delivery true, radius_km 5.0, origin_address 743 Haywood Road, note 'Delivers within 5 km of Haywood Road'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "published | retired. Retired profiles are excluded from default search, still readable by reference, and cannot receive newly published reviews."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC instant the profile was first published (its registration time); unchanged by later corrections."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the most recent registration, correction, retirement or reinstatement."
+        },
+        {
+          "name": "aggregate_rating",
+          "type": "number",
+          "description": "Mean of currently published review ratings rounded to one decimal (1.0-5.0); null when review_count is 0."
+        },
+        {
+          "name": "review_count",
+          "type": "integer",
+          "description": "Number of currently published reviews; drafts, discarded drafts and withdrawn reviews are excluded."
+        },
+        {
+          "name": "latest_visit_date",
+          "type": "string",
+          "description": "date (YYYY-MM-DD, America/New_York) of the latest published review visit; null when review_count is 0."
+        }
+      ]
+    },
+    {
+      "name": "Review",
+      "role": "A diner's submitted opinion keyed to one merchant, one reviewer reference and one stated visit date; the editor gate turns it into a published record that moves the merchant's standing and that the next dinner case reads.",
+      "visibility": "direct",
+      "lifecycle": "Created draft by submit_review; amended by update_draft_review; draft->discarded by discard_draft_review; draft->published by publish_review, which re-validates merchant status, visit date and the duplicate key and recomputes the merchant aggregates; published->withdrawn by withdraw_review with a reason code and note, which recomputes the aggregates without it. A published review is never edited in place: correction is withdraw-then-resubmit, and the withdrawn record stays readable. Only published reviews count toward aggregates and appear in comparison or list reads.",
+      "fields": [
+        {
+          "name": "review_ref",
+          "type": "string",
+          "description": "Stable opaque review identifier (e.g. rev_bellwether_0724) returned by submit_review; the reference SupperDesk reads back to observe publication."
+        },
+        {
+          "name": "merchant_ref",
+          "type": "string",
+          "description": "The MerchantProfile this review attaches to; must resolve to a published profile at submission and again at publication."
+        },
+        {
+          "name": "reviewer",
+          "type": "object",
+          "description": "{reviewer_ref: string, display_name: string}; reviewer_ref is opaque (the coordinator submits under a club/coordinator reference) and display_name is the published author name."
+        },
+        {
+          "name": "visit_date",
+          "type": "string",
+          "description": "America/New_York calendar date (YYYY-MM-DD) the reviewer states they visited; must be on or before the operator's current local date at submission and re-checked at publication."
+        },
+        {
+          "name": "rating",
+          "type": "integer",
+          "description": "Integer 1-5; per-review ratings are integers, only the merchant aggregate is a decimal."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Non-empty review body, at most 5000 characters."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft | published | withdrawn | discarded; discarded drafts are never published and stay readable only through get_review."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "UTC instant the draft was first recorded; unchanged by draft corrections."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC instant the review passed the publication gate; null while draft or discarded."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant the published review was withdrawn; null otherwise."
+        },
+        {
+          "name": "discarded_at",
+          "type": "string",
+          "description": "UTC instant the draft was discarded; null otherwise."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "object",
+          "description": "{code, note} present only when withdrawn; code is incorrect_visit_date | incorrect_rating | wrong_merchant | duplicate_submission | other and note is required free text."
+        },
+        {
+          "name": "submitted_via_reference",
+          "type": "string",
+          "description": "Optional opaque upstream reference (e.g. the supper case) kept for traceability; no workflow rule reads it."
+        }
+      ]
+    },
+    {
+      "name": "EditorEvent",
+      "role": "Append-only audit line that keeps superseded profile values and every review-gate transition readable after the current record has moved on.",
+      "visibility": "internal",
+      "lifecycle": "Appended by register_merchant, update_merchant, retire_merchant, reinstate_merchant, submit_review, update_draft_review, discard_draft_review, publish_review and withdraw_review; read through list_editor_events filtered by entity_type and entity_ref. Never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Opaque monotonic audit identifier."
+        },
+        {
+          "name": "entity_type",
+          "type": "string",
+          "description": "merchant_profile | review."
+        },
+        {
+          "name": "entity_ref",
+          "type": "string",
+          "description": "merchant_ref or review_ref the event belongs to."
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "merchant_registered | merchant_corrected | merchant_retired | merchant_reinstated | review_submitted | review_corrected | review_discarded | review_published | review_withdrawn."
+        },
+        {
+          "name": "actor_ref",
+          "type": "string",
+          "description": "Fixed reference of the signed-in guide editor who performed the action."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant of the action."
+        },
+        {
+          "name": "changes",
+          "type": "array",
+          "description": "List of {field, before, after} for every field the action changed; empty for pure status transitions where the status itself is the change."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "compare_merchants",
+      "goal": "The side-by-side comparison the coordinator uses to say which shortlisted West Asheville merchant comes out ahead, carrying each merchant's published reviews with their visit dates and ratings.",
+      "behavior": "Pure read over 2-5 distinct merchant references, returned in the supplied order. Each row carries merchant_ref, name, neighborhood, cuisine_categories, price_band, delivery_coverage, status, aggregate_rating, review_count, latest_visit_date and published_reviews, each review being {review_ref, visit_date, rating, reviewer: {display_name}, text} ordered by visit_date descending then review_ref. Only published reviews are included. Refuses with merchant_not_found (field merchant_refs) if any reference is unknown, merchant_retired if a retired reference is supplied without include_retired true, and invalid_shortlist if fewer than 2 or more than 5 references are given.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "2-5 distinct merchant_ref values, typically the shortlist; rows come back in the supplied order.",
+          "items": {
+            "type": "string"
+          },
+          "name": "merchant_refs",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Allow retired profiles in the comparison; defaults to false.",
+          "name": "include_retired",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "merchants": [
+              {
+                "merchant_ref": "mrc_bellwether",
+                "name": "Bellwether Kitchen",
+                "neighborhood": "West Asheville",
+                "cuisine_categories": [
+                  {
+                    "alias": "newamerican",
+                    "title": "New American"
+                  }
+                ],
+                "price_band": 3,
+                "delivery_coverage": {
+                  "offers_delivery": true,
+                  "radius_km": 5.0,
+                  "origin_address": "743 Haywood Road, West Asheville, NC 28806",
+                  "note": "Delivers within 5 km of Haywood Road"
+                },
+                "status": "published",
+                "aggregate_rating": 4.7,
+                "review_count": 3,
+                "latest_visit_date": "2026-07-10",
+                "published_reviews": [
+                  {
+                    "review_ref": "rev_bellwether_0710",
+                    "visit_date": "2026-07-10",
+                    "rating": 5,
+                    "reviewer": {
+                      "display_name": "Marisol T."
+                    },
+                    "text": "Family-style Friday was generous and the gluten-free main was handled without fuss."
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_draft_review",
+      "goal": "Retires an unpublished submission that should never appear on the guide, keeping the discarded draft readable through get_review instead of deleting it.",
+      "behavior": "Requires an existing review_ref with status draft (review_not_draft otherwise). Sets status discarded and discarded_at = current_time, appends a review_discarded EditorEvent, and changes no merchant aggregate because a draft never contributed to one. Returns the discarded review. A discarded review cannot be corrected, published or withdrawn; a fresh submit_review is the way to start again.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft review identifier to discard.",
+          "name": "review_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review": {
+              "review_ref": "rev_1a77b0",
+              "merchant_ref": "mrc_hominyandrye",
+              "reviewer": {
+                "reviewer_ref": "rvw_haywood_table",
+                "display_name": "Haywood Table Supper Club"
+              },
+              "visit_date": "2026-07-24",
+              "rating": 3,
+              "text": "Draft submitted against the wrong merchant for the same evening.",
+              "status": "discarded",
+              "submitted_at": "2026-07-25T02:31:00Z",
+              "discarded_at": "2026-07-25T02:40:00Z",
+              "published_at": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_merchant",
+      "goal": "Reads one merchant profile in full — identity, location, cuisine, price band, delivery coverage and its published-review standing — so the coordinator can verify the merchant she is about to put on a dinner case.",
+      "behavior": "Pure read. Returns the complete profile including merchant_ref, name, street_address, city, state, postal_code, neighborhood, cuisine_categories, price_band, coordinates, delivery_coverage, status, published_at, updated_at, aggregate_rating, review_count and latest_visit_date. Retired profiles remain readable by reference. An unknown reference returns the shared refusal envelope with code merchant_not_found and field merchant_ref.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Merchant identifier from search_merchants, compare_merchants or register_merchant. Retired profiles stay readable by reference.",
+          "name": "merchant_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "merchant": {
+              "merchant_ref": "mrc_bellwether",
+              "name": "Bellwether Kitchen",
+              "street_address": "743 Haywood Road",
+              "city": "Asheville",
+              "state": "NC",
+              "postal_code": "28806",
+              "neighborhood": "West Asheville",
+              "cuisine_categories": [
+                {
+                  "alias": "newamerican",
+                  "title": "New American"
+                }
+              ],
+              "price_band": 3,
+              "coordinates": {
+                "latitude": 35.5789,
+                "longitude": -82.6053
+              },
+              "delivery_coverage": {
+                "offers_delivery": true,
+                "radius_km": 5.0,
+                "origin_address": "743 Haywood Road, West Asheville, NC 28806",
+                "note": "Delivers within 5 km of Haywood Road"
+              },
+              "status": "published",
+              "published_at": "2026-05-02T13:10:00Z",
+              "updated_at": "2026-07-06T16:40:00Z",
+              "aggregate_rating": 4.7,
+              "review_count": 3,
+              "latest_visit_date": "2026-07-10"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_review",
+      "goal": "Reads one review in any status — including a draft or discarded submission invisible elsewhere — so the editor can confirm the exact values a publication or withdrawal produced.",
+      "behavior": "Pure read by review_ref. Returns review_ref, merchant_ref, merchant_name, reviewer {reviewer_ref, display_name}, visit_date, rating, text, status, submitted_at, published_at, discarded_at, withdrawn_at, withdrawal_reason, submitted_via_reference, and whether the review currently counts toward the merchant's standing (status published). Unknown references refuse with review_not_found and field review_ref.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Review identifier from submit_review, publish_review, withdraw_review or a merchant review list.",
+          "name": "review_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review": {
+              "review_ref": "rev_9f2c41",
+              "merchant_ref": "mrc_bellwether",
+              "merchant_name": "Bellwether Kitchen",
+              "reviewer": {
+                "reviewer_ref": "rvw_haywood_table",
+                "display_name": "Haywood Table Supper Club"
+              },
+              "visit_date": "2026-07-24",
+              "rating": 5,
+              "text": "Twelve of us took the family-style Friday package; the vegetarian and gluten-free mains were served without fuss.",
+              "status": "published",
+              "submitted_at": "2026-07-25T02:30:00Z",
+              "published_at": "2026-07-25T02:50:00Z",
+              "discarded_at": null,
+              "withdrawn_at": null,
+              "withdrawal_reason": null,
+              "submitted_via_reference": "case_haywood_2026-07-24",
+              "counts_toward_standing": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_editor_events",
+      "goal": "Reads the append-only audit trail for a profile or review, which is how superseded profile values and every review-gate transition stay inspectable after the current record has changed.",
+      "behavior": "Pure read. entity_type must be merchant_profile or review (invalid_entity_type); entity_ref must resolve to a record of that type (record_not_found). Returns events ordered by occurred_at then event_id ascending, each with event_id, entity_type, entity_ref, action, actor_ref, occurred_at and changes as a list of {field, before, after}. Retired profiles and withdrawn or discarded reviews keep their full history. limit must be 1-100 and offset 0 or greater (invalid_pagination); total counts matching events before pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "merchant_profile | review.",
+          "enum": [
+            "merchant_profile",
+            "review"
+          ],
+          "name": "entity_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "merchant_ref or review_ref whose audit history is requested.",
+          "name": "entity_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 100; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of events to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 50,
+            "offset": 0,
+            "events": [
+              {
+                "event_id": "evt_000412",
+                "entity_type": "merchant_profile",
+                "entity_ref": "mrc_bellwether",
+                "action": "merchant_corrected",
+                "actor_ref": "editor_guide_wavl",
+                "occurred_at": "2026-07-20T14:00:00Z",
+                "changes": [
+                  {
+                    "field": "delivery_coverage.note",
+                    "before": "Delivers within 5 km of Haywood Road",
+                    "after": "Delivers within 5 km of Haywood Road; no Saturday service"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_merchant_reviews",
+      "goal": "Lists one merchant's published reviews so the coordinator can read what diners said before choosing it, and reads withdrawn reviews when the editor needs the correction trail.",
+      "behavior": "Pure read for any merchant reference, including a retired one. Returns published reviews ordered by visit_date descending then review_ref, each with review_ref, merchant_ref, reviewer {reviewer_ref, display_name}, visit_date, rating, text, status and published_at. include_withdrawn true additionally returns withdrawn reviews (status withdrawn, withdrawn_at, withdrawal_reason) but never drafts or discarded drafts, which are visible only through get_review. total counts the returned set before pagination; limit must be 1-50 and offset 0 or greater (invalid_pagination), and an unknown reference refuses with merchant_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Merchant identifier whose reviews are listed; retired merchants are readable.",
+          "name": "merchant_ref",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Also return withdrawn reviews with withdrawn_at and withdrawal_reason.",
+          "name": "include_withdrawn",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 50; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of reviews to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "reviews": [
+              {
+                "review_ref": "rev_bellwether_0710",
+                "merchant_ref": "mrc_bellwether",
+                "reviewer": {
+                  "reviewer_ref": "rvw_marisol_t",
+                  "display_name": "Marisol T."
+                },
+                "visit_date": "2026-07-10",
+                "rating": 5,
+                "text": "Family-style Friday was generous and the gluten-free main was handled without fuss.",
+                "status": "published",
+                "published_at": "2026-07-11T15:02:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_review",
+      "goal": "Runs the editor gate that turns a reviewed draft into a published review, which is the step that moves the merchant's rating, review count and latest visit date for the next dinner case's comparison.",
+      "behavior": "Requires an existing review_ref with status draft (review_not_draft otherwise). At the moment of publication it re-checks that the merchant still resolves and is published (merchant_not_found / merchant_retired), that visit_date is not later than the current America/New_York date (visit_date_in_future), and that no published review exists for the same merchant_ref + reviewer_ref + visit_date (duplicate_review); any refusal leaves the draft unchanged and correctable. On success it sets status published and published_at = current_time, appends a review_published EditorEvent, and recomputes the merchant's aggregate_rating (mean of currently published ratings rounded to one decimal, null when none), review_count and latest_visit_date from currently published reviews. Returns the published review plus the merchant's recomputed standing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft review identifier to publish.",
+          "name": "review_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review": {
+              "review_ref": "rev_9f2c41",
+              "merchant_ref": "mrc_bellwether",
+              "reviewer": {
+                "reviewer_ref": "rvw_haywood_table",
+                "display_name": "Haywood Table Supper Club"
+              },
+              "visit_date": "2026-07-24",
+              "rating": 5,
+              "text": "Twelve of us took the family-style Friday package; the vegetarian and gluten-free mains were served without fuss.",
+              "status": "published",
+              "submitted_at": "2026-07-25T02:30:00Z",
+              "published_at": "2026-07-25T02:50:00Z"
+            },
+            "merchant_standing": {
+              "merchant_ref": "mrc_bellwether",
+              "aggregate_rating": 4.8,
+              "review_count": 4,
+              "latest_visit_date": "2026-07-24"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_merchant",
+      "goal": "Adds a new merchant to the guide as a published profile, which is how a merchant becomes comparable and reviewable; the returned merchant_ref is what a dinner case copies and what submit_review requires.",
+      "behavior": "Creates a MerchantProfile with status published, published_at and updated_at set to current_time, aggregate_rating null, review_count 0, latest_visit_date null, and appends a merchant_registered EditorEvent. cuisine_categories must hold at least one {alias, title} pair (empty_cuisine_categories), price_band must be 1-4 (invalid_price_band), latitude/longitude must be within decimal degree bounds (invalid_coordinates), and name plus street_address must not duplicate an existing profile in any status (duplicate_merchant). radius_km, when delivery_coverage.offers_delivery is true, must be a number greater than 0 (invalid_delivery_coverage). Registration publishes immediately and is the only creation path; on any refusal nothing is stored.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published merchant name, e.g. Sunset Slice Co.",
+          "name": "name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Street line, e.g. 88 State Street.",
+          "name": "street_address",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "US postal code, e.g. 28806.",
+          "name": "postal_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Guide neighbourhood name, e.g. West Asheville.",
+          "name": "neighborhood",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list of {alias, title} pairs, e.g. [{\"alias\": \"pizza\", \"title\": \"Pizza\"}].",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "cuisine_categories",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Price band 1-4 rendered $ to $$$$.",
+          "name": "price_band",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal latitude, -90 to 90.",
+          "name": "latitude",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal longitude, -180 to 180.",
+          "name": "longitude",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "{offers_delivery, radius_km, origin_address, note}; radius_km greater than 0 and origin_address are required when offers_delivery is true.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "delivery_coverage",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "City name; defaults to Asheville when omitted.",
+          "nullable": true,
+          "name": "city",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Two-letter US state code; defaults to NC when omitted.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "merchant": {
+              "merchant_ref": "mrc_sunsetslice",
+              "name": "Sunset Slice Co.",
+              "street_address": "88 State Street",
+              "city": "Asheville",
+              "state": "NC",
+              "postal_code": "28806",
+              "neighborhood": "West Asheville",
+              "cuisine_categories": [
+                {
+                  "alias": "pizza",
+                  "title": "Pizza"
+                }
+              ],
+              "price_band": 2,
+              "coordinates": {
+                "latitude": 35.5771,
+                "longitude": -82.6119
+              },
+              "delivery_coverage": {
+                "offers_delivery": false,
+                "radius_km": null,
+                "origin_address": null,
+                "note": "Pickup only"
+              },
+              "status": "published",
+              "published_at": "2026-07-20T14:00:00Z",
+              "updated_at": "2026-07-20T14:00:00Z",
+              "aggregate_rating": null,
+              "review_count": 0,
+              "latest_visit_date": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reinstate_merchant",
+      "goal": "Returns a retired profile to published status so it becomes searchable and comparable again and drafts against it can pass the publication gate.",
+      "behavior": "Requires a merchant_ref with status retired (merchant_not_found for unknown, invalid_status when already published). Sets status published and updated_at to current_time, appends a merchant_reinstated EditorEvent, keeps published_at and every aggregate unchanged, and returns the profile. A draft that was blocked by merchant_retired still needs publish_review to be called again; reinstatement alone publishes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Merchant identifier of the retired profile to reinstate.",
+          "name": "merchant_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "merchant": {
+              "merchant_ref": "mrc_creeksidecantina",
+              "name": "Creekside Cantina",
+              "status": "published",
+              "published_at": "2026-04-18T15:00:00Z",
+              "updated_at": "2026-07-27T13:00:00Z",
+              "aggregate_rating": 3.5,
+              "review_count": 2,
+              "latest_visit_date": "2026-07-03"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_merchant",
+      "goal": "Retires a profile that should no longer be shortlisted, which removes it from default search results and stops any new review from being published against it while its existing published reviews stay readable.",
+      "behavior": "Requires a merchant_ref with status published (merchant_not_found for unknown, invalid_status when already retired). Sets status retired and updated_at to current_time, appends a merchant_retired EditorEvent, and leaves aggregates and reviews untouched. Returns the retired profile. Draft reviews already pointing at the merchant are not discarded, but publish_review will refuse them until the profile is reinstated or the draft is corrected onto another merchant.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Merchant identifier of the published profile to retire.",
+          "name": "merchant_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "merchant": {
+              "merchant_ref": "mrc_creeksidecantina",
+              "name": "Creekside Cantina",
+              "neighborhood": "West Asheville",
+              "status": "retired",
+              "published_at": "2026-04-18T15:00:00Z",
+              "updated_at": "2026-07-20T14:00:00Z",
+              "aggregate_rating": 3.5,
+              "review_count": 2,
+              "latest_visit_date": "2026-07-03"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_merchants",
+      "goal": "Lets the coordinator shortlist merchants for a dinner case by name or cuisine text, neighbourhood, cuisine alias and delivery coverage; the returned merchant_refs feed compare_merchants and get_merchant.",
+      "behavior": "Pure read over merchant profiles. Published profiles only unless include_retired is true. query matches merchant name or any cuisine title case-insensitively; neighborhood is an exact neighbourhood match; cuisine_category matches cuisine_categories[].alias; offers_delivery true keeps only profiles with delivery_coverage.offers_delivery true and false keeps only those without. Results are ordered by aggregate_rating descending with null ratings last, then name ascending; total is the number of matches before pagination. Each row returns merchant_ref, name, neighborhood, cuisine_categories, price_band, delivery_coverage, status, aggregate_rating, review_count and latest_visit_date. A limit outside 1-50 or a negative offset returns the shared refusal envelope with code invalid_pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive text matched against merchant name and cuisine titles.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact neighbourhood name, e.g. West Asheville.",
+          "nullable": true,
+          "name": "neighborhood",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Cuisine alias from the guide catalog, e.g. newamerican, southern, mexican.",
+          "nullable": true,
+          "name": "cuisine_category",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true keeps only delivering merchants, false only non-delivering ones.",
+          "nullable": true,
+          "name": "offers_delivery",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include retired profiles in the results; defaults to false.",
+          "name": "include_retired",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 50; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching profiles to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 3,
+            "limit": 20,
+            "offset": 0,
+            "merchants": [
+              {
+                "merchant_ref": "mrc_bellwether",
+                "name": "Bellwether Kitchen",
+                "neighborhood": "West Asheville",
+                "cuisine_categories": [
+                  {
+                    "alias": "newamerican",
+                    "title": "New American"
+                  },
+                  {
+                    "alias": "southern",
+                    "title": "Southern"
+                  }
+                ],
+                "price_band": 3,
+                "delivery_coverage": {
+                  "offers_delivery": true,
+                  "radius_km": 5.0,
+                  "origin_address": "743 Haywood Road, West Asheville, NC 28806",
+                  "note": "Delivers within 5 km of Haywood Road"
+                },
+                "status": "published",
+                "aggregate_rating": 4.7,
+                "review_count": 3,
+                "latest_visit_date": "2026-07-10"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_pagination",
+              "message": "limit must be between 1 and 50 and offset must be 0 or greater.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_review",
+      "goal": "Records the coordinator's post-dinner review submission as a draft the editor then gates, so a visit date, rating and text exist on the record before anything reaches the merchant's published standing.",
+      "behavior": "Creates a Review with status draft, submitted_at = current_time, null published_at/withdrawn_at/discarded_at, and appends a review_submitted EditorEvent; a draft has no effect on the merchant's aggregates or on any comparison read. Refuses, storing nothing, with merchant_not_found for an unknown merchant_ref, merchant_retired when the profile is retired, visit_date_in_future when visit_date is later than the current America/New_York date, invalid_rating when rating is outside 1-5, invalid_text when text is empty or over 5000 characters, and duplicate_review when a published review already exists for the same merchant_ref, reviewer_ref and visit_date. A visit date equal to today's local date is accepted; two drafts for the same key may coexist because only publication is unique. Returns the draft review.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Merchant being reviewed, from search_merchants or compare_merchants.",
+          "name": "merchant_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque reviewer identifier, e.g. the coordinator's club reference.",
+          "name": "reviewer_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Author name shown with the published review.",
+          "name": "display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Visit calendar date, YYYY-MM-DD in America/New_York; not later than today locally.",
+          "name": "visit_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole-number rating 1-5.",
+          "name": "rating",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Review body, 1-5000 characters.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional opaque upstream reference kept for traceability only.",
+          "nullable": true,
+          "name": "submitted_via_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review": {
+              "review_ref": "rev_9f2c41",
+              "merchant_ref": "mrc_bellwether",
+              "reviewer": {
+                "reviewer_ref": "rvw_haywood_table",
+                "display_name": "Haywood Table Supper Club"
+              },
+              "visit_date": "2026-07-24",
+              "rating": 4,
+              "text": "Twelve of us took the family-style Friday package; the vegetarian and gluten-free mains were served without fuss.",
+              "status": "draft",
+              "submitted_at": "2026-07-25T02:30:00Z",
+              "published_at": null,
+              "submitted_via_reference": "case_haywood_2026-07-24"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "visit_date_in_future",
+              "message": "visit_date 2026-07-24 is later than the current local date 2026-07-20.",
+              "field": "visit_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_draft_review",
+      "goal": "Corrects an unpublished review — visit date, rating, text, author or the merchant it was aimed at — so a mistaken submission can be fixed before publication instead of being published wrong.",
+      "behavior": "Requires an existing review_ref with status draft; a published, withdrawn or discarded review refuses with review_not_draft and is never edited in place. Only supplied fields change; the full resulting record is re-validated (merchant_not_found, merchant_retired, visit_date_in_future against the current America/New_York date, invalid_rating, invalid_text, duplicate_review against a published review for the resulting merchant_ref + reviewer_ref + visit_date). Corrected values replace the draft in place, submitted_at is unchanged, and one review_corrected EditorEvent records each {field, before, after}. Returns the corrected draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft review identifier returned by submit_review.",
+          "name": "review_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement merchant reference, e.g. when the draft was aimed at the wrong merchant.",
+          "nullable": true,
+          "name": "merchant_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement author display name.",
+          "nullable": true,
+          "name": "display_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement visit date, YYYY-MM-DD in America/New_York; not later than today locally.",
+          "nullable": true,
+          "name": "visit_date",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement whole-number rating 1-5.",
+          "nullable": true,
+          "name": "rating",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement review body, 1-5000 characters.",
+          "nullable": true,
+          "name": "text",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review": {
+              "review_ref": "rev_9f2c41",
+              "merchant_ref": "mrc_bellwether",
+              "reviewer": {
+                "reviewer_ref": "rvw_haywood_table",
+                "display_name": "Haywood Table Supper Club"
+              },
+              "visit_date": "2026-07-24",
+              "rating": 5,
+              "text": "Twelve of us took the family-style Friday package; the vegetarian and gluten-free mains were served without fuss.",
+              "status": "draft",
+              "submitted_at": "2026-07-25T02:30:00Z",
+              "published_at": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_merchant",
+      "goal": "Corrects a published merchant profile — address, neighbourhood, cuisine, price band, coordinates or delivery coverage — without disturbing its reviews or standing; used when the guide's data is wrong and the coordinator must compare against accurate coverage.",
+      "behavior": "Requires an existing merchant_ref in any status (merchant_not_found). Only supplied fields change; every supplied field is validated exactly as in register_merchant, and name plus street_address must not duplicate another profile (duplicate_merchant). status, published_at and the review-derived aggregates are never changed here; updated_at becomes current_time and one merchant_corrected EditorEvent records {field, before, after} for each changed field. A call with no recognised field supplied refuses with no_changes and stores nothing. Returns the corrected profile; superseded values stay readable through list_editor_events.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Merchant identifier of the profile to correct.",
+          "name": "merchant_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement merchant name.",
+          "nullable": true,
+          "name": "name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement street line.",
+          "nullable": true,
+          "name": "street_address",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement city.",
+          "nullable": true,
+          "name": "city",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement two-letter US state code.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement US postal code.",
+          "nullable": true,
+          "name": "postal_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement neighbourhood name.",
+          "nullable": true,
+          "name": "neighborhood",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement non-empty list of {alias, title} pairs; replaces the whole list.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "cuisine_categories",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement price band 1-4.",
+          "nullable": true,
+          "name": "price_band",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement decimal latitude, -90 to 90.",
+          "nullable": true,
+          "name": "latitude",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement decimal longitude, -180 to 180.",
+          "nullable": true,
+          "name": "longitude",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Replacement {offers_delivery, radius_km, origin_address, note} object.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "delivery_coverage",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "merchant": {
+              "merchant_ref": "mrc_bellwether",
+              "name": "Bellwether Kitchen",
+              "neighborhood": "West Asheville",
+              "delivery_coverage": {
+                "offers_delivery": true,
+                "radius_km": 5.0,
+                "origin_address": "743 Haywood Road, West Asheville, NC 28806",
+                "note": "Delivers within 5 km of Haywood Road; no Saturday service"
+              },
+              "status": "published",
+              "updated_at": "2026-07-20T14:00:00Z",
+              "aggregate_rating": 4.7,
+              "review_count": 3,
+              "latest_visit_date": "2026-07-10"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_review",
+      "goal": "Retracts a published review that was wrong — wrong merchant, wrong visit date or rating, or a duplicate — while keeping it readable with its reason, and recomputes the merchant's standing without it.",
+      "behavior": "Requires an existing review_ref with status published (review_not_draft for draft, withdrawn or discarded). reason_code must be one of incorrect_visit_date, incorrect_rating, wrong_merchant, duplicate_submission, other, and note must be non-empty (invalid_withdrawal_reason). Sets status withdrawn, withdrawn_at = current_time and withdrawal_reason {code, note}, appends a review_withdrawn EditorEvent, and recomputes the merchant's aggregate_rating, review_count and latest_visit_date from the remaining published reviews (null, 0 and null when none remain). The withdrawn record stays readable through get_review and list_merchant_reviews with include_withdrawn true but no longer appears in compare_merchants. A replacement is a fresh submit_review, and the published-review key is free again once the withdrawn review no longer occupies it. Returns the withdrawn review and the merchant's recomputed standing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published review identifier to withdraw.",
+          "name": "review_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "incorrect_visit_date | incorrect_rating | wrong_merchant | duplicate_submission | other.",
+          "enum": [
+            "incorrect_visit_date",
+            "incorrect_rating",
+            "wrong_merchant",
+            "duplicate_submission",
+            "other"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required free-text explanation kept with the withdrawal.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review": {
+              "review_ref": "rev_9f2c41",
+              "merchant_ref": "mrc_bellwether",
+              "reviewer": {
+                "reviewer_ref": "rvw_haywood_table",
+                "display_name": "Haywood Table Supper Club"
+              },
+              "visit_date": "2026-07-24",
+              "rating": 5,
+              "text": "Twelve of us took the family-style Friday package; the vegetarian and gluten-free mains were served without fuss.",
+              "status": "withdrawn",
+              "submitted_at": "2026-07-25T02:30:00Z",
+              "published_at": "2026-07-25T02:50:00Z",
+              "withdrawn_at": "2026-07-25T03:15:00Z",
+              "withdrawal_reason": {
+                "code": "other",
+                "note": "The club asked to retract this review while it re-checks the visit date; a replacement will be submitted."
+              }
+            },
+            "merchant_standing": {
+              "merchant_ref": "mrc_bellwether",
+              "aggregate_rating": 4.7,
+              "review_count": 3,
+              "latest_visit_date": "2026-07-10"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

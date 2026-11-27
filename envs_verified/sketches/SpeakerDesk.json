@@ -1,0 +1,1990 @@
+{
+  "name": "SpeakerDesk",
+  "description": "Program coordinator's speaker-relations desk for the 2026 Watershed Practice Forum at Kettler Hall, Bloomington. It records speaker invitations and acceptances, mints the cited visit reference, and keeps numbered versions of arrival and departure windows, dietary and accessibility codes, and mirrored travel bookings that travel, venue, session and catering desks work from.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Speaker",
+      "role": "Identity of an invited person, local to this desk; the invitation and visit chain hangs off speaker_reference and no peer system needs it.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_speaker, discovered by list_speakers, consumed by create_invitation and copied into every visit read. Never edited or deleted; a corrected person is a new speaker record.",
+      "fields": [
+        {
+          "name": "speaker_reference",
+          "type": "string",
+          "description": "Local identifier minted by create_speaker as SPK-0001; the only key create_invitation accepts for the invited person."
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Display name exactly as recorded, e.g. Dr. Lena Kowalski."
+        },
+        {
+          "name": "affiliation",
+          "type": "string",
+          "description": "Home organisation, e.g. Midwestern Water Institute."
+        },
+        {
+          "name": "home_city",
+          "type": "string",
+          "description": "Origin city the travel coordinator books from, e.g. Chicago."
+        },
+        {
+          "name": "home_time_zone",
+          "type": "string",
+          "description": "IANA zone of the home city, e.g. America/Chicago; informational only, every visit time stays Bloomington local."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Unique contact email; create_speaker refuses a second speaker holding the same email."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Contact phone, dashed or E.164 form; optional at creation."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the speaker record was created."
+        }
+      ]
+    },
+    {
+      "name": "Invitation",
+      "role": "The record that exists before any visit reference: one invitation per speaker per engagement and role, carrying the speaker's stated dietary and accessibility codes and proposed arrival and departure windows until issuance freezes them into visit version 1.",
+      "visibility": "direct",
+      "lifecycle": "Created INVITED by create_invitation; becomes ACCEPTED or DECLINED through record_invitation_response; an ACCEPTED invitation is restated by correct_acceptance while no ACTIVE visit cites it; issue_visit reads it and stamps visit_reference. DECLINED is terminal and never yields a visit. Once a visit exists the accepted facts are frozen evidence: changes go through revise_visit, and the only way to issue again is to withdraw that visit as ISSUED_IN_ERROR first.",
+      "fields": [
+        {
+          "name": "invitation_reference",
+          "type": "string",
+          "description": "Local identifier minted by create_invitation as INV-0001."
+        },
+        {
+          "name": "speaker_reference",
+          "type": "string",
+          "description": "Speaker this invitation is for; must exist in the speaker registry."
+        },
+        {
+          "name": "engagement_name",
+          "type": "string",
+          "description": "Engagement the invitation belongs to; defaults to 2026 Watershed Practice Forum."
+        },
+        {
+          "name": "invited_role",
+          "type": "string",
+          "description": "One of SPEAKER, PANELIST, INVITEE, STAFF, PRESS."
+        },
+        {
+          "name": "invited_meeting_kinds",
+          "type": "array",
+          "description": "Non-empty subset of KEYNOTE, ROUNDTABLE, BRIEFING; becomes version 1's meeting_kinds on issuance."
+        },
+        {
+          "name": "invitation_status",
+          "type": "string",
+          "description": "INVITED, ACCEPTED or DECLINED; only ACCEPTED can be issued."
+        },
+        {
+          "name": "invited_on",
+          "type": "string",
+          "description": "Local date the invitation was sent (YYYY-MM-DD); never later than the current Bloomington date."
+        },
+        {
+          "name": "responded_on",
+          "type": "string",
+          "description": "Local date the speaker responded; null until a response is recorded, never earlier than invited_on."
+        },
+        {
+          "name": "response_note",
+          "type": "string",
+          "description": "Note captured with the response; null before a response."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Always America/Indiana/Indianapolis; every local bound below is Bloomington local."
+        },
+        {
+          "name": "dietary_code",
+          "type": "string",
+          "description": "Stated dietary code: NONE, VEGETARIAN, VEGAN, GLUTEN_FREE or NUT_FREE; null until accepted."
+        },
+        {
+          "name": "accessibility_code",
+          "type": "string",
+          "description": "Stated accessibility code: NONE, STEP_FREE, WHEELCHAIR_SPACE or SIGN_INTERPRETER; null until accepted."
+        },
+        {
+          "name": "arrival_not_before_local",
+          "type": "string",
+          "description": "Local date-time (YYYY-MM-DDTHH:MM:SS) the arrival window opens; null until accepted."
+        },
+        {
+          "name": "arrival_not_before_at_utc",
+          "type": "string",
+          "description": "UTC instant derived from the local bound at UTC-4."
+        },
+        {
+          "name": "arrival_not_after_local",
+          "type": "string",
+          "description": "Local date-time the arrival window closes, or null when only a lower bound is stated."
+        },
+        {
+          "name": "arrival_not_after_at_utc",
+          "type": "string",
+          "description": "UTC instant of the upper arrival bound, null when that bound is null."
+        },
+        {
+          "name": "departure_not_before_local",
+          "type": "string",
+          "description": "Local date-time the departure window opens, or null when only an upper bound is stated."
+        },
+        {
+          "name": "departure_not_before_at_utc",
+          "type": "string",
+          "description": "UTC instant of the lower departure bound, null when that bound is null."
+        },
+        {
+          "name": "departure_not_after_local",
+          "type": "string",
+          "description": "Local date-time the departure window closes; required on acceptance."
+        },
+        {
+          "name": "departure_not_after_at_utc",
+          "type": "string",
+          "description": "UTC instant of the upper departure bound, null when that bound is null."
+        },
+        {
+          "name": "visit_reference",
+          "type": "string",
+          "description": "The visit issued from this invitation, null until issue_visit runs; keeps pointing at the latest visit, including one withdrawn as ISSUED_IN_ERROR."
+        },
+        {
+          "name": "acceptance_corrections",
+          "type": "array",
+          "description": "Append-only correction trail; each entry holds corrected_at, correction_reason_code, correction_note and previous_* copies of the replaced fields."
+        }
+      ]
+    },
+    {
+      "name": "Visit",
+      "role": "The citable visit reference minted only by issue_visit; it carries no requirement detail itself, only identity, status and the pointer to the current version, so peers cite one stable reference while versions change.",
+      "visibility": "direct",
+      "lifecycle": "Minted ACTIVE by issue_visit with version 1; changed only through revise_visit, which writes a new version; terminated by withdraw_visit. A WITHDRAWN visit stays readable forever, accepts no further version or travel mirror, and is never reactivated or renumbered; a replacement visit for the same invitation mints a new reference only after an ISSUED_IN_ERROR withdrawal.",
+      "fields": [
+        {
+          "name": "visit_reference",
+          "type": "string",
+          "description": "Shared cited reference minted by issue_visit as VIS-2026-0001; the value travel, venue, session and catering work cite."
+        },
+        {
+          "name": "invitation_reference",
+          "type": "string",
+          "description": "The accepted invitation this visit was issued from; fixed for the visit's life."
+        },
+        {
+          "name": "speaker_reference",
+          "type": "string",
+          "description": "Speaker the visit belongs to, copied from the invitation."
+        },
+        {
+          "name": "engagement_name",
+          "type": "string",
+          "description": "Engagement the visit serves, copied from the invitation."
+        },
+        {
+          "name": "visit_status",
+          "type": "string",
+          "description": "ACTIVE while citable, WITHDRAWN once withdraw_visit runs."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Number of the version downstream readers should use; starts at 1 and advances by exactly one per revise_visit."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC instant the reference was minted."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant of withdrawal, null while ACTIVE."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "SPEAKER_CANCELLED, ENGAGEMENT_CANCELLED or ISSUED_IN_ERROR; null while ACTIVE."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Operator note explaining the withdrawal; null while ACTIVE."
+        }
+      ]
+    },
+    {
+      "name": "VisitVersion",
+      "role": "Immutable numbered snapshot of the speaker-side facts travel, venue and catering work from: windows, codes, meeting kinds and late-arrival note, with explicit supersession links so a peer that read an older version can be shown what it missed.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 is written by issue_visit; each revise_visit writes exactly one further version, marks the previous version SUPERSEDED with superseded_by_version_number, and repoints Visit.current_version_number. Versions are never edited or deleted; a withdrawn visit keeps every version readable.",
+      "fields": [
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1-based, increasing by one per revision; unique within the visit."
+        },
+        {
+          "name": "version_status",
+          "type": "string",
+          "description": "CURRENT for the visit's latest version, SUPERSEDED for every earlier one."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Version this one replaced; null for version 1."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Version that replaced this one; null while CURRENT."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Always America/Indiana/Indianapolis; all local bounds in this version are Bloomington local time (EDT, UTC-4, on 6-8 August 2026)."
+        },
+        {
+          "name": "arrival_not_before_local",
+          "type": "string",
+          "description": "Local date-time the arrival window opens; required."
+        },
+        {
+          "name": "arrival_not_before_at_utc",
+          "type": "string",
+          "description": "UTC instant of the arrival lower bound, derived at UTC-4."
+        },
+        {
+          "name": "arrival_not_after_local",
+          "type": "string",
+          "description": "Local date-time the arrival window closes, or null when the window has no upper bound."
+        },
+        {
+          "name": "arrival_not_after_at_utc",
+          "type": "string",
+          "description": "UTC instant of the arrival upper bound, null when that bound is null."
+        },
+        {
+          "name": "departure_not_before_local",
+          "type": "string",
+          "description": "Local date-time the departure window opens, or null when only an upper bound is stated."
+        },
+        {
+          "name": "departure_not_before_at_utc",
+          "type": "string",
+          "description": "UTC instant of the departure lower bound, null when that bound is null."
+        },
+        {
+          "name": "departure_not_after_local",
+          "type": "string",
+          "description": "Local date-time the departure window closes; required."
+        },
+        {
+          "name": "departure_not_after_at_utc",
+          "type": "string",
+          "description": "UTC instant of the departure upper bound, derived at UTC-4."
+        },
+        {
+          "name": "dietary_code",
+          "type": "string",
+          "description": "NONE, VEGETARIAN, VEGAN, GLUTEN_FREE or NUT_FREE; recorded, never interpreted into a menu."
+        },
+        {
+          "name": "accessibility_code",
+          "type": "string",
+          "description": "NONE, STEP_FREE, WHEELCHAIR_SPACE or SIGN_INTERPRETER; recorded, never interpreted into a room configuration."
+        },
+        {
+          "name": "meeting_kinds",
+          "type": "array",
+          "description": "Non-empty subset of KEYNOTE, ROUNDTABLE, BRIEFING copied from the invitation at issuance."
+        },
+        {
+          "name": "late_arrival_note",
+          "type": "string",
+          "description": "Operator note telling the hotel the room will be taken after normal check-in, e.g. Arriving 22:15; null when there is no late arrival."
+        },
+        {
+          "name": "change_reason_code",
+          "type": "string",
+          "description": "INITIAL_CONFIRMATION for version 1; then SPEAKER_REQUEST, DIETARY_CHANGE, ACCESSIBILITY_CHANGE, ARRIVAL_CHANGE, CORRECTION_OF_ERROR or WINDOW_CHANGE."
+        },
+        {
+          "name": "change_summary",
+          "type": "string",
+          "description": "Operator summary of what changed in this version; required from version 2 on."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the version was written; never earlier than the previous version's recorded_at."
+        }
+      ]
+    },
+    {
+      "name": "TravelBookingMirror",
+      "role": "This desk's read-only copy of what TravelBook actually booked, recorded back onto the visit so the program coordinator sees the arrival the visit will run on; the source of booked arrival, rail description and hotel address.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_travel_booking against an ACTIVE visit; a rebooking or a mistaken row is a new row whose replaces_travel_booking_reference names the earlier CURRENT row, which becomes REPLACED and stays readable. Never edited or deleted. Read through get_visit, which returns every mirror row of the visit oldest first.",
+      "fields": [
+        {
+          "name": "travel_booking_reference",
+          "type": "string",
+          "description": "Shared cited reference supplied by the travel coordinator, e.g. TRV-2026-0451; unique across all visits."
+        },
+        {
+          "name": "visit_reference",
+          "type": "string",
+          "description": "Visit the booking is mirrored onto."
+        },
+        {
+          "name": "visit_version_number",
+          "type": "integer",
+          "description": "Visit version current when the booking was mirrored; the arrival and departure were checked against that version's windows."
+        },
+        {
+          "name": "rail_description",
+          "type": "string",
+          "description": "Description of the booked rail segment exactly as reported by TravelBook; this desk never asserts a carrier or timetable of its own."
+        },
+        {
+          "name": "booked_arrival_local",
+          "type": "string",
+          "description": "Local date-time of the booked arrival, which had to fall inside the current version's arrival window."
+        },
+        {
+          "name": "booked_arrival_at_utc",
+          "type": "string",
+          "description": "UTC instant derived from booked_arrival_local at UTC-4."
+        },
+        {
+          "name": "booked_departure_local",
+          "type": "string",
+          "description": "Local date-time of the booked departure, inside the current departure window; nullable."
+        },
+        {
+          "name": "booked_departure_at_utc",
+          "type": "string",
+          "description": "UTC instant of the booked departure, null when none is reported."
+        },
+        {
+          "name": "lodging_name",
+          "type": "string",
+          "description": "Hotel name as reported by TravelBook."
+        },
+        {
+          "name": "lodging_street_address",
+          "type": "string",
+          "description": "Street address of the lodging as reported by TravelBook."
+        },
+        {
+          "name": "lodging_check_in_date",
+          "type": "string",
+          "description": "Local date (YYYY-MM-DD) of the first hotel night."
+        },
+        {
+          "name": "lodging_check_out_date",
+          "type": "string",
+          "description": "Local date the guest checks out; always later than check-in."
+        },
+        {
+          "name": "late_arrival_note",
+          "type": "string",
+          "description": "Note passed with this booking telling the hotel of a late arrival; null when none. The visit's own note is set by revise_visit."
+        },
+        {
+          "name": "booking_status",
+          "type": "string",
+          "description": "CURRENT for the visit's latest mirror row, REPLACED once a later row names it as replaced."
+        },
+        {
+          "name": "replaces_travel_booking_reference",
+          "type": "string",
+          "description": "Earlier mirror row this one supersedes, null for a first booking."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "UTC instant the mirror row was recorded."
+        }
+      ]
+    },
+    {
+      "name": "VisitEvent",
+      "role": "Append-only audit trail of every write on an invitation or visit, so an operator can reconstruct who changed what and why without editing any immutable evidence.",
+      "visibility": "indirect",
+      "lifecycle": "Written by create_invitation, record_invitation_response, correct_acceptance, issue_visit, revise_visit, record_travel_booking and withdraw_visit; read only through list_visit_events. Never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Sequential identifier EVT-000001."
+        },
+        {
+          "name": "event_kind",
+          "type": "string",
+          "description": "INVITATION_RECORDED, RESPONSE_RECORDED, ACCEPTANCE_CORRECTED, VISIT_ISSUED, VERSION_RECORDED, TRAVEL_BOOKING_MIRRORED, VISIT_WITHDRAWN."
+        },
+        {
+          "name": "invitation_reference",
+          "type": "string",
+          "description": "Invitation the event concerns; always present."
+        },
+        {
+          "name": "visit_reference",
+          "type": "string",
+          "description": "Visit the event concerns; null for invitation-only events."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Version written or affected; null when the event did not touch a version."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant of the write, taken from the environment clock."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Change, correction or withdrawal reason supplied on the call; null where none applies."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Operator note supplied on the call."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Field names the write changed, for example [\"dietary_code\",\"arrival_not_before_local\"]."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_acceptance",
+      "goal": "Fix a mis-recorded acceptance code, window or response date before any visit reference exists, so a wrong fact is never frozen into version 1 and no wrong visit has to be minted first.",
+      "behavior": "Preconditions: the invitation exists with invitation_status ACCEPTED, and the invitation has no ACTIVE visit (a visit withdrawn as ISSUED_IN_ERROR does not block correction; a visit withdrawn for any other reason does, since that visit's versions stay authoritative evidence). Refuses with VISIT_ALREADY_ISSUED when an ACTIVE visit cites the invitation. Requires correction_reason_code (CORRECTION_OF_ERROR, SPEAKER_REQUEST, DIETARY_CHANGE, ACCESSIBILITY_CHANGE, ARRIVAL_CHANGE or WINDOW_CHANGE) and correction_note, and at least one replacement value among dietary_code, accessibility_code, responded_on, arrival_not_before_local, arrival_not_after_local, departure_not_before_local, departure_not_after_local. The full resulting record must satisfy the engagement timing constraints and the code catalogs; unchanged fields keep their current values. Effect: appends an entry to acceptance_corrections holding corrected_at, correction_reason_code, correction_note and the previous values of the changed fields, updates the invitation fields and their *_at_utc copies, and writes a VISIT_EVENT of kind ACCEPTANCE_CORRECTED. The visit_reference stays null. A refusal changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Accepted invitation to correct, e.g. INV-0001.",
+          "name": "invitation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CORRECTION_OF_ERROR, SPEAKER_REQUEST, DIETARY_CHANGE, ACCESSIBILITY_CHANGE, ARRIVAL_CHANGE or WINDOW_CHANGE.",
+          "name": "correction_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What was wrong and what the speaker actually said.",
+          "name": "correction_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement local response date YYYY-MM-DD within invited_on and today.",
+          "nullable": true,
+          "name": "responded_on",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement dietary code: NONE, VEGETARIAN, VEGAN, GLUTEN_FREE or NUT_FREE.",
+          "nullable": true,
+          "name": "dietary_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement accessibility code: NONE, STEP_FREE, WHEELCHAIR_SPACE or SIGN_INTERPRETER.",
+          "nullable": true,
+          "name": "accessibility_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement local date-time the arrival window opens.",
+          "nullable": true,
+          "name": "arrival_not_before_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement latest arrival bound, YYYY-MM-DDTHH:MM:SS local.",
+          "nullable": true,
+          "name": "arrival_not_after_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement earliest departure bound, YYYY-MM-DDTHH:MM:SS local.",
+          "nullable": true,
+          "name": "departure_not_before_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement local date-time the departure window closes.",
+          "nullable": true,
+          "name": "departure_not_after_local",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Set true to remove the arrival upper bound instead of replacing it; the previous value is copied into the correction trail.",
+          "name": "clear_arrival_not_after",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Set true to remove the departure lower bound; the previous value is copied into the correction trail.",
+          "name": "clear_departure_not_before",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invitation_reference": "INV-0001",
+            "invitation_status": "ACCEPTED",
+            "responded_on": "2026-07-20",
+            "dietary_code": "NUT_FREE",
+            "accessibility_code": "STEP_FREE",
+            "arrival_not_before_local": "2026-08-06T18:00:00",
+            "arrival_not_before_at_utc": "2026-08-06T22:00:00+00:00",
+            "arrival_not_after_local": null,
+            "departure_not_before_local": null,
+            "departure_not_after_local": "2026-08-08T14:00:00",
+            "departure_not_after_at_utc": "2026-08-08T18:00:00+00:00",
+            "visit_reference": null,
+            "acceptance_corrections": [
+              {
+                "corrected_at": "2026-07-20T15:30:00+00:00",
+                "correction_reason_code": "CORRECTION_OF_ERROR",
+                "correction_note": "Speaker confirmed tree-nut allergy, not vegetarian.",
+                "previous_dietary_code": "VEGETARIAN"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VISIT_ALREADY_ISSUED",
+              "message": "Invitation INV-0001 is already cited by visit VIS-2026-0001; revise the visit instead",
+              "field": "invitation_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_invitation",
+      "goal": "Record that a speaker has been invited to the forum, with the invited role, meeting kinds and any codes and proposed windows she stated, producing the invitation record that must exist before a visit reference can be minted.",
+      "behavior": "Preconditions: speaker_reference exists in the registry. Validates invited_role against the participant-role catalog, every invited_meeting_kinds value against the meeting-kind catalog, invited_on as YYYY-MM-DD not later than the current Bloomington date, dietary_code and accessibility_code against their catalogs when supplied, and any supplied window bounds against the engagement timing constraints (arrival bound before the keynote start 2026-08-07T09:00 local and on or after 2026-08-05T00:00 local; departure_not_after after the roundtable end 2026-08-07T13:30 local and no later than 2026-08-09T00:00 local; departure_not_before, if supplied, after the roundtable end and not after the departure upper bound; an upper bound must be later than its lower bound). Refuses a second invitation for the same speaker, engagement and invited_role with INVITATION_EXISTS. Effect: mints invitation_reference INV-####, sets invitation_status INVITED, responded_on null, and derives the *_at_utc copies of any supplied local bounds at UTC-4. Writes a VISIT_EVENT of kind INVITATION_RECORDED with invitation_reference and a null visit_reference. A refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Speaker being invited, from create_speaker or list_speakers, e.g. SPK-0001.",
+          "name": "speaker_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Role offered: SPEAKER, PANELIST, INVITEE, STAFF or PRESS.",
+          "name": "invited_role",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty subset of KEYNOTE, ROUNDTABLE, BRIEFING; carried into visit version 1 at issuance.",
+          "items": {
+            "type": "string"
+          },
+          "name": "invited_meeting_kinds",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date the invitation was sent, YYYY-MM-DD, not later than today in Bloomington.",
+          "name": "invited_on",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Engagement the invitation belongs to; defaults to 2026 Watershed Practice Forum.",
+          "nullable": true,
+          "name": "engagement_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional dietary code already stated: NONE, VEGETARIAN, VEGAN, GLUTEN_FREE, NUT_FREE.",
+          "nullable": true,
+          "name": "dietary_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional accessibility code already stated: NONE, STEP_FREE, WHEELCHAIR_SPACE, SIGN_INTERPRETER.",
+          "nullable": true,
+          "name": "accessibility_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional proposed earliest arrival, YYYY-MM-DDTHH:MM:SS local.",
+          "nullable": true,
+          "name": "arrival_not_before_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional proposed latest arrival bound, or null for no upper bound.",
+          "nullable": true,
+          "name": "arrival_not_after_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional proposed earliest departure, or null for no lower bound.",
+          "nullable": true,
+          "name": "departure_not_before_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional proposed latest departure, YYYY-MM-DDTHH:MM:SS local.",
+          "nullable": true,
+          "name": "departure_not_after_local",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invitation_reference": "INV-0002",
+            "speaker_reference": "SPK-0002",
+            "engagement_name": "2026 Watershed Practice Forum",
+            "invited_role": "SPEAKER",
+            "invited_meeting_kinds": [
+              "KEYNOTE",
+              "ROUNDTABLE"
+            ],
+            "invitation_status": "INVITED",
+            "invited_on": "2026-07-20",
+            "responded_on": null,
+            "response_note": null,
+            "time_zone": "America/Indiana/Indianapolis",
+            "dietary_code": null,
+            "accessibility_code": null,
+            "arrival_not_before_local": null,
+            "arrival_not_before_at_utc": null,
+            "arrival_not_after_local": null,
+            "arrival_not_after_at_utc": null,
+            "departure_not_before_local": null,
+            "departure_not_before_at_utc": null,
+            "departure_not_after_local": null,
+            "departure_not_after_at_utc": null,
+            "visit_reference": null,
+            "acceptance_corrections": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVITATION_EXISTS",
+              "message": "SPK-0002 already holds an invitation for 2026 Watershed Practice Forum as SPEAKER: INV-0002",
+              "field": "speaker_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_speaker",
+      "goal": "Register the invited individual in this desk's local registry so an invitation can name her by speaker_reference; the identifier is discoverable here and through list_speakers.",
+      "behavior": "Validates full_name, affiliation, home_city, home_time_zone (an IANA zone name), email (must contain @) and optional phone, then mints speaker_reference SPK-#### and created_at from the environment clock. Refuses a duplicate email with SPEAKER_EMAIL_EXISTS and a malformed home_time_zone with INVALID_TIME_ZONE; a refusal stores nothing. The record is never edited: a wrong person is a new speaker record, and an unused one is simply never invited.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Name as it should appear on invitations and visit reads, e.g. Dr. Lena Kowalski.",
+          "name": "full_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Home organisation, e.g. Midwestern Water Institute.",
+          "name": "affiliation",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Origin city the travel coordinator books from, e.g. Chicago.",
+          "name": "home_city",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IANA zone of the home city, e.g. America/Chicago; visit times stay Bloomington local.",
+          "name": "home_time_zone",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Unique contact email containing @; a second speaker with the same email is refused.",
+          "name": "email",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional contact phone stored as supplied.",
+          "nullable": true,
+          "name": "phone",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "speaker_reference": "SPK-0001",
+            "full_name": "Dr. Lena Kowalski",
+            "affiliation": "Midwestern Water Institute",
+            "home_city": "Chicago",
+            "home_time_zone": "America/Chicago",
+            "email": "l.kowalski@mwi.example.org",
+            "phone": "+1-312-555-0142",
+            "created_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SPEAKER_EMAIL_EXISTS",
+              "message": "A speaker with this email already exists: SPK-0001",
+              "field": "email"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_invitation",
+      "goal": "Read one invitation in full, including its correction trail and whether issuance is currently possible, so the coordinator can verify the accepted facts before minting the visit reference.",
+      "behavior": "Pure read. Returns the complete invitation record: identity, status, invited role and meeting kinds, invited_on and responded_on, response_note, the dietary and accessibility codes, all four local window bounds with their *_at_utc copies, visit_reference, the append-only acceptance_corrections trail, and an issuance_check object naming issuable (boolean) and blocking_reasons (for example NO_VISIT_POSSIBLE_FROM_DECLINED, MISSING_CODES, MISSING_WINDOWS, WINDOW_VIOLATES_PROGRAM, VISIT_ALREADY_ISSUED). Refuses INVITATION_NOT_FOUND for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Invitation to read, e.g. INV-0001, from create_invitation or list_invitations.",
+          "name": "invitation_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invitation_reference": "INV-0001",
+            "speaker_reference": "SPK-0001",
+            "engagement_name": "2026 Watershed Practice Forum",
+            "invited_role": "SPEAKER",
+            "invited_meeting_kinds": [
+              "KEYNOTE",
+              "ROUNDTABLE"
+            ],
+            "invitation_status": "ACCEPTED",
+            "invited_on": "2026-06-15",
+            "responded_on": "2026-06-22",
+            "response_note": "Delighted to give the keynote; step-free stage access needed.",
+            "time_zone": "America/Indiana/Indianapolis",
+            "dietary_code": "VEGETARIAN",
+            "accessibility_code": "STEP_FREE",
+            "arrival_not_before_local": "2026-08-06T18:00:00",
+            "arrival_not_before_at_utc": "2026-08-06T22:00:00+00:00",
+            "arrival_not_after_local": null,
+            "arrival_not_after_at_utc": null,
+            "departure_not_before_local": null,
+            "departure_not_before_at_utc": null,
+            "departure_not_after_local": "2026-08-08T14:00:00",
+            "departure_not_after_at_utc": "2026-08-08T18:00:00+00:00",
+            "visit_reference": null,
+            "acceptance_corrections": [],
+            "issuance_check": {
+              "issuable": true,
+              "blocking_reasons": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVITATION_NOT_FOUND",
+              "message": "No invitation with reference INV-9999",
+              "field": "invitation_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supply the closed code sets, the fixed engagement context and the window-timing constraints that every other write validates against, so the coordinator chooses valid codes instead of guessing them.",
+      "behavior": "Pure read, no parameters. Returns the four shared closed catalogs in full (dietary_codes, accessibility_codes, meeting_kinds, participant_roles), the local change_reason_codes and withdrawal_reason_codes, the engagement block (name, venue, city, country, time_zone America/Indiana/Indianapolis, utc_offset_hours -4 for 6-8 August 2026, forum dates), the fixed program anchors (keynote start 2026-08-07T09:00:00 and end 2026-08-07T10:00:00 local; roundtable start 2026-08-07T12:30:00 and end 2026-08-07T13:30:00 local), the window timing constraints applied by issue_visit and revise_visit, and the invitation_statuses and visit_statuses vocabularies. Never writes state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dietary_codes": [
+              "NONE",
+              "VEGETARIAN",
+              "VEGAN",
+              "GLUTEN_FREE",
+              "NUT_FREE"
+            ],
+            "accessibility_codes": [
+              "NONE",
+              "STEP_FREE",
+              "WHEELCHAIR_SPACE",
+              "SIGN_INTERPRETER"
+            ],
+            "meeting_kinds": [
+              "KEYNOTE",
+              "ROUNDTABLE",
+              "BRIEFING"
+            ],
+            "participant_roles": [
+              "SPEAKER",
+              "PANELIST",
+              "INVITEE",
+              "STAFF",
+              "PRESS"
+            ],
+            "change_reason_codes": [
+              "INITIAL_CONFIRMATION",
+              "SPEAKER_REQUEST",
+              "DIETARY_CHANGE",
+              "ACCESSIBILITY_CHANGE",
+              "ARRIVAL_CHANGE",
+              "WINDOW_CHANGE",
+              "CORRECTION_OF_ERROR"
+            ],
+            "withdrawal_reason_codes": [
+              "SPEAKER_CANCELLED",
+              "ENGAGEMENT_CANCELLED",
+              "ISSUED_IN_ERROR"
+            ],
+            "engagement": {
+              "name": "2026 Watershed Practice Forum",
+              "venue": "Kettler Hall",
+              "city": "Bloomington, Indiana, USA",
+              "time_zone": "America/Indiana/Indianapolis",
+              "utc_offset_hours": -4,
+              "starts_on": "2026-08-06",
+              "ends_on": "2026-08-07",
+              "keynote": {
+                "start_local": "2026-08-07T09:00:00",
+                "end_local": "2026-08-07T10:00:00"
+              },
+              "roundtable": {
+                "start_local": "2026-08-07T12:30:00",
+                "end_local": "2026-08-07T13:30:00"
+              }
+            },
+            "timing_constraints": {
+              "arrival_not_before_local": "on or after 2026-08-05T00:00:00 local",
+              "arrival_upper_bound_local": "if given, strictly before keynote start 2026-08-07T09:00:00 local",
+              "departure_upper_bound_local": "required, after roundtable end 2026-08-07T13:30:00 and no later than 2026-08-09T00:00:00 local",
+              "departure_lower_bound_local": "if given, after roundtable end 2026-08-07T13:30:00 and not after the departure upper bound"
+            },
+            "invitation_statuses": [
+              "INVITED",
+              "ACCEPTED",
+              "DECLINED"
+            ],
+            "visit_statuses": [
+              "ACTIVE",
+              "WITHDRAWN"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "<CODE>",
+              "message": "<reason>",
+              "field": "<offending field>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_visit",
+      "goal": "The readback every handoff uses: give the visit identity, status, current version, complete version history with supersession links, mirrored travel bookings and audit trail so travel, venue, session and catering work from an unambiguous current fact.",
+      "behavior": "Pure read. Returns the visit identity and status, current_version_number, the full versions array oldest first (each with its status, supersession links, all four local bounds and their UTC copies, codes, meeting kinds, late_arrival_note, reason, summary and recorded_at), a current_version object repeating the version downstream readers should use, the travel_bookings array oldest first including REPLACED rows, the events array, and a usage_check object naming citable (boolean, true only while ACTIVE) and blocking_reasons. A WITHDRAWN visit still returns everything with citable false. Refuses VISIT_NOT_FOUND for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Visit to read, e.g. VIS-2026-0001, from issue_visit or list_visits.",
+          "name": "visit_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "visit_reference": "VIS-2026-0001",
+            "invitation_reference": "INV-0001",
+            "speaker_reference": "SPK-0001",
+            "speaker_name": "Dr. Lena Kowalski",
+            "engagement_name": "2026 Watershed Practice Forum",
+            "visit_status": "ACTIVE",
+            "current_version_number": 2,
+            "issued_at": "2026-07-20T14:00:00+00:00",
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "current_version": {
+              "version_number": 2,
+              "version_status": "CURRENT",
+              "supersedes_version_number": 1,
+              "superseded_by_version_number": null,
+              "time_zone": "America/Indiana/Indianapolis",
+              "arrival_not_before_local": "2026-08-06T18:00:00",
+              "arrival_not_before_at_utc": "2026-08-06T22:00:00+00:00",
+              "arrival_not_after_local": null,
+              "arrival_not_after_at_utc": null,
+              "departure_not_before_local": null,
+              "departure_not_before_at_utc": null,
+              "departure_not_after_local": "2026-08-08T14:00:00",
+              "departure_not_after_at_utc": "2026-08-08T18:00:00+00:00",
+              "dietary_code": "VEGETARIAN",
+              "accessibility_code": "STEP_FREE",
+              "meeting_kinds": [
+                "KEYNOTE",
+                "ROUNDTABLE"
+              ],
+              "late_arrival_note": "Rail rebooked; guest reaches the hotel around 22:15, please hold the room.",
+              "change_reason_code": "ARRIVAL_CHANGE",
+              "change_summary": "Arrival moved later after the rail timetable change; late-arrival note added for the hotel.",
+              "recorded_at": "2026-07-30T16:05:00+00:00"
+            },
+            "versions": [
+              {
+                "version_number": 1,
+                "version_status": "SUPERSEDED",
+                "supersedes_version_number": null,
+                "superseded_by_version_number": 2,
+                "arrival_not_before_local": "2026-08-06T18:00:00",
+                "departure_not_after_local": "2026-08-08T14:00:00",
+                "dietary_code": "VEGETARIAN",
+                "accessibility_code": "STEP_FREE",
+                "meeting_kinds": [
+                  "KEYNOTE",
+                  "ROUNDTABLE"
+                ],
+                "late_arrival_note": null,
+                "change_reason_code": "INITIAL_CONFIRMATION",
+                "change_summary": "Initial confirmed windows and codes from the accepted invitation.",
+                "recorded_at": "2026-07-20T14:00:00+00:00"
+              }
+            ],
+            "travel_bookings": [
+              {
+                "travel_booking_reference": "TRV-2026-0452",
+                "visit_reference": "VIS-2026-0001",
+                "visit_version_number": 2,
+                "rail_description": "Chicago Union Station to Bloomington, 6 August, rebooked service",
+                "booked_arrival_local": "2026-08-06T22:15:00",
+                "booked_arrival_at_utc": "2026-08-07T02:15:00+00:00",
+                "booked_departure_local": "2026-08-08T11:40:00",
+                "booked_departure_at_utc": "2026-08-08T15:40:00+00:00",
+                "lodging_name": "Grant Street Inn",
+                "lodging_street_address": "310 N Grant St, Bloomington, IN 47408",
+                "lodging_check_in_date": "2026-08-06",
+                "lodging_check_out_date": "2026-08-08",
+                "late_arrival_note": "Room to be held past 22:00.",
+                "booking_status": "CURRENT",
+                "replaces_travel_booking_reference": "TRV-2026-0451",
+                "received_at": "2026-07-30T16:00:00+00:00"
+              }
+            ],
+            "events": [
+              {
+                "event_reference": "EVT-000001",
+                "event_kind": "INVITATION_RECORDED",
+                "invitation_reference": "INV-0001",
+                "visit_reference": null,
+                "version_number": null,
+                "occurred_at": "2026-06-15T15:00:00+00:00",
+                "reason_code": null,
+                "note": null,
+                "changed_fields": [
+                  "invited_role",
+                  "invited_meeting_kinds"
+                ]
+              }
+            ],
+            "usage_check": {
+              "citable": true,
+              "blocking_reasons": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VISIT_NOT_FOUND",
+              "message": "No visit with reference VIS-2026-9999",
+              "field": "visit_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_visit",
+      "goal": "Mint the visit reference every other desk must cite, freezing the accepted codes and windows into visit version 1; this is the only operation that creates a citable visit.",
+      "behavior": "Preconditions on the invitation: exists, invitation_status ACCEPTED, dietary_code and accessibility_code present and valid, arrival_not_before_local and departure_not_after_local present, the window set satisfying the engagement timing constraints, and no ACTIVE visit already citing it. Refuses INVITATION_NOT_FOUND, INVITATION_NOT_ACCEPTED, MISSING_ACCEPTANCE_DETAILS, WINDOW_VIOLATES_PROGRAM and VISIT_ALREADY_ISSUED, each naming the offending field; a refusal mints nothing. Effect: mints visit_reference VIS-2026-####, sets the visit ACTIVE with current_version_number 1 and issued_at from the environment clock, writes version 1 (version_status CURRENT, change_reason_code INITIAL_CONFIRMATION, late_arrival_note null, recorded_at now) copying codes, meeting kinds and all four bounds with their UTC instants at UTC-4, stamps visit_reference on the invitation, and writes a VISIT_ISSUED event. Returns the visit with its version history so the reference can be handed to travel, venue, session and catering. A visit withdrawn for SPEAKER_CANCELLED or ENGAGEMENT_CANCELLED blocks any further issuance for that invitation; after an ISSUED_IN_ERROR withdrawal a replacement visit is issued here under a fresh reference, and the withdrawn one stays readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Accepted invitation to issue, e.g. INV-0001, verified first with get_invitation.",
+          "name": "invitation_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "visit_reference": "VIS-2026-0001",
+            "invitation_reference": "INV-0001",
+            "speaker_reference": "SPK-0001",
+            "engagement_name": "2026 Watershed Practice Forum",
+            "visit_status": "ACTIVE",
+            "current_version_number": 1,
+            "issued_at": "2026-07-20T14:00:00+00:00",
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "versions": [
+              {
+                "version_number": 1,
+                "version_status": "CURRENT",
+                "supersedes_version_number": null,
+                "superseded_by_version_number": null,
+                "time_zone": "America/Indiana/Indianapolis",
+                "arrival_not_before_local": "2026-08-06T18:00:00",
+                "arrival_not_before_at_utc": "2026-08-06T22:00:00+00:00",
+                "arrival_not_after_local": null,
+                "arrival_not_after_at_utc": null,
+                "departure_not_before_local": null,
+                "departure_not_before_at_utc": null,
+                "departure_not_after_local": "2026-08-08T14:00:00",
+                "departure_not_after_at_utc": "2026-08-08T18:00:00+00:00",
+                "dietary_code": "VEGETARIAN",
+                "accessibility_code": "STEP_FREE",
+                "meeting_kinds": [
+                  "KEYNOTE",
+                  "ROUNDTABLE"
+                ],
+                "late_arrival_note": null,
+                "change_reason_code": "INITIAL_CONFIRMATION",
+                "change_summary": "Initial confirmed windows and codes from the accepted invitation.",
+                "recorded_at": "2026-07-20T14:00:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "WINDOW_VIOLATES_PROGRAM",
+              "message": "departure_not_after_local 2026-08-07T12:00:00 ends before the roundtable ends at 2026-08-07T13:30:00",
+              "field": "departure_not_after_local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_invitations",
+      "goal": "Discover invitation references and see which invitations are still awaiting a response or acceptance, so the coordinator can record a response, correct an acceptance or issue a visit without already knowing the reference.",
+      "behavior": "Pure read. Returns invitation rows newest first, optionally filtered by invitation_status (INVITED, ACCEPTED, DECLINED), speaker_reference or engagement_name, with an optional limit of 1-100 defaulting to 25. Rows carry the identity, status, codes, windows and whether a visit reference exists. An unmatched filter returns an empty array, never an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by INVITED, ACCEPTED or DECLINED; omit for all statuses.",
+          "nullable": true,
+          "name": "invitation_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one speaker, e.g. SPK-0001.",
+          "nullable": true,
+          "name": "speaker_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one engagement, e.g. 2026 Watershed Practice Forum.",
+          "nullable": true,
+          "name": "engagement_name",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-100; defaults to 25.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invitations": [
+              {
+                "invitation_reference": "INV-0001",
+                "speaker_reference": "SPK-0001",
+                "speaker_name": "Dr. Lena Kowalski",
+                "engagement_name": "2026 Watershed Practice Forum",
+                "invited_role": "SPEAKER",
+                "invited_meeting_kinds": [
+                  "KEYNOTE",
+                  "ROUNDTABLE"
+                ],
+                "invitation_status": "ACCEPTED",
+                "responded_on": "2026-06-22",
+                "dietary_code": "VEGETARIAN",
+                "accessibility_code": "STEP_FREE",
+                "arrival_not_before_local": "2026-08-06T18:00:00",
+                "departure_not_after_local": "2026-08-08T14:00:00",
+                "visit_reference": null
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "<CODE>",
+              "message": "<reason>",
+              "field": "<offending field>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_speakers",
+      "goal": "Discover speaker identifiers without already knowing them, so an invitation can be created for an existing person or a duplicate registration avoided.",
+      "behavior": "Pure read. Returns every speaker record, newest last, optionally narrowed by a case-insensitive substring search over full_name, affiliation, home_city and email. An unmatched search returns an empty array, never an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case-insensitive substring matched against full_name, affiliation, home_city and email; omit to list every speaker.",
+          "nullable": true,
+          "name": "search",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "speakers": [
+              {
+                "speaker_reference": "SPK-0001",
+                "full_name": "Dr. Lena Kowalski",
+                "affiliation": "Midwestern Water Institute",
+                "home_city": "Chicago",
+                "home_time_zone": "America/Chicago",
+                "email": "l.kowalski@mwi.example.org",
+                "phone": "+1-312-555-0142",
+                "created_at": "2026-07-20T14:00:00+00:00"
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "<CODE>",
+              "message": "<reason>",
+              "field": "<offending field>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_visit_events",
+      "goal": "Show the append-only audit trail for an invitation or a visit, so the coordinator can prove what was recorded, corrected, revised, mirrored or withdrawn and when.",
+      "behavior": "Pure read. Accepts either invitation_reference or visit_reference (at least one; both may be combined) and returns the matching events oldest first, optionally limited to 1-200 rows defaulting to 50. Each row carries event_reference, event_kind, invitation_reference, visit_reference, version_number, occurred_at, reason_code, note and changed_fields. Refuses INVALID_FILTER when neither identifier is supplied; an identifier with no events returns an empty array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return events for this invitation, including events written before any visit existed, e.g. INV-0001.",
+          "nullable": true,
+          "name": "invitation_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return events for this visit, e.g. VIS-2026-0001.",
+          "nullable": true,
+          "name": "visit_reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_reference": "EVT-000001",
+                "event_kind": "INVITATION_RECORDED",
+                "invitation_reference": "INV-0001",
+                "visit_reference": null,
+                "version_number": null,
+                "occurred_at": "2026-06-15T15:00:00+00:00",
+                "reason_code": null,
+                "note": null,
+                "changed_fields": [
+                  "invited_role",
+                  "invited_meeting_kinds"
+                ]
+              },
+              {
+                "event_reference": "EVT-000004",
+                "event_kind": "VERSION_RECORDED",
+                "invitation_reference": "INV-0001",
+                "visit_reference": "VIS-2026-0001",
+                "version_number": 2,
+                "occurred_at": "2026-07-30T16:05:00+00:00",
+                "reason_code": "ARRIVAL_CHANGE",
+                "note": "Arrival moved later after the rail timetable change; late-arrival note added for the hotel.",
+                "changed_fields": [
+                  "late_arrival_note"
+                ]
+              }
+            ],
+            "count": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "supply invitation_reference or visit_reference",
+              "field": "invitation_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_visits",
+      "goal": "Browse and find visit references by status, speaker, invitation or engagement so a coordinator can locate the visit to read, revise, mirror a booking onto or withdraw.",
+      "behavior": "Pure read. Returns visit rows newest first, optionally filtered by visit_status (ACTIVE, WITHDRAWN), speaker_reference, invitation_reference or engagement_name, with an optional limit of 1-100 defaulting to 25. Each row carries the visit identity and status, current_version_number, speaker name, the current version's dietary and accessibility codes and arrival and departure bounds, and the CURRENT travel booking reference when one has been mirrored. An unmatched filter returns an empty array, never an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by ACTIVE or WITHDRAWN; omit for both.",
+          "nullable": true,
+          "name": "visit_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one speaker, e.g. SPK-0001.",
+          "nullable": true,
+          "name": "speaker_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to visits issued from one invitation, e.g. INV-0001.",
+          "nullable": true,
+          "name": "invitation_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one engagement, e.g. 2026 Watershed Practice Forum.",
+          "nullable": true,
+          "name": "engagement_name",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-100; defaults to 25.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "visits": [
+              {
+                "visit_reference": "VIS-2026-0001",
+                "speaker_reference": "SPK-0001",
+                "speaker_name": "Dr. Lena Kowalski",
+                "invitation_reference": "INV-0001",
+                "engagement_name": "2026 Watershed Practice Forum",
+                "visit_status": "ACTIVE",
+                "current_version_number": 2,
+                "dietary_code": "VEGETARIAN",
+                "accessibility_code": "STEP_FREE",
+                "arrival_not_before_local": "2026-08-06T18:00:00",
+                "departure_not_after_local": "2026-08-08T14:00:00",
+                "current_travel_booking_reference": "TRV-2026-0452",
+                "issued_at": "2026-07-20T14:00:00+00:00"
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "<CODE>",
+              "message": "<reason>",
+              "field": "<offending field>"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_invitation_response",
+      "goal": "Record the speaker's answer to an invitation, capturing on acceptance the dietary and accessibility codes and the arrival and departure windows that later become visit version 1.",
+      "behavior": "Precondition: the invitation exists and is INVITED; otherwise refuses INVITATION_ALREADY_ANSWERED. Validates responded_on as YYYY-MM-DD not earlier than invited_on and not later than the current Bloomington date. response DECLINE sets invitation_status DECLINED, keeps the note and stores nothing else; a DECLINED invitation is terminal and can never be issued. response ACCEPT requires dietary_code, accessibility_code, arrival_not_before_local and departure_not_after_local, validates the codes against their catalogs and the full window set against the engagement timing constraints exactly as create_invitation does, sets invitation_status ACCEPTED, and writes the local bounds with their *_at_utc copies at UTC-4. Writes a VISIT_EVENT of kind RESPONSE_RECORDED with the response and the changed field names; no visit reference is created. A refusal leaves the invitation unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Invitation being answered, e.g. INV-0001.",
+          "name": "invitation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPT or DECLINE. DECLINE is terminal for that invitation.",
+          "name": "response",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date the speaker answered, YYYY-MM-DD; not before invited_on, not after today.",
+          "name": "responded_on",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note from the response.",
+          "nullable": true,
+          "name": "response_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required on ACCEPT: NONE, VEGETARIAN, VEGAN, GLUTEN_FREE or NUT_FREE.",
+          "nullable": true,
+          "name": "dietary_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required on ACCEPT: NONE, STEP_FREE, WHEELCHAIR_SPACE or SIGN_INTERPRETER.",
+          "nullable": true,
+          "name": "accessibility_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required on ACCEPT: local date-time the arrival window opens.",
+          "nullable": true,
+          "name": "arrival_not_before_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional latest arrival bound, or null for no upper bound.",
+          "nullable": true,
+          "name": "arrival_not_after_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional earliest departure, or null for no lower bound.",
+          "nullable": true,
+          "name": "departure_not_before_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required on ACCEPT: local date-time the departure window closes.",
+          "nullable": true,
+          "name": "departure_not_after_local",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invitation_reference": "INV-0002",
+            "speaker_reference": "SPK-0002",
+            "engagement_name": "2026 Watershed Practice Forum",
+            "invited_role": "SPEAKER",
+            "invited_meeting_kinds": [
+              "KEYNOTE",
+              "ROUNDTABLE"
+            ],
+            "invitation_status": "ACCEPTED",
+            "invited_on": "2026-07-20",
+            "responded_on": "2026-07-22",
+            "response_note": "Happy to join; I need a step-free route to the stage.",
+            "time_zone": "America/Indiana/Indianapolis",
+            "dietary_code": "VEGETARIAN",
+            "accessibility_code": "STEP_FREE",
+            "arrival_not_before_local": "2026-08-06T18:00:00",
+            "arrival_not_before_at_utc": "2026-08-06T22:00:00+00:00",
+            "arrival_not_after_local": null,
+            "arrival_not_after_at_utc": null,
+            "departure_not_before_local": null,
+            "departure_not_before_at_utc": null,
+            "departure_not_after_local": "2026-08-08T14:00:00",
+            "departure_not_after_at_utc": "2026-08-08T18:00:00+00:00",
+            "visit_reference": null,
+            "acceptance_corrections": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_DIETARY_CODE",
+              "message": "dietary_code must be one of NONE, VEGETARIAN, VEGAN, GLUTEN_FREE, NUT_FREE",
+              "field": "dietary_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_travel_booking",
+      "goal": "Mirror the travel coordinator's booking back onto the visit, recording the booked arrival, rail description, lodging name and street address so the program coordinator sees the arrival the visit will actually run on and can add a late-arrival note.",
+      "behavior": "Preconditions: the visit exists and is ACTIVE, otherwise VISIT_NOT_FOUND or VISIT_WITHDRAWN. Requires travel_booking_reference, rail_description, booked_arrival_local, lodging_name, lodging_street_address, lodging_check_in_date and lodging_check_out_date; booked_departure_local, late_arrival_note and replaces_travel_booking_reference are optional. Validates that booked_arrival_local falls inside the current version's arrival window (on or after arrival_not_before_local and, when set, not after arrival_not_after_local) and that booked_departure_local, when given, falls inside the current departure window; a violation refuses BOOKED_ARRIVAL_OUTSIDE_WINDOW or BOOKED_DEPARTURE_OUTSIDE_WINDOW naming the field and the current bound, so the coordinator must revise the window first. Refuses TRAVEL_BOOKING_ALREADY_MIRRORED when the reference is already recorded for this visit, and REPLACED_BOOKING_NOT_FOUND when replaces_travel_booking_reference names no CURRENT row of this visit. Effect: stores a new mirror row with visit_version_number = the current version, booking_status CURRENT, received_at from the clock and the *_at_utc copies at UTC-4, marks the replaced row REPLACED, and writes a TRAVEL_BOOKING_MIRRORED event. A late_arrival_note supplied here is stored on the mirror row only; the visit's own note is set with revise_visit.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE visit the booking belongs to, e.g. VIS-2026-0001.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The travel coordinator's cited reference from TravelBook, e.g. TRV-2026-0451; unique across all visits.",
+          "name": "travel_booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Rail segment exactly as reported by TravelBook.",
+          "name": "rail_description",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date-time YYYY-MM-DDTHH:MM:SS of the booked arrival; must fall inside the current version's arrival window.",
+          "name": "booked_arrival_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hotel name as reported by TravelBook.",
+          "name": "lodging_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hotel street address as reported by TravelBook.",
+          "name": "lodging_street_address",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local check-in date YYYY-MM-DD of the first hotel night.",
+          "name": "lodging_check_in_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local check-out date YYYY-MM-DD; later than check-in.",
+          "name": "lodging_check_out_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional local date-time of the booked departure, inside the current departure window.",
+          "nullable": true,
+          "name": "booked_departure_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note for the hotel about a late arrival, stored on this row only.",
+          "nullable": true,
+          "name": "late_arrival_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The CURRENT mirror row this booking supersedes after a rebooking; required once a CURRENT row already exists.",
+          "nullable": true,
+          "name": "replaces_travel_booking_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "travel_booking_reference": "TRV-2026-0451",
+            "visit_reference": "VIS-2026-0001",
+            "visit_version_number": 1,
+            "rail_description": "Chicago Union Station to Bloomington, 6 August 18:40",
+            "booked_arrival_local": "2026-08-06T18:40:00",
+            "booked_arrival_at_utc": "2026-08-06T22:40:00+00:00",
+            "booked_departure_local": "2026-08-08T11:40:00",
+            "booked_departure_at_utc": "2026-08-08T15:40:00+00:00",
+            "lodging_name": "Grant Street Inn",
+            "lodging_street_address": "310 N Grant St, Bloomington, IN 47408",
+            "lodging_check_in_date": "2026-08-06",
+            "lodging_check_out_date": "2026-08-08",
+            "late_arrival_note": null,
+            "booking_status": "CURRENT",
+            "replaces_travel_booking_reference": null,
+            "received_at": "2026-07-24T17:20:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "BOOKED_ARRIVAL_OUTSIDE_WINDOW",
+              "message": "booked_arrival_local 2026-08-06T17:10:00 is before the arrival window opens at 2026-08-06T18:00:00",
+              "field": "booked_arrival_local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_visit",
+      "goal": "Change the visit's windows, dietary or accessibility code, meeting kinds or late-arrival note as a new numbered version, so a changed requirement or a later booked arrival reaches downstream desks without erasing what they may already have read.",
+      "behavior": "Preconditions: the visit exists and is ACTIVE (a WITHDRAWN visit is refused VISIT_WITHDRAWN); expected_version_number equals the visit's current_version_number, otherwise refuses STALE_VERSION and names the current number; change_reason_code is one of SPEAKER_REQUEST, DIETARY_CHANGE, ACCESSIBILITY_CHANGE, ARRIVAL_CHANGE, WINDOW_CHANGE or CORRECTION_OF_ERROR; change_summary is non-empty; at least one of dietary_code, accessibility_code, arrival_not_before_local, arrival_not_after_local, departure_not_before_local, departure_not_after_local, late_arrival_note or meeting_kinds is supplied. Unsupplied fields are carried forward from the current version. The complete resulting version must satisfy the code catalogs, a non-empty meeting-kind subset and the engagement timing constraints. Effect: writes the next version_number with version_status CURRENT and supersedes_version_number = expected_version_number, marks the previous version SUPERSEDED with superseded_by_version_number set, advances Visit.current_version_number, and writes a VERSION_RECORDED event listing the changed fields. Mirrored travel bookings are untouched: an arrival previously mirrored that now falls outside a narrowed window stays readable but is flagged booking_status CURRENT with a window_conflict true flag on the returned row until the coordinator mirrors a replacement.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE visit to revise, e.g. VIS-2026-0001.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The current_version_number the coordinator read; a mismatch is refused rather than overwriting a concurrent change.",
+          "name": "expected_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPEAKER_REQUEST, DIETARY_CHANGE, ACCESSIBILITY_CHANGE, ARRIVAL_CHANGE, WINDOW_CHANGE or CORRECTION_OF_ERROR.",
+          "name": "change_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator summary of what changed and why; stored on the new version.",
+          "name": "change_summary",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement dietary code, or omit to keep the current value.",
+          "nullable": true,
+          "name": "dietary_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement accessibility code, or omit to keep the current value.",
+          "nullable": true,
+          "name": "accessibility_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement local date-time the arrival window opens.",
+          "nullable": true,
+          "name": "arrival_not_before_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement latest arrival bound, YYYY-MM-DDTHH:MM:SS local.",
+          "nullable": true,
+          "name": "arrival_not_after_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement earliest departure bound.",
+          "nullable": true,
+          "name": "departure_not_before_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement local date-time the departure window closes.",
+          "nullable": true,
+          "name": "departure_not_after_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement note for the hotel about a late arrival, e.g. Arriving",
+          "nullable": true,
+          "name": "late_arrival_note",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement non-empty subset of KEYNOTE, ROUNDTABLE, BRIEFING.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "meeting_kinds",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Set true to remove the arrival upper bound instead of replacing it.",
+          "name": "clear_arrival_not_after",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Set true to remove the departure lower bound.",
+          "name": "clear_departure_not_before",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Set true to remove the late-arrival note.",
+          "name": "clear_late_arrival_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "visit_reference": "VIS-2026-0001",
+            "visit_status": "ACTIVE",
+            "current_version_number": 2,
+            "version": {
+              "version_number": 2,
+              "version_status": "CURRENT",
+              "supersedes_version_number": 1,
+              "superseded_by_version_number": null,
+              "time_zone": "America/Indiana/Indianapolis",
+              "arrival_not_before_local": "2026-08-06T18:00:00",
+              "arrival_not_before_at_utc": "2026-08-06T22:00:00+00:00",
+              "arrival_not_after_local": null,
+              "arrival_not_after_at_utc": null,
+              "departure_not_before_local": null,
+              "departure_not_before_at_utc": null,
+              "departure_not_after_local": "2026-08-08T14:00:00",
+              "departure_not_after_at_utc": "2026-08-08T18:00:00+00:00",
+              "dietary_code": "VEGETARIAN",
+              "accessibility_code": "STEP_FREE",
+              "meeting_kinds": [
+                "KEYNOTE",
+                "ROUNDTABLE"
+              ],
+              "late_arrival_note": "Rail rebooked; guest reaches the hotel around 22:15, please hold the room.",
+              "change_reason_code": "ARRIVAL_CHANGE",
+              "change_summary": "Arrival moved later after the rail timetable change; late-arrival note added for the hotel.",
+              "recorded_at": "2026-07-30T16:05:00+00:00"
+            },
+            "previous_version_number": 1,
+            "previous_version_status": "SUPERSEDED",
+            "travel_bookings_flagged": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_VERSION",
+              "message": "expected_version_number 1 but the visit is at version 2",
+              "field": "expected_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_visit",
+      "goal": "Terminate a visit reference when the speaker cancels, the engagement is cancelled or the reference was issued against the wrong person, so downstream desks stop citing it while every version, booking mirror and event stays readable.",
+      "behavior": "Preconditions: the visit exists and is ACTIVE; an already WITHDRAWN visit is refused ALREADY_WITHDRAWN, and no visit is deleted. withdrawal_reason_code must be SPEAKER_CANCELLED, ENGAGEMENT_CANCELLED or ISSUED_IN_ERROR, and withdrawal_note is required. Effect: sets visit_status WITHDRAWN with withdrawn_at from the environment clock, the reason code and the note; versions and travel mirror rows are untouched and stay readable; get_visit returns usage_check.citable false with reason VISIT_WITHDRAWN. The invitation keeps its visit_reference and its accepted facts, and a replacement visit can be issued only when the reason was ISSUED_IN_ERROR. Writes a VISIT_WITHDRAWN event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE visit to withdraw, e.g. VIS-2026-0001.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPEAKER_CANCELLED, ENGAGEMENT_CANCELLED or ISSUED_IN_ERROR. Only ISSUED_IN_ERROR allows a replacement visit for the same invitation.",
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator note explaining the withdrawal.",
+          "name": "withdrawal_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "visit_reference": "VIS-2026-0002",
+            "invitation_reference": "INV-0003",
+            "speaker_reference": "SPK-0003",
+            "engagement_name": "2026 Watershed Practice Forum",
+            "visit_status": "WITHDRAWN",
+            "current_version_number": 1,
+            "issued_at": "2026-07-21T13:00:00+00:00",
+            "withdrawn_at": "2026-07-22T09:15:00+00:00",
+            "withdrawal_reason_code": "ISSUED_IN_ERROR",
+            "withdrawal_note": "Reference was issued from the wrong speaker's invitation; re-issuing against the correct invitation.",
+            "versions_preserved": 1,
+            "travel_bookings_preserved": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALREADY_WITHDRAWN",
+              "message": "Visit VIS-2026-0002 was withdrawn at 2026-07-22T09:15:00+00:00",
+              "field": "visit_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

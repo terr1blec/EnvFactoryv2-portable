@@ -1,0 +1,1660 @@
+{
+  "name": "CardLedger",
+  "description": "Harlow Foods' benefits-card transaction register, worked by the card program administrator: employee card accounts, posted purchases and refunds, numbered corrections, voids and reinstatements, and the dated per-employee read that the claim coordinator pins and the reviewer offsets against billed amounts.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "EmployeeCard",
+      "role": "Benefits-card account for one employee; supplies the card/plan identity and card status that transaction intake checks.",
+      "visibility": "direct",
+      "lifecycle": "Created ACTIVE by register_employee_card; read by get_employee_card; consumed by record_card_transaction and correct_card_transaction to resolve employee_number plus plan_code to a card_reference. No card-status transition is exposed in this scope, so every locally registered card remains ACTIVE; a non-ACTIVE status is a recognized imported state that would block new intake.",
+      "fields": [
+        {
+          "name": "card_reference",
+          "type": "string",
+          "description": "Minted CRD-#### identifier; stable on every transaction and read."
+        },
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "Shared cross-desk key, digits only, e.g. 2481; never re-derived from a name."
+        },
+        {
+          "name": "cardholder_display_name",
+          "type": "string",
+          "description": "Display label only; not authoritative identity."
+        },
+        {
+          "name": "plan_code",
+          "type": "string",
+          "description": "One of MED-CHOICE, FSA-HLTH, FSA-DEP; one card per employee_number and plan_code."
+        },
+        {
+          "name": "card_program_code",
+          "type": "string",
+          "description": "FSA-HLTH-CARD, HRA-CARD, or FSA-DEP-CARD; must pair with the matching plan_code."
+        },
+        {
+          "name": "pan_last_four",
+          "type": "string",
+          "description": "Exactly four digits; never a full PAN."
+        },
+        {
+          "name": "card_status",
+          "type": "string",
+          "description": "ACTIVE, SUSPENDED, or CLOSED; only ACTIVE cards accept new charges."
+        },
+        {
+          "name": "issued_date",
+          "type": "string",
+          "description": "America/New_York calendar date the card was issued."
+        },
+        {
+          "name": "closed_date",
+          "type": "string",
+          "description": "America/New_York date if the card is CLOSED; null for every active card created here."
+        }
+      ]
+    },
+    {
+      "name": "CardTransaction",
+      "role": "One posted benefits-card line; its current effective values are what the reviewer offsets against billed amounts.",
+      "visibility": "direct",
+      "lifecycle": "Created at version 1 by record_card_transaction; corrected by correct_card_transaction, withdrawn by void_card_transaction, and restored by reinstate_card_transaction, each minting a numbered version and an event. Read by get_card_transaction and list_card_transactions; snapshotted by read_employee_card_transactions. VOIDED lines remain fully readable and are excluded from posted totals.",
+      "fields": [
+        {
+          "name": "transaction_reference",
+          "type": "string",
+          "description": "Minted TXN-#### identifier; stable across all versions."
+        },
+        {
+          "name": "card_reference",
+          "type": "string",
+          "description": "Card the line currently belongs to; changes only by correction."
+        },
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "Denormalized from the card for per-employee reads; changes when a correction moves the line."
+        },
+        {
+          "name": "processor_transaction_id",
+          "type": "string",
+          "description": "Processor/settlement-file identifier; unique across the register and used to refuse duplicate intake."
+        },
+        {
+          "name": "merchant_name",
+          "type": "string",
+          "description": "Merchant name as posted; compared case-insensitively for provider matching."
+        },
+        {
+          "name": "merchant_city",
+          "type": "string",
+          "description": "Merchant city."
+        },
+        {
+          "name": "merchant_state",
+          "type": "string",
+          "description": "Two-letter merchant state; NY for the opening line."
+        },
+        {
+          "name": "merchant_category_code",
+          "type": "string",
+          "description": "Four-digit ISO 18245 MCC from the reference catalog, e.g. 8011."
+        },
+        {
+          "name": "transaction_date",
+          "type": "string",
+          "description": "America/New_York calendar date the charge occurred at the merchant."
+        },
+        {
+          "name": "posted_date",
+          "type": "string",
+          "description": "America/New_York calendar date the line settled into the register; must be on or after transaction_date."
+        },
+        {
+          "name": "amount_usd",
+          "type": "number",
+          "description": "Positive USD magnitude to the cent; the sign is carried by transaction_type."
+        },
+        {
+          "name": "transaction_type",
+          "type": "string",
+          "description": "PURCHASE or REFUND; a REFUND is a separate merchant-credit line, never a negative purchase amount."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "POSTED or VOIDED; VOIDED remains readable but is excluded from posted totals."
+        },
+        {
+          "name": "current_version",
+          "type": "integer",
+          "description": "Latest version number; version 1 is intake and each correction, void, or reinstatement increments it."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "Catalog void reason when status is VOIDED; null otherwise."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Required explanation when status is VOIDED; null otherwise."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Instant the current void was recorded; null when POSTED."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant transaction version 1 was recorded."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "Fixed operator label card_program_administrator."
+        }
+      ]
+    },
+    {
+      "name": "CardTransactionVersion",
+      "role": "Immutable numbered snapshot of a transaction after intake or each correction, void, or reinstatement; supports audit and stale-read explanation.",
+      "visibility": "indirect",
+      "lifecycle": "Version 1 is created with the transaction; every correct, void, or reinstate appends the next version with supersedes_version set. Never edited in place. Read through get_card_transaction and list_card_transaction_events.",
+      "fields": [
+        {
+          "name": "transaction_reference",
+          "type": "string",
+          "description": "Transaction this version belongs to."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Sequential version number starting at 1."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Prior version number; null for version 1."
+        },
+        {
+          "name": "card_reference",
+          "type": "string",
+          "description": "Card effective in this version."
+        },
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "Employee effective in this version."
+        },
+        {
+          "name": "processor_transaction_id",
+          "type": "string",
+          "description": "Processor identifier retained unchanged across versions."
+        },
+        {
+          "name": "merchant_name",
+          "type": "string",
+          "description": "Merchant name effective in this version."
+        },
+        {
+          "name": "merchant_city",
+          "type": "string",
+          "description": "Merchant city effective in this version."
+        },
+        {
+          "name": "merchant_state",
+          "type": "string",
+          "description": "Merchant state effective in this version."
+        },
+        {
+          "name": "merchant_category_code",
+          "type": "string",
+          "description": "MCC effective in this version."
+        },
+        {
+          "name": "transaction_date",
+          "type": "string",
+          "description": "Merchant-side date effective in this version."
+        },
+        {
+          "name": "posted_date",
+          "type": "string",
+          "description": "Settlement date effective in this version."
+        },
+        {
+          "name": "amount_usd",
+          "type": "number",
+          "description": "Positive USD amount effective in this version."
+        },
+        {
+          "name": "transaction_type",
+          "type": "string",
+          "description": "PURCHASE or REFUND effective in this version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "POSTED or VOIDED effective in this version."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "Void reason when this version is VOIDED; null otherwise."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Void explanation when this version is VOIDED; null otherwise."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Void instant when this version is VOIDED; null otherwise."
+        },
+        {
+          "name": "change_reason_code",
+          "type": "string",
+          "description": "Catalog correction reason; null for version 1."
+        },
+        {
+          "name": "change_note",
+          "type": "string",
+          "description": "Required explanation of the change; null for version 1."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant this version was recorded."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "Fixed operator label card_program_administrator."
+        }
+      ]
+    },
+    {
+      "name": "CardTransactionRead",
+      "role": "Dated immutable per-employee transaction answer that ClaimDesk pins and ReviewDesk reconciles against the billed amount; re-evaluated as CURRENT or STALE rather than rewritten.",
+      "visibility": "direct",
+      "lifecycle": "Minted only by read_employee_card_transactions, which snapshots the then-current versions for one employee_number, service_date and optional provider_name. Never edited, never voided. get_card_transaction_read re-evaluates standing at read time: STALE when a snapshotted line has been corrected, voided or reinstated since read_at, or a new matching line posted after read_at; superseded by minting a newer read.",
+      "fields": [
+        {
+          "name": "read_reference",
+          "type": "string",
+          "description": "Minted CRD-READ-#### identifier the claim coordinator pins."
+        },
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "Employee the read covers."
+        },
+        {
+          "name": "provider_name",
+          "type": "string",
+          "description": "Caller-supplied provider name echoed verbatim; null when no provider filter was requested."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "America/New_York calendar date matched against transaction_date or posted_date."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "Instant the read was minted (opening read: 2026-07-20T14:00:00Z)."
+        },
+        {
+          "name": "read_local_date",
+          "type": "string",
+          "description": "America/New_York calendar date of read_at."
+        },
+        {
+          "name": "transactions",
+          "type": "array",
+          "description": "Ordered snapshot objects: transaction_reference, version_number, merchant_name, merchant_category_code, transaction_date, posted_date, amount_usd, transaction_type, status; includes VOIDED lines with status VOIDED."
+        },
+        {
+          "name": "posted_count",
+          "type": "integer",
+          "description": "Count of snapshotted POSTED lines included in the totals."
+        },
+        {
+          "name": "voided_count",
+          "type": "integer",
+          "description": "Count of snapshotted VOIDED lines, excluded from totals."
+        },
+        {
+          "name": "total_posted_amount",
+          "type": "number",
+          "description": "Sum of POSTED PURCHASE amounts minus sum of POSTED REFUND amounts, USD to the cent."
+        },
+        {
+          "name": "total_purchases",
+          "type": "number",
+          "description": "Sum of POSTED PURCHASE amounts only."
+        },
+        {
+          "name": "total_refunds",
+          "type": "number",
+          "description": "Sum of POSTED REFUND amounts only."
+        },
+        {
+          "name": "excluded_same_day",
+          "type": "array",
+          "description": "Same-employee lines on the service date at a non-matching merchant, each with transaction_reference, merchant_name, amount_usd, transaction_type, status, reason_code MERCHANT-MISMATCH."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "CURRENT or STALE, computed from the register at the moment the read is served."
+        },
+        {
+          "name": "staleness_reasons",
+          "type": "array",
+          "description": "Strings naming the changes since read_at, e.g. corrected_version, voided, reinstated, newly_posted; empty when CURRENT."
+        }
+      ]
+    },
+    {
+      "name": "TransactionEvent",
+      "role": "Append-only trail per transaction and per read that explains why a read said something different earlier.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by record_card_transaction (RECORDED), correct_card_transaction (CORRECTED), void_card_transaction (VOIDED), reinstate_card_transaction (REINSTATED), and read_employee_card_transactions (READ-ISSUED). Read by list_card_transaction_events for one transaction_reference or one read_reference. Never updated or deleted.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Minted EVT-##### identifier."
+        },
+        {
+          "name": "subject_reference",
+          "type": "string",
+          "description": "The transaction_reference or read_reference the event belongs to."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "TRANSACTION or READ."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "RECORDED, CORRECTED, VOIDED, REINSTATED, or READ-ISSUED."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Transaction version created by the event; null for READ-ISSUED."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Instant the event occurred."
+        },
+        {
+          "name": "local_date",
+          "type": "string",
+          "description": "America/New_York calendar date of occurred_at."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Catalog change, void, or reinstate reason; null for RECORDED and READ-ISSUED."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Names of fields changed by the event, e.g. amount_usd; empty for RECORDED and READ-ISSUED."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "One-line human summary of the event."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_card_transaction",
+      "goal": "Repair a mis-keyed posted line by minting the next numbered version, so the register's effective values and the reads built from them reflect the truth without erasing the original.",
+      "behavior": "Requires transaction_reference, change_reason_code from the catalog, a non-empty change_note, and at least one corrected field (otherwise NO-CHANGE). Correctable fields: card_reference (moving a misposted charge to another employee card), merchant_name, merchant_city, merchant_state, merchant_category_code, transaction_date, posted_date, amount_usd, transaction_type. Validation mirrors intake: unknown card, non-ACTIVE target card, unknown MCC, non-positive or over-precise amount, posted_date before transaction_date, dates after the current local date, or a target employee card that already carries the same processor_transaction_id (DUPLICATE-PROCESSOR-ID). Refuses correcting a VOIDED line (LINE-VOIDED — use reinstate_card_transaction) and an unknown transaction (UNKNOWN-TRANSACTION). On success increments current_version, appends the version with supersedes_version, retains status and processor id, appends a CORRECTED event listing changed_fields, and returns the transaction at the new current_version. Every read that snapshotted this line becomes STALE; nothing is erased and no claim is altered here.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Transaction to correct, e.g. \"TXN-0001\".",
+          "name": "transaction_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Catalog reason: WRONG-EMPLOYEE-CARD, WRONG-MERCHANT, WRONG-SERVICE-DATE, WRONG-POSTED-DATE, WRONG-AMOUNT, WRONG-TYPE or PROCESSOR-FILE-ERROR.",
+          "enum": [
+            "WRONG-EMPLOYEE-CARD",
+            "WRONG-MERCHANT",
+            "WRONG-SERVICE-DATE",
+            "WRONG-POSTED-DATE",
+            "WRONG-AMOUNT",
+            "WRONG-TYPE",
+            "PROCESSOR-FILE-ERROR"
+          ],
+          "name": "change_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required explanation of what was wrong and what is correct.",
+          "name": "change_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement ACTIVE card when the line was misposted.",
+          "nullable": true,
+          "name": "card_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected merchant name.",
+          "nullable": true,
+          "name": "merchant_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected merchant city.",
+          "nullable": true,
+          "name": "merchant_city",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected two-letter merchant state.",
+          "nullable": true,
+          "name": "merchant_state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected MCC from get_reference_data.",
+          "nullable": true,
+          "name": "merchant_category_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected merchant-side date (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "transaction_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected settlement date (YYYY-MM-DD), on or after transaction_date.",
+          "nullable": true,
+          "name": "posted_date",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected positive USD amount to the cent.",
+          "nullable": true,
+          "name": "amount_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected PURCHASE or REFUND.",
+          "enum": [
+            "PURCHASE",
+            "REFUND",
+            null
+          ],
+          "nullable": true,
+          "name": "transaction_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transaction_reference": "TXN-0001",
+            "current_version": 2,
+            "supersedes_version": 1,
+            "card_reference": "CRD-2481-01",
+            "employee_number": "2481",
+            "processor_transaction_id": "PROC-2026-06-29-001",
+            "merchant_name": "Riverbend Urgent Care",
+            "merchant_city": "Ithaca",
+            "merchant_state": "NY",
+            "merchant_category_code": "8011",
+            "transaction_date": "2026-06-29",
+            "posted_date": "2026-06-29",
+            "amount_usd": 168.0,
+            "transaction_type": "PURCHASE",
+            "status": "POSTED",
+            "change_reason_code": "WRONG-AMOUNT",
+            "change_note": "Settlement file keyed 148.00; processor advice shows 168.00.",
+            "recorded_at": "2026-07-20T14:00:00Z",
+            "recorded_by": "card_program_administrator"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LINE-VOIDED",
+              "message": "Transaction TXN-0001 is VOIDED; use reinstate_card_transaction before correcting it.",
+              "field": "transaction_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_card_transaction",
+      "goal": "Show one transaction with every version, its void history and its events, so the administrator can explain a stale read or defend a correction.",
+      "behavior": "Resolves transaction_reference (refusing UNKNOWN-TRANSACTION). Returns the current effective transaction fields, versions ordered by version_number descending with each version's full field set, and events ordered by occurred_at then event_id. Pure read; no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Transaction identifier, e.g. \"TXN-0001\".",
+          "name": "transaction_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transaction_reference": "TXN-0001",
+            "employee_number": "2481",
+            "merchant_name": "Riverbend Urgent Care",
+            "amount_usd": 148.0,
+            "transaction_type": "PURCHASE",
+            "status": "POSTED",
+            "current_version": 2,
+            "versions": [
+              {
+                "version_number": 2,
+                "supersedes_version": 1,
+                "amount_usd": 148.0,
+                "change_reason_code": "WRONG-MERCHANT",
+                "change_note": "Merchant name corrected per statement.",
+                "recorded_at": "2026-07-20T14:00:00Z"
+              },
+              {
+                "version_number": 1,
+                "supersedes_version": null,
+                "amount_usd": 148.0,
+                "change_reason_code": null,
+                "change_note": null,
+                "recorded_at": "2026-07-20T14:00:00Z"
+              }
+            ],
+            "events": [
+              {
+                "event_id": "EVT-00002",
+                "event_type": "CORRECTED",
+                "version_number": 2,
+                "occurred_at": "2026-07-20T14:00:00Z",
+                "reason_code": "WRONG-MERCHANT",
+                "changed_fields": [
+                  "merchant_name"
+                ]
+              },
+              {
+                "event_id": "EVT-00001",
+                "event_type": "RECORDED",
+                "version_number": 1,
+                "occurred_at": "2026-07-20T14:00:00Z",
+                "reason_code": null,
+                "changed_fields": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN-TRANSACTION",
+              "message": "No transaction exists with reference TXN-9999.",
+              "field": "transaction_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_card_transaction_read",
+      "goal": "Answer whether a pinned card read still describes the register, so the reviewer never reconciles against superseded card evidence.",
+      "behavior": "Resolves read_reference (refusing unknown references with UNKNOWN-READ). Returns the read exactly as minted — provider_name, service_date, read_at, transactions, counts, totals, excluded_same_day — plus standing and staleness_reasons recomputed from the register at call time. STALE is returned when any snapshotted transaction_reference has a current_version greater than the version in the snapshot (corrected, voided or reinstated), or when a line matching the same employee_number, service_date and provider filter has been recorded after read_at; staleness_reasons names each cause as corrected_version, voided, reinstated or newly_posted. Reading never changes the stored snapshot. To obtain a fresh picture the coordinator mints a new read with read_employee_card_transactions.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Read identifier pinned onto the claim, e.g. \"CRD-READ-0001\".",
+          "name": "read_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "read_reference": "CRD-READ-0001",
+            "employee_number": "2481",
+            "provider_name": "Riverbend Urgent Care",
+            "service_date": "2026-06-29",
+            "read_at": "2026-07-20T14:00:00Z",
+            "read_local_date": "2026-07-20",
+            "transactions": [
+              {
+                "transaction_reference": "TXN-0001",
+                "version_number": 1,
+                "merchant_name": "Riverbend Urgent Care",
+                "merchant_category_code": "8011",
+                "transaction_date": "2026-06-29",
+                "posted_date": "2026-06-29",
+                "amount_usd": 148.0,
+                "transaction_type": "PURCHASE",
+                "status": "POSTED"
+              }
+            ],
+            "posted_count": 1,
+            "voided_count": 0,
+            "total_posted_amount": 148.0,
+            "total_purchases": 148.0,
+            "total_refunds": 0.0,
+            "excluded_same_day": [],
+            "standing": "STALE",
+            "staleness_reasons": [
+              "corrected_version"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN-READ",
+              "message": "No card transaction read exists with reference CRD-READ-9999.",
+              "field": "read_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_employee_card",
+      "goal": "Confirm that a processor file line belongs to a real card and see that card's current transaction lines before intake, correction or void.",
+      "behavior": "Resolves the card by card_reference, or by employee_number plus optional plan_code. Refuses when neither card_reference nor employee_number is supplied (MISSING-IDENTIFIER), when the reference is unknown (UNKNOWN-CARD), when employee_number matches no card (UNKNOWN-EMPLOYEE), or when employee_number plus plan_code matches more than one card (AMBIGUOUS-CARD, plan_code required). Returns the card record plus its transactions at current_version with status, amounts, dates and transaction_reference, ordered by posted_date then transaction_reference. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Card identifier from register_employee_card, list_employee_cards or a transaction record.",
+          "nullable": true,
+          "name": "card_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Shared employee key used when card_reference is omitted.",
+          "nullable": true,
+          "name": "employee_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "MED-CHOICE, FSA-HLTH or FSA-DEP; narrows an employee lookup.",
+          "enum": [
+            "MED-CHOICE",
+            "FSA-HLTH",
+            "FSA-DEP",
+            null
+          ],
+          "nullable": true,
+          "name": "plan_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "card_reference": "CRD-2481-01",
+            "employee_number": "2481",
+            "plan_code": "FSA-HLTH",
+            "card_program_code": "FSA-HLTH-CARD",
+            "pan_last_four": "7731",
+            "card_status": "ACTIVE",
+            "issued_date": "2026-01-01",
+            "closed_date": null,
+            "transactions": [
+              {
+                "transaction_reference": "TXN-0001",
+                "current_version": 1,
+                "merchant_name": "Riverbend Urgent Care",
+                "transaction_date": "2026-06-29",
+                "posted_date": "2026-06-29",
+                "amount_usd": 148.0,
+                "transaction_type": "PURCHASE",
+                "status": "POSTED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN-CARD",
+              "message": "No card exists with reference CRD-9999-01.",
+              "field": "card_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supply every closed catalog and register-wide setting the administrator needs before intake or a correction, so no code, plan, MCC or date rule has to be guessed.",
+      "behavior": "Pure read of static catalogs plus the operator's current instant and local date. Returns transaction_status {POSTED, VOIDED}, transaction_type {PURCHASE, REFUND}, card_status {ACTIVE, SUSPENDED, CLOSED}, card_program_code with its paired plan_code (FSA-HLTH-CARD->FSA-HLTH, HRA-CARD->MED-CHOICE, FSA-DEP-CARD->FSA-DEP), change_reason_code (WRONG-EMPLOYEE-CARD, WRONG-MERCHANT, WRONG-SERVICE-DATE, WRONG-POSTED-DATE, WRONG-AMOUNT, WRONG-TYPE, PROCESSOR-FILE-ERROR), void_reason_code (DUPLICATE-POSTING, MISPOSTED-EMPLOYEE, CHARGE-REVERSED-BY-MERCHANT, ENTERED-IN-ERROR, CARDHOLDER-DISPUTE), reinstate_reason_code (VOID-ENTERED-IN-ERROR, DISPUTE-RESOLVED-IN-FAVOR-OF-CHARGE), merchant_category_code entries (8011, 8021, 8042, 8062, 8071, 8099, 5912 with labels), read_exclusion_reason {MERCHANT-MISMATCH}, currency USD, time_zone America/New_York, current_time and current_local_date. Never mutates state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "currency": "USD",
+            "time_zone": "America/New_York",
+            "current_time": "2026-07-20T14:00:00Z",
+            "current_local_date": "2026-07-20",
+            "transaction_status": [
+              "POSTED",
+              "VOIDED"
+            ],
+            "transaction_type": [
+              "PURCHASE",
+              "REFUND"
+            ],
+            "card_status": [
+              "ACTIVE",
+              "SUSPENDED",
+              "CLOSED"
+            ],
+            "card_program_code": [
+              {
+                "code": "FSA-HLTH-CARD",
+                "plan_code": "FSA-HLTH",
+                "label": "health FSA debit card"
+              }
+            ],
+            "change_reason_code": [
+              "WRONG-EMPLOYEE-CARD",
+              "WRONG-MERCHANT",
+              "WRONG-SERVICE-DATE",
+              "WRONG-POSTED-DATE",
+              "WRONG-AMOUNT",
+              "WRONG-TYPE",
+              "PROCESSOR-FILE-ERROR"
+            ],
+            "void_reason_code": [
+              "DUPLICATE-POSTING",
+              "MISPOSTED-EMPLOYEE",
+              "CHARGE-REVERSED-BY-MERCHANT",
+              "ENTERED-IN-ERROR",
+              "CARDHOLDER-DISPUTE"
+            ],
+            "reinstate_reason_code": [
+              "VOID-ENTERED-IN-ERROR",
+              "DISPUTE-RESOLVED-IN-FAVOR-OF-CHARGE"
+            ],
+            "merchant_category_code": [
+              {
+                "code": "8011",
+                "label": "Doctors/physicians"
+              }
+            ],
+            "read_exclusion_reason": [
+              "MERCHANT-MISMATCH"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INTERNAL-ERROR",
+              "message": "The register could not serve reference data.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_card_transaction_events",
+      "goal": "Read the append-only trail for one transaction or one read, so the coordinator can answer why a pinned read said something different earlier.",
+      "behavior": "Requires exactly one of transaction_reference or read_reference; refuses neither or both (MISSING-IDENTIFIER / AMBIGUOUS-SUBJECT) and an unknown subject (UNKNOWN-TRANSACTION / UNKNOWN-READ). Returns events ordered by occurred_at then event_id with event_id, subject_reference, subject_type, event_type, version_number, occurred_at, local_date, reason_code, changed_fields and summary, plus total_count. Pure read; events are never updated or deleted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Transaction whose events to list, e.g. \"TXN-0001\".",
+          "nullable": true,
+          "name": "transaction_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Read whose events to list, e.g. \"CRD-READ-0001\".",
+          "nullable": true,
+          "name": "read_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total_count": 2,
+            "events": [
+              {
+                "event_id": "EVT-00002",
+                "subject_reference": "TXN-0001",
+                "subject_type": "TRANSACTION",
+                "event_type": "VOIDED",
+                "version_number": 2,
+                "occurred_at": "2026-07-20T14:00:00Z",
+                "local_date": "2026-07-20",
+                "reason_code": "DUPLICATE-POSTING",
+                "changed_fields": [
+                  "status",
+                  "void_reason_code",
+                  "void_note",
+                  "voided_at"
+                ],
+                "summary": "Line withdrawn as a duplicate processor posting."
+              },
+              {
+                "event_id": "EVT-00001",
+                "subject_reference": "TXN-0001",
+                "subject_type": "TRANSACTION",
+                "event_type": "RECORDED",
+                "version_number": 1,
+                "occurred_at": "2026-07-20T14:00:00Z",
+                "local_date": "2026-07-20",
+                "reason_code": null,
+                "changed_fields": [],
+                "summary": "Posted purchase recorded at version 1."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MISSING-IDENTIFIER",
+              "message": "Supply either transaction_reference or read_reference.",
+              "field": "transaction_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_card_transactions",
+      "goal": "Find work in the register by employee, merchant, date window, status, type or processor id, so the administrator can locate a line to correct, void or reconcile.",
+      "behavior": "Returns current-version transactions ordered by posted_date then transaction_reference. Optional filters combine with AND: employee_number, merchant_name (case-insensitive substring), transaction_date_from and transaction_date_to (inclusive America/New_York dates), posted_date_from and posted_date_to (inclusive), status (POSTED or VOIDED), transaction_type (PURCHASE or REFUND), processor_transaction_id (exact). Refuses an inverted date window (INVALID-DATE-RANGE) or a status/type value outside the catalog (INVALID-FILTER). Paged by page (1-based, default 1) and page_size (default 20, maximum 100) with total_count and has_more. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one employee's lines.",
+          "nullable": true,
+          "name": "employee_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring match on merchant_name.",
+          "nullable": true,
+          "name": "merchant_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest transaction_date, inclusive (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "transaction_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest transaction_date, inclusive (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "transaction_date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest posted_date, inclusive (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "posted_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest posted_date, inclusive (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "posted_date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "POSTED or VOIDED.",
+          "enum": [
+            "POSTED",
+            "VOIDED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PURCHASE or REFUND.",
+          "enum": [
+            "PURCHASE",
+            "REFUND",
+            null
+          ],
+          "nullable": true,
+          "name": "transaction_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact processor line identifier.",
+          "nullable": true,
+          "name": "processor_transaction_id",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-100; defaults to 20.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 20,
+            "total_count": 1,
+            "has_more": false,
+            "transactions": [
+              {
+                "transaction_reference": "TXN-0001",
+                "current_version": 1,
+                "employee_number": "2481",
+                "card_reference": "CRD-2481-01",
+                "merchant_name": "Riverbend Urgent Care",
+                "merchant_category_code": "8011",
+                "transaction_date": "2026-06-29",
+                "posted_date": "2026-06-29",
+                "amount_usd": 148.0,
+                "transaction_type": "PURCHASE",
+                "status": "POSTED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID-DATE-RANGE",
+              "message": "transaction_date_from must not be later than transaction_date_to.",
+              "field": "transaction_date_from"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_employee_cards",
+      "goal": "Discover card references and employee numbers before intake or a read, since a processor line cannot be posted without a known card and a read needs a known employee.",
+      "behavior": "Returns cards ordered by employee_number then plan_code, each with card_reference, employee_number, plan_code, card_program_code, pan_last_four, card_status, issued_date and transaction_count. Optional filters employee_number, plan_code, card_status narrow the list; all filters combine with AND. Paged by page (1-based, default 1) and page_size (default 20, maximum 100); returns page, page_size, total_count and has_more. An unknown filter value returns an empty list, not a refusal. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one employee's cards.",
+          "nullable": true,
+          "name": "employee_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to MED-CHOICE, FSA-HLTH or FSA-DEP cards.",
+          "enum": [
+            "MED-CHOICE",
+            "FSA-HLTH",
+            "FSA-DEP",
+            null
+          ],
+          "nullable": true,
+          "name": "plan_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to ACTIVE, SUSPENDED or CLOSED cards.",
+          "enum": [
+            "ACTIVE",
+            "SUSPENDED",
+            "CLOSED",
+            null
+          ],
+          "nullable": true,
+          "name": "card_status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-100; defaults to 20.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 20,
+            "total_count": 1,
+            "has_more": false,
+            "cards": [
+              {
+                "card_reference": "CRD-2481-01",
+                "employee_number": "2481",
+                "plan_code": "FSA-HLTH",
+                "card_program_code": "FSA-HLTH-CARD",
+                "pan_last_four": "7731",
+                "card_status": "ACTIVE",
+                "issued_date": "2026-01-01",
+                "transaction_count": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID-PAGE-SIZE",
+              "message": "page_size must be between 1 and 100.",
+              "field": "page_size"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_employee_card_transactions",
+      "goal": "Mint the dated per-employee transaction read that ClaimDesk pins onto a claim and ReviewDesk offsets against the billed amount for one provider and service date.",
+      "behavior": "Requires employee_number and service_date. Refuses an unknown employee number (UNKNOWN-EMPLOYEE), a malformed service_date (INVALID-DATE), or a service_date later than the current America/New_York date (FUTURE-DATE). Selects the employee's transactions whose transaction_date OR posted_date equals service_date. When provider_name is supplied, matching is a case-insensitive trimmed comparison against merchant_name; matching lines populate transactions, posted_count, voided_count and the totals, and non-matching same-day lines are surfaced in excluded_same_day with reason MERCHANT-MISMATCH rather than dropped. VOIDED lines are listed in transactions with status VOIDED and excluded from posted_count and totals. total_posted_amount = POSTED purchases minus POSTED refunds, rounded to the cent; total_purchases and total_refunds expose each side separately. Mints read_reference CRD-READ-#### at the current instant, records read_local_date, appends a READ-ISSUED event, and returns the read with standing CURRENT. An employee with no matching line gets a valid empty read (posted_count 0, total_posted_amount 0.00). The snapshot is immutable: later corrections, voids, reinstatements or newly posted matching lines never rewrite it, they only make it STALE.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared employee key the claim names, e.g. \"2481\".",
+          "name": "employee_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York service date (YYYY-MM-DD), not after the current local date.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional provider name matched case-insensitively against the posted merchant name and echoed verbatim.",
+          "nullable": true,
+          "name": "provider_name",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "read_reference": "CRD-READ-0001",
+            "employee_number": "2481",
+            "provider_name": "Riverbend Urgent Care",
+            "service_date": "2026-06-29",
+            "read_at": "2026-07-20T14:00:00Z",
+            "read_local_date": "2026-07-20",
+            "transactions": [
+              {
+                "transaction_reference": "TXN-0001",
+                "version_number": 1,
+                "merchant_name": "Riverbend Urgent Care",
+                "merchant_category_code": "8011",
+                "transaction_date": "2026-06-29",
+                "posted_date": "2026-06-29",
+                "amount_usd": 148.0,
+                "transaction_type": "PURCHASE",
+                "status": "POSTED"
+              }
+            ],
+            "posted_count": 1,
+            "voided_count": 0,
+            "total_posted_amount": 148.0,
+            "total_purchases": 148.0,
+            "total_refunds": 0.0,
+            "excluded_same_day": [],
+            "standing": "CURRENT",
+            "staleness_reasons": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN-EMPLOYEE",
+              "message": "No benefits card is registered for employee 9999.",
+              "field": "employee_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_card_transaction",
+      "goal": "Intake one settled processor line into the register so it becomes posted evidence the reviewer can offset; this is the only operation that creates posted card evidence.",
+      "behavior": "Resolves the card from card_reference or from employee_number plus plan_code (plan_code required when the employee holds more than one card). Refuses unknown card/employee (UNKNOWN-CARD / UNKNOWN-EMPLOYEE), a card that is not ACTIVE (CARD-NOT-ACTIVE), a duplicate processor_transaction_id anywhere in the register (DUPLICATE-PROCESSOR-ID) so a re-delivered settlement line never becomes a second charge, amount_usd that is not positive or carries more than two decimals (INVALID-AMOUNT), a currency other than USD (UNSUPPORTED-CURRENCY), a merchant_category_code outside the catalog (UNKNOWN-MCC), posted_date earlier than transaction_date (POSTED-BEFORE-TRANSACTION), or either date later than the current America/New_York date (FUTURE-DATE). On success mints transaction_reference TXN-####, stores employee_number denormalized from the card, creates version 1 with status POSTED, appends a RECORDED event, and returns the transaction at version 1. Amounts are positive USD magnitudes to the cent; a merchant credit is recorded with transaction_type REFUND, never as a negative PURCHASE. Settlement lag longer than 3 days is allowed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Settlement-file line id; unique across the register.",
+          "name": "processor_transaction_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Merchant name as posted, e.g. \"Riverbend Urgent Care\".",
+          "name": "merchant_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Merchant city, e.g. \"Ithaca\".",
+          "name": "merchant_city",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Two-letter merchant state, e.g. \"NY\".",
+          "name": "merchant_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MCC from get_reference_data: 8011, 8021, 8042, 8062, 8071, 8099 or 5912.",
+          "name": "merchant_category_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York date the charge occurred (YYYY-MM-DD).",
+          "name": "transaction_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York settlement date, on or after transaction_date.",
+          "name": "posted_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Positive USD magnitude to the cent, e.g. 148.00.",
+          "name": "amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PURCHASE for a charge, REFUND for a separate merchant credit.",
+          "enum": [
+            "PURCHASE",
+            "REFUND"
+          ],
+          "name": "transaction_type",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Card the line posted to; alternative to employee_number.",
+          "nullable": true,
+          "name": "card_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Cardholder's shared employee key, e.g. \"2481\".",
+          "nullable": true,
+          "name": "employee_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "MED-CHOICE, FSA-HLTH or FSA-DEP; selects the employee's card.",
+          "enum": [
+            "MED-CHOICE",
+            "FSA-HLTH",
+            "FSA-DEP",
+            null
+          ],
+          "nullable": true,
+          "name": "plan_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Settlement currency; only \"USD\" is accepted; defaults to USD.",
+          "nullable": true,
+          "name": "currency",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transaction_reference": "TXN-0001",
+            "current_version": 1,
+            "card_reference": "CRD-2481-01",
+            "employee_number": "2481",
+            "processor_transaction_id": "PROC-2026-06-29-001",
+            "merchant_name": "Riverbend Urgent Care",
+            "merchant_city": "Ithaca",
+            "merchant_state": "NY",
+            "merchant_category_code": "8011",
+            "transaction_date": "2026-06-29",
+            "posted_date": "2026-06-29",
+            "amount_usd": 148.0,
+            "currency": "USD",
+            "transaction_type": "PURCHASE",
+            "status": "POSTED",
+            "void_reason_code": null,
+            "void_note": null,
+            "voided_at": null,
+            "recorded_at": "2026-07-20T14:00:00Z",
+            "recorded_by": "card_program_administrator"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE-PROCESSOR-ID",
+              "message": "Processor line PROC-2026-06-29-001 is already recorded as TXN-0001.",
+              "field": "processor_transaction_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_employee_card",
+      "goal": "Mint the benefits-card account a processor settlement line is posted against, so transactions and per-employee reads have a card identity.",
+      "behavior": "Refuses a non-digit employee_number, a plan_code outside the shared catalog, a card_program_code whose paired plan_code differs from plan_code, a pan_last_four that is not exactly four digits, an issued_date later than the current America/New_York date, or a second ACTIVE card for the same employee_number and plan_code (DUPLICATE-ACTIVE-CARD). On success mints card_reference CRD-####, sets card_status ACTIVE and closed_date null, and returns the card record. A prior CLOSED or SUSPENDED card for the same employee and plan does not block a new card.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared cross-desk employee key, digits only, e.g. \"2481\".",
+          "name": "employee_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plan the card draws on: MED-CHOICE, FSA-HLTH or FSA-DEP.",
+          "enum": [
+            "MED-CHOICE",
+            "FSA-HLTH",
+            "FSA-DEP"
+          ],
+          "name": "plan_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FSA-HLTH-CARD with FSA-HLTH, HRA-CARD with MED-CHOICE, FSA-DEP-CARD with FSA-DEP.",
+          "enum": [
+            "FSA-HLTH-CARD",
+            "HRA-CARD",
+            "FSA-DEP-CARD"
+          ],
+          "name": "card_program_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last four digits of the card number, exactly four characters.",
+          "name": "pan_last_four",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date the card was issued (YYYY-MM-DD).",
+          "name": "issued_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional display label; not authoritative identity.",
+          "nullable": true,
+          "name": "cardholder_display_name",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "card_reference": "CRD-2481-01",
+            "employee_number": "2481",
+            "cardholder_display_name": "Elena Marsh",
+            "plan_code": "FSA-HLTH",
+            "card_program_code": "FSA-HLTH-CARD",
+            "pan_last_four": "7731",
+            "card_status": "ACTIVE",
+            "issued_date": "2026-01-01",
+            "closed_date": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE-ACTIVE-CARD",
+              "message": "An ACTIVE card already exists for employee 2481 on plan FSA-HLTH.",
+              "field": "plan_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reinstate_card_transaction",
+      "goal": "Recover from a mistaken void by returning the line to POSTED with a reason, so the register and dependent reads again count a charge that stands.",
+      "behavior": "Requires transaction_reference, a reinstate_reason_code from the catalog, and a non-empty reason_note. Refuses an unknown transaction (UNKNOWN-TRANSACTION) and a line that is not VOIDED (NOT-VOIDED). On success sets status back to POSTED, clears void_reason_code, void_note and voided_at, increments current_version with a new version snapshot, appends a REINSTATED event, and returns the transaction. Every read that snapshotted the voided state becomes STALE.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "VOIDED transaction to restore, e.g. \"TXN-0002\".",
+          "name": "transaction_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "VOID-ENTERED-IN-ERROR or DISPUTE-RESOLVED-IN-FAVOR-OF-CHARGE.",
+          "enum": [
+            "VOID-ENTERED-IN-ERROR",
+            "DISPUTE-RESOLVED-IN-FAVOR-OF-CHARGE"
+          ],
+          "name": "reinstate_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required explanation of why the void is being reversed.",
+          "name": "reason_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transaction_reference": "TXN-0002",
+            "current_version": 3,
+            "employee_number": "2481",
+            "merchant_name": "Riverbend Urgent Care",
+            "transaction_date": "2026-06-29",
+            "posted_date": "2026-06-29",
+            "amount_usd": 148.0,
+            "transaction_type": "PURCHASE",
+            "status": "POSTED",
+            "void_reason_code": null,
+            "void_note": null,
+            "voided_at": null,
+            "reinstate_reason_code": "VOID-ENTERED-IN-ERROR",
+            "reason_note": "Duplicate flag was raised against the wrong processor line.",
+            "recorded_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT-VOIDED",
+              "message": "Transaction TXN-0001 is POSTED and cannot be reinstated.",
+              "field": "transaction_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_card_transaction",
+      "goal": "Withdraw a duplicate or misposted posted line from the register while keeping it readable, so it stops counting toward what the card already paid.",
+      "behavior": "Requires transaction_reference, a void_reason_code from the catalog, and a non-empty void_note. Refuses an unknown transaction (UNKNOWN-TRANSACTION) and a line that is already VOIDED (ALREADY-VOIDED). On success sets status VOIDED, records void_reason_code, void_note and voided_at at the current instant, increments current_version with a new version snapshot, appends a VOIDED event, and returns the transaction. The line and all its versions stay readable and appear in reads with status VOIDED, excluded from posted totals. Every read that snapshotted this line becomes STALE. This is a register-level withdrawal of a posted line, not a card-network void.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Transaction to withdraw, e.g. \"TXN-0002\".",
+          "name": "transaction_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DUPLICATE-POSTING, MISPOSTED-EMPLOYEE, CHARGE-REVERSED-BY-MERCHANT, ENTERED-IN-ERROR or CARDHOLDER-DISPUTE.",
+          "enum": [
+            "DUPLICATE-POSTING",
+            "MISPOSTED-EMPLOYEE",
+            "CHARGE-REVERSED-BY-MERCHANT",
+            "ENTERED-IN-ERROR",
+            "CARDHOLDER-DISPUTE"
+          ],
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required explanation of why the line is withdrawn.",
+          "name": "void_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "transaction_reference": "TXN-0002",
+            "current_version": 2,
+            "employee_number": "2481",
+            "merchant_name": "Riverbend Urgent Care",
+            "transaction_date": "2026-06-29",
+            "posted_date": "2026-06-29",
+            "amount_usd": 148.0,
+            "transaction_type": "PURCHASE",
+            "status": "VOIDED",
+            "void_reason_code": "DUPLICATE-POSTING",
+            "void_note": "Processor file delivered the same line twice.",
+            "voided_at": "2026-07-20T14:00:00Z",
+            "recorded_by": "card_program_administrator"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALREADY-VOIDED",
+              "message": "Transaction TXN-0002 is already VOIDED.",
+              "field": "transaction_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

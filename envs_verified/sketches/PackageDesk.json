@@ -1,0 +1,1983 @@
+{
+  "name": "PackageDesk",
+  "description": "Bellwether Kitchen's private-events desk for prepaid dining packages: numbered, menu-bound offer versions with per-head USD prices, headcount bounds and voucher terms, plus the package acceptance that fixes a supper club's headcount, price and terms against a seated table reservation.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PackageOffer",
+      "role": "Stable identity for one prepaid dining package offered by Bellwether Kitchen; every draft, numbered version and acceptance hangs from this reference.",
+      "visibility": "direct",
+      "lifecycle": "Ships with `pkg_bk_friday_family`; `update_package_offer_draft` opens or edits its single draft, `publish_package_offer_version` advances `current_version_number`, and `withdraw_package_offer_version` clears the current version. No tool creates a second offer; the offer header is read by `list_package_offers` and every version or acceptance read.",
+      "fields": [
+        {
+          "name": "offer_reference",
+          "type": "string",
+          "description": "Stable public identifier, e.g. `pkg_bk_friday_family`; used by every version, preview and acceptance tool."
+        },
+        {
+          "name": "merchant_name",
+          "type": "string",
+          "description": "Offering merchant; fixed to `Bellwether Kitchen`."
+        },
+        {
+          "name": "merchant_address",
+          "type": "string",
+          "description": "Merchant address; fixed to `743 Haywood Road, West Asheville, Asheville, NC, USA`."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Local time zone for service dates and voucher deadlines; fixed to `America/New_York`."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Currency for all prices; fixed to `USD`."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Version number currently published and relied on; null when no published version is current."
+        },
+        {
+          "name": "open_draft_reference",
+          "type": "string",
+          "description": "Identifier of the single open draft version; null when no draft is open. Set and cleared by the draft tools."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the offer identity was created; ISO 8601 with `Z`."
+        }
+      ]
+    },
+    {
+      "name": "PackageOfferVersion",
+      "role": "Numbered, menu-bound offer terms that a package acceptance can copy; the draft is the only editable state and published versions are immutable evidence.",
+      "visibility": "direct",
+      "lifecycle": "A draft is created or edited by `update_package_offer_draft` and discarded by `discard_package_offer_draft`. `publish_package_offer_version` assigns the next version number, freezes it and makes it current; a later publish supersedes it, and `withdraw_package_offer_version` retires a current version without reviving an older one. Read by `list_package_offer_versions`, `get_package_offer_version`, `preview_package_price` and `accept_package`.",
+      "fields": [
+        {
+          "name": "offer_reference",
+          "type": "string",
+          "description": "Owning PackageOffer identifier."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Sequential numbered version assigned at publication; null while the record is a draft."
+        },
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "Draft-only identifier; null once published or discarded."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of `draft`, `published`, `superseded`, `withdrawn`."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the single published version currently relied on for new acceptances."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Human-readable package title, e.g. `Friday Family-Style Prepaid Package`."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Local service date in `America/New_York`, formatted `YYYY-MM-DD`."
+        },
+        {
+          "name": "arrival_time_local",
+          "type": "string",
+          "description": "Local arrival time, `HH:MM`, e.g. `18:45`."
+        },
+        {
+          "name": "seating_time_local",
+          "type": "string",
+          "description": "Local seating time, `HH:MM`, e.g. `19:00`; a different seating requires a new version."
+        },
+        {
+          "name": "menu_reference",
+          "type": "string",
+          "description": "Pinned MenuBoard menu identifier the price and inclusions rest on."
+        },
+        {
+          "name": "menu_version_number",
+          "type": "integer",
+          "description": "Pinned MenuBoard menu version number; later menu revisions do not change this version."
+        },
+        {
+          "name": "price_per_head_usd",
+          "type": "number",
+          "description": "USD per-head package price, to cents, e.g. `42.00`."
+        },
+        {
+          "name": "minimum_headcount",
+          "type": "integer",
+          "description": "Smallest party the package accepts; at least 1."
+        },
+        {
+          "name": "maximum_headcount",
+          "type": "integer",
+          "description": "Largest party the package accepts; null means no maximum."
+        },
+        {
+          "name": "service_included",
+          "type": "boolean",
+          "description": "Whether the per-head price includes service."
+        },
+        {
+          "name": "gratuity_included",
+          "type": "boolean",
+          "description": "Whether the per-head price includes gratuity."
+        },
+        {
+          "name": "tax_included",
+          "type": "boolean",
+          "description": "Whether the per-head price includes tax."
+        },
+        {
+          "name": "voucher_valid_on",
+          "type": "string",
+          "description": "Single local date the voucher is valid, formatted `YYYY-MM-DD`; must equal `service_date` when published."
+        },
+        {
+          "name": "voucher_transferable",
+          "type": "boolean",
+          "description": "Whether the voucher may be transferred."
+        },
+        {
+          "name": "voucher_transfer_limit",
+          "type": "integer",
+          "description": "Maximum number of permitted transfers; 0 when non-transferable."
+        },
+        {
+          "name": "voucher_cancellable_until_local",
+          "type": "string",
+          "description": "Local ISO 8601 instant with offset before which venue cancellation is allowed, e.g. `2026-07-22T17:00:00-04:00`."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC instant of publication; null for a draft."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Prior version this publication replaces; null for the first version."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Later version that superseded this one; null unless status is `superseded`."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant of withdrawal; null unless status is `withdrawn`."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "One of `wrong_price`, `wrong_menu_base`, `wrong_terms`, `offer_no_longer_available`; null unless withdrawn."
+        }
+      ]
+    },
+    {
+      "name": "PackageAcceptance",
+      "role": "The immutable contracted package fact for one dinner case, fixing headcount, per-head and total USD, voucher terms and the seated TableBook reservation.",
+      "visibility": "direct",
+      "lifecycle": "Created by `accept_package`; replaced by `supersede_acceptance`, cancelled by `cancel_acceptance` before the voucher cutoff, or retired by `void_acceptance`. `get_acceptance` reads it with current seating standing and cancellation openness; `list_acceptances` discovers it by dinner case, offer or status. Cancelled, superseded and void records remain readable with their reasons.",
+      "fields": [
+        {
+          "name": "acceptance_reference",
+          "type": "string",
+          "description": "Immutable acceptance identifier returned by `accept_package` and copied onto SupperDesk."
+        },
+        {
+          "name": "offer_reference",
+          "type": "string",
+          "description": "PackageOffer the acceptance was issued against."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Published PackageOfferVersion whose price and terms were snapshotted."
+        },
+        {
+          "name": "dinner_case_reference",
+          "type": "string",
+          "description": "Opaque SupperDesk dinner-case identifier supplied by the coordinator."
+        },
+        {
+          "name": "case_window_start_local",
+          "type": "string",
+          "description": "Local ISO 8601 start of the dinner case window, with offset, e.g. `2026-07-24T18:45:00-04:00`."
+        },
+        {
+          "name": "case_window_end_local",
+          "type": "string",
+          "description": "Local ISO 8601 end of the dinner case window, with offset, e.g. `2026-07-24T21:30:00-04:00`."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Local service date copied from the offer version, `YYYY-MM-DD`."
+        },
+        {
+          "name": "arrival_time_local",
+          "type": "string",
+          "description": "Local arrival time copied from the offer version, `HH:MM`."
+        },
+        {
+          "name": "seating_time_local",
+          "type": "string",
+          "description": "Local seating time copied from the offer version, `HH:MM`."
+        },
+        {
+          "name": "headcount",
+          "type": "integer",
+          "description": "Party size fixed by the acceptance."
+        },
+        {
+          "name": "price_per_head_usd",
+          "type": "number",
+          "description": "USD per-head price snapshotted from the offer version."
+        },
+        {
+          "name": "total_usd",
+          "type": "number",
+          "description": "USD total, computed as `price_per_head_usd × headcount` to cents."
+        },
+        {
+          "name": "voucher_valid_on",
+          "type": "string",
+          "description": "Snapshotted voucher validity date, `YYYY-MM-DD`."
+        },
+        {
+          "name": "voucher_transferable",
+          "type": "boolean",
+          "description": "Snapshotted transferability flag."
+        },
+        {
+          "name": "voucher_transfer_limit",
+          "type": "integer",
+          "description": "Snapshotted transfer limit."
+        },
+        {
+          "name": "voucher_cancellable_until_local",
+          "type": "string",
+          "description": "Snapshotted local cancellation cutoff, ISO 8601 with offset."
+        },
+        {
+          "name": "service_included",
+          "type": "boolean",
+          "description": "Snapshotted service-inclusion flag."
+        },
+        {
+          "name": "gratuity_included",
+          "type": "boolean",
+          "description": "Snapshotted gratuity-inclusion flag."
+        },
+        {
+          "name": "tax_included",
+          "type": "boolean",
+          "description": "Snapshotted tax-inclusion flag."
+        },
+        {
+          "name": "reservation_reference",
+          "type": "string",
+          "description": "TableBook reservation reference the acceptance seats."
+        },
+        {
+          "name": "reservation_service_date",
+          "type": "string",
+          "description": "Service date copied from the mirrored reservation at acceptance."
+        },
+        {
+          "name": "reservation_seating_time_local",
+          "type": "string",
+          "description": "Seating time copied from the mirrored reservation at acceptance."
+        },
+        {
+          "name": "reservation_headcount",
+          "type": "integer",
+          "description": "Headcount copied from the mirrored reservation at acceptance."
+        },
+        {
+          "name": "reservation_party_room",
+          "type": "string",
+          "description": "Room or seating note copied from the mirrored reservation at acceptance."
+        },
+        {
+          "name": "accepted_at",
+          "type": "string",
+          "description": "UTC instant the acceptance was issued, ISO 8601 with `Z`."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of `accepted`, `cancelled`, `superseded`, `void`."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "UTC instant of venue cancellation; null unless cancelled."
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Reason recorded by `cancel_acceptance`; null unless cancelled."
+        },
+        {
+          "name": "supersedes_acceptance_reference",
+          "type": "string",
+          "description": "Earlier acceptance this record replaces; null for an original acceptance."
+        },
+        {
+          "name": "superseded_by_acceptance_reference",
+          "type": "string",
+          "description": "Replacement acceptance that superseded this one; null unless status is `superseded`."
+        },
+        {
+          "name": "supersession_reason",
+          "type": "string",
+          "description": "Reason supplied to `supersede_acceptance` and stored on the replacement; null otherwise."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant the acceptance was voided; null unless status is `void`."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason supplied to `void_acceptance`; null unless void."
+        }
+      ]
+    },
+    {
+      "name": "ReservationReference",
+      "role": "Mirror of the TableBook reservation a package must seat; PackageDesk checks party date, seating time and headcount here and never issues or alters the reservation itself.",
+      "visibility": "indirect",
+      "lifecycle": "Created or refreshed by `record_reservation_reference` and updated by `update_reservation_reference_status`; read by `list_reservation_references`, `get_reservation_reference` and every acceptance check. Its status gates acceptance and makes an already-issued acceptance stop standing.",
+      "fields": [
+        {
+          "name": "reservation_reference",
+          "type": "string",
+          "description": "TableBook-issued reservation identifier, supplied by the operator."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Local service date the reservation fixes, `YYYY-MM-DD`."
+        },
+        {
+          "name": "seating_time_local",
+          "type": "string",
+          "description": "Local seating time the reservation fixes, `HH:MM`."
+        },
+        {
+          "name": "headcount",
+          "type": "integer",
+          "description": "Party size the reservation fixes."
+        },
+        {
+          "name": "party_room",
+          "type": "string",
+          "description": "Room or seating note reported by TableBook, e.g. `Private room`."
+        },
+        {
+          "name": "reservation_status",
+          "type": "string",
+          "description": "One of `confirmed`, `cancelled`, `released`."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant this mirror was first recorded, ISO 8601 with `Z`."
+        },
+        {
+          "name": "status_updated_at",
+          "type": "string",
+          "description": "UTC instant of the most recent status update; null until a status change is recorded."
+        }
+      ]
+    },
+    {
+      "name": "MenuVersionReference",
+      "role": "Mirror of the MenuBoard menu version a package version is priced against, holding only the peer's stated standing so acceptance can refuse against stale or withdrawn menu evidence.",
+      "visibility": "indirect",
+      "lifecycle": "Created or refreshed by `record_menu_version_reference` and updated by `update_menu_version_standing`; read by `list_menu_version_references`, `get_menu_version_reference`, and `publish_package_offer_version` / `accept_package` standing checks. PackageDesk stores no dish, allergen or diet facts.",
+      "fields": [
+        {
+          "name": "menu_reference",
+          "type": "string",
+          "description": "MenuBoard menu identifier, e.g. `menu_bk_friday_family`."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "MenuBoard version number pinned by the package version."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "Local service date the menu version covers, `YYYY-MM-DD`."
+        },
+        {
+          "name": "menu_price_per_head_usd",
+          "type": "number",
+          "description": "MenuBoard's own per-head menu price in USD, recorded for reference only; never reused as the package price."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "One of `published`, `superseded`, `withdrawn`."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant this mirror was first recorded, ISO 8601 with `Z`."
+        },
+        {
+          "name": "standing_updated_at",
+          "type": "string",
+          "description": "UTC instant of the most recent standing update; null until a standing change is recorded."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "accept_package",
+      "goal": "Issues the immutable package acceptance that fixes headcount, per-head and total USD and voucher terms for one dinner case, which the coordinator copies onto SupperDesk; it seats a specific TableBook reservation and never re-prices silently.",
+      "behavior": "Preconditions, each refusing with no state change: the version exists and is the current published version (`version_not_current`); the pinned menu version is recorded with standing `published` (`menu_version_withdrawn`); `headcount` is at least `minimum_headcount` (`below_minimum_headcount`) and at most `maximum_headcount` when one is set (`above_maximum_headcount`); both window instants are ISO 8601 with offset, the start's local date equals the version `service_date` (`date_not_offered`), the start is later than the current instant and the end is later than the start (`case_window_invalid`); the reservation is recorded (`reservation_required`), `confirmed` (`reservation_not_standing`) and its service date, seating time and headcount equal the version's service date and seating time and the requested headcount (`reservation_party_mismatch`); the dinner case has no acceptance with status `accepted` (`active_acceptance_exists`, correct by superseding or voiding instead). On success it mints an acceptance with status `accepted`, `total_usd` = per-head × headcount to cents, a verbatim snapshot of the voucher terms and inclusion flags, the reservation party facts, `accepted_at` = current instant, and returns the acceptance record. A refusal mints nothing, so no peer can mistake it for a contracted package.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Package offer being accepted; from `list_package_offers`.",
+          "name": "offer_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current published version whose terms are snapshotted.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque SupperDesk dinner-case identifier; stored, never interpreted.",
+          "name": "dinner_case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local ISO 8601 window start with offset, e.g. `2026-07-24T18:45:00-04:00`.",
+          "name": "case_window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local ISO 8601 window end with offset, e.g. `2026-07-24T21:30:00-04:00`.",
+          "name": "case_window_end_local",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Party size being fixed, an integer of at least 1.",
+          "name": "headcount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Recorded TableBook reservation the package seats; from `list_reservation_references`.",
+          "name": "reservation_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance": {
+              "acceptance_reference": "pkgacc_bk_20260724_0001",
+              "offer_reference": "pkg_bk_friday_family",
+              "version_number": 1,
+              "dinner_case_reference": "case_haywood_2026-07-24",
+              "case_window_start_local": "2026-07-24T18:45:00-04:00",
+              "case_window_end_local": "2026-07-24T21:30:00-04:00",
+              "service_date": "2026-07-24",
+              "arrival_time_local": "18:45",
+              "seating_time_local": "19:00",
+              "headcount": 12,
+              "price_per_head_usd": 42.0,
+              "total_usd": 504.0,
+              "voucher_valid_on": "2026-07-24",
+              "voucher_transferable": true,
+              "voucher_transfer_limit": 1,
+              "voucher_cancellable_until_local": "2026-07-22T17:00:00-04:00",
+              "service_included": true,
+              "gratuity_included": false,
+              "tax_included": false,
+              "reservation_reference": "tb_2026-07-24_1900_12",
+              "reservation_service_date": "2026-07-24",
+              "reservation_seating_time_local": "19:00",
+              "reservation_headcount": 12,
+              "reservation_party_room": "Private room",
+              "accepted_at": "2026-07-20T14:20:00Z",
+              "status": "accepted",
+              "cancelled_at": null,
+              "cancellation_reason": null,
+              "supersedes_acceptance_reference": null,
+              "superseded_by_acceptance_reference": null,
+              "voided_at": null,
+              "void_reason": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "reservation_required",
+              "message": "A package can only be accepted for a party with a recorded, confirmed TableBook reservation; record the reservation reference first.",
+              "field": "reservation_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_acceptance",
+      "goal": "Records the venue's cancellation of a contracted package on or before the acceptance's voucher cancellation cutoff, which forces the coordinator's fallback while the acceptance stays readable.",
+      "behavior": "Preconditions: the acceptance exists (`acceptance_not_found`) and has status `accepted` (`acceptance_not_cancellable`). Cancellation is permitted strictly before `voucher_cancellable_until_local` measured against the current instant; at exactly that local instant or later it refuses with `cancellation_deadline_passed` and the acceptance keeps standing unchanged. On success sets `status` `cancelled`, `cancelled_at` = current instant and stores `cancellation_reason`, releases the dinner case so a fresh acceptance may later be issued, and leaves the snapshotted price, total and terms intact. Returns the cancelled acceptance record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Acceptance to cancel; from `list_acceptances`.",
+          "name": "acceptance_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Venue's stated reason, stored on the acceptance.",
+          "name": "cancellation_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance": {
+              "acceptance_reference": "pkgacc_bk_20260724_0001",
+              "status": "cancelled",
+              "headcount": 12,
+              "price_per_head_usd": 42.0,
+              "total_usd": 504.0,
+              "voucher_cancellable_until_local": "2026-07-22T17:00:00-04:00",
+              "cancelled_at": "2026-07-22T18:30:00Z",
+              "cancellation_reason": "Private room double-booked by a standing event.",
+              "reservation_reference": "tb_2026-07-24_1900_12"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "cancellation_deadline_passed",
+              "message": "The package cancellation cutoff has passed; the acceptance keeps standing.",
+              "field": "acceptance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_package_offer_draft",
+      "goal": "Drops an unsent or mistaken draft so a package can be re-staged from clean terms without publishing known-wrong values or consuming a version number.",
+      "behavior": "Precondition: the offer has an open draft (`open_draft_reference` set). Removes the draft, clears `open_draft_reference` and leaves every published, superseded or withdrawn version untouched; no version number is consumed and no acceptance changes. Returns the discarded draft summary and the offer reference. Refuses with `draft_missing` when no draft is open, and `offer_not_found` for an unknown offer.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Offer whose open draft is discarded; from `list_package_offers`.",
+          "name": "offer_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "discarded_draft": {
+              "draft_reference": "draft_pkg_bk_friday_family_2",
+              "offer_reference": "pkg_bk_friday_family",
+              "title": "Friday Family-Style Prepaid Package",
+              "price_per_head_usd": 43.0
+            },
+            "offer_reference": "pkg_bk_friday_family",
+            "open_draft_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "draft_missing",
+              "message": "This offer has no open draft to discard.",
+              "field": "offer_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_acceptance",
+      "goal": "The read-back SupperDesk copies: one acceptance's status, headcount, per-head and total USD, voucher terms as issued, cancellation deadline and the reservation it seats, with derived standing so a stale package is visible.",
+      "behavior": "Pure read. Returns the stored acceptance record plus derived fields computed at read time and never persisted: `seating_standing` (`standing` only when the mirrored reservation is still `confirmed` and fixes the acceptance's service date, seating time and headcount, otherwise `not_standing`), `pinned_menu_standing` (current mirrored standing of the version's pinned menu version), `cancellation_open` (true only while status is `accepted` and the current instant is strictly before `voucher_cancellable_until_local`), and `cancellation_deadline_local`. Refuses `acceptance_not_found` for an unknown reference. Terminal records (cancelled, superseded, void) stay readable with their reasons.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Acceptance to read; from `list_acceptances` or `accept_package`.",
+          "name": "acceptance_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance": {
+              "acceptance_reference": "pkgacc_bk_20260724_0001",
+              "offer_reference": "pkg_bk_friday_family",
+              "version_number": 1,
+              "dinner_case_reference": "case_haywood_2026-07-24",
+              "case_window_start_local": "2026-07-24T18:45:00-04:00",
+              "case_window_end_local": "2026-07-24T21:30:00-04:00",
+              "service_date": "2026-07-24",
+              "arrival_time_local": "18:45",
+              "seating_time_local": "19:00",
+              "headcount": 12,
+              "price_per_head_usd": 42.0,
+              "total_usd": 504.0,
+              "voucher_valid_on": "2026-07-24",
+              "voucher_transferable": true,
+              "voucher_transfer_limit": 1,
+              "voucher_cancellable_until_local": "2026-07-22T17:00:00-04:00",
+              "service_included": true,
+              "gratuity_included": false,
+              "tax_included": false,
+              "reservation_reference": "tb_2026-07-24_1900_12",
+              "reservation_service_date": "2026-07-24",
+              "reservation_seating_time_local": "19:00",
+              "reservation_headcount": 12,
+              "reservation_party_room": "Private room",
+              "accepted_at": "2026-07-20T14:20:00Z",
+              "status": "accepted",
+              "cancelled_at": null,
+              "cancellation_reason": null,
+              "supersedes_acceptance_reference": null,
+              "superseded_by_acceptance_reference": null,
+              "supersession_reason": null,
+              "voided_at": null,
+              "void_reason": null
+            },
+            "derived": {
+              "seating_standing": "standing",
+              "pinned_menu_standing": "published",
+              "cancellation_open": true,
+              "cancellation_deadline_local": "2026-07-22T17:00:00-04:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "acceptance_not_found",
+              "message": "No package acceptance with that reference is held by this desk.",
+              "field": "acceptance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "goal": "Reads one mirrored MenuBoard menu version and its current stated standing.",
+      "name": "get_menu_version_reference",
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Recorded menu identifier; from `list_menu_version_references`.",
+          "name": "menu_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Recorded menu version number.",
+          "name": "version_number",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "get_package_desk_reference",
+      "goal": "Serves the closed local catalogs and conventions (version and acceptance statuses, withdrawal and refusal codes, voucher-term vocabulary, USD cent and America/New_York rules) that every write and read relies on; call it before staging or accepting a package.",
+      "behavior": "Pure read, no state change. Returns the declared closed sets plus conventions including the current local time computed from `current_time` and the strictly-before cancellation boundary. Never returns menu content, allergen or diet facts, or another member's codes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "package_offer_version_statuses": [
+              "draft",
+              "published",
+              "superseded",
+              "withdrawn"
+            ],
+            "withdrawal_reason_codes": [
+              "wrong_price",
+              "wrong_menu_base",
+              "wrong_terms",
+              "offer_no_longer_available"
+            ],
+            "acceptance_statuses": [
+              "accepted",
+              "cancelled",
+              "superseded",
+              "void"
+            ],
+            "acceptance_refusal_reason_codes": [
+              "below_minimum_headcount",
+              "above_maximum_headcount",
+              "date_not_offered",
+              "case_window_invalid",
+              "version_not_current",
+              "active_acceptance_exists",
+              "reservation_required",
+              "reservation_not_standing",
+              "reservation_party_mismatch",
+              "menu_version_withdrawn",
+              "acceptance_not_superseded",
+              "cancellation_deadline_passed",
+              "acceptance_not_cancellable",
+              "acceptance_not_voidable"
+            ],
+            "record_error_codes": [
+              "offer_not_found",
+              "version_not_found",
+              "draft_missing",
+              "invalid_price",
+              "invalid_headcount",
+              "invalid_headcount_bounds",
+              "invalid_voucher_terms",
+              "invalid_standing",
+              "invalid_reservation_status",
+              "invalid_menu_price",
+              "menu_version_not_recorded",
+              "reservation_not_found",
+              "reservation_facts_conflict",
+              "acceptance_not_found"
+            ],
+            "voucher_term_vocabulary": {
+              "valid_on": "YYYY-MM-DD, one local date",
+              "transferable": "boolean",
+              "transfer_limit": "integer, 0 when not transferable",
+              "cancellable_until_local": "ISO 8601 local instant with offset",
+              "service_included": "boolean",
+              "gratuity_included": "boolean",
+              "tax_included": "boolean"
+            },
+            "conventions": {
+              "currency": "USD",
+              "amount_precision": "cents",
+              "price_basis": "per_head",
+              "time_zone": "America/New_York",
+              "current_time_local": "2026-07-20T10:00:00-04:00",
+              "headcount_floor": 1,
+              "cancellation_boundary": "venue cancellation allowed strictly before voucher_cancellable_until_local; at or after it the acceptance keeps standing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_package_offer_version",
+      "goal": "Reads one frozen version in full, including its voucher terms, so the coordinator can copy the terms and price onto SupperDesk or verify what an acceptance was based on.",
+      "behavior": "Pure read. Returns the version record for the given number, including pinned menu reference and version, price, headcount bounds, all inclusion flags and voucher terms, publication metadata and whether it is current. Refuses `version_not_found` when the offer has no such version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Offer owning the version; from `list_package_offers`.",
+          "name": "offer_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to read; from `list_package_offer_versions`.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version": {
+              "offer_reference": "pkg_bk_friday_family",
+              "version_number": 1,
+              "status": "published",
+              "is_current": true,
+              "title": "Friday Family-Style Prepaid Package",
+              "service_date": "2026-07-24",
+              "arrival_time_local": "18:45",
+              "seating_time_local": "19:00",
+              "menu_reference": "menu_bk_friday_family",
+              "menu_version_number": 1,
+              "price_per_head_usd": 42.0,
+              "minimum_headcount": 8,
+              "maximum_headcount": 12,
+              "service_included": true,
+              "gratuity_included": false,
+              "tax_included": false,
+              "voucher_valid_on": "2026-07-24",
+              "voucher_transferable": true,
+              "voucher_transfer_limit": 1,
+              "voucher_cancellable_until_local": "2026-07-22T17:00:00-04:00",
+              "published_at": "2026-07-13T16:00:00Z",
+              "supersedes_version_number": null,
+              "superseded_by_version_number": null,
+              "withdrawn_at": null,
+              "withdrawal_reason_code": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "version_not_found",
+              "message": "This offer has no version with that number.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "goal": "Reads one mirrored TableBook reservation and its current status.",
+      "name": "get_reservation_reference",
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Recorded reservation; from `list_reservation_references`.",
+          "name": "reservation_reference",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "list_acceptances",
+      "goal": "Discovery of acceptances by dinner case, offer or status so the coordinator can find the live package for a case, the record to supersede, and the terminal history for the same party.",
+      "behavior": "Pure read. Returns matching acceptance rows ordered by `accepted_at` ascending, each with the identity, status, headcount, per-head and total USD, reservation reference, voucher cancellation deadline and supersession/void linkage; optionally include derived standing flags with `include_standing`. `total_count` is the number of matches. Filters combine conjunctively; no filter lists all acceptances.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter to one SupperDesk dinner case.",
+          "nullable": true,
+          "name": "dinner_case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter to one package offer.",
+          "nullable": true,
+          "name": "offer_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: `accepted`, `cancelled`, `superseded` or `void`.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, adds `seating_standing`, `pinned_menu_standing` and `cancellation_open` to each row; defaults to false.",
+          "nullable": true,
+          "name": "include_standing",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptances": [
+              {
+                "acceptance_reference": "pkgacc_bk_20260724_0001",
+                "offer_reference": "pkg_bk_friday_family",
+                "version_number": 1,
+                "dinner_case_reference": "case_haywood_2026-07-24",
+                "status": "accepted",
+                "headcount": 12,
+                "price_per_head_usd": 42.0,
+                "total_usd": 504.0,
+                "service_date": "2026-07-24",
+                "seating_time_local": "19:00",
+                "reservation_reference": "tb_2026-07-24_1900_12",
+                "voucher_cancellable_until_local": "2026-07-22T17:00:00-04:00",
+                "accepted_at": "2026-07-20T14:20:00Z",
+                "supersedes_acceptance_reference": null,
+                "superseded_by_acceptance_reference": null
+              }
+            ],
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_menu_version_references",
+      "goal": "Discovery of the mirrored MenuBoard versions so the operator can pick the exact menu version to pin on a package draft and see its current stated standing.",
+      "behavior": "Pure read. Returns mirror rows ordered by `recorded_at` ascending, optionally filtered by `menu_reference` and `standing`, plus `total_count`. Each row exposes the peer's stated standing so a stale pin is visible before publication or acceptance.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter to one menu identifier; omit to list all menus.",
+          "nullable": true,
+          "name": "menu_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: `published`, `superseded` or `withdrawn`.",
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_version_references": [
+              {
+                "menu_reference": "menu_bk_friday_family",
+                "version_number": 1,
+                "service_date": "2026-07-24",
+                "menu_price_per_head_usd": 38.0,
+                "standing": "published",
+                "recorded_at": "2026-07-20T14:02:00Z",
+                "standing_updated_at": null
+              }
+            ],
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_package_offer_versions",
+      "goal": "Discovery of every numbered version of an offer, with status, price, headcount bounds and why a version is no longer current, so the operator can pick the right version to preview or accept.",
+      "behavior": "Pure read. Returns all versions for the offer ordered by `version_number` ascending, each with its status flags and, for non-current versions, a `not_current_reason` derived from status (`superseded` names the replacing version; `withdrawn` names the withdrawal code; a published version is not current only when no version is current). Drafts are not listed. Refuses `offer_not_found` for an unknown offer.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Offer whose versions are listed; from `list_package_offers`.",
+          "name": "offer_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_reference": "pkg_bk_friday_family",
+            "current_version_number": 1,
+            "versions": [
+              {
+                "version_number": 1,
+                "status": "published",
+                "is_current": true,
+                "title": "Friday Family-Style Prepaid Package",
+                "service_date": "2026-07-24",
+                "arrival_time_local": "18:45",
+                "seating_time_local": "19:00",
+                "menu_reference": "menu_bk_friday_family",
+                "menu_version_number": 1,
+                "price_per_head_usd": 42.0,
+                "minimum_headcount": 8,
+                "maximum_headcount": 12,
+                "service_included": true,
+                "voucher_valid_on": "2026-07-24",
+                "voucher_transferable": true,
+                "voucher_transfer_limit": 1,
+                "voucher_cancellable_until_local": "2026-07-22T17:00:00-04:00",
+                "published_at": "2026-07-13T16:00:00Z",
+                "supersedes_version_number": null,
+                "superseded_by_version_number": null,
+                "not_current_reason": null
+              }
+            ],
+            "total_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "offer_not_found",
+              "message": "No package offer with that reference is held by this desk.",
+              "field": "offer_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_package_offers",
+      "goal": "Discovery for the merchant's package offers so the operator can find the offer reference and its current published version before previewing or accepting.",
+      "behavior": "Reads every package offer held by the desk with its current published version summary. Returns an array of offer rows plus `total_count`; no filtering is needed because this desk serves one merchant, and the list is ordered by `created_at` ascending.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offers": [
+              {
+                "offer_reference": "pkg_bk_friday_family",
+                "merchant_name": "Bellwether Kitchen",
+                "time_zone": "America/New_York",
+                "currency": "USD",
+                "current_version_number": 1,
+                "current_version": {
+                  "version_number": 1,
+                  "title": "Friday Family-Style Prepaid Package",
+                  "service_date": "2026-07-24",
+                  "seating_time_local": "19:00",
+                  "price_per_head_usd": 42.0,
+                  "minimum_headcount": 8,
+                  "maximum_headcount": 12
+                },
+                "open_draft_reference": null
+              }
+            ],
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reservation_references",
+      "goal": "Discovery of mirrored TableBook reservations so the operator can find the reference that seats a party of a given date and size before accepting or superseding a package.",
+      "behavior": "Pure read. Returns mirror rows ordered by `recorded_at` ascending, optionally filtered by `service_date`, `headcount` and `reservation_status`, plus `total_count`. Each row exposes the party facts and current status used by the acceptance checks.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter to one local service date, `YYYY-MM-DD`.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional filter to reservations fixing that exact party size.",
+          "nullable": true,
+          "name": "headcount",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: `confirmed`, `cancelled` or `released`.",
+          "nullable": true,
+          "name": "reservation_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reservations": [
+              {
+                "reservation_reference": "tb_2026-07-24_1900_12",
+                "service_date": "2026-07-24",
+                "seating_time_local": "19:00",
+                "headcount": 12,
+                "party_room": "Private room",
+                "reservation_status": "confirmed",
+                "recorded_at": "2026-07-20T14:10:00Z",
+                "status_updated_at": null
+              }
+            ],
+            "total_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_package_price",
+      "goal": "Computes the package amount for a headcount against a chosen version without creating anything, giving the coordinator a packaged-price comparison for the dinner case.",
+      "behavior": "Pure read, reserves no seat and mints no acceptance. Uses the version's snapshotted `price_per_head_usd`; `total_usd` = per-head × headcount to cents. Returns `meets_headcount_bounds` false with a `bound_reason` of `below_minimum_headcount` or `above_maximum_headcount` when out of range, but still returns the arithmetic. Refuses `version_not_found` for an unknown version. Never translates menu, allergen or diet facts.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Offer owning the version; from `list_package_offers`.",
+          "name": "offer_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to price against; from `list_package_offer_versions`.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Party size to price, an integer of at least 1.",
+          "name": "headcount",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_reference": "pkg_bk_friday_family",
+            "version_number": 1,
+            "version_status": "published",
+            "headcount": 12,
+            "price_per_head_usd": 42.0,
+            "total_usd": 504.0,
+            "meets_headcount_bounds": true,
+            "minimum_headcount": 8,
+            "maximum_headcount": 12,
+            "bound_reason": null,
+            "service_included": true,
+            "gratuity_included": false,
+            "tax_included": false,
+            "service_date": "2026-07-24",
+            "seating_time_local": "19:00",
+            "reserves_anything": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_headcount",
+              "message": "headcount must be an integer of at least 1.",
+              "field": "headcount"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_package_offer_version",
+      "goal": "Freezes the open draft as the next numbered package version, makes it current and supersedes the prior current version, so coordinators can preview and accept against fixed, menu-bound terms.",
+      "behavior": "Preconditions checked in order; any failure refuses with no state change. The draft must exist and carry a service date, an arrival and seating time, a title, a positive `price_per_head_usd`, `minimum_headcount` at least 1 and not above `maximum_headcount`, complete voucher terms (`voucher_valid_on` equal to `service_date`, `voucher_cancellable_until_local` strictly before the seating instant of the service date, transfer limit consistent with the transferable flag), and a pinned menu version that is recorded in the menu mirror with standing `published`. A service date earlier than the current local date is refused. On success: version number = highest existing number + 1, `status` `published`, `is_current` true, `published_at` = current instant, `supersedes_version_number` = the previously current version (which becomes `superseded` with `superseded_by_version_number` set), the draft is consumed and `open_draft_reference` cleared. Returns the frozen version record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Offer whose open draft is published; from `list_package_offers`.",
+          "name": "offer_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version": {
+              "offer_reference": "pkg_bk_friday_family",
+              "version_number": 2,
+              "status": "published",
+              "is_current": true,
+              "title": "Friday Family-Style Prepaid Package",
+              "service_date": "2026-07-24",
+              "arrival_time_local": "18:45",
+              "seating_time_local": "19:00",
+              "menu_reference": "menu_bk_friday_family",
+              "menu_version_number": 1,
+              "price_per_head_usd": 42.0,
+              "minimum_headcount": 8,
+              "maximum_headcount": 12,
+              "service_included": true,
+              "gratuity_included": false,
+              "tax_included": false,
+              "voucher_valid_on": "2026-07-24",
+              "voucher_transferable": true,
+              "voucher_transfer_limit": 1,
+              "voucher_cancellable_until_local": "2026-07-22T17:00:00-04:00",
+              "published_at": "2026-07-20T14:05:00Z",
+              "supersedes_version_number": 1,
+              "superseded_by_version_number": null,
+              "withdrawn_at": null,
+              "withdrawal_reason_code": null
+            },
+            "offer_current_version_number": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "menu_version_not_recorded",
+              "message": "The pinned menu version is not recorded in the menu mirror, so the package cannot be published against it.",
+              "field": "menu_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_menu_version_reference",
+      "goal": "Records the MenuBoard menu version (reference, number, service date, per-head menu price, stated standing) that a package version will be priced against, since the peer's record arrives as an operator-supplied mirror rather than a live call.",
+      "behavior": "Creates the mirror row, or refreshes the existing row for the same `menu_reference` + `version_number` while preserving its original `recorded_at` and setting `standing_updated_at` to the current instant. Stores only the peer's stated values; it never derives, translates or invents dish, allergen or diet facts, and the recorded menu price is never reused as a package price. Refuses `invalid_standing` for a standing outside `published | superseded | withdrawn`, and `invalid_menu_price` when the price is negative.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "MenuBoard menu identifier as published, e.g. `menu_bk_friday_family`.",
+          "name": "menu_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "MenuBoard version number the package will pin, at least 1.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local service date the menu version covers, `YYYY-MM-DD`.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "MenuBoard's stated per-head menu price in USD to cents.",
+          "name": "menu_price_per_head_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MenuBoard's stated standing: `published`, `superseded` or `withdrawn`.",
+          "name": "standing",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_version_reference": {
+              "menu_reference": "menu_bk_friday_family",
+              "version_number": 1,
+              "service_date": "2026-07-24",
+              "menu_price_per_head_usd": 38.0,
+              "standing": "published",
+              "recorded_at": "2026-07-20T14:02:00Z",
+              "standing_updated_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_standing",
+              "message": "standing must be published, superseded or withdrawn.",
+              "field": "standing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_reservation_reference",
+      "goal": "Records the TableBook reservation a package must seat (reference, service date, seating time, headcount, room note, status), since the peer's reservation arrives as an operator-supplied mirror rather than a live call.",
+      "behavior": "Creates the mirror row with `recorded_at` = current instant. Re-recording the same `reservation_reference` with identical party facts is a no-op refresh and returns the stored row; with different service date, seating time or headcount it refuses with `reservation_facts_conflict`, because a changed party needs a new TableBook reservation reference (status changes use update_reservation_reference_status). Refuses `invalid_reservation_status` outside `confirmed | cancelled | released`, `invalid_headcount` below 1, and a service date before the current local date. Never creates, reschedules or cancels a reservation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "TableBook-issued reservation identifier as reported.",
+          "name": "reservation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local service date the reservation fixes, `YYYY-MM-DD`.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local seating time the reservation fixes, `HH:MM`.",
+          "name": "seating_time_local",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Party size the reservation fixes, an integer of at least 1.",
+          "name": "headcount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TableBook's reported status: `confirmed`, `cancelled` or `released`.",
+          "name": "reservation_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Room or seating note reported by TableBook, e.g. `Private room`.",
+          "nullable": true,
+          "name": "party_room",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reservation_reference": {
+              "reservation_reference": "tb_2026-07-24_1900_12",
+              "service_date": "2026-07-24",
+              "seating_time_local": "19:00",
+              "headcount": 12,
+              "party_room": "Private room",
+              "reservation_status": "confirmed",
+              "recorded_at": "2026-07-20T14:10:00Z",
+              "status_updated_at": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "reservation_facts_conflict",
+              "message": "This reservation reference is already recorded with a different date, seating time or headcount; a changed party needs a new TableBook reservation reference.",
+              "field": "headcount"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_acceptance",
+      "goal": "Replaces an issued acceptance when the headcount, reservation, case window, price base or voucher terms must change, naming the earlier acceptance so the original stays readable and its voucher stops standing.",
+      "behavior": "Precondition: the original acceptance has status `accepted` (`acceptance_not_superseded`); a cancelled, superseded or void acceptance is terminal. The replacement re-checks every acceptance precondition against the offer version named by `version_number`, which defaults to the original's version and may name the offer's newer current published version when the original version was withdrawn or re-priced; that version must be current (`version_not_current`), its pinned menu version must be `published` (`menu_version_withdrawn`), headcount must be within bounds, the window start's local date must equal the version `service_date` and be after the current instant, and a recorded `confirmed` reservation must fix the replacement's service date, seating time and headcount (`reservation_required`, `reservation_not_standing`, `reservation_party_mismatch`). On success a new acceptance is minted with status `accepted`, a fresh snapshot of price, total and voucher terms, `supersedes_acceptance_reference` and `supersession_reason`; the original becomes `superseded` with `superseded_by_acceptance_reference` set and stays readable. Returns the replacement and the superseded summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing acceptance being replaced; from `list_acceptances`.",
+          "name": "acceptance_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the replacement is issued, e.g. `corrected_headcount`.",
+          "name": "supersession_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Package version to price the replacement against; omit to reuse the original's version.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected dinner-case identifier; omit to keep the original.",
+          "nullable": true,
+          "name": "dinner_case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local ISO 8601 window start; omit to keep.",
+          "nullable": true,
+          "name": "case_window_start_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local ISO 8601 window end; omit to keep.",
+          "nullable": true,
+          "name": "case_window_end_local",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected party size, an integer of at least 1; omit to keep.",
+          "nullable": true,
+          "name": "headcount",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Recorded reservation seating the corrected party; omit to keep.",
+          "nullable": true,
+          "name": "reservation_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "replacement": {
+              "acceptance_reference": "pkgacc_bk_20260724_0002",
+              "offer_reference": "pkg_bk_friday_family",
+              "version_number": 1,
+              "dinner_case_reference": "case_haywood_2026-07-24",
+              "case_window_start_local": "2026-07-24T18:45:00-04:00",
+              "case_window_end_local": "2026-07-24T21:30:00-04:00",
+              "service_date": "2026-07-24",
+              "arrival_time_local": "18:45",
+              "seating_time_local": "19:00",
+              "headcount": 11,
+              "price_per_head_usd": 42.0,
+              "total_usd": 462.0,
+              "voucher_valid_on": "2026-07-24",
+              "voucher_transferable": true,
+              "voucher_transfer_limit": 1,
+              "voucher_cancellable_until_local": "2026-07-22T17:00:00-04:00",
+              "service_included": true,
+              "reservation_reference": "tb_2026-07-24_1900_11",
+              "reservation_headcount": 11,
+              "status": "accepted",
+              "accepted_at": "2026-07-21T15:00:00Z",
+              "supersedes_acceptance_reference": "pkgacc_bk_20260724_0001",
+              "supersession_reason": "corrected_headcount",
+              "superseded_by_acceptance_reference": null
+            },
+            "superseded": {
+              "acceptance_reference": "pkgacc_bk_20260724_0001",
+              "status": "superseded",
+              "superseded_by_acceptance_reference": "pkgacc_bk_20260724_0002"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "reservation_party_mismatch",
+              "message": "The recorded reservation does not fix the replacement's service date, seating time and headcount.",
+              "field": "reservation_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_menu_version_standing",
+      "goal": "Records a later MenuBoard standing change (for example a withdrawn menu version) so publication and acceptance are judged against current menu evidence instead of stale mirrors.",
+      "behavior": "Precondition: the menu reference and version are recorded. Sets `standing` and `standing_updated_at` to the current instant. Side effects: a package version pinned to a no-longer-`published` menu version refuses new acceptances with `menu_version_withdrawn`, and already-issued acceptances stay readable with `get_acceptance` reporting the new `pinned_menu_standing`. Refuses `menu_version_not_recorded` for an unrecorded version and `invalid_standing` for an unknown code.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Recorded menu identifier; from `list_menu_version_references`.",
+          "name": "menu_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Recorded menu version whose standing changed.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New stated standing: `published`, `superseded` or `withdrawn`.",
+          "name": "standing",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_version_reference": {
+              "menu_reference": "menu_bk_friday_family",
+              "version_number": 1,
+              "service_date": "2026-07-24",
+              "menu_price_per_head_usd": 38.0,
+              "standing": "withdrawn",
+              "recorded_at": "2026-07-20T14:02:00Z",
+              "standing_updated_at": "2026-07-21T13:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "menu_version_not_recorded",
+              "message": "That menu version has not been recorded on this desk.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_package_offer_draft",
+      "goal": "Stages or edits the single open draft of a package offer (title, service date and times, pinned menu version, per-head USD price, headcount bounds, inclusion flags, voucher terms) so it can be published as a numbered version.",
+      "behavior": "Opens a draft when none is open, otherwise applies only the supplied fields to the open draft; omitted fields keep their draft values. Formats are validated on write: `price_per_head_usd` must be positive with at most two decimals, `minimum_headcount` at least 1, `maximum_headcount` at least the minimum, times `HH:MM`, dates `YYYY-MM-DD`, `voucher_cancellable_until_local` an ISO 8601 instant with offset. Nothing half-written is readable as published. Returns the draft record plus `publish_blockers`, the codes that would still stop publication (e.g. `menu_version_not_recorded`, `incomplete_voucher_terms`, `voucher_validity_mismatch`).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Package offer to stage; from `list_package_offers`.",
+          "name": "offer_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Package title shown on the offer and the acceptance.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local service date, `YYYY-MM-DD`; one date per package.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local arrival time `HH:MM`, e.g. `18:45`.",
+          "nullable": true,
+          "name": "arrival_time_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local seating time `HH:MM`, e.g. `19:00`.",
+          "nullable": true,
+          "name": "seating_time_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "MenuBoard menu identifier to pin, as recorded on this desk.",
+          "nullable": true,
+          "name": "menu_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "MenuBoard version number to pin, an integer of at least 1.",
+          "nullable": true,
+          "name": "menu_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "USD per-head package price to cents; must be positive.",
+          "nullable": true,
+          "name": "price_per_head_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Smallest party accepted, an integer of at least 1.",
+          "nullable": true,
+          "name": "minimum_headcount",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Largest party accepted, an integer not below the minimum.",
+          "nullable": true,
+          "name": "maximum_headcount",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the per-head price includes service.",
+          "nullable": true,
+          "name": "service_included",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the per-head price includes gratuity.",
+          "nullable": true,
+          "name": "gratuity_included",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the per-head price includes tax.",
+          "nullable": true,
+          "name": "tax_included",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The single local date the voucher is valid, `YYYY-MM-DD`; must equal `service_date` to publish.",
+          "nullable": true,
+          "name": "voucher_valid_on",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the voucher may be transferred.",
+          "nullable": true,
+          "name": "voucher_transferable",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Permitted transfer count; 0 when not transferable.",
+          "nullable": true,
+          "name": "voucher_transfer_limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local ISO 8601 instant with offset before which the venue may cancel, e.g. `2026-07-22T17:00:00-04:00`.",
+          "nullable": true,
+          "name": "voucher_cancellable_until_local",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_reference": "draft_pkg_bk_friday_family_2",
+              "offer_reference": "pkg_bk_friday_family",
+              "status": "draft",
+              "version_number": null,
+              "title": "Friday Family-Style Prepaid Package",
+              "service_date": "2026-07-24",
+              "arrival_time_local": "18:45",
+              "seating_time_local": "19:00",
+              "menu_reference": "menu_bk_friday_family",
+              "menu_version_number": 1,
+              "price_per_head_usd": 42.0,
+              "minimum_headcount": 8,
+              "maximum_headcount": 12,
+              "service_included": true,
+              "gratuity_included": false,
+              "tax_included": false,
+              "voucher_valid_on": "2026-07-24",
+              "voucher_transferable": true,
+              "voucher_transfer_limit": 1,
+              "voucher_cancellable_until_local": "2026-07-22T17:00:00-04:00"
+            },
+            "publish_blockers": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_price",
+              "message": "price_per_head_usd must be a positive USD amount with at most two decimals.",
+              "field": "price_per_head_usd"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_reservation_reference_status",
+      "goal": "Records a later TableBook status change (cancelled or released) so an issued acceptance whose seat is gone is visibly not standing and the coordinator can re-reserve and supersede.",
+      "behavior": "Precondition: the reservation reference is recorded. Sets `reservation_status` and `status_updated_at` = current instant. Side effects: acceptances seating that reservation report `seating_standing` `not_standing` from `get_acceptance`; new acceptances refuse with `reservation_not_standing`. Refuses `reservation_not_found` for an unrecorded reference and `invalid_reservation_status` for an unknown code.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Recorded reservation; from `list_reservation_references`.",
+          "name": "reservation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New reported status: `confirmed`, `cancelled` or `released`.",
+          "name": "reservation_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reservation_reference": {
+              "reservation_reference": "tb_2026-07-24_1900_12",
+              "service_date": "2026-07-24",
+              "seating_time_local": "19:00",
+              "headcount": 12,
+              "party_room": "Private room",
+              "reservation_status": "cancelled",
+              "recorded_at": "2026-07-20T14:10:00Z",
+              "status_updated_at": "2026-07-21T18:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "reservation_not_found",
+              "message": "That reservation reference is not recorded on this desk.",
+              "field": "reservation_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_acceptance",
+      "goal": "Retires an acceptance recorded in error (wrong case, wrong reference, never actually contracted) without erasing it, so a mistaken original never blocks the dinner case or reaches a peer as a live package.",
+      "behavior": "Precondition: the acceptance has status `accepted` (`acceptance_not_voidable`); cancelled, superseded and void acceptances are terminal. Sets `status` `void`, `voided_at` = current instant and stores `void_reason`; the record stays readable with all snapshotted facts, and the dinner case is released so a correct acceptance can be issued. Refuses `acceptance_not_found` for an unknown reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Acceptance to retire; from `list_acceptances`.",
+          "name": "acceptance_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the acceptance never contracted, e.g. `recorded_against_wrong_case`.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance": {
+              "acceptance_reference": "pkgacc_bk_20260724_0003",
+              "status": "void",
+              "dinner_case_reference": "case_haywood_2026-07-24",
+              "headcount": 12,
+              "total_usd": 504.0,
+              "voided_at": "2026-07-20T15:10:00Z",
+              "void_reason": "recorded_against_wrong_case"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "acceptance_not_voidable",
+              "message": "Only an accepted package can be voided; this acceptance is already terminal.",
+              "field": "acceptance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_package_offer_version",
+      "goal": "Stops the current published version being relied on (wrong price, wrong menu base or wrong terms) while keeping it readable, so a peer holding the reference knows to re-read and the desk can publish a replacement.",
+      "behavior": "Precondition: `version_number` is published and current for the offer; a superseded or already withdrawn version cannot be withdrawn and refuses with `version_not_current`. On success sets `status` `withdrawn`, `is_current` false, `withdrawn_at` = current instant and the coded `withdrawal_reason_code`, and clears the offer's `current_version_number` (no older version is revived). Acceptances already issued keep their snapshotted terms and stay readable; new acceptances refuse with `version_not_current`. Returns the withdrawn version record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Offer owning the version; from `list_package_offers`.",
+          "name": "offer_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Published current version to withdraw.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of `wrong_price`, `wrong_menu_base`, `wrong_terms`, `offer_no_longer_available`.",
+          "name": "withdrawal_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version": {
+              "offer_reference": "pkg_bk_friday_family",
+              "version_number": 1,
+              "status": "withdrawn",
+              "is_current": false,
+              "price_per_head_usd": 42.0,
+              "voucher_cancellable_until_local": "2026-07-22T17:00:00-04:00",
+              "withdrawn_at": "2026-07-21T15:00:00Z",
+              "withdrawal_reason_code": "wrong_terms",
+              "superseded_by_version_number": null
+            },
+            "offer_current_version_number": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "version_not_current",
+              "message": "Only the current published version can be withdrawn.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

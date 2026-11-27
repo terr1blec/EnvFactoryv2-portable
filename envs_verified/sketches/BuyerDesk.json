@@ -1,0 +1,2888 @@
+{
+  "name": "BuyerDesk",
+  "description": "The textbook buyer's purchasing and reconciliation desk for the Larkspur College Bookshop in Wilton, Vermont: it mirrors CourseShelf FA26 adoption lines and StockRoom stock position versions, issues and corrects wholesaler purchase orders, chases short and substituted shipment quantities, requests substitution returns, and issues numbered reconciliation versions that state what the workbook, the open orders and the recorded adjustments agree on.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Supplier",
+      "role": "Wholesaler master the textbook buyer orders from; validates the supplier_code carried on every purchase order and supplies the account and EDI facts the operator needs.",
+      "visibility": "internal",
+      "lifecycle": "Seeded with the shop's one textbook wholesaler and read through get_reference_data; validated by create_purchase_order_draft and issue_purchase_order. No tool creates or edits a supplier.",
+      "fields": [
+        {
+          "name": "supplier_code",
+          "type": "string",
+          "description": "Stable wholesaler code used on purchase orders, e.g. WHL-GMBD."
+        },
+        {
+          "name": "supplier_name",
+          "type": "string",
+          "description": "Trading name of the wholesaler, e.g. Green Mountain Book Distribution."
+        },
+        {
+          "name": "account_number",
+          "type": "string",
+          "description": "The bookshop's account with the wholesaler, shown for reference only."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always USD; the only currency a purchase order may be issued in."
+        },
+        {
+          "name": "edi_documents",
+          "type": "array",
+          "description": "Document set exchanged with the wholesaler (850 purchase order, 855 acknowledgment, 856 ship notice, 810 invoice); explains why chase lines carry an X12 855 acknowledgment code."
+        }
+      ]
+    },
+    {
+      "name": "AdoptionLineMirror",
+      "role": "Read-only mirror of one CourseShelf FA26 adoption line; the only authority for which edition and which sellable variants may be bought for a course, and whether an alternate edition is approved.",
+      "visibility": "direct",
+      "lifecycle": "Created and re-mirrored by record_adoption_line, which marks the earlier revision of the same adoption_line_reference SUPERSEDED; read by list_adoption_lines and consumed by create_purchase_order_draft, issue_purchase_order, open_shipment_chase, update_shipment_chase, close_shipment_chase, request_substitution_return, withdraw_substitution_return, preview_reconciliation and issue_reconciliation_version. BuyerDesk never creates or edits adoption facts.",
+      "fields": [
+        {
+          "name": "adoption_line_reference",
+          "type": "string",
+          "description": "CourseShelf's adoption-line reference, e.g. ADL-FA26-BIOL201; reused across peer revisions and never reissued locally."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "CourseShelf's revision number; a mirror is only accepted when it is strictly higher than the standing revision for the same reference."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "Term the adoption belongs to; FA26 is the only term this desk supports."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course code, e.g. BIOL 201."
+        },
+        {
+          "name": "course_title",
+          "type": "string",
+          "description": "Course title as published by the merchandising coordinator."
+        },
+        {
+          "name": "work_title",
+          "type": "string",
+          "description": "Title of the work, e.g. Cell Biology: Form and Function."
+        },
+        {
+          "name": "edition_number",
+          "type": "integer",
+          "description": "Adopted edition number (4 for the opening case); a copy of any other edition is not sellable under this line unless listed in approved_alternates."
+        },
+        {
+          "name": "isbn13",
+          "type": "string",
+          "description": "Printed ISBN-13 of the adopted edition, 13 digits with a valid ISO 2108 check digit; the identity key shared with StockRoom, DeliveryDock and ServiceCounter."
+        },
+        {
+          "name": "requirement_status",
+          "type": "string",
+          "description": "REQUIRED, OPTIONAL or RECOMMENDED."
+        },
+        {
+          "name": "alternate_approved",
+          "type": "boolean",
+          "description": "True only when CourseShelf has approved an alternate edition; gates ACCEPT-SUBSTITUTION on a chase line and the ACCEPTED reconciliation disposition."
+        },
+        {
+          "name": "approved_alternates",
+          "type": "array",
+          "description": "Approved alternate editions as objects {edition_number, isbn13, approved_on}; empty while alternate_approved is false."
+        },
+        {
+          "name": "variants",
+          "type": "array",
+          "description": "Sellable variants as objects {variant_code: NEW|USED|RENTAL, list_price_usd}; retail prices only, never the wholesale unit cost."
+        },
+        {
+          "name": "peer_recorded_at",
+          "type": "string",
+          "description": "CourseShelf's ISO 8601 timestamp for this revision."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED; only a CURRENT mirror can back a new purchase order or an ACCEPTED substitution."
+        },
+        {
+          "name": "mirrored_at",
+          "type": "string",
+          "description": "ISO 8601 instant at which the buyer mirrored this revision."
+        }
+      ]
+    },
+    {
+      "name": "StockPositionVersionMirror",
+      "role": "Read-only mirror of one numbered StockRoom stock position version with its adjustment lines; the workbook evidence the buyer reconciles open purchase orders against.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_stock_position_version, where a higher version_number for the same term_code marks the prior mirror SUPERSEDED; read by list_stock_position_versions and consumed by preview_reconciliation and issue_reconciliation_version. BuyerDesk never posts stock and never carries the wholesaler's shipped quantity.",
+      "fields": [
+        {
+          "name": "stock_position_version_reference",
+          "type": "string",
+          "description": "StockRoom's version reference, e.g. SPV-0002."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "StockRoom's sequence number for the term; a mirror is only accepted when it is strictly higher than the latest mirrored number for that term."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "Term the stock position belongs to; FA26."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 instant StockRoom issued the version; may not be later than the current time."
+        },
+        {
+          "name": "mirrored_at",
+          "type": "string",
+          "description": "ISO 8601 instant the buyer mirrored the version."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED; a reconciliation may only cite a CURRENT version."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "One object per (isbn13, variant_code): on_hand_count, reserved_count, available_count (derived as on_hand_count minus reserved_count), unfilled_line_count (demand the counter still owes). Whole copies only."
+        },
+        {
+          "name": "adjustment_lines",
+          "type": "array",
+          "description": "StockRoom's recorded adjustments as objects {adjustment_reference, isbn13, variant_code, reason_code: DAMAGE|SHRINK|RESTOCK|RECEIPT-CORRECTION, quantity_delta (signed whole copies), source_reference (receipt or return reference), recorded_at}; copied verbatim and cited by reconciliation variance lines."
+        }
+      ]
+    },
+    {
+      "name": "PurchaseOrder",
+      "role": "The buyer's own supplier order for the adopted edition, from unsent draft through issue, versioned correction and cancellation; the record the receiving clerk and every chase cite.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_purchase_order_draft, edited by update_purchase_order_draft while DRAFT, frozen by issue_purchase_order (DRAFT to ISSUED), versioned by correct_purchase_order and terminated by cancel_purchase_order (ISSUED to CANCELLED); read by list_purchase_orders. Only an ISSUED order counts as open for a reconciliation, may be cited by a shipment chase, or may be attached as a replacement order; DRAFT and CANCELLED orders are never open.",
+      "fields": [
+        {
+          "name": "po_reference",
+          "type": "string",
+          "description": "Reference in the form PO-0001, minted when the draft is created and kept unchanged through issue and correction."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT, ISSUED or CANCELLED. There is no received status: receipt is DeliveryDock's fact, and acceptance is evidenced by chase lines instead."
+        },
+        {
+          "name": "supplier_code",
+          "type": "string",
+          "description": "Wholesaler ordered from; must exist in the supplier master."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "Term the order serves; FA26."
+        },
+        {
+          "name": "adoption_line_reference",
+          "type": "string",
+          "description": "CourseShelf adoption line that authorises the edition; must be mirrored and CURRENT when the draft is created and again when it is issued or corrected."
+        },
+        {
+          "name": "issue_date",
+          "type": "string",
+          "description": "America/New_York local date the order was issued; null while DRAFT."
+        },
+        {
+          "name": "expected_delivery_date",
+          "type": "string",
+          "description": "America/New_York local date the wholesaler promised; never earlier than the current local date at creation, issue or correction, and changeable only through a reason-coded correction once issued."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD for every order."
+        },
+        {
+          "name": "replacement_of_po_reference",
+          "type": "string",
+          "description": "Reference of the order whose shortfall this order covers; set for the replacement order a reconciliation attaches and null otherwise."
+        },
+        {
+          "name": "total_ordered_value_usd",
+          "type": "number",
+          "description": "Derived sum of ordered_quantity multiplied by unit_cost_usd across lines, 2 decimal places; never caller supplied."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "1 at issue and incremented by every accepted correction."
+        },
+        {
+          "name": "revisions",
+          "type": "array",
+          "description": "Correction history, oldest first, as objects {revision, recorded_at, reason_code, changes: [{field, from, to}]}; the prior values stay readable here."
+        },
+        {
+          "name": "cancel_reason_code",
+          "type": "string",
+          "description": "Reason recorded at cancellation, from the purchase-order reason catalog; null while the order is not cancelled."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "ISO 8601 instant of cancellation; null while the order is not cancelled."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text operator note carried on the order and rewritten by draft edits and corrections."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Order lines as objects {line_number, isbn13, edition_number (derived from the mirrored adoption line), variant_code, ordered_quantity (whole copies), unit_cost_usd (2 dp wholesale cost), line_note}; the ISBN-13 and variant are frozen at issue."
+        }
+      ]
+    },
+    {
+      "name": "ShipmentChase",
+      "role": "The buyer's short-shipment and substitution case against one issued purchase order, citing the DeliveryDock receipt reference and carrying the buyer's per-line accepted, short, substituted and damaged quantities with the 855 acknowledgment code and the disposition of any substitution.",
+      "visibility": "direct",
+      "lifecycle": "Opened by open_shipment_chase (OPEN), amended by update_shipment_chase while OPEN, terminated by close_shipment_chase as RESOLVED or WITHDRAWN by withdraw_shipment_chase, and read by list_shipment_chases. Acceptance quantities freeze at resolution; the substitution action of a resolved line moves only through request_substitution_return and withdraw_substitution_return. An OPEN chase blocks preview_reconciliation and issue_reconciliation_version for its edition, and a RESOLVED chase is the only acceptance evidence a reconciliation cites.",
+      "fields": [
+        {
+          "name": "chase_reference",
+          "type": "string",
+          "description": "Local case reference in the form CHS-0001, minted on opening."
+        },
+        {
+          "name": "po_reference",
+          "type": "string",
+          "description": "The ISSUED purchase order being chased; a chase cannot be opened against a DRAFT or CANCELLED order."
+        },
+        {
+          "name": "delivery_receipt_reference",
+          "type": "string",
+          "description": "DeliveryDock's published receipt reference this case is built on; opaque to BuyerDesk and unique per purchase order (one chase per receipt)."
+        },
+        {
+          "name": "supplier_acknowledgment_reference",
+          "type": "string",
+          "description": "The wholesaler's 855 acknowledgment document number when one was received; nullable and settable while the chase is OPEN."
+        },
+        {
+          "name": "observed_date",
+          "type": "string",
+          "description": "America/New_York local date the delivery was observed at the dock; never later than the current local date."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN, RESOLVED or WITHDRAWN; only OPEN may have quantities amended, and only RESOLVED may be cited by a reconciliation."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "ISO 8601 instant the case was opened."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "ISO 8601 instant of resolution or withdrawal; null while OPEN."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "WRONG-PURCHASE-ORDER, WRONG-RECEIPT or DUPLICATE-CHASE; null unless status is WITHDRAWN."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Operator commentary on the case, rewritten by update_shipment_chase and close_shipment_chase."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Per purchase-order line as objects {po_line_number, isbn13 (must match that order line), ordered_quantity (copied from the order line), accepted_quantity, short_quantity, substituted_quantity, damaged_quantity (whole copies; accepted+short+substituted+damaged may not exceed ordered_quantity), substitute_isbn13, substitute_edition_number, acknowledgment_code (IA, IB, IC, ID, IP, IQ, IR, IS, IH), condition_code (NEW, USED-GOOD, USED-FAIR, DAMAGED), action (RETURN-TO-SUPPLIER, ACCEPT-SUBSTITUTION, BACKORDER, REQUEST-CREDIT, NO-ACTION), action_note}."
+        },
+        {
+          "name": "updates",
+          "type": "array",
+          "description": "Amendment history, oldest first, as objects {updated_at, changes: [{field, po_line_number, from, to}]}; prior chase quantities, codes and actions stay readable here."
+        }
+      ]
+    },
+    {
+      "name": "SupplierReturnRequest",
+      "role": "The buyer's return-to-wholesaler request for copies the shop will not sell as the adopted text, linked to the chase line that produced them; its live state decides whether substituted copies are named RETURNED or ACCEPTED on a reconciliation.",
+      "visibility": "direct",
+      "lifecycle": "Created REQUESTED by request_substitution_return and retired WITHDRAWN by withdraw_substitution_return, which also flips the linked chase line's action; read by list_shipment_chases. A REQUESTED request drives returned_quantity and the RETURNED disposition on a reconciliation and blocks the line from being ACCEPT-SUBSTITUTION.",
+      "fields": [
+        {
+          "name": "return_reference",
+          "type": "string",
+          "description": "Local reference in the form SR-0001, minted on request."
+        },
+        {
+          "name": "po_reference",
+          "type": "string",
+          "description": "Order the substituted copies were supplied against."
+        },
+        {
+          "name": "chase_reference",
+          "type": "string",
+          "description": "The chase whose substitution line this return clears."
+        },
+        {
+          "name": "po_line_number",
+          "type": "integer",
+          "description": "The chased order line whose substitution is being returned."
+        },
+        {
+          "name": "isbn13",
+          "type": "string",
+          "description": "ISBN-13 of the substituted (non-adopted) edition being returned, copied from the chase line."
+        },
+        {
+          "name": "edition_number",
+          "type": "integer",
+          "description": "Edition number of the substituted copies."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Whole copies requested for return; may not exceed the chase line's substituted quantity minus copies already covered by a live request."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "SUBSTITUTION-NOT-ADOPTED, DAMAGED, SHORT-SHIPMENT-CREDIT or OTHER."
+        },
+        {
+          "name": "credit_expected_usd",
+          "type": "number",
+          "description": "Credit the buyer expects from the wholesaler, in USD with 2 decimals; nullable."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "REQUESTED or WITHDRAWN."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "ISO 8601 instant of the request."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "ISO 8601 instant of withdrawal; null while REQUESTED."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "ALTERNATE-EDITION-APPROVED, WRONG-QUANTITY or WRONG-EDITION; null while REQUESTED."
+        }
+      ]
+    },
+    {
+      "name": "ReconciliationVersion",
+      "role": "The buyer's numbered, immutable signed-off statement of what the mirrored stock position version, the open purchase orders for one edition and the recorded stock adjustments agree on, naming the shortfall, the substitution disposition, the supplier returns and the attached replacement order.",
+      "visibility": "direct",
+      "lifecycle": "Issued by issue_reconciliation_version (ISSUED), replaced by supersede_reconciliation_version (predecessor becomes SUPERSEDED and names its successor) or retired by withdraw_reconciliation_version (WITHDRAWN); read by list_reconciliation_versions. Figures are frozen at issue and only change through a new numbered version for the same term and edition.",
+      "fields": [
+        {
+          "name": "reconciliation_reference",
+          "type": "string",
+          "description": "Local reference in the form REC-0001, unique across the term."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Sequence for this term_code and isbn13, starting at 1 and increasing by one per issue or supersession."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "FA26."
+        },
+        {
+          "name": "isbn13",
+          "type": "string",
+          "description": "The adopted edition this statement covers; all figures are for that edition and its variants."
+        },
+        {
+          "name": "edition_number",
+          "type": "integer",
+          "description": "Edition number taken from the CURRENT mirrored adoption line at issue time."
+        },
+        {
+          "name": "stock_position_version_reference",
+          "type": "string",
+          "description": "The StockRoom version cited; must have been CURRENT when the statement was issued."
+        },
+        {
+          "name": "purchase_order_references",
+          "type": "array",
+          "description": "Every ISSUED order for the edition that is not itself a replacement order; derived, never caller supplied."
+        },
+        {
+          "name": "replacement_purchase_order_references",
+          "type": "array",
+          "description": "ISSUED orders for the edition that name a replacement_of_po_reference; excluded from the ordered and accepted aggregation so the shortfall is never double counted."
+        },
+        {
+          "name": "replacement_po_reference",
+          "type": "string",
+          "description": "The replacement order attached to cover the named shortfall; required whenever the shortfall is greater than zero."
+        },
+        {
+          "name": "supplier_return_references",
+          "type": "array",
+          "description": "Supplier return requests cited by this statement, live or withdrawn, so the disposition can be reconstructed."
+        },
+        {
+          "name": "substitution_disposition",
+          "type": "string",
+          "description": "RETURNED when substituted copies are covered by a live return request, ACCEPTED when they are accepted under a CURRENT adoption approval, NONE when no substitution was recorded."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED, SUPERSEDED or WITHDRAWN."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO 8601 instant the version was issued."
+        },
+        {
+          "name": "supersedes_reconciliation_reference",
+          "type": "string",
+          "description": "Predecessor this version replaces; null on a first issue."
+        },
+        {
+          "name": "superseded_by_reconciliation_reference",
+          "type": "string",
+          "description": "Successor that replaced this version; null until superseded."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "NEW-STOCK-POSITION or ADOPTION-REVISION on a supersession; WRONG-EDITION or WRONG-STOCK-VERSION on a withdrawal; null on a first issue."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "One object per variant_code found on the cited stock version or in the cited orders: ordered_quantity, accepted_quantity, short_quantity (= ordered minus accepted, never negative), substituted_quantity, damaged_quantity, returned_quantity, on_hand_count and unfilled_line_count (both copied from the cited stock version)."
+        },
+        {
+          "name": "variance_lines",
+          "type": "array",
+          "description": "Derived explanation lines as objects {variance_code: SHORT-SHIPMENT, SUBSTITUTION-NOT-ADOPTED, SUBSTITUTION-ACCEPTED, DAMAGED-IN-TRANSIT, RECEIPT-CORRECTION or STOCK-VARIANCE, quantity, explanation, source_references (order, chase, return or adjustment references)}."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_purchase_order",
+      "goal": "Retire an issued order that will never be received, keeping it readable while blocking any new receipt or chase citation against it.",
+      "behavior": "Preconditions: po_reference must name an ISSUED order (else PURCHASE_ORDER_NOT_ISSUED); reason_code must be in the purchase-order reason catalog; no OPEN or RESOLVED chase on the order may evidence a non-zero accepted, short, substituted or damaged quantity (else ORDER_HAS_EVIDENCED_RECEIPT), and no ISSUED reconciliation may cite it (else CITED_BY_RECONCILIATION). Effect: status becomes CANCELLED with cancel_reason_code and cancelled_at set; the order stays readable through list_purchase_orders but is no longer open, so it is excluded from reconciliation aggregation and cannot back a new chase. Returns the cancelled record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Issued order to cancel, from list_purchase_orders.",
+          "name": "po_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG-QUANTITY, WRONG-UNIT-COST, WRONG-EXPECTED-DATE, WRONG-ADOPTION-LINE, SUPPLIER-DELAY or DUPLICATE-ORDER.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note explaining the cancellation.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "po_reference": "PO-0003",
+            "status": "CANCELLED",
+            "cancel_reason_code": "DUPLICATE-ORDER",
+            "cancelled_at": "2026-07-20T15:40:00+00:00",
+            "expected_delivery_date": "2026-07-24",
+            "total_ordered_value_usd": 960.0,
+            "revision": 1,
+            "lines": [
+              {
+                "line_number": 1,
+                "isbn13": "9781319123451",
+                "edition_number": 4,
+                "variant_code": "NEW",
+                "ordered_quantity": 10,
+                "unit_cost_usd": 96.0,
+                "line_note": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ORDER_HAS_EVIDENCED_RECEIPT",
+              "message": "Purchase order PO-0001 has 34 accepted copies evidenced by chase CHS-0001 and cannot be cancelled; correct it instead.",
+              "field": "po_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_shipment_chase",
+      "goal": "Resolve the chase so the reconciliation has a settled acceptance and substitution outcome to cite.",
+      "behavior": "Preconditions: chase_reference must name an OPEN chase (else CHASE_NOT_OPEN). Every line whose substituted_quantity is greater than zero must be settled: either the full substituted quantity is covered by REQUESTED return requests on that line, or the line's action is ACCEPT-SUBSTITUTION and the CURRENT mirrored adoption line still approves the substitute ISBN-13 as an alternate (else SUBSTITUTION_UNSETTLED, naming the line). Effect: status becomes RESOLVED with closed_at set; accepted, short and damaged quantities freeze, while the substitution action of a resolved line may still be flipped later by request_substitution_return and withdraw_substitution_return. A RESOLVED chase is the acceptance evidence a reconciliation cites and no longer blocks it. Returns the resolved record with its return requests.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open chase to resolve, from list_shipment_chases.",
+          "name": "chase_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional closing note stored on the case.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "chase_reference": "CHS-0001",
+            "po_reference": "PO-0001",
+            "delivery_receipt_reference": "DR-0001",
+            "status": "RESOLVED",
+            "opened_at": "2026-07-20T14:40:00+00:00",
+            "closed_at": "2026-07-20T15:05:00+00:00",
+            "note": "6 copies reordered on PO-0002; 2 third-edition copies returned on SR-0001",
+            "lines": [
+              {
+                "po_line_number": 1,
+                "isbn13": "9781319123451",
+                "ordered_quantity": 40,
+                "accepted_quantity": 34,
+                "short_quantity": 4,
+                "substituted_quantity": 2,
+                "damaged_quantity": 0,
+                "substitute_isbn13": "9781319123444",
+                "substitute_edition_number": 3,
+                "acknowledgment_code": "IS",
+                "condition_code": "NEW",
+                "action": "RETURN-TO-SUPPLIER",
+                "action_note": "third edition not adopted"
+              }
+            ],
+            "return_requests": [
+              {
+                "return_reference": "SR-0001",
+                "po_line_number": 1,
+                "quantity": 2,
+                "status": "REQUESTED",
+                "reason_code": "SUBSTITUTION-NOT-ADOPTED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SUBSTITUTION_UNSETTLED",
+              "message": "Chase line 1 has 2 substituted copies with no return request and no approved alternate; request a return or record the acceptance before closing.",
+              "field": "lines[0].substituted_quantity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_purchase_order",
+      "goal": "Correct an issued order's expected date, unit cost, quantity, adoption line or note under a reason code, keeping the prior revision readable for the receiving clerk and the reconciliation.",
+      "behavior": "Preconditions: po_reference must name an ISSUED order (else PURCHASE_ORDER_NOT_ISSUED); reason_code must be in the purchase-order reason catalog (else INVALID_REASON_CODE); at least one of expected_delivery_date, lines, adoption_line_reference or note must be supplied (else NOTHING_TO_CORRECT). A new expected_delivery_date may not precede the current local date (else EXPECTED_DATE_IN_PAST) and is stored unchanged as a future date. A replacement line set is validated as at issue, and for any (isbn13, variant_code) that an OPEN or RESOLVED chase line on this order already evidences, the new ordered_quantity may not fall below accepted_quantity plus short_quantity plus substituted_quantity plus damaged_quantity (else QUANTITY_BELOW_EVIDENCED_ACCEPTANCE). Changing adoption_line_reference requires a CURRENT mirror authorising the same editions. Effect: revision increments by one, the changed fields are appended to revisions with their from/to values, and total_ordered_value_usd is recomputed. A corrected quantity or cost does not alter any already recorded chase or reconciliation; those stay readable as issued.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Issued order to correct, from list_purchase_orders.",
+          "name": "po_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG-QUANTITY, WRONG-UNIT-COST, WRONG-EXPECTED-DATE, WRONG-ADOPTION-LINE, SUPPLIER-DELAY or DUPLICATE-ORDER.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local date YYYY-MM-DD, not before today.",
+          "nullable": true,
+          "name": "expected_delivery_date",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected line set as objects {isbn13, variant_code, ordered_quantity, unit_cost_usd, line_note}; replaces every line and may not drop below quantities a chase already evidences.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "lines",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected adoption line; must be CURRENT and authorise the same editions.",
+          "nullable": true,
+          "name": "adoption_line_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement operator note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "po_reference": "PO-0001",
+            "status": "ISSUED",
+            "expected_delivery_date": "2026-07-22",
+            "total_ordered_value_usd": 3840.0,
+            "revision": 2,
+            "revisions": [
+              {
+                "revision": 2,
+                "recorded_at": "2026-07-20T15:20:00+00:00",
+                "reason_code": "SUPPLIER-DELAY",
+                "changes": [
+                  {
+                    "field": "expected_delivery_date",
+                    "from": "2026-07-20",
+                    "to": "2026-07-22"
+                  }
+                ]
+              }
+            ],
+            "lines": [
+              {
+                "line_number": 1,
+                "isbn13": "9781319123451",
+                "edition_number": 4,
+                "variant_code": "NEW",
+                "ordered_quantity": 40,
+                "unit_cost_usd": 96.0,
+                "line_note": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "QUANTITY_BELOW_EVIDENCED_ACCEPTANCE",
+              "message": "Ordered quantity 20 on line 1 is below the 34 accepted copies plus 6 short copies already evidenced by chase CHS-0001.",
+              "field": "lines[0].ordered_quantity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_purchase_order_draft",
+      "goal": "Record an unsent supplier order for the adopted edition so the buyer can check quantities, unit cost and expected date before issuing it to the wholesaler.",
+      "behavior": "Preconditions: supplier_code must exist in the supplier master (else UNKNOWN_SUPPLIER); adoption_line_reference must be mirrored and CURRENT (else ADOPTION_LINE_NOT_CURRENT); term_code must equal that mirror's term_code and be FA26; every line needs an isbn13 equal to the adopted edition or one of the approved alternates of that mirror (else EDITION_NOT_ADOPTED), a variant_code from NEW/USED/RENTAL present in the mirror's variants (else VARIANT_NOT_ADOPTED), an ordered_quantity that is a whole number of at least 1 (else INVALID_QUANTITY) and a positive unit_cost_usd with at most 2 decimals (else INVALID_UNIT_COST); duplicate (isbn13, variant_code) pairs on one order are refused as DUPLICATE_LINE; expected_delivery_date must be a valid date not earlier than the current America/New_York local date (else EXPECTED_DATE_IN_PAST); replacement_of_po_reference, when supplied, must name an ISSUED order for the same adoption_line_reference (else INVALID_REPLACEMENT_REFERENCE). Effect: stores the order as DRAFT with a minted po_reference, edition_number derived from the mirrored adoption line, revision 1, and total_ordered_value_usd derived from the lines. A draft is unsent: it is not open, cannot be cited by a chase or cancelled, and is never counted by a reconciliation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Wholesaler code from get_reference_data, e.g. WHL-GMBD.",
+          "name": "supplier_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term the order serves; FA26.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current mirrored adoption line, from list_adoption_lines.",
+          "name": "adoption_line_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date YYYY-MM-DD, not before today.",
+          "name": "expected_delivery_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {isbn13, variant_code, ordered_quantity, unit_cost_usd, line_note}; at least one line, no repeated edition+variant.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Issued order whose shortfall this covers.",
+          "nullable": true,
+          "name": "replacement_of_po_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional operator note stored on the order.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "po_reference": "PO-0002",
+            "status": "DRAFT",
+            "supplier_code": "WHL-GMBD",
+            "term_code": "FA26",
+            "adoption_line_reference": "ADL-FA26-BIOL201",
+            "issue_date": null,
+            "expected_delivery_date": "2026-07-27",
+            "currency": "USD",
+            "replacement_of_po_reference": "PO-0001",
+            "total_ordered_value_usd": 576.0,
+            "revision": 1,
+            "lines": [
+              {
+                "line_number": 1,
+                "isbn13": "9781319123451",
+                "edition_number": 4,
+                "variant_code": "NEW",
+                "ordered_quantity": 6,
+                "unit_cost_usd": 96.0,
+                "line_note": null
+              }
+            ],
+            "note": null,
+            "created_at": "2026-07-20T15:30:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "EDITION_NOT_ADOPTED",
+              "message": "ISBN-13 9781319123444 is neither the adopted edition nor an approved alternate of adoption line ADL-FA26-BIOL201.",
+              "field": "lines[0].isbn13"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give the buyer the closed code sets, the wholesaler master entry and the current local date and time zone that every other BuyerDesk tool validates against.",
+      "behavior": "Pure read. Returns the clock context (current_time, local_date, local_time_zone), the only supported term code, every closed catalog the write tools accept (sellable variants, condition codes, receipt line statuses, stock adjustment reasons, adoption requirement statuses, purchase order statuses, purchase-order reason codes, X12 855 acknowledgment codes, chase actions, chase and return withdrawal reasons, supplier-return reasons, reconciliation variance and reason codes) and the supplier master. Takes no parameters and never refuses.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_time": "2026-07-20T14:00:00+00:00",
+            "local_date": "2026-07-20",
+            "local_time_zone": "America/New_York",
+            "terms": [
+              "FA26"
+            ],
+            "sellable_variants": [
+              "NEW",
+              "USED",
+              "RENTAL"
+            ],
+            "condition_codes": [
+              "NEW",
+              "USED-GOOD",
+              "USED-FAIR",
+              "DAMAGED"
+            ],
+            "receipt_line_statuses": [
+              "ACCEPTED",
+              "SHORT",
+              "SUBSTITUTED",
+              "DAMAGED"
+            ],
+            "stock_adjustment_reasons": [
+              "DAMAGE",
+              "SHRINK",
+              "RESTOCK",
+              "RECEIPT-CORRECTION"
+            ],
+            "adoption_requirement_statuses": [
+              "REQUIRED",
+              "OPTIONAL",
+              "RECOMMENDED"
+            ],
+            "purchase_order_statuses": [
+              "DRAFT",
+              "ISSUED",
+              "CANCELLED"
+            ],
+            "purchase_order_reason_codes": [
+              "WRONG-QUANTITY",
+              "WRONG-UNIT-COST",
+              "WRONG-EXPECTED-DATE",
+              "WRONG-ADOPTION-LINE",
+              "SUPPLIER-DELAY",
+              "DUPLICATE-ORDER"
+            ],
+            "chase_acknowledgment_codes": [
+              "IA",
+              "IB",
+              "IC",
+              "ID",
+              "IP",
+              "IQ",
+              "IR",
+              "IS",
+              "IH"
+            ],
+            "chase_actions": [
+              "RETURN-TO-SUPPLIER",
+              "ACCEPT-SUBSTITUTION",
+              "BACKORDER",
+              "REQUEST-CREDIT",
+              "NO-ACTION"
+            ],
+            "chase_withdrawal_reason_codes": [
+              "WRONG-PURCHASE-ORDER",
+              "WRONG-RECEIPT",
+              "DUPLICATE-CHASE"
+            ],
+            "supplier_return_reason_codes": [
+              "SUBSTITUTION-NOT-ADOPTED",
+              "DAMAGED",
+              "SHORT-SHIPMENT-CREDIT",
+              "OTHER"
+            ],
+            "supplier_return_withdrawal_reason_codes": [
+              "ALTERNATE-EDITION-APPROVED",
+              "WRONG-QUANTITY",
+              "WRONG-EDITION"
+            ],
+            "reconciliation_variance_codes": [
+              "SHORT-SHIPMENT",
+              "SUBSTITUTION-NOT-ADOPTED",
+              "SUBSTITUTION-ACCEPTED",
+              "DAMAGED-IN-TRANSIT",
+              "RECEIPT-CORRECTION",
+              "STOCK-VARIANCE"
+            ],
+            "reconciliation_reason_codes": [
+              "NEW-STOCK-POSITION",
+              "ADOPTION-REVISION",
+              "WRONG-EDITION",
+              "WRONG-STOCK-VERSION"
+            ],
+            "suppliers": [
+              {
+                "supplier_code": "WHL-GMBD",
+                "supplier_name": "Green Mountain Book Distribution",
+                "account_number": "LB-4471",
+                "currency": "USD",
+                "edi_documents": [
+                  "850",
+                  "855",
+                  "856",
+                  "810"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_purchase_order",
+      "goal": "Turn a checked draft into the order the receiving clerk records a delivery against and the reconciliation counts, freezing its edition, quantity and unit cost.",
+      "behavior": "Preconditions: po_reference must name a DRAFT order (else PURCHASE_ORDER_NOT_DRAFT); its adoption line must still be CURRENT (else ADOPTION_LINE_NOT_CURRENT); the supplier must still exist; the expected_delivery_date must not be earlier than the current local date (else EXPECTED_DATE_IN_PAST). Effect: status becomes ISSUED, issue_date is set to the current America/New_York local date, the po_reference stays stable and the lines freeze; the order becomes open and countable for reconciliation and citable by a chase. Returns the issued record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft order to issue, from create_purchase_order_draft.",
+          "name": "po_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "po_reference": "PO-0001",
+            "status": "ISSUED",
+            "supplier_code": "WHL-GMBD",
+            "term_code": "FA26",
+            "adoption_line_reference": "ADL-FA26-BIOL201",
+            "issue_date": "2026-07-20",
+            "expected_delivery_date": "2026-07-20",
+            "currency": "USD",
+            "replacement_of_po_reference": null,
+            "total_ordered_value_usd": 3840.0,
+            "revision": 1,
+            "lines": [
+              {
+                "line_number": 1,
+                "isbn13": "9781319123451",
+                "edition_number": 4,
+                "variant_code": "NEW",
+                "ordered_quantity": 40,
+                "unit_cost_usd": 96.0,
+                "line_note": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PURCHASE_ORDER_NOT_DRAFT",
+              "message": "Purchase order PO-0001 is already ISSUED.",
+              "field": "po_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_reconciliation_version",
+      "goal": "Issue the numbered, immutable signed-off statement of what the workbook, the open orders and the recorded adjustments agree on, attaching the replacement order that covers the shortfall.",
+      "behavior": "Preconditions: term_code must be FA26 and isbn13 must be the adopted edition of a CURRENT mirrored adoption line (else ADOPTION_LINE_NOT_CURRENT); the latest mirrored stock position version for the term must be CURRENT (else STALE_STOCK_POSITION); no OPEN chase may exist for the edition (else OPEN_CHASE_UNSETTLED); no other ISSUED version may stand for the same term and ISBN-13 (else EXISTING_ISSUED_VERSION, replace it with supersede_reconciliation_version); figures come from RESOLVED chases only, so short_quantity equals ordered_quantity minus accepted_quantity and may not be negative (else NEGATIVE_SHORTFALL); when the shortfall is positive, replacement_po_reference is required, must name an ISSUED order for the same adoption line and ISBN-13 that is not itself an ordinary cited order, and must differ from every cited order (else MISSING_REPLACEMENT_PO or INVALID_REPLACEMENT_REFERENCE); every chase line whose action is ACCEPT-SUBSTITUTION must be backed by a CURRENT approval of that substitute edition (else ACCEPTED_SUBSTITUTION_NOT_APPROVED). Effect: version_number is assigned as one more than the highest version for that term and ISBN-13, the figures, order references, replacement order, supplier returns, variance lines and cited stock position version are frozen, substitution_disposition is derived as ACCEPTED when every substituted copy is accepted under a current approval, RETURNED when substituted copies are covered by live return requests, and NONE when no substitution was recorded, and the record is stored as ISSUED with a minted reconciliation_reference. Every count is copied from the cited stock version or derived arithmetic over the orders and chases; the buyer never writes a stock fact, and a later change to the evidence is handled by supersession, not editing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Term of the statement; FA26.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISBN-13 of the adopted edition being reconciled.",
+          "name": "isbn13",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Issued replacement order covering the shortfall; required when the shortfall is positive, from list_purchase_orders.",
+          "nullable": true,
+          "name": "replacement_po_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional operator note stored on the version.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciliation_reference": "REC-0001",
+            "version_number": 1,
+            "term_code": "FA26",
+            "isbn13": "9781319123451",
+            "edition_number": 4,
+            "stock_position_version_reference": "SPV-0002",
+            "purchase_order_references": [
+              "PO-0001"
+            ],
+            "replacement_purchase_order_references": [
+              "PO-0002"
+            ],
+            "replacement_po_reference": "PO-0002",
+            "supplier_return_references": [
+              "SR-0001"
+            ],
+            "substitution_disposition": "RETURNED",
+            "status": "ISSUED",
+            "issued_at": "2026-07-20T15:20:00+00:00",
+            "supersedes_reconciliation_reference": null,
+            "superseded_by_reconciliation_reference": null,
+            "reason_code": null,
+            "lines": [
+              {
+                "variant_code": "NEW",
+                "ordered_quantity": 40,
+                "accepted_quantity": 34,
+                "short_quantity": 6,
+                "substituted_quantity": 2,
+                "damaged_quantity": 0,
+                "returned_quantity": 2,
+                "on_hand_count": 34,
+                "unfilled_line_count": 41
+              }
+            ],
+            "variance_lines": [
+              {
+                "variance_code": "SHORT-SHIPMENT",
+                "quantity": 6,
+                "explanation": "34 of 40 ordered new copies accepted on receipt DR-0001; 4 short and 2 substituted.",
+                "source_references": [
+                  "PO-0001",
+                  "CHS-0001",
+                  "DR-0001"
+                ]
+              }
+            ],
+            "note": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "OPEN_CHASE_UNSETTLED",
+              "message": "Chase CHS-0001 on purchase order PO-0001 is still OPEN; settle or withdraw it before reconciling.",
+              "field": "isbn13"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_adoption_lines",
+      "goal": "Discover and read the mirrored adoption lines, including the current FA26 BIOL 201 line, before any order is drafted or any chase is closed.",
+      "behavior": "Pure read over the mirrored adoption lines. Filters combine with AND; with no filter it returns every mirror, current and superseded, newest mirror first. Returns counts and the full mirrored records including approved alternates, variant prices and standing, so the buyer can cite the same adoption_line_reference and isbn13 downstream.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one term; FA26 in the opening case.",
+          "nullable": true,
+          "name": "term_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one course code, e.g. BIOL 201.",
+          "nullable": true,
+          "name": "course_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to lines whose adopted edition has this ISBN-13.",
+          "nullable": true,
+          "name": "isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CURRENT or SUPERSEDED; omit for both.",
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-200; defaults to 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of records to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 50,
+            "offset": 0,
+            "adoption_lines": [
+              {
+                "adoption_line_reference": "ADL-FA26-BIOL201",
+                "revision_number": 1,
+                "term_code": "FA26",
+                "course_code": "BIOL 201",
+                "course_title": "Cell Biology",
+                "work_title": "Cell Biology: Form and Function",
+                "edition_number": 4,
+                "isbn13": "9781319123451",
+                "requirement_status": "REQUIRED",
+                "alternate_approved": false,
+                "approved_alternates": [],
+                "variants": [
+                  {
+                    "variant_code": "NEW",
+                    "list_price_usd": 142.5
+                  }
+                ],
+                "peer_recorded_at": "2026-07-13T15:00:00+00:00",
+                "standing": "CURRENT",
+                "mirrored_at": "2026-07-20T14:05:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_STANDING",
+              "message": "standing must be CURRENT or SUPERSEDED.",
+              "field": "standing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_purchase_orders",
+      "goal": "Discover and read the buyer's orders by status, term, edition, supplier or date window, so the operator can pick the order to issue, correct, cancel, chase or attach as a replacement.",
+      "behavior": "Pure read over all orders, newest first. Filters combine with AND. Includes drafts, issued and cancelled orders with full lines, revision history and total_ordered_value_usd, plus the chase and reconciliation references that cite each order, so the buyer can see which order is still open for reconciliation.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "DRAFT, ISSUED or CANCELLED; omit for all.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one term; FA26.",
+          "nullable": true,
+          "name": "term_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to orders with a line for this ISBN-13.",
+          "nullable": true,
+          "name": "isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one wholesaler, e.g. WHL-GMBD.",
+          "nullable": true,
+          "name": "supplier_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest expected delivery date, YYYY-MM-DD, inclusive.",
+          "nullable": true,
+          "name": "expected_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest expected delivery date, YYYY-MM-DD, inclusive.",
+          "nullable": true,
+          "name": "expected_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return only replacement orders for this order.",
+          "nullable": true,
+          "name": "replacement_of_po_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-200; defaults to 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of records to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 50,
+            "offset": 0,
+            "purchase_orders": [
+              {
+                "po_reference": "PO-0001",
+                "status": "ISSUED",
+                "supplier_code": "WHL-GMBD",
+                "term_code": "FA26",
+                "adoption_line_reference": "ADL-FA26-BIOL201",
+                "issue_date": "2026-07-13",
+                "expected_delivery_date": "2026-07-20",
+                "currency": "USD",
+                "replacement_of_po_reference": null,
+                "total_ordered_value_usd": 3840.0,
+                "revision": 1,
+                "cancel_reason_code": null,
+                "cancelled_at": null,
+                "note": "fall reorder",
+                "lines": [
+                  {
+                    "line_number": 1,
+                    "isbn13": "9781319123451",
+                    "edition_number": 4,
+                    "variant_code": "NEW",
+                    "ordered_quantity": 40,
+                    "unit_cost_usd": 96.0,
+                    "line_note": null
+                  }
+                ],
+                "revisions": [],
+                "chase_references": [],
+                "reconciliation_references": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_STATUS",
+              "message": "status must be DRAFT, ISSUED or CANCELLED.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reconciliation_versions",
+      "goal": "Read the reconciliation versions issued for a term and edition, including superseded and withdrawn ones, so the operator can confirm which statement stands and what evidence it cited.",
+      "behavior": "Pure read over every issued, superseded and withdrawn version, newest version first. Filters combine with AND. Each record carries the frozen header, per-line figures, variance lines, cited stock position version, order and return references, and the supersession chain, so the operator can trace which version currently stands and which record replaced or retired an earlier one.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one term; FA26.",
+          "nullable": true,
+          "name": "term_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one reconciled edition.",
+          "nullable": true,
+          "name": "isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISSUED, SUPERSEDED or WITHDRAWN; omit for all.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to versions citing this stock version.",
+          "nullable": true,
+          "name": "stock_position_version_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-200; defaults to 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of records to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 50,
+            "offset": 0,
+            "reconciliation_versions": [
+              {
+                "reconciliation_reference": "REC-0002",
+                "version_number": 2,
+                "term_code": "FA26",
+                "isbn13": "9781319123451",
+                "edition_number": 4,
+                "stock_position_version_reference": "SPV-0003",
+                "purchase_order_references": [
+                  "PO-0001"
+                ],
+                "replacement_purchase_order_references": [
+                  "PO-0002"
+                ],
+                "replacement_po_reference": "PO-0002",
+                "supplier_return_references": [
+                  "SR-0001"
+                ],
+                "substitution_disposition": "RETURNED",
+                "status": "ISSUED",
+                "issued_at": "2026-07-20T16:00:00+00:00",
+                "supersedes_reconciliation_reference": "REC-0001",
+                "superseded_by_reconciliation_reference": null,
+                "reason_code": "NEW-STOCK-POSITION",
+                "lines": [
+                  {
+                    "variant_code": "NEW",
+                    "ordered_quantity": 40,
+                    "accepted_quantity": 34,
+                    "short_quantity": 6,
+                    "substituted_quantity": 2,
+                    "damaged_quantity": 0,
+                    "returned_quantity": 2,
+                    "on_hand_count": 34,
+                    "unfilled_line_count": 40
+                  }
+                ],
+                "variance_lines": [
+                  {
+                    "variance_code": "STOCK-VARIANCE",
+                    "quantity": 1,
+                    "explanation": "One used copy returned to stock is posted on SPV-0003 as RESTOCK against return RET-0001.",
+                    "source_references": [
+                      "SPV-0003",
+                      "ADJ-0005",
+                      "RET-0001"
+                    ]
+                  }
+                ]
+              },
+              {
+                "reconciliation_reference": "REC-0001",
+                "version_number": 1,
+                "term_code": "FA26",
+                "isbn13": "9781319123451",
+                "edition_number": 4,
+                "stock_position_version_reference": "SPV-0002",
+                "purchase_order_references": [
+                  "PO-0001"
+                ],
+                "replacement_purchase_order_references": [
+                  "PO-0002"
+                ],
+                "replacement_po_reference": "PO-0002",
+                "supplier_return_references": [
+                  "SR-0001"
+                ],
+                "substitution_disposition": "RETURNED",
+                "status": "SUPERSEDED",
+                "issued_at": "2026-07-20T15:20:00+00:00",
+                "supersedes_reconciliation_reference": null,
+                "superseded_by_reconciliation_reference": "REC-0002",
+                "reason_code": "NEW-STOCK-POSITION",
+                "lines": [
+                  {
+                    "variant_code": "NEW",
+                    "ordered_quantity": 40,
+                    "accepted_quantity": 34,
+                    "short_quantity": 6,
+                    "substituted_quantity": 2,
+                    "damaged_quantity": 0,
+                    "returned_quantity": 2,
+                    "on_hand_count": 34,
+                    "unfilled_line_count": 41
+                  }
+                ],
+                "variance_lines": [
+                  {
+                    "variance_code": "SHORT-SHIPMENT",
+                    "quantity": 6,
+                    "explanation": "34 of 40 ordered new copies accepted on receipt DR-0001; 4 short and 2 substituted.",
+                    "source_references": [
+                      "PO-0001",
+                      "CHS-0001",
+                      "DR-0001"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_STATUS",
+              "message": "status must be ISSUED, SUPERSEDED or WITHDRAWN.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shipment_chases",
+      "goal": "Discover and read shipment chases and the supplier return requests attached to them, so the operator can pick the case to amend, settle or cite in a reconciliation.",
+      "behavior": "Pure read over all chases, newest first. Filters combine with AND. Each record carries the full chase header, its lines with ordered and accepted quantities and disposition, its amendment history, and the supplier return requests on it with their live or withdrawn status and quantities, so unreturned substituted copies are visible without a separate lookup.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "OPEN, RESOLVED or WITHDRAWN; omit for all.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to chases on one purchase order.",
+          "nullable": true,
+          "name": "po_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to chases with a line for this ISBN-13.",
+          "nullable": true,
+          "name": "isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True returns only chases with substituted copies.",
+          "nullable": true,
+          "name": "has_substitution",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-200; defaults to 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of records to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 50,
+            "offset": 0,
+            "shipment_chases": [
+              {
+                "chase_reference": "CHS-0001",
+                "po_reference": "PO-0001",
+                "delivery_receipt_reference": "DR-0001",
+                "supplier_acknowledgment_reference": "855-88213",
+                "observed_date": "2026-07-20",
+                "status": "RESOLVED",
+                "opened_at": "2026-07-20T14:40:00+00:00",
+                "closed_at": "2026-07-20T15:05:00+00:00",
+                "withdrawal_reason_code": null,
+                "note": null,
+                "lines": [
+                  {
+                    "po_line_number": 1,
+                    "isbn13": "9781319123451",
+                    "ordered_quantity": 40,
+                    "accepted_quantity": 34,
+                    "short_quantity": 4,
+                    "substituted_quantity": 2,
+                    "damaged_quantity": 0,
+                    "substitute_isbn13": "9781319123444",
+                    "substitute_edition_number": 3,
+                    "acknowledgment_code": "IS",
+                    "condition_code": "NEW",
+                    "action": "RETURN-TO-SUPPLIER",
+                    "action_note": "third edition not adopted"
+                  }
+                ],
+                "updates": [],
+                "return_requests": [
+                  {
+                    "return_reference": "SR-0001",
+                    "po_line_number": 1,
+                    "isbn13": "9781319123444",
+                    "quantity": 2,
+                    "reason_code": "SUBSTITUTION-NOT-ADOPTED",
+                    "status": "REQUESTED",
+                    "requested_at": "2026-07-20T15:00:00+00:00",
+                    "withdrawn_at": null,
+                    "withdrawal_reason_code": null
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_STATUS",
+              "message": "status must be OPEN, RESOLVED or WITHDRAWN.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_stock_position_versions",
+      "goal": "Read the mirrored stock position versions, including the current one and its adjustment lines, so the buyer can cite the correct version in a reconciliation.",
+      "behavior": "Pure read over the mirrored versions, newest version first. Filters combine with AND; standing=CURRENT returns only the version a new reconciliation may cite. Returns counts and the full version records including lines with derived available_count and every adjustment line, plus the reconciliation references that cited each version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one term; FA26 in the opening case.",
+          "nullable": true,
+          "name": "term_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to versions containing a line for this ISBN-13.",
+          "nullable": true,
+          "name": "isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CURRENT or SUPERSEDED; omit for both.",
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-200; defaults to 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of records to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 50,
+            "offset": 0,
+            "stock_position_versions": [
+              {
+                "stock_position_version_reference": "SPV-0001",
+                "version_number": 1,
+                "term_code": "FA26",
+                "issued_at": "2026-07-17T12:00:00+00:00",
+                "standing": "CURRENT",
+                "mirrored_at": "2026-07-20T14:05:00+00:00",
+                "lines": [
+                  {
+                    "isbn13": "9781319123451",
+                    "variant_code": "NEW",
+                    "on_hand_count": 0,
+                    "reserved_count": 0,
+                    "available_count": 0,
+                    "unfilled_line_count": 41
+                  },
+                  {
+                    "isbn13": "9781319123451",
+                    "variant_code": "USED",
+                    "on_hand_count": 6,
+                    "reserved_count": 0,
+                    "available_count": 6,
+                    "unfilled_line_count": 0
+                  }
+                ],
+                "adjustment_lines": [],
+                "cited_by_reconciliations": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_STANDING",
+              "message": "standing must be CURRENT or SUPERSEDED.",
+              "field": "standing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_shipment_chase",
+      "goal": "Open the buyer's short-shipment and substitution case against an issued order, citing the DeliveryDock receipt reference and recording what was accepted, short, substituted and damaged so a reconciliation has acceptance evidence to cite.",
+      "behavior": "Preconditions: po_reference must name an ISSUED order (else PURCHASE_ORDER_NOT_ISSUED); delivery_receipt_reference is required and must not already be cited by another chase for the same order (else DUPLICATE_RECEIPT_REFERENCE); observed_date may not be later than the current America/New_York local date (else OBSERVED_DATE_IN_FUTURE); every line's po_line_number must exist on that order and its isbn13 must equal that order line's ISBN-13 (else LINE_NOT_ON_PURCHASE_ORDER); accepted, short, substituted and damaged quantities must be non-negative whole copies whose sum does not exceed the order line's ordered_quantity (else QUANTITY_EXCEEDS_ORDERED); a non-zero substituted_quantity requires substitute_isbn13 and substitute_edition_number, and the substitute edition may not equal the ordered edition (else INVALID_SUBSTITUTE_EDITION); acknowledgment_code must be in the 855 code catalog, condition_code in the condition catalog and action in the chase action catalog; action ACCEPT-SUBSTITUTION additionally requires a CURRENT mirrored adoption line whose alternate_approved is true and whose approved alternates include the substitute ISBN-13 (else ALTERNATE_NOT_APPROVED). Effect: creates the case as OPEN with a minted chase_reference and ordered_quantity copied from the order. A chase is the buyer's own assertion of what the dock reported; it never changes stock and never overwrites the mirrored stock position version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Issued order being chased, from list_purchase_orders.",
+          "name": "po_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DeliveryDock receipt reference, e.g. DR-0001; unique per purchase order among cases that are not WITHDRAWN, so a retired case frees its receipt for a corrected re-chase.",
+          "name": "delivery_receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date the delivery was observed, YYYY-MM-DD, not future.",
+          "name": "observed_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {po_line_number, isbn13, accepted_quantity, short_quantity, substituted_quantity, damaged_quantity, substitute_isbn13, substitute_edition_number, acknowledgment_code, condition_code, action, action_note}; at least one line.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Wholesaler 855 document number, if any.",
+          "nullable": true,
+          "name": "supplier_acknowledgment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional operator note on the case.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "chase_reference": "CHS-0001",
+            "po_reference": "PO-0001",
+            "delivery_receipt_reference": "DR-0001",
+            "supplier_acknowledgment_reference": "855-88213",
+            "observed_date": "2026-07-20",
+            "status": "OPEN",
+            "opened_at": "2026-07-20T14:40:00+00:00",
+            "closed_at": null,
+            "withdrawal_reason_code": null,
+            "note": null,
+            "lines": [
+              {
+                "po_line_number": 1,
+                "isbn13": "9781319123451",
+                "ordered_quantity": 40,
+                "accepted_quantity": 34,
+                "short_quantity": 4,
+                "substituted_quantity": 2,
+                "damaged_quantity": 0,
+                "substitute_isbn13": "9781319123444",
+                "substitute_edition_number": 3,
+                "acknowledgment_code": "IS",
+                "condition_code": "NEW",
+                "action": "RETURN-TO-SUPPLIER",
+                "action_note": "third edition not adopted for BIOL 201"
+              }
+            ],
+            "updates": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_RECEIPT_REFERENCE",
+              "message": "Receipt DR-0001 is already cited by chase CHS-0001 for purchase order PO-0001.",
+              "field": "delivery_receipt_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_reconciliation",
+      "goal": "Compute what a reconciliation for one edition would state, and list the blocking conditions, before anything is signed off and issued.",
+      "behavior": "Pure computation, nothing is stored. Preconditions: term_code must be FA26 and isbn13 must be the adopted edition of a mirrored adoption line (else EDITION_NOT_MIRRORED). Derives, per variant_code appearing in the CURRENT stock position version or in the cited orders: ordered_quantity (sum over ISSUED orders for the edition that are not themselves replacement orders), accepted, short, substituted and damaged quantities (from RESOLVED chases only), returned_quantity (REQUESTED returns), on_hand_count and unfilled_line_count (copied from the CURRENT stock version), and short_quantity as ordered minus accepted, never negative. Variance lines are derived: SHORT-SHIPMENT when short is positive, SUBSTITUTION-NOT-ADOPTED when substituted copies are covered by a live return, SUBSTITUTION-ACCEPTED when they are accepted under a current approval, DAMAGED-IN-TRANSIT for DAMAGE adjustment lines sourced from a cited receipt, RECEIPT-CORRECTION for RECEIPT-CORRECTION adjustments, and STOCK-VARIANCE when those RECEIPT-CORRECTION adjustments do not sum to the accepted quantity the resolved chases evidence. Returns blocking_codes: OPEN_CHASE, EXISTING_ISSUED_VERSION, STALE_STOCK_POSITION when the latest issued version for the edition cited an older stock version, ADOPTION_LINE_NOT_CURRENT, ACCEPTED_SUBSTITUTION_NOT_APPROVED, MISSING_REPLACEMENT_PO when the shortfall is positive and no ISSUED replacement order exists, and NEGATIVE_SHORTFALL. Also returns the replacement order candidates the issue call would attach.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Term of the workbook; FA26.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISBN-13 of the adopted edition being reconciled.",
+          "name": "isbn13",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "term_code": "FA26",
+            "isbn13": "9781319123451",
+            "edition_number": 4,
+            "stock_position_version_reference": "SPV-0002",
+            "purchase_order_references": [
+              "PO-0001"
+            ],
+            "replacement_po_candidates": [
+              "PO-0002"
+            ],
+            "supplier_return_references": [
+              "SR-0001"
+            ],
+            "substitution_disposition": "RETURNED",
+            "blocking_codes": [],
+            "lines": [
+              {
+                "variant_code": "NEW",
+                "ordered_quantity": 40,
+                "accepted_quantity": 34,
+                "short_quantity": 6,
+                "substituted_quantity": 2,
+                "damaged_quantity": 0,
+                "returned_quantity": 2,
+                "on_hand_count": 34,
+                "unfilled_line_count": 41
+              },
+              {
+                "variant_code": "USED",
+                "ordered_quantity": 0,
+                "accepted_quantity": 0,
+                "short_quantity": 0,
+                "substituted_quantity": 0,
+                "damaged_quantity": 0,
+                "returned_quantity": 0,
+                "on_hand_count": 6,
+                "unfilled_line_count": 0
+              }
+            ],
+            "variance_lines": [
+              {
+                "variance_code": "SHORT-SHIPMENT",
+                "quantity": 6,
+                "explanation": "34 of 40 ordered new copies accepted on receipt DR-0001; 4 short and 2 substituted.",
+                "source_references": [
+                  "PO-0001",
+                  "CHS-0001",
+                  "DR-0001"
+                ]
+              },
+              {
+                "variance_code": "SUBSTITUTION-NOT-ADOPTED",
+                "quantity": 2,
+                "explanation": "2 third-edition copies are outside the adopted 4th-edition count and are being returned on SR-0001.",
+                "source_references": [
+                  "CHS-0001",
+                  "SR-0001"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "EDITION_NOT_MIRRORED",
+              "message": "No mirrored adoption line adopts ISBN-13 9781319123444 for term FA26.",
+              "field": "isbn13"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_adoption_line",
+      "goal": "Mirror a CourseShelf FA26 adoption line revision so the buyer knows which single edition and which variants may be ordered and whether an alternate edition is approved.",
+      "behavior": "Preconditions: term_code must be FA26 (else UNSUPPORTED_TERM); isbn13 must be 13 digits beginning 978 or 979 with a valid ISO 2108 check digit (else INVALID_ISBN13); edition_number at least 1; requirement_status must be in the adoption requirement catalog; every variants entry needs a variant_code from NEW/USED/RENTAL and a positive list_price_usd; approved_alternates entries need a valid isbn13, an edition_number different from the adopted edition, and a date; alternate_approved false with a non-empty approved_alternates list is refused as INCONSISTENT_ALTERNATE_FLAG; peer_recorded_at may not be later than current_time. revision_number must be strictly greater than the standing revision for the same adoption_line_reference (else REVISION_NOT_NEWER). Effect: stores the mirror as CURRENT and marks the previous revision of that reference SUPERSEDED. Returns the mirrored record. A mirrored revision that withdraws an approval immediately blocks any chase line whose action is ACCEPT-SUBSTITUTION and makes a new reconciliation refuse to name the substitution ACCEPTED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CourseShelf reference reused across revisions.",
+          "name": "adoption_line_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Peer revision, strictly higher than the mirrored one.",
+          "name": "revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term of the adoption; only FA26 is supported.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Course code such as BIOL 201.",
+          "name": "course_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Course title.",
+          "name": "course_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Work title.",
+          "name": "work_title",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Adopted edition number, at least 1.",
+          "name": "edition_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "13-digit ISBN-13 of the adopted edition with a valid check digit.",
+          "name": "isbn13",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUIRED, OPTIONAL or RECOMMENDED.",
+          "name": "requirement_status",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True only when an alternate edition is approved.",
+          "name": "alternate_approved",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {edition_number, isbn13, approved_on}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "approved_alternates",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {variant_code, list_price_usd}; at least one entry.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "variants",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant, not later than current_time.",
+          "name": "peer_recorded_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "adoption_line_reference": "ADL-FA26-BIOL201",
+            "revision_number": 1,
+            "term_code": "FA26",
+            "course_code": "BIOL 201",
+            "edition_number": 4,
+            "isbn13": "9781319123451",
+            "requirement_status": "REQUIRED",
+            "alternate_approved": false,
+            "approved_alternates": [],
+            "variants": [
+              {
+                "variant_code": "NEW",
+                "list_price_usd": 142.5
+              },
+              {
+                "variant_code": "USED",
+                "list_price_usd": 106.75
+              },
+              {
+                "variant_code": "RENTAL",
+                "list_price_usd": 58.0
+              }
+            ],
+            "standing": "CURRENT",
+            "mirrored_at": "2026-07-20T14:05:00+00:00",
+            "superseded_revision_number": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "REVISION_NOT_NEWER",
+              "message": "Revision 1 is not newer than the standing revision 1 for adoption line ADL-FA26-BIOL201.",
+              "field": "revision_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_stock_position_version",
+      "goal": "Mirror a numbered StockRoom stock position version with its per-variant counts and recorded adjustment lines, giving the buyer the workbook evidence a reconciliation must cite.",
+      "behavior": "Preconditions: term_code must be FA26; version_number must be strictly greater than the latest mirrored version for that term (else VERSION_OUT_OF_ORDER); stock_position_version_reference must not already be mirrored (else DUPLICATE_VERSION_REFERENCE); issued_at may not be later than current_time; every line needs a variant_code from NEW/USED/RENTAL, non-negative whole on_hand_count, reserved_count and unfilled_line_count, and reserved_count may not exceed on_hand_count; every adjustment line needs a reason_code from DAMAGE/SHRINK/RESTOCK/RECEIPT-CORRECTION, a non-zero signed whole quantity_delta, a source_reference and a recorded_at. available_count is derived as on_hand_count minus reserved_count and a caller-supplied value is ignored. Effect: stores the mirror as CURRENT, marks the previous mirror of the term SUPERSEDED, and makes any issued reconciliation that cited the older version flaggable as stale at the next preview. BuyerDesk never posts stock and never accepts a shipped quantity here.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "StockRoom version reference, e.g. SPV-0002.",
+          "name": "stock_position_version_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "StockRoom sequence for the term, higher than any mirrored one.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term of the workbook; only FA26 is supported.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant StockRoom issued the version, not later than now.",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {isbn13, variant_code, on_hand_count, reserved_count, unfilled_line_count}; available_count is derived here.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {adjustment_reference, isbn13, variant_code, reason_code, quantity_delta, source_reference, recorded_at}; may be empty.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "adjustment_lines",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "stock_position_version_reference": "SPV-0002",
+            "version_number": 2,
+            "term_code": "FA26",
+            "issued_at": "2026-07-20T15:10:00+00:00",
+            "standing": "CURRENT",
+            "mirrored_at": "2026-07-20T15:12:00+00:00",
+            "superseded_version_number": 1,
+            "lines": [
+              {
+                "isbn13": "9781319123451",
+                "variant_code": "NEW",
+                "on_hand_count": 34,
+                "reserved_count": 0,
+                "available_count": 34,
+                "unfilled_line_count": 41
+              },
+              {
+                "isbn13": "9781319123451",
+                "variant_code": "USED",
+                "on_hand_count": 6,
+                "reserved_count": 0,
+                "available_count": 6,
+                "unfilled_line_count": 0
+              }
+            ],
+            "adjustment_lines": [
+              {
+                "adjustment_reference": "ADJ-0003",
+                "isbn13": "9781319123451",
+                "variant_code": "NEW",
+                "reason_code": "RECEIPT-CORRECTION",
+                "quantity_delta": 34,
+                "source_reference": "DR-0001",
+                "recorded_at": "2026-07-20T15:05:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "VERSION_OUT_OF_ORDER",
+              "message": "version_number 2 is not higher than the latest mirrored version 2 for term FA26.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_substitution_return",
+      "goal": "Record the return-to-wholesaler request for substituted copies the shop will not sell as the adopted text, so the reconciliation names the substitution as RETURNED.",
+      "behavior": "Preconditions: chase_reference must name an OPEN or RESOLVED chase (a WITHDRAWN case cannot be returned against, else CHASE_WITHDRAWN); po_line_number must name a chase line with substituted_quantity greater than zero (else NO_SUBSTITUTION_ON_LINE); quantity must be a whole number of at least 1 and may not exceed that line's substituted_quantity minus quantities already covered by REQUESTED returns on the same line (else QUANTITY_EXCEEDS_SUBSTITUTED); reason_code must be in the supplier-return reason catalog; credit_expected_usd when supplied must be non-negative with at most 2 decimals. Effect: creates a REQUESTED return request linked to the chase and line, with the ISBN-13 and edition number copied from the chase line, and sets that chase line's action to RETURN-TO-SUPPLIER, appending the change to the chase updates when the case is already RESOLVED. It changes no stock: the copies stay outside the adopted edition's on-hand until StockRoom posts whatever CourseShelf's adoption decision allows.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Chase holding the substitution, from list_shipment_chases.",
+          "name": "chase_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Chase line carrying the substituted copies.",
+          "name": "po_line_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole copies to return, not more than the line's unreturned substituted quantity.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBSTITUTION-NOT-ADOPTED, DAMAGED, SHORT-SHIPMENT-CREDIT or OTHER.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Credit expected in USD with at most 2 decimals.",
+          "nullable": true,
+          "name": "credit_expected_usd",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_reference": "SR-0001",
+            "po_reference": "PO-0001",
+            "chase_reference": "CHS-0001",
+            "po_line_number": 1,
+            "isbn13": "9781319123444",
+            "edition_number": 3,
+            "quantity": 2,
+            "reason_code": "SUBSTITUTION-NOT-ADOPTED",
+            "credit_expected_usd": 180.0,
+            "status": "REQUESTED",
+            "requested_at": "2026-07-20T15:00:00+00:00",
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "chase_line_action": "RETURN-TO-SUPPLIER"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "QUANTITY_EXCEEDS_SUBSTITUTED",
+              "message": "Quantity 3 exceeds the 2 substituted copies on chase line 1 that are not already covered by a live return request.",
+              "field": "quantity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_reconciliation_version",
+      "goal": "Replace an issued statement with a new numbered version after a newer stock position version, an adoption revision or a settled substitution changes what the workbook and orders agree on.",
+      "behavior": "Preconditions: reconciliation_reference must name an ISSUED version (else RECONCILIATION_NOT_ISSUED); reason_code must be NEW-STOCK-POSITION or ADOPTION-REVISION; every precondition of issue_reconciliation_version is re-checked against the current evidence, so NEW-STOCK-POSITION requires a stock position version newer than the one the predecessor cited (else STALE_STOCK_POSITION) and ADOPTION-REVISION requires a CURRENT adoption mirror whose revision is higher than the one in force when the predecessor was issued. replacement_po_reference when supplied must name an ISSUED replacement order for the same edition. Effect: a new version with the next version_number is issued for the same term and ISBN-13 with freshly derived figures and disposition, it names the predecessor in supersedes_reconciliation_reference with the reason code, the predecessor's status becomes SUPERSEDED with superseded_by_reconciliation_reference set, and both records stay readable. The predecessor's frozen figures are never edited.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ISSUED version to replace, from list_reconciliation_versions.",
+          "name": "reconciliation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NEW-STOCK-POSITION or ADOPTION-REVISION.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Issued replacement order to attach to the successor.",
+          "nullable": true,
+          "name": "replacement_po_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note on the successor version.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciliation_reference": "REC-0002",
+            "version_number": 2,
+            "term_code": "FA26",
+            "isbn13": "9781319123451",
+            "stock_position_version_reference": "SPV-0003",
+            "purchase_order_references": [
+              "PO-0001"
+            ],
+            "replacement_purchase_order_references": [
+              "PO-0002"
+            ],
+            "replacement_po_reference": "PO-0002",
+            "supplier_return_references": [
+              "SR-0001"
+            ],
+            "substitution_disposition": "ACCEPTED",
+            "status": "ISSUED",
+            "supersedes_reconciliation_reference": "REC-0001",
+            "reason_code": "ADOPTION-REVISION",
+            "lines": [
+              {
+                "variant_code": "NEW",
+                "ordered_quantity": 40,
+                "accepted_quantity": 34,
+                "short_quantity": 6,
+                "substituted_quantity": 2,
+                "damaged_quantity": 0,
+                "returned_quantity": 0,
+                "on_hand_count": 36,
+                "unfilled_line_count": 39
+              },
+              {
+                "variant_code": "USED",
+                "ordered_quantity": 0,
+                "accepted_quantity": 0,
+                "short_quantity": 0,
+                "substituted_quantity": 0,
+                "damaged_quantity": 0,
+                "returned_quantity": 1,
+                "on_hand_count": 7,
+                "unfilled_line_count": 0
+              }
+            ],
+            "predecessor_status": "SUPERSEDED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "STALE_STOCK_POSITION",
+              "message": "Reason NEW-STOCK-POSITION requires a mirrored stock position version newer than SPV-0002; the current version is SPV-0002.",
+              "field": "reason_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_purchase_order_draft",
+      "goal": "Correct an unsent draft before issue, so a mistaken quantity, cost, expected date or line can be fixed without creating a known-wrong order.",
+      "behavior": "Preconditions: po_reference must name a DRAFT order (else PURCHASE_ORDER_NOT_DRAFT). Any supplied field replaces the stored value after the same validation as create_purchase_order_draft; when lines is supplied it replaces the whole line set and edition_number is re-derived. The adoption line must still be CURRENT. Effect: rewrites the draft and returns the complete updated record; nothing is written to the audit trail because a draft has no external effect. Issued orders must be corrected through correct_purchase_order instead.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft order to change, from create_purchase_order_draft.",
+          "name": "po_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement local date YYYY-MM-DD, not before today.",
+          "nullable": true,
+          "name": "expected_delivery_date",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement line set as objects {isbn13, variant_code, ordered_quantity, unit_cost_usd, line_note}; replaces every line.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "lines",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement operator note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "po_reference": "PO-0002",
+            "status": "DRAFT",
+            "adoption_line_reference": "ADL-FA26-BIOL201",
+            "expected_delivery_date": "2026-07-28",
+            "total_ordered_value_usd": 480.0,
+            "revision": 1,
+            "lines": [
+              {
+                "line_number": 1,
+                "isbn13": "9781319123451",
+                "edition_number": 4,
+                "variant_code": "NEW",
+                "ordered_quantity": 5,
+                "unit_cost_usd": 96.0,
+                "line_note": "supplier confirmed split shipment"
+              }
+            ],
+            "updated_at": "2026-07-20T15:35:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PURCHASE_ORDER_NOT_DRAFT",
+              "message": "Purchase order PO-0001 is ISSUED; correct an issued order with correct_purchase_order.",
+              "field": "po_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_shipment_chase",
+      "goal": "Correct chase quantities or codes, or record the wholesaler's later acknowledgment, before the case is resolved so the reconciliation rests on accurate acceptance evidence.",
+      "behavior": "Preconditions: chase_reference must name an OPEN chase (else CHASE_NOT_OPEN); every supplied replacement line is validated as at opening, and the sum of accepted, short, substituted and damaged may not exceed the order line's current ordered_quantity (else QUANTITY_EXCEEDS_ORDERED); setting action to ACCEPT-SUBSTITUTION requires a CURRENT mirror whose approved alternates include the substitute ISBN-13 and no live return request on that line (else ALTERNATE_NOT_APPROVED or RETURN_REQUEST_STILL_LIVE). Effect: rewrites the supplied fields, appends the changed fields with their from/to values to updates, and returns the complete record. Quantities and codes on a RESOLVED or WITHDRAWN case are immutable; the substitution action on a resolved case moves only through request_substitution_return and withdraw_substitution_return, and a wrong case is withdrawn and re-opened against the corrected receipt.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open chase to amend, from list_shipment_chases.",
+          "name": "chase_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement 855 document number.",
+          "nullable": true,
+          "name": "supplier_acknowledgment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement per-line set with the same keys as open_shipment_chase; replaces every line and may not exceed the order line's quantity.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "lines",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement operator note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "chase_reference": "CHS-0001",
+            "po_reference": "PO-0001",
+            "delivery_receipt_reference": "DR-0001",
+            "supplier_acknowledgment_reference": "855-88213",
+            "observed_date": "2026-07-20",
+            "status": "OPEN",
+            "lines": [
+              {
+                "po_line_number": 1,
+                "isbn13": "9781319123451",
+                "ordered_quantity": 40,
+                "accepted_quantity": 34,
+                "short_quantity": 4,
+                "substituted_quantity": 2,
+                "damaged_quantity": 1,
+                "substitute_isbn13": "9781319123444",
+                "substitute_edition_number": 3,
+                "acknowledgment_code": "IS",
+                "condition_code": "DAMAGED",
+                "action": "RETURN-TO-SUPPLIER",
+                "action_note": "one carton copy crushed"
+              }
+            ],
+            "updates": [
+              {
+                "updated_at": "2026-07-20T14:50:00+00:00",
+                "changes": [
+                  {
+                    "field": "damaged_quantity",
+                    "po_line_number": 1,
+                    "from": 0,
+                    "to": 1
+                  },
+                  {
+                    "field": "condition_code",
+                    "po_line_number": 1,
+                    "from": "NEW",
+                    "to": "DAMAGED"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CHASE_NOT_OPEN",
+              "message": "Chase CHS-0001 is RESOLVED; its quantities cannot be amended.",
+              "field": "chase_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_reconciliation_version",
+      "goal": "Retire a wrongly issued statement, such as one citing the wrong edition or the wrong stock position version, without pretending a replacement exists.",
+      "behavior": "Preconditions: reconciliation_reference must name an ISSUED version (else RECONCILIATION_NOT_ISSUED); reason_code must be WRONG-EDITION or WRONG-STOCK-VERSION. Effect: status becomes WITHDRAWN with the reason code recorded, the frozen figures and cited references stay readable, the version no longer stands as the latest issued statement for its edition, and a fresh version may then be issued with the next version_number. Nothing about the stock, the orders or the chases changes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ISSUED version to retire, from list_reconciliation_versions.",
+          "name": "reconciliation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG-EDITION or WRONG-STOCK-VERSION.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note explaining the withdrawal.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reconciliation_reference": "REC-0003",
+            "version_number": 3,
+            "term_code": "FA26",
+            "isbn13": "9781319123451",
+            "status": "WITHDRAWN",
+            "reason_code": "WRONG-STOCK-VERSION",
+            "issued_at": "2026-07-20T16:30:00+00:00",
+            "stock_position_version_reference": "SPV-0002",
+            "supersedes_reconciliation_reference": null,
+            "superseded_by_reconciliation_reference": null,
+            "note": "cited a version StockRoom replaced before sign-off"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "RECONCILIATION_NOT_ISSUED",
+              "message": "Reconciliation REC-0002 is SUPERSEDED and cannot be withdrawn.",
+              "field": "reconciliation_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_shipment_chase",
+      "goal": "Retire a chase opened against the wrong order or wrong receipt so the operator can reopen the case against the correct one.",
+      "behavior": "Preconditions: chase_reference must name an OPEN chase (else CHASE_NOT_OPEN); reason_code must be WRONG-PURCHASE-ORDER, WRONG-RECEIPT or DUPLICATE-CHASE; no live return request may reference the chase (else RETURN_REQUEST_STILL_LIVE, withdraw the return first); no ISSUED reconciliation may cite the chase (else CITED_BY_RECONCILIATION, supersede or withdraw that version first). Effect: status becomes WITHDRAWN with closed_at and withdrawal_reason_code set; the case stays readable and no longer blocks a reconciliation, but a withdrawn chase is never cited as acceptance evidence, so the corrected receipt must be chased on a new case.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "OPEN or RESOLVED chase to withdraw, from list_shipment_chases.",
+          "name": "chase_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG-PURCHASE-ORDER, WRONG-RECEIPT or DUPLICATE-CHASE; retire a resolved case with mis-keyed quantities as WRONG-RECEIPT.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note explaining the withdrawal.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "chase_reference": "CHS-0002",
+            "po_reference": "PO-0003",
+            "delivery_receipt_reference": "DR-0009",
+            "status": "WITHDRAWN",
+            "closed_at": "2026-07-20T15:45:00+00:00",
+            "withdrawal_reason_code": "WRONG-RECEIPT",
+            "note": "receipt belonged to PO-0001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "RETURN_REQUEST_STILL_LIVE",
+              "message": "Return request SR-0001 is still REQUESTED against chase CHS-0001; withdraw it first.",
+              "field": "chase_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_substitution_return",
+      "goal": "Withdraw a return request once CourseShelf approves the alternate edition, so the buyer can record the substitution as accepted instead of returned.",
+      "behavior": "Preconditions: return_reference must name a REQUESTED return request (else RETURN_NOT_REQUESTED); reason_code must be ALTERNATE-EDITION-APPROVED, WRONG-QUANTITY or WRONG-EDITION. For ALTERNATE-EDITION-APPROVED the linked chase must still be OPEN or RESOLVED and a CURRENT mirrored adoption line must approve the substitute ISBN-13 as an alternate (else ALTERNATE_NOT_APPROVED, and nothing is changed). Effect: the request becomes WITHDRAWN with withdrawn_at and withdrawal_reason_code set; the linked chase line's action becomes ACCEPT-SUBSTITUTION for an approved alternate (otherwise NO-ACTION), appended to that chase's updates even when the case is already RESOLVED. Withdrawing frees the substituted quantity for a fresh request and moves the reconciliation disposition from RETURNED to ACCEPTED; making those copies sellable remains StockRoom's posting, and any issued reconciliation naming the old disposition must be superseded.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Return request to withdraw, from list_shipment_chases.",
+          "name": "return_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ALTERNATE-EDITION-APPROVED, WRONG-QUANTITY or WRONG-EDITION.",
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_reference": "SR-0001",
+            "status": "WITHDRAWN",
+            "withdrawn_at": "2026-07-20T16:05:00+00:00",
+            "withdrawal_reason_code": "ALTERNATE-EDITION-APPROVED",
+            "chase_reference": "CHS-0001",
+            "chase_status": "RESOLVED",
+            "chase_line_action": "ACCEPT-SUBSTITUTION"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ALTERNATE_NOT_APPROVED",
+              "message": "Adoption line ADL-FA26-BIOL201 does not approve edition 3 (9781319123444) as an alternate; the substitution cannot be accepted.",
+              "field": "reason_code"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

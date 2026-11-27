@@ -1,0 +1,1680 @@
+{
+  "name": "ReturnsWindow",
+  "description": "The Larkspur College Bookshop returns clerk's counter console: identifies the mirrored storefront order or line a reader brings back, records received copies with their condition, decides sellable restock versus unsaleable and the USD refund, and issues the numbered decision, dispositions and refund status that the stock and storefront desks act on.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "OrderReference"
+    },
+    {
+      "name": "OrderLine"
+    },
+    {
+      "name": "ReturnCase"
+    },
+    {
+      "name": "ReturnLine"
+    },
+    {
+      "name": "ReturnDecision"
+    },
+    {
+      "name": "ReturnDisposition"
+    },
+    {
+      "name": "ReturnEvent"
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_return_line",
+      "goal": "Records one copy actually handed over at the counter against a specific order line, capturing its printed ISBN-13 and physical condition so the clerk can test whether it is the copy that was bought and what may be done with it.",
+      "behavior": "Preconditions: the case exists with status OPEN; its order stands LIVE; order_line_number exists on that order; quantity_received is a whole number >= 1 and not greater than the order line's purchased quantity; condition_code is NEW, USED-GOOD, USED-FAIR or DAMAGED; received_isbn13 is 13 digits with hyphens stripped. Copies isbn13 and variant_code from the claimed order line, derives matches_ordered_line by comparing received_isbn13 with that line's isbn13, sets void false and revision 1, stamps the case's updated_at_utc, and appends a LINE_ADDED event. Adding a line does not consume refundable quantity — that happens only when a decision goes LIVE. Returns the line record. A non-OPEN case, an unknown order line, a VOID order or a quantity above the purchased quantity is refused and stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open case to add the copy to, e.g. RC-1002, from open_return_case.",
+          "name": "return_case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Line number on the case's mirrored order that the reader claims.",
+          "name": "order_line_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISBN-13 printed on the physical copy, 13 digits with hyphens stripped; drives matches_ordered_line against the claimed line.",
+          "name": "received_isbn13",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole copies received on this line, at least 1 and not above the claimed line's purchased quantity.",
+          "name": "quantity_received",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Condition of the received copies: NEW, USED-GOOD, USED-FAIR or DAMAGED.",
+          "name": "condition_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short condition note, e.g. \"spine creased\".",
+          "nullable": true,
+          "name": "condition_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_line_reference": "RL-1002-01",
+            "return_case_reference": "RC-1002",
+            "order_line_number": 1,
+            "isbn13": "9781260021349",
+            "variant_code": "NEW",
+            "received_isbn13": "9781260021349",
+            "quantity_received": 1,
+            "condition_code": "NEW",
+            "condition_note": "unopened",
+            "matches_ordered_line": true,
+            "void": false,
+            "void_reason_code": null,
+            "revision": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "QUANTITY_EXCEEDS_PURCHASED",
+              "message": "Order line 1 was purchased with quantity 1; cannot receive 2 copies.",
+              "field": "quantity_received"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_return_eligibility",
+      "goal": "Answers, without writing anything, whether the copy a reader just handed over can be refunded and restocked — window, remaining refundable copies and USD, copies pending on other undecided cases, and which dispositions the condition permits — so refusals surface before a decision is recorded.",
+      "behavior": "Pure read computed from current stored state. window_ends_local_date = captured_local_date + the policy return_window_days (30) America/New_York calendar days; within_window is true when the tested local date is on or before that date. remaining_refundable_quantity and remaining_refundable_usd come from the order line. pending_on_other_cases sums quantity_received on non-void return lines of other undecided cases for the same order line, excluding exclude_case_reference. permitted_disposition_codes derives from proposed_condition_code: DAMAGED → only UNSALEABLE; NEW, USED-GOOD and USED-FAIR → SELLABLE_RESTOCK and UNSALEABLE. blockers may contain OUTSIDE_RETURN_WINDOW, ALREADY_RETURNED (remaining_refundable_quantity is 0), QUANTITY_EXCEEDS_PURCHASED (proposed_quantity above the remaining refundable or available copies) and CONDITION_NOT_RETURNABLE; eligible is true when blockers is empty. A VOID order is refused with ORDER_VOID, an unknown order or line with NOT_FOUND; nothing is stored.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored order the reader presents, e.g. WEB-10390.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Order line the copy is claimed against, e.g. 1.",
+          "name": "order_line_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Condition the clerk assessed: NEW, USED-GOOD, USED-FAIR or DAMAGED; omit to skip the condition test.",
+          "nullable": true,
+          "name": "proposed_condition_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Copies the clerk intends to return, at least 1; omit to test a single copy.",
+          "nullable": true,
+          "name": "proposed_quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "America/New_York date to test the return window against, YYYY-MM-DD; omit for the current local date.",
+          "nullable": true,
+          "name": "received_or_today_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A case whose own received copies should not be counted as pending on other cases, e.g. RC-1002.",
+          "nullable": true,
+          "name": "exclude_case_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "WEB-10390",
+            "order_line_number": 1,
+            "isbn13": "9781260021349",
+            "variant_code": "NEW",
+            "captured_local_date": "2026-07-06",
+            "window_ends_local_date": "2026-08-05",
+            "tested_local_date": "2026-07-20",
+            "within_window": true,
+            "remaining_refundable_quantity": 1,
+            "remaining_refundable_usd": 84.95,
+            "unit_refund_usd": 84.95,
+            "pending_on_other_cases": 0,
+            "proposed_condition_code": "NEW",
+            "permitted_disposition_codes": [
+              "SELLABLE_RESTOCK",
+              "UNSALEABLE"
+            ],
+            "blockers": [],
+            "eligible": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_return_case",
+      "goal": "Repairs a mis-keyed case header (wrong returning party, wrong receipt date or time, wrong package condition) before any live decision exists, so the recorded intake matches what happened at the counter.",
+      "behavior": "Preconditions: the case exists with status OPEN (a case holding a LIVE decision must be corrected through supersede_return_decision or withdraw_return_decision first); supplied fields are validated exactly as in open_return_case, including the not-before-capture and not-after-clock receipt bounds. Only supplied fields change; revision increments by 1, updated_at_utc becomes the shop clock, and a CASE_CORRECTED event names the changed fields. Returns the case record. A case in DECIDED or VOID status, or a receipt date moved before the order's captured_local_date, is refused and stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to amend, e.g. RC-1002. It must stand OPEN.",
+          "name": "return_case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected name of the person who handed the copy over.",
+          "nullable": true,
+          "name": "returned_by_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected relationship: CUSTOMER, PARENT_GUARDIAN or OTHER.",
+          "nullable": true,
+          "name": "returned_by_relationship",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected America/New_York receipt date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "received_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected America/New_York receipt time HH:MM.",
+          "nullable": true,
+          "name": "received_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected package condition: NEW, USED-GOOD, USED-FAIR or DAMAGED.",
+          "nullable": true,
+          "name": "package_condition_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement intake note.",
+          "nullable": true,
+          "name": "intake_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_case_reference": "RC-1002",
+            "order_reference": "WEB-10390",
+            "returned_by_name": "Priya Raman",
+            "returned_by_relationship": "CUSTOMER",
+            "received_local_date": "2026-07-20",
+            "received_local_time": "10:40",
+            "package_condition_code": "USED-GOOD",
+            "intake_note": "unopened, course dropped",
+            "status": "OPEN",
+            "void_reason_code": null,
+            "revision": 2,
+            "created_at_utc": "2026-07-20T14:35:00+00:00",
+            "updated_at_utc": "2026-07-20T14:41:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_NOT_OPEN",
+              "message": "Case RC-1002 is DECIDED; supersede or withdraw decision RD-1002-1 instead.",
+              "field": "return_case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_return_line",
+      "goal": "Repairs a mis-keyed received line (wrong order line, wrong printed ISBN, wrong quantity or condition) before any decision exists, so the intake record matches the copy in hand.",
+      "behavior": "Preconditions: the line exists, is not void, and its case is OPEN. Supplied fields are validated as in add_return_line, including the purchased-quantity bound; changing order_line_number re-copies isbn13 and variant_code from the newly claimed line; changing order_line_number or received_isbn13 re-derives matches_ordered_line. Only supplied fields change, revision increments by 1, the case's updated_at_utc is stamped, and a LINE_CORRECTED event is appended. Returns the line record. A void line, a non-OPEN case or an unknown order line is refused and stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Line to amend, e.g. RL-1002-01. It must not be void and its case must stand OPEN.",
+          "name": "return_line_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected order line number on the case's order.",
+          "nullable": true,
+          "name": "order_line_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected printed ISBN-13 of the physical copy, 13 digits.",
+          "nullable": true,
+          "name": "received_isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected whole-copy count, at least 1 and not above the claimed line's purchased quantity.",
+          "nullable": true,
+          "name": "quantity_received",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected condition: NEW, USED-GOOD, USED-FAIR or DAMAGED.",
+          "nullable": true,
+          "name": "condition_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement condition note.",
+          "nullable": true,
+          "name": "condition_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_line_reference": "RL-1002-01",
+            "return_case_reference": "RC-1002",
+            "order_line_number": 1,
+            "isbn13": "9781260021349",
+            "variant_code": "NEW",
+            "received_isbn13": "9781260021349",
+            "quantity_received": 1,
+            "condition_code": "USED-GOOD",
+            "condition_note": "spine creased",
+            "matches_ordered_line": true,
+            "void": false,
+            "void_reason_code": null,
+            "revision": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LINE_VOID",
+              "message": "Return line RL-1002-01 is void and cannot be corrected.",
+              "field": "return_line_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_order_reference",
+      "goal": "Reads one mirrored order with its lines and live remaining-refundable counters so the clerk can confirm the reader is holding a copy from an order this shop captured.",
+      "behavior": "Pure read. Returns the full order record including every line with quantity, unit_price_usd, line_captured_usd, refunded_quantity, refunded_usd, remaining_refundable_quantity, remaining_refundable_usd and unit_refund_usd. A VOID order is returned with standing VOID and cannot be used to open a case. Unknown reference is refused with NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored order reference, e.g. WEB-10482, from list_order_references or the reader's receipt.",
+          "name": "order_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "WEB-10482",
+            "placed_at_utc": "2026-07-17T18:42:00+00:00",
+            "captured_local_date": "2026-07-17",
+            "customer_name": "Marisol Quintero",
+            "customer_email": "mquintero@larkspur.edu",
+            "currency": "USD",
+            "coupon_code": "SAVE5",
+            "captured_total_usd": 84.95,
+            "refunded_to_date_usd": 0,
+            "standing": "LIVE",
+            "void_reason_code": null,
+            "revision": 1,
+            "lines": [
+              {
+                "line_number": 1,
+                "isbn13": "9781260021349",
+                "edition_number": 4,
+                "work_title": "Cell Biology: Form and Function",
+                "variant_code": "NEW",
+                "quantity": 1,
+                "unit_price_usd": 89.95,
+                "line_captured_usd": 84.95,
+                "refunded_quantity": 0,
+                "refunded_usd": 0,
+                "remaining_refundable_quantity": 1,
+                "remaining_refundable_usd": 84.95,
+                "unit_refund_usd": 84.95
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No mirrored order with reference WEB-99999.",
+              "field": "order_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supplies the closed catalogs this desk validates against — return reasons, condition codes with restockability, disposition codes, decline and correction reasons, outcomes and the return-window policy — plus the shop clock in local time.",
+      "behavior": "Pure read. Returns the return reason catalog, condition codes with restockable flags (NEW, USED-GOOD, USED-FAIR true; DAMAGED false), disposition codes, case/line/decision void and withdrawal reason codes, refund outcomes and methods, shared variant codes, and the policy object with return_window_days 30, timezone America/New_York, current_local_date and current_local_time computed from the shop clock, plus the defective-copy exception note.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_reasons": [
+              "COURSE_DROPPED",
+              "WRONG_EDITION",
+              "DUPLICATE_PURCHASE",
+              "CHANGED_MIND",
+              "NOT_AS_DESCRIBED",
+              "DEFECTIVE_COPY",
+              "DAMAGED_IN_TRANSIT"
+            ],
+            "condition_codes": [
+              {
+                "code": "NEW",
+                "restockable": true
+              },
+              {
+                "code": "USED-GOOD",
+                "restockable": true
+              },
+              {
+                "code": "USED-FAIR",
+                "restockable": true
+              },
+              {
+                "code": "DAMAGED",
+                "restockable": false
+              }
+            ],
+            "disposition_codes": [
+              "SELLABLE_RESTOCK",
+              "UNSALEABLE"
+            ],
+            "decline_reason_codes": [
+              "OUTSIDE_RETURN_WINDOW",
+              "NOT_PURCHASED_HERE",
+              "ALREADY_RETURNED",
+              "CONDITION_NOT_RETURNABLE",
+              "QUANTITY_EXCEEDS_PURCHASED"
+            ],
+            "refund_outcomes": [
+              "REFUND_APPROVED",
+              "REFUND_DECLINED"
+            ],
+            "refund_methods": [
+              "ORIGINAL_PAYMENT_METHOD"
+            ],
+            "withdrawal_reason_codes": [
+              "WRONG_ORDER",
+              "WRONG_LINE",
+              "WRONG_QUANTITY",
+              "WRONG_AMOUNT",
+              "WRONG_CONDITION",
+              "DUPLICATE_DECISION"
+            ],
+            "case_void_reason_codes": [
+              "OPENED_IN_ERROR",
+              "WRONG_ORDER",
+              "DUPLICATE_CASE"
+            ],
+            "line_void_reason_codes": [
+              "MIS_KEYED",
+              "DUPLICATE_LINE",
+              "NOT_RECEIVED"
+            ],
+            "variant_codes": [
+              "NEW",
+              "USED",
+              "RENTAL"
+            ],
+            "policy": {
+              "return_window_days": 30,
+              "timezone": "America/New_York",
+              "current_local_date": "2026-07-20",
+              "current_local_time": "10:00",
+              "defective_extension_note": "Approval after the window is allowed only with reason DEFECTIVE_COPY or DAMAGED_IN_TRANSIT; otherwise decline with OUTSIDE_RETURN_WINDOW."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_refund_status",
+      "goal": "The read WebStore performs to display a shopper's refund status for an order or one line, derived only from the current live decision so a superseded or withdrawn one never shows.",
+      "behavior": "Pure read, derived on every call and never stored. Returns the storefront status_label from NO_REFUND, REFUND_APPROVED, PARTIALLY_REFUNDED, REFUND_DECLINED; refunded_total_usd summed from LIVE approved decisions; and one entry per LIVE decision with its decision_reference, case reference, outcome, refund_amount_usd, refund_method, decided_local_date, the covered order_line_numbers and the disposition_label RESTOCKING or NOT_RESTOCKED. A VOID order or an order whose cases are still OPEN with no live decision yields NO_REFUND with refunded_total_usd 0. Unknown order is refused with NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored order the shopper asks about, e.g. WEB-10390.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional order line to narrow the read; omit for the whole order.",
+          "nullable": true,
+          "name": "line_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "WEB-10390",
+            "line_number": 1,
+            "order_standing": "LIVE",
+            "status_label": "PARTIALLY_REFUNDED",
+            "refunded_total_usd": 55.0,
+            "currency": "USD",
+            "decisions": [
+              {
+                "decision_reference": "RD-1002-2",
+                "return_case_reference": "RC-1002",
+                "outcome": "REFUND_APPROVED",
+                "refund_amount_usd": 55.0,
+                "refund_method": "ORIGINAL_PAYMENT_METHOD",
+                "decided_local_date": "2026-07-20",
+                "order_line_numbers": [
+                  1
+                ],
+                "disposition_label": "NOT_RESTOCKED"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_return_case",
+      "goal": "Reads one case in full — header, live and voided received lines, every decision version with its standing, and each disposition — so a later operator can reconstruct the return after corrections and withdrawals.",
+      "behavior": "Pure read. Returns the case header, its lines in reference order (including void lines and matches_ordered_line), its decisions in version order with supersedes/superseded_by/withdrawal reason and status, and each decision's dispositions with status and withdrawn_at_utc. Each decision carries order_reference so peers can match the same case. Unknown reference is refused with NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to read, e.g. RC-1002, from open_return_case or list_return_cases.",
+          "name": "return_case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_case_reference": "RC-1002",
+            "order_reference": "WEB-10390",
+            "returned_by_name": "Priya Raman",
+            "returned_by_relationship": "CUSTOMER",
+            "received_local_date": "2026-07-20",
+            "received_local_time": "10:40",
+            "package_condition_code": "USED-GOOD",
+            "intake_note": "unopened, course dropped",
+            "status": "DECIDED",
+            "void_reason_code": null,
+            "revision": 2,
+            "created_at_utc": "2026-07-20T14:35:00+00:00",
+            "updated_at_utc": "2026-07-20T16:20:00+00:00",
+            "lines": [
+              {
+                "return_line_reference": "RL-1002-01",
+                "order_line_number": 1,
+                "isbn13": "9781260021349",
+                "variant_code": "NEW",
+                "received_isbn13": "9781260021349",
+                "quantity_received": 1,
+                "condition_code": "USED-GOOD",
+                "condition_note": "spine creased",
+                "matches_ordered_line": true,
+                "void": false,
+                "void_reason_code": null,
+                "revision": 2
+              }
+            ],
+            "decisions": [
+              {
+                "decision_reference": "RD-1002-1",
+                "decision_version": 1,
+                "order_reference": "WEB-10390",
+                "outcome": "REFUND_APPROVED",
+                "refund_amount_usd": 84.95,
+                "reason_code": "COURSE_DROPPED",
+                "decided_local_date": "2026-07-20",
+                "status": "SUPERSEDED",
+                "supersedes_decision_reference": null,
+                "superseded_by_decision_reference": "RD-1002-2",
+                "withdrawal_reason_code": null,
+                "dispositions": [
+                  {
+                    "disposition_reference": "DP-1002-1-01",
+                    "return_line_reference": "RL-1002-01",
+                    "quantity": 1,
+                    "disposition_code": "SELLABLE_RESTOCK",
+                    "status": "WITHDRAWN",
+                    "withdrawn_at_utc": "2026-07-20T16:20:00+00:00"
+                  }
+                ]
+              },
+              {
+                "decision_reference": "RD-1002-2",
+                "decision_version": 2,
+                "order_reference": "WEB-10390",
+                "outcome": "REFUND_APPROVED",
+                "refund_amount_usd": 55.0,
+                "reason_code": "DAMAGED_IN_TRANSIT",
+                "decided_local_date": "2026-07-20",
+                "status": "LIVE",
+                "supersedes_decision_reference": "RD-1002-1",
+                "superseded_by_decision_reference": null,
+                "withdrawal_reason_code": null,
+                "dispositions": [
+                  {
+                    "disposition_reference": "DP-1002-2-01",
+                    "return_line_reference": "RL-1002-01",
+                    "quantity": 1,
+                    "disposition_code": "UNSALEABLE",
+                    "status": "LIVE",
+                    "withdrawn_at_utc": null
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No return case with reference RC-9999.",
+              "field": "return_case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_return_disposition",
+      "goal": "The read StockRoom performs before posting a stock adjustment and after a correction: disposition code, quantity, variant, ISBN-13 and live/withdrawn standing for one disposition reference.",
+      "behavior": "Pure read. Returns the disposition with its decision reference and decision standing, case reference, order and line identity, quantity, disposition_code, status (LIVE or WITHDRAWN) and withdrawn_at_utc. Only a LIVE SELLABLE_RESTOCK authorises a RESTOCK adjustment; UNSALEABLE and any WITHDRAWN disposition authorise none. Unknown reference is refused with NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Disposition reference cited as evidence, e.g. DP-1002-2-01, from get_return_case.",
+          "name": "disposition_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "disposition_reference": "DP-1002-2-01",
+            "decision_reference": "RD-1002-2",
+            "decision_status": "LIVE",
+            "return_case_reference": "RC-1002",
+            "return_line_reference": "RL-1002-01",
+            "order_reference": "WEB-10390",
+            "order_line_number": 1,
+            "isbn13": "9781260021349",
+            "variant_code": "NEW",
+            "quantity": 1,
+            "disposition_code": "UNSALEABLE",
+            "status": "LIVE",
+            "withdrawn_at_utc": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_order_references",
+      "goal": "Finds the mirrored order a reader presents when only a name, ISBN-13, date range or refundable-copy count is known; feeds get_order_reference and open_return_case.",
+      "behavior": "Pure read over mirrored orders in both standings. Filters combine with AND: customer_name is a case-insensitive substring, isbn13 matches any line, captured_from/captured_to bound captured_local_date inclusively, and min_remaining_refundable_quantity keeps orders having at least one line with that many copies still refundable. Results are ordered by captured_local_date then order_reference, one row per order without lines. page defaults to 1 and per_page defaults to 20, maximum 100.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the captured customer name, e.g. Quintero.",
+          "nullable": true,
+          "name": "customer_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "13-digit ISBN with hyphens stripped, matched against any order line.",
+          "nullable": true,
+          "name": "isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest captured_local_date to include, YYYY-MM-DD, inclusive.",
+          "nullable": true,
+          "name": "captured_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest captured_local_date to include, YYYY-MM-DD, inclusive.",
+          "nullable": true,
+          "name": "captured_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Keep only orders with a line still refundable for at least this many copies.",
+          "nullable": true,
+          "name": "min_remaining_refundable_quantity",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; defaults to 20.",
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "per_page": 20,
+            "total_count": 2,
+            "items": [
+              {
+                "order_reference": "WEB-10390",
+                "placed_at_utc": "2026-07-06T15:10:00+00:00",
+                "captured_local_date": "2026-07-06",
+                "customer_name": "Priya Raman",
+                "captured_total_usd": 67.5,
+                "refunded_to_date_usd": 0,
+                "standing": "LIVE",
+                "line_count": 1
+              },
+              {
+                "order_reference": "WEB-10482",
+                "placed_at_utc": "2026-07-17T18:42:00+00:00",
+                "captured_local_date": "2026-07-17",
+                "customer_name": "Marisol Quintero",
+                "captured_total_usd": 84.95,
+                "refunded_to_date_usd": 0,
+                "standing": "LIVE",
+                "line_count": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_return_cases",
+      "goal": "Finds the case a reader or peer refers to when only the order reference, customer name, status or a received-date window is known; feeds get_return_case and get_return_disposition.",
+      "behavior": "Pure read over all cases in every status. Filters combine with AND: order_reference exact, status one of OPEN, DECIDED, VOID, customer_name a case-insensitive substring of the mirrored order's customer_name, received_from/received_to bound received_local_date inclusively. Ordered by received_local_date then return_case_reference; one row per case. page defaults to 1 and per_page to 20, maximum 100.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Mirrored order reference to list cases for, e.g. WEB-10390.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "OPEN, DECIDED or VOID.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the order's customer name.",
+          "nullable": true,
+          "name": "customer_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest received_local_date, YYYY-MM-DD, inclusive.",
+          "nullable": true,
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest received_local_date, YYYY-MM-DD, inclusive.",
+          "nullable": true,
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; defaults to 20.",
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "per_page": 20,
+            "total_count": 1,
+            "items": [
+              {
+                "return_case_reference": "RC-1002",
+                "order_reference": "WEB-10390",
+                "customer_name": "Priya Raman",
+                "received_local_date": "2026-07-20",
+                "package_condition_code": "USED-GOOD",
+                "status": "DECIDED",
+                "live_decision_reference": "RD-1002-2",
+                "live_outcome": "REFUND_APPROVED",
+                "live_refund_amount_usd": 55.0,
+                "line_count": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_return_events",
+      "goal": "Shows the append-only audit for one case or one order so a later operator can see what was recorded, corrected, decided, superseded or withdrawn and when.",
+      "behavior": "Pure read requiring exactly one of return_case_reference or order_reference. Returns events in occurrence order, newest last, each with event_id, event_type, subject_reference, occurred_at_utc and detail. limit defaults to 50, maximum 200. An unknown subject is refused with NOT_FOUND; both or neither filter is refused with INVALID_ARGUMENT.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case whose events to list, e.g. RC-1002. Supply exactly one of this or order_reference.",
+          "nullable": true,
+          "name": "return_case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Order whose events to list across all its cases, e.g. WEB-10390.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum events to return, 1-200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_id": "EV-000121",
+                "event_type": "CASE_OPENED",
+                "subject_reference": "RC-1002",
+                "occurred_at_utc": "2026-07-20T14:35:00+00:00",
+                "detail": "opened against WEB-10390 by Priya Raman"
+              },
+              {
+                "event_id": "EV-000124",
+                "event_type": "DECISION_SUPERSEDED",
+                "subject_reference": "RD-1002-2",
+                "occurred_at_utc": "2026-07-20T16:20:00+00:00",
+                "detail": "replaced RD-1002-1; reason DAMAGED_IN_TRANSIT; refund 55.00 USD"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_return_case",
+      "goal": "Starts the counter's record of goods physically handed back, keyed to the mirrored order the reader presents, so the clerk can add the received copies and later decide the disposition and refund.",
+      "behavior": "Preconditions: order_reference exists with standing LIVE (a VOID or unknown order is refused); received_local_date is a valid America/New_York date, not before the order's captured_local_date and not after the current local date; when received_local_date equals the current local date, received_local_time is not later than the shop clock; package_condition_code is one of NEW, USED-GOOD, USED-FAIR, DAMAGED; returned_by_relationship is CUSTOMER, PARENT_GUARDIAN or OTHER. Creates the case with status OPEN, revision 1, a fresh return_case_reference, created_at_utc and updated_at_utc equal to the shop clock, and appends a CASE_OPENED event. One order may have several cases; already-returned copies are not checked here — that is check_return_eligibility's and record_return_decision's job. Returns the case record; invalid input stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored order the reader presents, e.g. WEB-10390, from list_order_references or get_order_reference. It must stand LIVE.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name of the person handing the copy over; recorded, never used to select a line.",
+          "name": "returned_by_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CUSTOMER, PARENT_GUARDIAN or OTHER.",
+          "name": "returned_by_relationship",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York date the copy was received, YYYY-MM-DD; today is 2026-07-20. Not before the order's capture date and not in the future.",
+          "name": "received_local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York 24-hour time HH:MM the copy was received, e.g.",
+          "name": "received_local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Condition of the returned package as a whole: NEW, USED-GOOD, USED-FAIR or DAMAGED.",
+          "name": "package_condition_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text counter note from intake.",
+          "nullable": true,
+          "name": "intake_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_case_reference": "RC-1002",
+            "order_reference": "WEB-10390",
+            "returned_by_name": "Priya Raman",
+            "returned_by_relationship": "CUSTOMER",
+            "received_local_date": "2026-07-20",
+            "received_local_time": "10:35",
+            "package_condition_code": "NEW",
+            "intake_note": "unopened, course dropped",
+            "status": "OPEN",
+            "void_reason_code": null,
+            "revision": 1,
+            "created_at_utc": "2026-07-20T14:35:00+00:00",
+            "updated_at_utc": "2026-07-20T14:35:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECEIPT_AFTER_CLOCK",
+              "message": "received_local_time 14:10 is later than the shop clock 10:00 on 2026-07-20.",
+              "field": "received_local_time"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_order_reference",
+      "goal": "Mirrors a paid WebStore order the reader presents, with its lines and captured USD amounts, so a return case can be opened against it; later orders arrive only through this tool.",
+      "behavior": "Validates that order_reference is absent or its current standing is VOID (a VOID reference may be recorded again, keeping revision increasing and the void trail in the event log), currency is USD, placed_at_utc is not later than the shop clock, line_numbers are unique positive integers, and each line has quantity >= 1 and line_captured_usd >= 0. Line amounts are stored exactly as supplied and are never recomputed from unit prices or coupon. Creates the order with standing LIVE, revision 1 (or prior revision + 1), refunded_to_date_usd 0, and each line with refunded_quantity 0, refunded_usd 0, remaining_refundable_quantity = quantity, remaining_refundable_usd = line_captured_usd and unit_refund_usd = line_captured_usd / quantity rounded half-up to cents. Appends an ORDER_RECORDED event. Returns the full order record with its lines; a duplicate LIVE reference, a non-USD currency, a future placed_at_utc or a malformed line is refused and stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The storefront's own order reference, e.g. WEB-10501. May be re-recorded only while an existing mirror stands VOID (revision increases).",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant payment was captured, ISO-8601 with offset; may not be later than the shop clock.",
+          "name": "placed_at_utc",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shopper name as captured by the storefront.",
+          "name": "customer_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shopper email as captured by the storefront.",
+          "name": "customer_email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be USD.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD total captured for the order, e.g. 89.95.",
+          "name": "captured_total_usd",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Purchased lines. Each object needs line_number (integer), isbn13 (13 digits), edition_number (integer), work_title (string), variant_code (NEW, USED or RENTAL), quantity (integer), unit_price_usd (number) and line_captured_usd (number, the amount captured for the whole line after any coupon).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Coupon the storefront already applied, or omit for none; stored as given.",
+          "nullable": true,
+          "name": "coupon_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "WEB-10501",
+            "placed_at_utc": "2026-07-09T15:10:00+00:00",
+            "captured_local_date": "2026-07-09",
+            "customer_name": "Dana Whitfield",
+            "customer_email": "dwhitfield@larkspur.edu",
+            "currency": "USD",
+            "coupon_code": null,
+            "captured_total_usd": 89.95,
+            "refunded_to_date_usd": 0,
+            "standing": "LIVE",
+            "void_reason_code": null,
+            "revision": 1,
+            "lines": [
+              {
+                "line_number": 1,
+                "isbn13": "9781260021349",
+                "edition_number": 4,
+                "work_title": "Cell Biology: Form and Function",
+                "variant_code": "NEW",
+                "quantity": 1,
+                "unit_price_usd": 89.95,
+                "line_captured_usd": 89.95,
+                "refunded_quantity": 0,
+                "refunded_usd": 0,
+                "remaining_refundable_quantity": 1,
+                "remaining_refundable_usd": 89.95,
+                "unit_refund_usd": 89.95
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ORDER_ALREADY_RECORDED",
+              "message": "Order reference WEB-10501 is already recorded with standing LIVE.",
+              "field": "order_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_return_decision",
+      "goal": "Issues the case's numbered decision: refund approved or declined with its USD amount and reason, plus one disposition per received line that tells StockRoom whether the copy is sellable restock or unsaleable and tells WebStore what the shopper's refund status is.",
+      "behavior": "Preconditions: the case exists with status OPEN, and every cited line belongs to the case, is not void and has matches_ordered_line true. For outcome REFUND_APPROVED: refund_amount_usd must be greater than 0 and no more than the sum over cited lines of quantity × that order line's unit_refund_usd, further capped by each line's remaining_refundable_usd; a disposition with quantity >= 1 is required for every non-void line of the case and for no other line; quantity may not exceed the line's quantity_received nor the order line's remaining_refundable_quantity minus copies pending on other undecided cases; disposition_code must be permitted by the condition (DAMAGED → UNSALEABLE only; NEW, USED-GOOD and USED-FAIR → SELLABLE_RESTOCK or UNSALEABLE); an amount below the full captured value of the cited copies requires a note. Approval is refused when the case's received_local_date falls after captured_local_date + the policy return_window_days unless reason_code is DEFECTIVE_COPY or DAMAGED_IN_TRANSIT. For outcome REFUND_DECLINED: refund_amount_usd must be 0 or omitted, reason_code is required from OUTSIDE_RETURN_WINDOW, NOT_PURCHASED_HERE, ALREADY_RETURNED, CONDITION_NOT_RETURNABLE or QUANTITY_EXCEEDS_PURCHASED, and dispositions must be omitted so no disposition is created. Effects: creates decision version max+1 with status LIVE and one LIVE disposition per cited line (references RD-<case>-<version> and DP-<case>-<version>-<nn>), sets the case to DECIDED, raises the cited order lines' refunded_quantity/refunded_usd and lowers their remaining_* fields, raises the order's refunded_to_date_usd by the approved amount, and appends a DECISION_RECORDED event. Returns the decision with its dispositions and the resulting order-line counters. Any invalid input is refused and stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open case to decide, e.g. RC-1002, from open_return_case.",
+          "name": "return_case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REFUND_APPROVED or REFUND_DECLINED.",
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "USD to refund, 2 decimals, e.g. 84.95; required above 0 for an approval and must be 0 or omitted for a decline. Never above what the cited copies still hold refundable on their order line.",
+          "nullable": true,
+          "name": "refund_amount_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For an approval, a return reason from COURSE_DROPPED, WRONG_EDITION, DUPLICATE_PURCHASE, CHANGED_MIND, NOT_AS_DESCRIBED, DEFECTIVE_COPY or DAMAGED_IN_TRANSIT; for a decline, one of OUTSIDE_RETURN_WINDOW, NOT_PURCHASED_HERE, ALREADY_RETURNED, CONDITION_NOT_RETURNABLE or QUANTITY_EXCEEDS_PURCHASED. Required for a decline.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Clerk's note; required for a partial refund below the full captured value of the returned copies.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "For an approval, one entry per non-void received line: objects with return_line_reference (string), disposition_code (SELLABLE_RESTOCK or UNSALEABLE) and quantity (integer). Omit for a decline.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "dispositions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_reference": "RD-1002-1",
+            "decision_version": 1,
+            "return_case_reference": "RC-1002",
+            "order_reference": "WEB-10390",
+            "outcome": "REFUND_APPROVED",
+            "refund_amount_usd": 84.95,
+            "refund_method": "ORIGINAL_PAYMENT_METHOD",
+            "reason_code": "COURSE_DROPPED",
+            "decided_local_date": "2026-07-20",
+            "decided_at_utc": "2026-07-20T14:52:00+00:00",
+            "note": null,
+            "cited_return_line_refs": [
+              "RL-1002-01"
+            ],
+            "status": "LIVE",
+            "supersedes_decision_reference": null,
+            "superseded_by_decision_reference": null,
+            "withdrawal_reason_code": null,
+            "dispositions": [
+              {
+                "disposition_reference": "DP-1002-1-01",
+                "decision_reference": "RD-1002-1",
+                "return_line_reference": "RL-1002-01",
+                "order_reference": "WEB-10390",
+                "order_line_number": 1,
+                "isbn13": "9781260021349",
+                "variant_code": "NEW",
+                "quantity": 1,
+                "disposition_code": "SELLABLE_RESTOCK",
+                "status": "LIVE",
+                "withdrawn_at_utc": null
+              }
+            ],
+            "case_status": "DECIDED",
+            "order_line_after": {
+              "line_number": 1,
+              "refunded_quantity": 1,
+              "refunded_usd": 84.95,
+              "remaining_refundable_quantity": 0,
+              "remaining_refundable_usd": 0
+            }
+          }
+        },
+        {
+          "label": "success_declined",
+          "return": {
+            "decision_reference": "RD-1003-1",
+            "decision_version": 1,
+            "return_case_reference": "RC-1003",
+            "order_reference": "WEB-10233",
+            "outcome": "REFUND_DECLINED",
+            "refund_amount_usd": 0,
+            "refund_method": "ORIGINAL_PAYMENT_METHOD",
+            "reason_code": "OUTSIDE_RETURN_WINDOW",
+            "decided_local_date": "2026-07-20",
+            "decided_at_utc": "2026-07-20T15:06:00+00:00",
+            "note": "bought 2026-05-28, 53 days ago",
+            "cited_return_line_refs": [],
+            "status": "LIVE",
+            "dispositions": [],
+            "case_status": "DECIDED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DISPOSITION_NOT_PERMITTED",
+              "message": "Condition DAMAGED permits only UNSALEABLE; SELLABLE_RESTOCK cannot be recorded.",
+              "field": "dispositions"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_return_decision",
+      "goal": "Replaces a live decision issued on the wrong line, quantity, condition, disposition or amount with a new numbered version, retiring the earlier dispositions so StockRoom's restock stops standing and re-evaluating the refund bounds.",
+      "behavior": "Preconditions: the case exists and the named decision is its LIVE decision. The old decision becomes SUPERSEDED with superseded_by set to the new reference and its dispositions become WITHDRAWN with withdrawn_at_utc, releasing their refunded quantity and USD from the order line; optional line_amendments (condition_code, condition_note, quantity_received, order_line_number, received_isbn13 per return_line_reference) are then validated and applied as correct_return_line would, re-deriving matches_ordered_line; the new version is validated exactly as record_return_decision validates against the resulting record, requires a reason_code, and is dated at or after the case's receipt. The whole call is atomic: if any step fails, nothing is stored. On success a DECISION_SUPERSEDED event is appended and the new decision is returned with its LIVE dispositions plus the superseded decision summary. A non-live decision, a missing reason_code or an invalid new decision is refused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case whose live decision is being replaced, e.g. RC-1002.",
+          "name": "return_case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The LIVE decision being replaced, e.g. RD-1002-1, from get_return_case or get_refund_status.",
+          "name": "supersedes_decision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REFUND_APPROVED or REFUND_DECLINED for the replacement version.",
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required correction reason from the return reason catalog, e.g. DAMAGED_IN_TRANSIT when later evidence shows the copy is damaged.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "USD to refund under the replacement version, e.g. 40.0; 0 or omitted for a decline.",
+          "nullable": true,
+          "name": "refund_amount_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Clerk's note explaining the correction; required for a partial refund.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement dispositions, one per non-void received line: objects with return_line_reference, disposition_code (SELLABLE_RESTOCK or UNSALEABLE) and quantity.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "dispositions",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional corrections to received lines applied before the new version is validated: objects with return_line_reference plus any of condition_code, condition_note, quantity_received, order_line_number, received_isbn13.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "line_amendments",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_reference": "RD-1002-2",
+            "decision_version": 2,
+            "return_case_reference": "RC-1002",
+            "order_reference": "WEB-10390",
+            "outcome": "REFUND_APPROVED",
+            "refund_amount_usd": 55.0,
+            "refund_method": "ORIGINAL_PAYMENT_METHOD",
+            "reason_code": "DAMAGED_IN_TRANSIT",
+            "decided_local_date": "2026-07-20",
+            "decided_at_utc": "2026-07-20T16:20:00+00:00",
+            "note": "binding torn, partial refund",
+            "cited_return_line_refs": [
+              "RL-1002-01"
+            ],
+            "status": "LIVE",
+            "supersedes_decision_reference": "RD-1002-1",
+            "superseded_by_decision_reference": null,
+            "withdrawal_reason_code": null,
+            "dispositions": [
+              {
+                "disposition_reference": "DP-1002-2-01",
+                "decision_reference": "RD-1002-2",
+                "return_line_reference": "RL-1002-01",
+                "order_reference": "WEB-10390",
+                "order_line_number": 1,
+                "isbn13": "9781260021349",
+                "variant_code": "NEW",
+                "quantity": 1,
+                "disposition_code": "UNSALEABLE",
+                "status": "LIVE",
+                "withdrawn_at_utc": null
+              }
+            ],
+            "superseded_decision": {
+              "decision_reference": "RD-1002-1",
+              "status": "SUPERSEDED",
+              "superseded_by_decision_reference": "RD-1002-2",
+              "withdrawn_disposition_refs": [
+                "DP-1002-1-01"
+              ]
+            },
+            "case_status": "DECIDED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DECISION_NOT_LIVE",
+              "message": "Decision RD-1002-1 is SUPERSEDED; only the case's LIVE decision can be superseded.",
+              "field": "supersedes_decision_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_order_reference",
+      "goal": "Retires a mirrored order recorded against the wrong reference or recorded twice, so the reference can be recorded correctly and no case can be opened against the bad mirror.",
+      "behavior": "Preconditions: the order exists with standing LIVE and has no return case whose status is not VOID. Sets standing VOID with the reason, increments revision, stamps updated_at_utc, and appends an ORDER_VOIDED event; every line's remaining counters stay readable but the order can no longer be cited by open_return_case. Returns the voided order record. An order with any non-VOID case, or one already VOID, is refused and stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The mirrored order to retire, e.g. WEB-10501.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MIS_KEYED (wrong reference or amounts) or DUPLICATE_ORDER (the same order mirrored twice).",
+          "name": "void_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "WEB-10501",
+            "standing": "VOID",
+            "void_reason_code": "MIS_KEYED",
+            "revision": 2,
+            "updated_at_utc": "2026-07-20T14:05:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ORDER_HAS_ACTIVE_CASES",
+              "message": "Order WEB-10501 has non-VOID return cases; void those cases first.",
+              "field": "order_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_return_case",
+      "goal": "Retires a case opened against the wrong order or opened twice, after its decision (if any) has been withdrawn, so one physical return maps to one live case and nothing is silently re-pointed.",
+      "behavior": "Preconditions: the case exists with status OPEN (no LIVE decision) and void_reason_code is OPENED_IN_ERROR, WRONG_ORDER or DUPLICATE_CASE. Sets the case status to VOID with the reason, marks every non-void return line void with void_reason_code CASE_VOIDED, increments revision, stamps updated_at_utc, and appends a CASE_VOIDED event. The case, its lines and any withdrawn decisions stay readable through get_return_case and list_return_cases. Returns the voided case record. A case holding a LIVE decision is refused and stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to retire, e.g. RC-1002. It must hold no live decision.",
+          "name": "return_case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OPENED_IN_ERROR, WRONG_ORDER or DUPLICATE_CASE.",
+          "name": "void_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_case_reference": "RC-1002",
+            "order_reference": "WEB-10390",
+            "status": "VOID",
+            "void_reason_code": "WRONG_ORDER",
+            "revision": 3,
+            "voided_lines": [
+              "RL-1002-01"
+            ],
+            "updated_at_utc": "2026-07-20T15:02:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_HAS_LIVE_DECISION",
+              "message": "Case RC-1002 holds live decision RD-1002-1; withdraw it before voiding the case.",
+              "field": "return_case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_return_line",
+      "goal": "Retires a received line recorded in error or covering a copy that was not actually accepted, so it stops blocking or inflating the decision while staying readable.",
+      "behavior": "Preconditions: the line exists, is not already void, and its case is OPEN. Sets void true with the supplied void_reason_code, increments revision, stamps the case's updated_at_utc, and appends a LINE_VOIDED event. A void line is excluded from the decision's required dispositions and from all refundable-quantity arithmetic but remains visible through get_return_case. Returns the line record. A line on a case holding a LIVE decision is refused — withdraw or supersede the decision first.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Line to retire, e.g. RL-1002-01. It must not already be void.",
+          "name": "return_line_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MIS_KEYED (recorded against the wrong order line), DUPLICATE_LINE (copy already recorded) or NOT_RECEIVED (copy was never handed over).",
+          "name": "void_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "return_line_reference": "RL-1002-02",
+            "return_case_reference": "RC-1002",
+            "void": true,
+            "void_reason_code": "DUPLICATE_LINE",
+            "revision": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_HAS_LIVE_DECISION",
+              "message": "Case RC-1002 holds live decision RD-1002-1; withdraw or supersede it before voiding a line.",
+              "field": "return_line_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_return_decision",
+      "goal": "Retires a live decision that should never have existed — recorded against the wrong line, wrong order or the wrong copies — with no replacement, returning the case to OPEN so the clerk can decide it correctly.",
+      "behavior": "Preconditions: the named decision exists and is the LIVE decision of its case, and withdrawal_reason_code is one of WRONG_ORDER, WRONG_LINE, WRONG_QUANTITY, WRONG_AMOUNT, WRONG_CONDITION, DUPLICATE_DECISION. Sets the decision to WITHDRAWN with the reason, sets every one of its dispositions to WITHDRAWN with withdrawn_at_utc, releases their refunded quantity and USD back onto the order line and reduces the order's refunded_to_date_usd, sets the case status back to OPEN, stamps updated_at_utc, and appends a DECISION_WITHDRAWN event. The decision, its dispositions and its amounts stay readable through get_return_case and get_return_disposition, and get_refund_status stops reporting it. Returns the withdrawn decision with the resulting case status. A decision already SUPERSEDED or WITHDRAWN is refused and stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The LIVE decision to retire, e.g. RD-1002-1.",
+          "name": "decision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_ORDER, WRONG_LINE, WRONG_QUANTITY, WRONG_AMOUNT, WRONG_CONDITION or DUPLICATE_DECISION.",
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional clerk note explaining the withdrawal.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_reference": "RD-1002-1",
+            "return_case_reference": "RC-1002",
+            "order_reference": "WEB-10390",
+            "outcome": "REFUND_APPROVED",
+            "refund_amount_usd": 84.95,
+            "status": "WITHDRAWN",
+            "withdrawal_reason_code": "WRONG_LINE",
+            "withdrawn_at_utc": "2026-07-20T16:44:00+00:00",
+            "dispositions": [
+              {
+                "disposition_reference": "DP-1002-1-01",
+                "status": "WITHDRAWN",
+                "withdrawn_at_utc": "2026-07-20T16:44:00+00:00"
+              }
+            ],
+            "case_status": "OPEN",
+            "order_refunded_to_date_usd": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DECISION_NOT_LIVE",
+              "message": "Decision RD-1002-1 is already WITHDRAWN.",
+              "field": "decision_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
