@@ -3,6 +3,7 @@
 Independent evaluation of ToolAgent tasks: freeze inputs and environment code,
 run API or SGLang solvers, judge executed evidence, and aggregate pass@k.
 Evaluation budgets and settings are independent of Slime training.
+For read-only recovery of saved scores, use [saved score reconciliation](<SCORE_RECONCILIATION.md>).
 
 ## Layout
 
