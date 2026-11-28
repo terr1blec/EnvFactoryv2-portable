@@ -64,12 +64,16 @@ def test_report_receive_settlement_and_already_received_reference():
     assert receipt_variation(plan, [EVENT, {**received, "name": RECEIVE}], TOOLS, "") is None
 
 
-def test_contrast_reserves_existing_slot_even_without_declared_variation(monkeypatch):
+@pytest.mark.parametrize("receipt_context", [True, False])
+def test_contrast_reserves_existing_slot_even_without_declared_variation(monkeypatch, receipt_context):
     reference = {"id": "reference", "trajectory": [EVENT], "judge_decision": True,
                  "request_satisfied": True, "check_results": {"offer": True}}
     task = SimpleNamespace(spec=SimpleNamespace(checks=[SimpleNamespace(id="offer")]),
                            candidate_index=0, construction={"tool_calls": PLAN, "reference_reply": "Exported."})
     context = SimpleNamespace(turns=[], assistant_tools=TOOLS)
+    if not receipt_context:
+        task.construction = {}
+        context = SimpleNamespace(turns=[])
     gen = SimpleNamespace(contrast_agent=SimpleNamespace(name="Contrast"), logger=SimpleNamespace(logger=Mock()))
     planned = []
 
@@ -94,8 +98,12 @@ def test_contrast_reserves_existing_slot_even_without_declared_variation(monkeyp
     asyncio.run(contrast.build_contrast_cases(gen, context, task))
     alternatives = [edit for edit in planned if "claim" in edit]
     assert len(alternatives) == 3
-    assert alternatives[0]["tool_calls"][-1]["tool"] == RECEIVE
-    assert task.construction["variation_rejections"][0]["id"] == "receipt_budget"
+    if receipt_context:
+        assert alternatives[0]["tool_calls"][-1]["tool"] == RECEIVE
+        assert task.construction["variation_rejections"][0]["id"] == "receipt_budget"
+    else:
+        assert alternatives[0]["claim"] == "authored 0"
+        assert "variation_rejections" not in task.construction
 
 
 def _grader(receipt_scope=False, reserved=False):

@@ -399,7 +399,7 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
         jobs = [asyncio.ensure_future(near_miss(check_id, edits["near_misses"][check_id]))
                 for check_id in targets if check_id in edits["near_misses"]]
         variations = list(edits["variations"])
-        if not redo:
+        if not redo and task.construction.get("tool_calls") and getattr(context, "assistant_tools", None):
             receipt = receipt_variation(
                 task.construction["tool_calls"], _executed_calls(reference_case),
                 context.assistant_tools, task.construction["reference_reply"],
