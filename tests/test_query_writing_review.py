@@ -54,6 +54,12 @@ def _contract(request=CITY_REQUEST, env="CityNewsroom", rows=None):
                     for index, _ in enumerate(request_sentences(request), 1)],
         "query_writing": {"decisions": [], "omissions": []},
     }
+    payload["value_grounding"] = [
+        {"check_id": "finish", "assertion_id": "statuses", "row": index, "field": field,
+         "classification": "unique_derivation", "sources": [0], "alternatives": [],
+         "reason": "The supplied semantic judgment finds this value uniquely authorized by the user's choice."}
+        for index, row in enumerate(rows) for field in row
+    ]
     return spec, evidence, payload
 
 
@@ -167,9 +173,10 @@ def test_legacy_review_parser_shape_is_preserved_but_new_review_requires_structu
         _parse_tagged(payload, spec, CITY_REQUEST, evidence)
 
 
-def test_runtime_requires_structure_even_when_legacy_checks_are_clean():
+@pytest.mark.parametrize("missing", ["query_writing", "value_grounding"])
+def test_runtime_requires_structure_even_when_legacy_checks_are_clean(missing):
     spec, evidence, payload = _contract()
-    del payload["query_writing"]
+    omitted = payload.pop(missing)
     task = Task(query=CITY_REQUEST, spec=spec, reference=Attempt(),
                 construction={"evidence": evidence, "tool_calls": []})
     context = SimpleNamespace(id="writing-review", turns=[], current_turn=SimpleNamespace(init_state={}))
@@ -182,7 +189,7 @@ def test_runtime_requires_structure_even_when_legacy_checks_are_clean():
     )
     with pytest.raises(ModelOutputValidationError, match="New reviews require structured"):
         asyncio.run(review.__wrapped__(gen, context, task, sub_id="review"))
-    payload["query_writing"] = {"decisions": [], "omissions": []}
+    payload[missing] = omitted
     assert asyncio.run(review.__wrapped__(gen, context, task, sub_id="review"))["accepted"]
 
 

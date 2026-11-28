@@ -92,6 +92,45 @@ summary. This is private provenance, not solver evidence or permission: material
 public readback resolve differences from the planned event. Empty author edits remain valid when
 the boundary needs no additional event writes; there is no blanket no-op Advance rejection.
 
+## Frozen value selection grounds
+
+New runtime Review responses require `value_grounding`, with one entry for every host-listed
+`(check_id, assertion_id, row, field)` in nonempty `rows_equal` and `rows_include` expected rows.
+Entries contain `classification`, zero-based `sources` indexes into that assertion's public
+sources, concrete `alternatives`, and a derivation or defect `reason`. The host rejects incomplete,
+duplicate, unknown, or malformed inventories as Review output errors. It does not count dates or
+amounts in prose to infer ambiguity. Multiple inputs can support one unique multistep result.
+
+Review classifies each frozen cell as follows.
+
+- `unique_derivation` cites public facts and selection rules that determine the result, even when
+  the final literal never appears in the request. Identity joins, units, rounding, timezone and
+  source priority belong in the explanation when relevant.
+- `multiple_supported` identifies at least two equally grounded candidates that the frozen
+  comparison does not all accept. This blocks admission independently of an `ok` check verdict.
+- `missing_fact` and `missing_rule` separately block unavailable inputs and unavailable selection
+  criteria. A reference choice, historical example, or mere source citation is not a public rule.
+- `reasoning_disagreement` records a competing calculation without an established alternative or
+  missing premise. It does not alone block admission and cannot list supported alternatives.
+
+Propose repairs a blocked cell by publicly stating a genuine user-owned selection criterion,
+without leaking the answer, or changing executable bindings to accept every publicly grounded
+candidate. `allowed_variation` prose cannot relax an exact comparison. Essential inaccessible
+facts or conflicting public authorities without an arbiter return to Design through the existing
+Review check verdict. Forward separately checks argument derivability and distinguishes these
+missing premises from calculation disagreements. No new agent or paid call is added.
+
+`unchanged` and empty expected predicates have no frozen literal cells; existing scope and clause
+review still governs them. Host-preserved inherited checks retain their parent approval and are
+excluded from the inventory. Stored reviews without this field remain readable. Old frozen tasks
+are not migrated. Supplied inventories are validated even in legacy parser mode.
+
+The host proves coverage and citation index integrity, not semantic entailment. Offline fixtures
+for task-1249, task-0037, and task-0284 exercise blocking from supplied judgments. Controls from
+task-0304 and task-0244 preserve unique multistep derivations. These are minimized reconstructions,
+not model evaluations or re-admission of the original tasks. No deterministic ambiguity detector
+is claimed, so these tests do not estimate recall or false-positive rates on the 123-task corpus.
+
 ## Writing diversity
 
 Writing diversity is enabled by default. The host assigns an optional `Phase.writing_style`

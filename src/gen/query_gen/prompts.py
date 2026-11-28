@@ -105,6 +105,33 @@ full Review scrutiny on every newly added or widened check.
   reject missing/extra/duplicate IDs or changed values; actual business sequences remain ordered.
   allowed_variation must agree with the assertion, not merely promise an alternative it rejects.
 
+# Frozen value selection grounds
+Return value_grounding for EVERY host-listed frozen cell, exactly once. Index sources within
+that assertion's existing sources list, zero-based. Read those public authorities independently;
+a source pointer, successful reference, historical example or allowed_variation promise is not
+proof that its expected value is uniquely selected. Cover times/effective instants, amount and
+weight bases, source precedence, business mappings, identities and selected-set membership.
+Classify each cell, with a concrete reason and public derivation:
+- unique_derivation: public facts AND selection rules uniquely determine the value. Multiple inputs
+  or multiple steps are fine; the final literal need not appear in the request or any source.
+  Explain relevant joins, units, timezone, rounding, precedence and selection criteria.
+- multiple_supported: at least two equally publicly grounded candidates satisfy the request, but
+  the frozen comparison accepts only one. List both candidates in alternatives and cite sources.
+- missing_fact: a required input is absent from the request and discoverable public information.
+- missing_rule: inputs exist but an authoritative selection rule, mapping or priority is absent.
+  List competing candidates when known. Distinguish a missing premise from a calculation dispute.
+- reasoning_disagreement: public premises/rules are complete and unique; only an unsubstantiated
+  competing calculation/interpretation remains. Explain why it is not another supported outcome;
+  use no alternatives. This diagnostic alone is not a contract defect.
+Use alternatives=[] for unique_derivation. Cite at least one source for unique_derivation,
+multiple_supported and reasoning_disagreement; genuinely missing evidence may use sources=[].
+multiple_supported, missing_fact and missing_rule block even when checks are otherwise ok.
+Repair by expressing a genuine user-owned selection CRITERION in the request, never leaking the
+computed answer, or by changing executable comparisons to accept ALL supported outcomes. Prose
+allowed_variation cannot override exact expected rows. An unconstrained parameter cannot be frozen
+as uniquely correct. If no public arbiter or essential facts can be supplied, mark its check design.
+Host-preserved inherited checks are absent from the inventory; do not migrate old frozen tasks.
+
 # Query writing safety
 Independently inspect business decisions and omitted protections in every writing style.
 - Distinguish a solver conclusion from a genuine user decision. If the task asks the solver to
@@ -179,7 +206,10 @@ host checks only binding.answer_facts in the final reply.
 
 # Output
 Inside <review>...</review>, return this JSON object with actual values, not type placeholders:
-{"query_writing": {
+{"value_grounding": [{"check_id": str, "assertion_id": str, "row": int, "field": str,
+    "classification": "unique_derivation" | "multiple_supported" | "missing_fact" | "missing_rule" | "reasoning_disagreement",
+    "sources": [int], "alternatives": [str], "reason": str}],
+ "query_writing": {
    "decisions": [{"quote": str, "judgment": "solver_conclusion" | "user_decision", "reason": str}],
    "omissions": [{"quote": str, "basis": "ordinary_business_default" | "public_fact" | "hidden_rule" | "unsupported",
                   "required_information": "query_and_public" | "missing", "reason": str}]},
@@ -292,6 +322,11 @@ its own facts, not mandatory choices for another transaction without an applicab
 A private snapshot or solver-written readback cannot establish independent authority.
 Use public tool documentation for structured enums and documented rules. Bind derived expected
 rows after discovery: cite inputs and explain units, rounding and calculation in basis.
+Before freezing a critical value, establish why the PUBLIC facts and selection rules uniquely
+choose it. If another equally supported time, amount/weight basis, source priority, business mapping
+or selected set exists, express a genuine user choice as a selection criterion (not a computed
+answer), or bind all publicly supported outcomes. Otherwise reject. Separate missing facts from
+missing rules and calculation disagreement. Multiple steps do not require quoting the final value.
 Freeze each required fact with its complete identity, value, units, timing and relationships.
 Scope includes all members the request protects. GradeAgent cannot change frozen
 fields/comparison/expected rows.
@@ -1020,6 +1055,11 @@ and argument from the user query, committed conversation, public tool schemas, a
   the competing records. A private record key copied directly into a write is not derivable.
 - The plan need not be unique or optimal. Judge whether this plan is derivable, not whether another
   plan exists.
+- For material times, effective instants, quantities/weight bases, source priorities, mappings and
+  selected sets, distinguish missing input facts, missing selection rules, and mere calculation
+  disagreement. Name equally public candidates when a required choice has no public arbiter.
+  Do not reject a unique multistep derivation merely because its final value is not quoted verbatim.
+  Review separately checks that bindings do not freeze a free choice as uniquely correct.
 - A free parameter is not material: a value the request and public rules leave to the solver, where
   any valid choice serves (a reply deadline, a horizon, a note, a reference label). Reject one only
   when it contradicts the request, a public rule or a tool constraint.
