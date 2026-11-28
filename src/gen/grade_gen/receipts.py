@@ -49,17 +49,17 @@ def receipt_variation(plan, trajectory, tools, reply):
     replay and whole-request Judge must still establish that the route is legal.
     """
     events = calls(trajectory, ok=None)
-    if len(events) != len(plan):
+    if len(events) != len(plan) or any(step["tool"] != event["name"] for step, event in zip(plan, events)):
         return None
     functions = {tool["function"]["name"]: tool["function"] for tool in tools}
-    received = {exported["call_id"] for exported, _ in faithful_pairs(trajectory)}
+    received = [exported for exported, _ in faithful_pairs(trajectory)]
     appended = []
     used = {step["id"] for step in plan}
     for step, event in zip(plan, events):
         action = wire_action(event["name"])
         wire = _gg_decode(event["result"])
         if (not event["ok"] or not action or action[1] not in ("export", "report")
-                or event["call_id"] in received or not isinstance(wire, dict) or not wire):
+                or any(_gg_same(event, prior) for prior in received) or not isinstance(wire, dict) or not wire):
             continue
         receivers = []
         for name, function in functions.items():

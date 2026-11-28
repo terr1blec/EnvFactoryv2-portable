@@ -43,6 +43,71 @@ Runtime does not infer field coverage from observed output: correct dynamic mism
 return no rows, and such inference wrongly rejected valid generated-ID/version/time joins.
 Generated unchosen fields are not automatic obligations; required values cannot be waived.
 
+### Faithful counterpart receipt
+
+Faithfully receiving a wire exported successfully in the same trajectory through the
+counterpart's public import or receive tool is an accepted completion route. The request
+may override this rule by reserving the counterpart to another actor or forbidding its
+modification. Changed content, extra snapshot publication, reopened cases and counterpart
+business decisions remain unauthorized.
+
+Contrast automatically nominates a receipt challenge even when `allowed_variation` did
+not list it. It matches cross-member export/report and import/receive tools by subject,
+requires an unambiguous receiver whose full flat parameter set matches the exported wire,
+and passes every field through a reference-result dependency. The challenge occupies one
+of the existing three variation slots. A displaced authored variation is recorded, and
+existing declared-route coverage requirements still apply. Ambiguous tools and unsupported
+wire shapes receive no inferred permission. Already-received reference exports are skipped.
+
+The existing public executor and replay run the challenge. Its isolated Backward Judge
+receives the receipt policy but still evaluates public authority and every frozen check.
+A whole-request-valid route rejected by frozen checks reaches existing contract-gap repair.
+A prohibited, refused or unverified route remains rejected. GradeAgent must verify exact
+wire provenance and the receiver's documented final effects before claiming receipt records.
+No runtime tool-name whitelist, whole-member exemption, or change to collateral helpers is
+introduced. New qualification changes; frozen reward source is not migrated or rewritten.
+
+#### Offline receipt audit
+
+Run the read-only audit against trusted local environment snapshots:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. python tests/audit_gradegen_receipts.py /path/to/audit
+```
+
+The script replays calls in order against in-memory copies of the original environments,
+checks returned results, and accepts only complete final business records explained by
+faithful receipt transitions. Calls rejected before execution for nonexistent tools or
+signature-invalid arguments are verified at that boundary and grant no receipt claim. It applies the executor's documented nullable-string transport
+rule using the public schemas. Earlier unrelated changes and later same-record business
+changes prevent a claim. It does not regenerate a grader or change original constraints.
+The task-0004 reservation of TripDesk and FleetWatch is an explicit corpus-specific exclusion,
+not a runtime request-text heuristic. Raw inputs and detailed output stay local.
+
+Local audit results on the supplied 78 DS failures:
+
+| Original family | Count | Receipt-adjusted result |
+| --- | ---: | --- |
+| Eight faithful-receipt tasks | 53 | All original unclaimed receipt changes explained |
+| Explicit overreach | 24 | All retain business changes not explained by receipt; none becomes acceptable |
+| task-0004, sample 3 | 1 | Additional AssistLine dispatch versions remain unclaimed |
+
+The 24 overreach attempts have a historical reporting exception. Eight already list
+unclaimed collateral. The other 16 have no original collateral entry and fail frozen
+constraints instead (task-0031: 5, task-0736: 4, task-0934: 7). The audit reports these as
+`no_original_collateral`, not as successful claims. All 24 retain receipt-only unclaimed
+business changes, but that diagnostic does not replace a full grader's authorized source-side
+claims. Original failing constraints remain unchanged. The script also checks all 105
+original DS/Qwen successes across these 13 tasks; their original collateral remains passing.
+All 78 selected failures replay without result divergence. No model or HPC call is made.
+
+The offline regression in
+[test_gradegen_receipts.py](../../../tests/test_gradegen_receipts.py) reproduces the
+missing automatic challenge at baseline `07dbaff`, exercises the real host collateral
+comparison on a reduced task-0236 shape, and rejects tampered receipts, extra counterpart
+cases and explicitly reserved counterpart records. Judge labels in qualification tests are
+stubbed; this is not a paid end-to-end generation run or a claim that old frozen rewards changed.
+
 ### Supported correction and representation routes
 
 Authoring instructions request `supported_variations`, with an empty list when no concrete

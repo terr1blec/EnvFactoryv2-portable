@@ -8,7 +8,8 @@ import pytest
 
 from src.gen.grade_gen import contrast
 from src.gen.grade_gen.grade import CheckSpec, GradeSpec, bind_grade_spec, compile_grade_fcn
-from src.gen.grade_gen.receipts import faithful_pairs, receipt_variation
+from src.gen.grade_gen.receipts import RECEIPT_POLICY, faithful_pairs, receipt_variation
+from src.gen.query_gen.query import Attempt, Judge
 
 
 WIRE = {"offer_id": "DON-2026-0041", "version": 2, "previous_version": 1,
@@ -143,3 +144,45 @@ def test_receipt_scope_repairs_reproduced_collateral_without_waiving_bad_writes(
         else:
             grade = _grader(receipt_scope=True, reserved=True)
         assert not grade.evaluate(calls, INITIAL, wrong).success
+
+
+@pytest.mark.parametrize("permitted", [True, False])
+def test_receipt_judge_policy_is_isolated_and_preserves_contract_gap(monkeypatch, permitted):
+    class Agent:
+        name = "Judge"
+        instructions = "Original request and frozen checks remain authoritative."
+
+        def clone(self, **kwargs):
+            cloned = Agent()
+            cloned.instructions = kwargs["instructions"]
+            return cloned
+
+    agent = Agent()
+    gen = SimpleNamespace(backward_judge_agent=agent, template=SimpleNamespace(tool_parser=SimpleNamespace(
+        extract_tool_calls=lambda text: [], is_tool_call_attempt=lambda text: False)))
+    context = SimpleNamespace(id="receipt", turns=[])
+    task = SimpleNamespace(query="Correct the offer.", candidate_index=0,
+                           spec=SimpleNamespace(checks=[SimpleNamespace(id="offer")]),
+                           construction={"tool_calls": PLAN})
+    attempt = Attempt(trajectory=[], final_state={}, termination_reason="assistant_final")
+    edit = receipt_variation(PLAN, [EVENT], TOOLS, "Exported.")
+    monkeypatch.setattr(contrast.execute, "execute_calls", lambda *args: (attempt, ""))
+    seen = []
+
+    async def judge(judge_gen, *args, attempt, **kwargs):
+        seen.append(judge_gen)
+        assert judge_gen is not gen
+        assert judge_gen.backward_judge_agent.instructions(None, None) == agent.instructions + "\n# Counterpart receipt policy\n" + RECEIPT_POLICY
+        attempt.judge = Judge(decision=False, request_satisfied=permitted, check_results={"offer": False},
+                              termination_reason="assistant_final")
+
+    monkeypatch.setattr(contrast.execute, "judge_backward", judge)
+    case = asyncio.run(contrast.execute_contrast_case(
+        gen, context, task, case_id="receipt", provenance="alternative", instruction="",
+        target_check_ids=["offer"], expected=True, edit=edit))
+    assert len(seen) == 1
+    assert gen.backward_judge_agent is agent and isinstance(agent.instructions, str)
+    assert case["request_satisfied"] is permitted
+    assert case["judge_decision"] is False
+    assert case["check_results"] == {"offer": False}
+    assert case["target_check_ids"] == ["offer"]
