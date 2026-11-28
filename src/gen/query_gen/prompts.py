@@ -107,8 +107,13 @@ full Review scrutiny on every newly added or widened check.
 
 # Frozen value selection grounds
 Return value_grounding for EVERY host-listed frozen cell, exactly once. Index sources within
-that assertion's existing sources list, zero-based. Read those public authorities independently;
-a source pointer, successful reference, historical example or allowed_variation promise is not
+that assertion's existing sources list, zero-based. The host's Assertion-Local Source Catalog
+lists each exact source definition with its allowed index; restart numbering for EACH
+(check_id, assertion_id). Never count across checks, assertions, other tool docs or opening facts.
+For example, a catalog with indexes 0 and 1 permits only sources=[0], [1] or [0,1] when citations
+are required, never [2]. Cite only entries whose actual public content supports this cell's claim.
+Read those public authorities independently; a source pointer, successful reference, historical
+example or allowed_variation promise is not
 proof that its expected value is uniquely selected. Cover times/effective instants, amount and
 weight bases, source precedence, business mappings, identities and selected-set membership.
 Classify each cell, with a concrete reason and public derivation:
@@ -125,6 +130,11 @@ Classify each cell, with a concrete reason and public derivation:
   use no alternatives. This diagnostic alone is not a contract defect.
 Use alternatives=[] for unique_derivation. Cite at least one source for unique_derivation,
 multiple_supported and reasoning_disagreement; genuinely missing evidence may use sources=[].
+An alternative without sufficient cited support is UNVERIFIED, not multiple_supported. Reassess
+its public basis rather than guessing, truncating or fabricating indexes or changing it to unique
+just to pass validation. Use missing_fact or missing_rule only when examination establishes the
+specific absent premise or selection rule, not as a substitute for an unverified citation.
+If the cited packet lacks needed public authority, identify that concrete gap for repair.
 multiple_supported, missing_fact and missing_rule block even when checks are otherwise ok.
 Repair by expressing a genuine user-owned selection CRITERION in the request, never leaking the
 computed answer, or by changing executable comparisons to accept ALL supported outcomes. Prose

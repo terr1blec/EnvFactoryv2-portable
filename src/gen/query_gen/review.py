@@ -13,7 +13,7 @@ from src.utils.parser import json_error_context, strip_code_fences, truncate
 
 from .prompts import REVIEW_AGENT_PROMPT, REVIEW_AGENT_USER_PROMPT, REVIEW_TAG
 from .query import Task, render_turns
-from .value_grounding import frozen_value_targets, value_grounding_feedback
+from .value_grounding import frozen_value_targets, value_grounding_feedback, value_source_catalog
 
 
 @dataclass
@@ -67,6 +67,9 @@ def get_review_agent_instructions(context, agent) -> str:
 
 # Goal-to-Task Evidence
 {json.dumps(ctx.evidence, ensure_ascii=False, separators=(",", ":"))}
+
+# Assertion-Local Source Catalog (indexes restart at zero for EACH assertion)
+{json.dumps(value_source_catalog(ctx.evidence, ctx.preserved_check_ids or []), ensure_ascii=False)}
 
 # Frozen Value Cells Requiring Public Selection Grounds
 {json.dumps(frozen_value_targets(ctx.evidence, ctx.preserved_check_ids or []), ensure_ascii=False)}
