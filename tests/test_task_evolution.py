@@ -554,6 +554,12 @@ def test_review_routes_frozen_child_conflicts_without_blocking_repairable_reques
                              {"notify": {"credit": ["amount"]}},
                          ], 1)],
         }
+        from src.gen.query_gen.value_grounding import frozen_value_targets
+        output["value_grounding"] = [
+            {**target, "classification": "unique_derivation", "sources": [0], "alternatives": [],
+             "reason": "The new credit follows the public order amount and relationship."}
+            for target in frozen_value_targets(review_context.evidence, review_context.preserved_check_ids)
+        ]
         if first and finding in {"binding_conflict", "request"}:
             output["checks"][0].update(
                 verdict="design" if finding == "binding_conflict" else "propose",

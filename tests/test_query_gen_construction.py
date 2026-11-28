@@ -488,6 +488,12 @@ def review_verifier():
 def test_review_retries_malformed_payload_with_a_fresh_session(review_verifier, payload):
     gen, context, task = review_verifier
     accepted = {**_review(), "query_writing": {"decisions": [], "omissions": []}}
+    accepted["value_grounding"] = [
+        {"check_id": "finish", "assertion_id": "done", "row": 0, "field": field,
+         "classification": "unique_derivation", "sources": [0], "alternatives": [],
+         "reason": "The user explicitly selected Alice and requested completed status."}
+        for field in ["name", "done"]
+    ]
     for clause in accepted["clauses"]:
         clause["reply_obligations"] = []
     gen._run_agent.side_effect = [

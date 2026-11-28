@@ -11,8 +11,9 @@ from src.tools.tool_template import render_tools
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import json_error_context, strip_code_fences, truncate
 
-from .query import Task, render_turns
 from .prompts import REVIEW_AGENT_PROMPT, REVIEW_AGENT_USER_PROMPT, REVIEW_TAG
+from .query import Task, render_turns
+from .value_grounding import frozen_value_targets, value_grounding_feedback
 
 
 @dataclass
@@ -66,6 +67,9 @@ def get_review_agent_instructions(context, agent) -> str:
 
 # Goal-to-Task Evidence
 {json.dumps(ctx.evidence, ensure_ascii=False, separators=(",", ":"))}
+
+# Frozen Value Cells Requiring Public Selection Grounds
+{json.dumps(frozen_value_targets(ctx.evidence, ctx.preserved_check_ids or []), ensure_ascii=False)}
 
 # Resolved Opening Sources (not candidate-written readback)
 {json.dumps(ctx.source_facts or {}, ensure_ascii=False, separators=(",", ":"))}
@@ -133,7 +137,8 @@ def query_writing_feedback(value: object, request: str) -> list[dict]:
 
 
 def parse_review(value: object, spec, request: str, evidence: dict, *, require_query_writing: bool = False,
-                 require_reply_obligations: bool = False) -> dict:
+                 require_reply_obligations: bool = False, require_value_grounding: bool = False,
+                 preserved_check_ids=()) -> dict:
     """Validate frozen assertion ownership and derive blocking Review feedback."""
     value = last_payload(value)
     if isinstance(value, str):
@@ -148,8 +153,14 @@ def parse_review(value: object, spec, request: str, evidence: dict, *, require_q
                 f"Review must contain valid JSON: {exc.msg} at {json_error_context(raw, exc)}."
             ) from exc
     required = {"checks", "levers", "clauses"}
-    assert isinstance(value, dict) and set(value) in (required, required | {"query_writing"}), (
-        "Review must be a JSON object with checks, levers, clauses and optionally query_writing."
+    assert isinstance(value, dict) and required <= set(value) <= required | {"query_writing", "value_grounding"}, (
+        "Review needs checks, levers, clauses and optionally query_writing and value_grounding."
+    )
+    if require_value_grounding and "value_grounding" not in value:
+        raise ModelOutputValidationError("New reviews require structured Review.value_grounding judgments.")
+    grounding_feedback = (
+        value_grounding_feedback(value["value_grounding"], evidence, preserved_check_ids)
+        if "value_grounding" in value else []
     )
     if require_query_writing and "query_writing" not in value:
         raise ModelOutputValidationError("New reviews require structured Review.query_writing judgments.")
@@ -210,7 +221,7 @@ def parse_review(value: object, spec, request: str, evidence: dict, *, require_q
                 )
             if not quotes_request(obligation["quote"], sentences[item["sentence"] - 1]):
                 raise ModelOutputValidationError(f"{location}.quote must quote its own request sentence.")
-    feedback, unquoted, review_format_errors = writing_feedback, [], []
+    feedback, unquoted, review_format_errors = writing_feedback + grounding_feedback, [], []
     from src.gen.grade_gen.bindings import answer_field_problems, clause_binding_problems
     coverage_problems = [
         clause_binding_problems(item["assertions"], item["mandatory_fields"], evidence)
@@ -383,4 +394,5 @@ async def review(gen, context, task: Task, *, sub_id: str) -> dict:
         build_prompt=lambda: REVIEW_AGENT_USER_PROMPT,
     )
     return parse_review(result[REVIEW_TAG], task.spec, task.query, entries,
-                        require_query_writing=True, require_reply_obligations=True)
+                        require_query_writing=True, require_reply_obligations=True, require_value_grounding=True,
+                        preserved_check_ids=review_context.preserved_check_ids or [])
