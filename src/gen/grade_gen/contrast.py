@@ -5,7 +5,7 @@ import asyncio
 import json
 import re
 import traceback
-from copy import deepcopy
+from copy import copy, deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional, Sequence
 
@@ -19,6 +19,7 @@ from src.gen.grade_gen.prompts import (
     EDIT_TAG,
 )
 from src.gen.grade_gen.bindings import supported_variations
+from src.gen.grade_gen.receipts import RECEIPT_POLICY, receipt_variation
 from src.gen.grade_gen.state import (
     parse_edits, priority_hazards, validate_contrast_labels, validate_contrast_unique,
 )
@@ -237,8 +238,18 @@ async def execute_contrast_case(
     try:
         if failure:
             raise ValueError(failure)
+        judge_gen = gen
+        if edit is not None and edit.get("receipt_challenge") is True:
+            judge_gen = copy(gen)
+            instructions = gen.backward_judge_agent.instructions
+
+            def receipt_instructions(run_context, agent):
+                base = instructions(run_context, agent) if callable(instructions) else instructions or ""
+                return base + "\n# Counterpart receipt policy\n" + RECEIPT_POLICY
+
+            judge_gen.backward_judge_agent = gen.backward_judge_agent.clone(instructions=receipt_instructions)
         await execute.judge_backward(
-            gen, context, sub_id=f"{gen.backward_judge_agent.name}:{prefix}",
+            judge_gen, context, sub_id=f"{gen.backward_judge_agent.name}:{prefix}",
             task=task, attempt=attempt,
         )
         if attempt.judge.termination_reason in {"error", "missing_verdict"}:
@@ -387,8 +398,21 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
                 failures[check_id] = edits["rejected"].get(check_id, "no edit was written for this check")
         jobs = [asyncio.ensure_future(near_miss(check_id, edits["near_misses"][check_id]))
                 for check_id in targets if check_id in edits["near_misses"]]
+        variations = list(edits["variations"])
+        if not redo and task.construction.get("tool_calls") and getattr(context, "assistant_tools", None):
+            receipt = receipt_variation(
+                task.construction["tool_calls"], _executed_calls(reference_case),
+                context.assistant_tools, task.construction["reference_reply"],
+            )
+            if receipt is not None:
+                variations = [receipt, *variations[:2]]
+                if len(edits["variations"]) == 3:
+                    task.construction.setdefault("variation_rejections", []).append({
+                        "id": "receipt_budget", "error": "Third authored variation displaced by faithful receipt challenge",
+                        "variation_claim": edits["variations"][2]["claim"],
+                    })
         jobs += [asyncio.ensure_future(variation(index, edit))
-                 for index, edit in enumerate(edits["variations"], 1)]
+                 for index, edit in enumerate(variations, 1)]
         try:
             return [case for case in await asyncio.gather(*jobs) if case]
         except BaseException:

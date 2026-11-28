@@ -104,6 +104,12 @@ cache warmness, wall-clock time or randomness. Bounded replay tests this; repair
   Follow the shared ordered-event rules for don't-touch, first-action and irreversible effects.
 - The host fails unclaimed added/changed/deleted records (bookkeeping, append-only logs and
   opening drift aside); each check still owns its scope and every graded value.
+- Faithful counterpart receipt is a legal completion route unless the public request reserves
+  that counterpart to another actor or prohibits touching it. Verify an earlier successful export
+  of the identical wire, successful public receive/import, and exactly the documented receiver
+  effects in final state before claiming those records. Changed content, extra snapshots,
+  reopened cases and counterpart business decisions remain collateral. Never claim an entire
+  member or collection merely because a receive tool succeeded.
 - Accept all supported full-outcome choices, routes, batching, recovery, optional fields and
   irrelevant reads; do not pin reference choices or add unrelated schema-wide invariants.
 - Cases/no-op outcomes are regression evidence, not exhaustive semantics. Repair the general
@@ -293,6 +299,11 @@ not the entire check: choose an untested dimension rather than duplicate an exis
 
 # Variations
 Write up to three different CORRECT supported routes, each completing the WHOLE request.
+The host reserves one of these slots for an unambiguous public counterpart receipt of the
+reference's exported wire, even when allowed_variation omitted that route. Faithful receipt
+is allowed unless this request publicly reserves the counterpart to another actor or forbids
+it. It never authorizes changed content or further counterpart business decisions. Prefer
+other routes in your packet rather than duplicating that host challenge.
 - Prefer documented self-correction of a reversible internal write (void/cancel/correct/supersede/
   reissue/re-record) when the request permits it. Make it wrong once, then repair it. Do not undo
   actions already sent, paid, released or requested from another party, or violate an explicit
