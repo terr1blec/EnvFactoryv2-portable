@@ -101,6 +101,15 @@ sources, concrete `alternatives`, and a derivation or defect `reason`. The host 
 duplicate, unknown, or malformed inventories as Review output errors. It does not count dates or
 amounts in prose to infer ambiguity. Multiple inputs can support one unique multistep result.
 
+Review receives an explicit source catalog for each assertion, with indexes starting at zero and
+the original source definitions. Catalogs never combine or renumber sources across assertions.
+Citation failures report all safely identifiable bad cells together, including their supplied
+indexes, legal local indexes, and the affected catalogs. The existing fresh-session output retry
+receives that diagnostic without a larger retry budget. Invalid citations never produce a partial
+candidate verdict or a business finding. An uncited `multiple_supported` allegation remains
+unverified; it cannot be accepted, relabeled as a unique result, or automatically turned into
+`missing_fact` or `missing_rule`. Those findings require an established missing premise or rule.
+
 Review classifies each frozen cell as follows.
 
 - `unique_derivation` cites public facts and selection rules that determine the result, even when

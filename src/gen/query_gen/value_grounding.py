@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from src.utils.decorator import ModelOutputValidationError
 
 
@@ -19,6 +21,16 @@ def frozen_value_targets(evidence: dict, preserved_check_ids=()) -> list[dict]:
     ]
 
 
+def value_source_catalog(evidence: dict, preserved_check_ids=()) -> list[dict]:
+    return [
+        {"check_id": check_id, "assertion_id": assertion["id"],
+         "sources": [{"index": index, "source": source} for index, source in enumerate(assertion["sources"])]}
+        for check_id, entry in evidence.items() if check_id not in preserved_check_ids
+        for assertion in entry.get("binding", {}).get("assertions", [])
+        if assertion["op"] in {"rows_equal", "rows_include"} and assertion["expected"]
+    ]
+
+
 def value_grounding_feedback(items: object, evidence: dict, preserved_check_ids=()) -> list[dict]:
     """Check complete cell coverage, not natural-language entailment or literal occurrence."""
     def require(condition, message):
@@ -29,8 +41,8 @@ def value_grounding_feedback(items: object, evidence: dict, preserved_check_ids=
     targets = frozen_value_targets(evidence, preserved_check_ids)
     coordinates = ("check_id", "assertion_id", "row", "field")
     remaining = {tuple(target[key] for key in coordinates) for target in targets}
-    feedback = []
-    for item in items:
+    feedback, cell_errors, invalid_assertions = [], [], set()
+    for position, item in enumerate(items):
         require(isinstance(item, dict) and set(item) == {
             *coordinates, "classification", "sources", "alternatives", "reason",
         }, "items need cell coordinates, classification, sources, alternatives and reason.")
@@ -46,20 +58,38 @@ def value_grounding_feedback(items: object, evidence: dict, preserved_check_ids=
         assertion = next(assertion for assertion in evidence[item["check_id"]]["binding"]["assertions"]
                          if assertion["id"] == item["assertion_id"])
         sources = item["sources"]
-        require(isinstance(sources, list) and all(type(index) is int and 0 <= index < len(assertion["sources"])
-                                                 for index in sources),
-                "sources must index this frozen assertion's public sources (zero-based).")
-        require(len(sources) == len(set(sources)), "sources must not repeat indexes.")
+        source_count = len(assertion["sources"])
+        errors = []
+        if not isinstance(sources, list):
+            errors.append("sources must be a list of local integer indexes")
+        else:
+            invalid = [index for index in sources if type(index) is not int or not 0 <= index < source_count]
+            if invalid:
+                errors.append(f"sources must index this frozen assertion's public sources (zero-based); invalid {invalid!r}")
+            valid = [index for index in sources if type(index) is int and 0 <= index < source_count]
+            if len(valid) != len(set(valid)):
+                errors.append("sources must not repeat indexes")
         alternatives = item["alternatives"]
-        require(isinstance(alternatives, list) and all(isinstance(value, str) and value.strip()
-                                                      for value in alternatives),
-                "alternatives must list concrete candidate descriptions.")
-        if classification in {"unique_derivation", "multiple_supported", "reasoning_disagreement"}:
-            require(bool(sources), f"{classification} needs public source citations.")
-        if classification == "multiple_supported":
-            require(len({value.strip() for value in alternatives}) >= 2, "multiple_supported needs at least two distinct candidates.")
+        alternatives_valid = isinstance(alternatives, list) and all(
+            isinstance(value, str) and value.strip() for value in alternatives
+        )
+        if not alternatives_valid:
+            errors.append("alternatives must list concrete candidate descriptions")
+        elif classification == "multiple_supported" and len({value.strip() for value in alternatives}) < 2:
+            errors.append("multiple_supported needs at least two distinct candidates")
+        elif classification in {"unique_derivation", "reasoning_disagreement"} and alternatives:
+            errors.append(f"{classification} cannot declare supported competing candidates")
+        if classification in {"unique_derivation", "multiple_supported", "reasoning_disagreement"} and sources == []:
+            errors.append(f"{classification} needs public source citations; its authority claim is unverified")
+        if errors:
+            cell_errors.append(
+                f"item {position} cell {coordinate!r}, supplied sources={sources!r}, "
+                f"alternatives={alternatives!r}, allowed local indexes={list(range(source_count))!r}: "
+                + "; ".join(errors)
+            )
+            invalid_assertions.add((item["check_id"], item["assertion_id"]))
+            continue
         if classification in {"unique_derivation", "reasoning_disagreement"}:
-            require(not alternatives, f"{classification} cannot declare supported competing candidates.")
             continue
         feedback.append({
             "check_id": item["check_id"], "owner": "propose", "category": classification,
@@ -73,5 +103,19 @@ def value_grounding_feedback(items: object, evidence: dict, preserved_check_ids=
                 "If essential facts or an authoritative arbiter cannot be made public, return to Design."
             ),
         })
+    if cell_errors:
+        catalogs = [entry for entry in value_source_catalog(evidence, preserved_check_ids)
+                    if (entry["check_id"], entry["assertion_id"]) in invalid_assertions]
+        raise ModelOutputValidationError(
+            "Review.value_grounding cell errors (no candidate verdict or content finding established):\n"
+            + "\n".join(cell_errors)
+            + "\nAllowed assertion-local sources with original definitions: "
+            + json.dumps(catalogs, ensure_ascii=False)
+            + "\nReassess from public evidence. Do not guess, clamp, drop or fabricate indexes, borrow another "
+              "assertion's numbering, or relabel an unsupported claim as unique. multiple_supported requires "
+              "cited support for the competing outcomes. Only report missing_fact or missing_rule when the "
+              "public evidence establishes that specific defect; an unverified alternative alone does not."
+            + (f"\nAlso missing frozen cells: {sorted(remaining)!r}." if remaining else "")
+        )
     require(not remaining, f"must cover every frozen cell exactly once; missing {sorted(remaining)!r}.")
     return feedback
